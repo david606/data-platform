@@ -1,0 +1,21 @@
+spring:
+  application:
+    name: task-control
+server:
+  port: ${SERVER_PORT:8087}
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  info:
+    env:
+      enabled: false
+info:
+  service:
+    name: Task Control
+    version: 1.0.0-SNAPSHOT
