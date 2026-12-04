@@ -1,0 +1,21 @@
+spring:
+  application:
+    name: data-service
+server:
+  port: ${SERVER_PORT:8089}
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  info:
+    env:
+      enabled: false
+info:
+  service:
+    name: Data Service
+    version: 1.0.0-SNAPSHOT
