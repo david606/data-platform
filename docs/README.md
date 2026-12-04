@@ -40,6 +40,7 @@
 ### 工程开发权威文档
 
 - [工程结构与 Maven 模块设计 V1.0](development/01-engineering-structure.md)：Monorepo 目录、共享模块、九个应用模块、依赖规则、测试与构建约定。
+- [工程骨架初始化记录 V1.0](development/02-engineering-skeleton.md)：初始 Maven 模块、九个应用启动入口、技术基线及待完成的构建/容器验收。
 
 ### 待建立的架构专项
 - 数据架构：业务概念模型、数据流、分层模型、物理模型和质量规则。
