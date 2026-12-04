@@ -4,7 +4,7 @@
 
 ## 当前阶段
 
-工程处于架构基线与工程治理建立阶段。文档中的规划能力不代表代码已实现或生产已验证。
+工程已进入骨架初始化阶段：Maven 多模块、九个应用启动入口、基础健康检查配置和开发 Compose 已提交。Maven 构建、服务启动与容器验证尚未完成；文档中的规划能力不代表生产能力已交付。
 
 ## 架构方向
 
@@ -23,6 +23,14 @@
 开始工作前请阅读：
 1. [AGENTS.md](AGENTS.md)：全局工程约束与协作规则。
 2. [docs/README.md](docs/README.md)：文档索引、权威文档规则和上下文加载方式。
+
+## 当前工程代码
+
+- 根 Maven 聚合工程：`pom.xml`
+- 九个应用模块：`services/`
+- 公共模块：`platform-bom`、`platform-contracts`、`platform-common-core`、`platform-observability-starter`
+- 开发应用编排：`deploy/compose/compose.yaml`
+- 工程骨架实施与验收状态：[工程骨架初始化记录](docs/development/02-engineering-skeleton.md)
 
 ## 文档状态
 
