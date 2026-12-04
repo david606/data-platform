@@ -1,7 +1,7 @@
 # 工程骨架初始化记录 V1.0
 
 > 文档类型：工程实施记录（不是第二份工程结构设计）  
-> 状态：初始代码骨架已提交；本地 Java 21 + Maven Wrapper 全量构建、九个应用独立构建、进程健康检查、Docker 镜像构建和 Compose 容器运行已按真实命令完成。CI 已改为 `./mvnw`，该变更对应的 GitHub Actions 运行结果尚未产生，不能记为通过。  
+> 状态：初始代码骨架已提交。本地 Java 21 + Maven Wrapper 全量构建、九个应用独立构建、进程健康检查、Docker 镜像构建和 Compose 容器运行已按真实命令完成。提交 `d285fff` 的 GitHub Actions 已用 `./mvnw -B -ntp clean verify` 成功。  
 > 权威依据：[工程结构与 Maven 模块设计 V1.0](01-engineering-structure.md)  
 > 维护责任：工程负责人  
 > 用途：记录首轮工程骨架实际创建范围、技术基线、验证状态和未完成事项。
@@ -69,7 +69,7 @@
 | Docker 镜像构建 | 通过 | `docker compose -f deploy/compose/compose.yaml build` 退出码 0，九个镜像均构建成功 |
 | Compose 配置 | 通过 | `docker compose -f deploy/compose/compose.yaml config --quiet` 退出码 0 |
 | Compose 容器运行 | 通过 | `up -d` 退出码 0。九个容器状态为 running，无重启；容器内端口与宿主机映射一致；27 个 Actuator 检查通过。随后 `down`（未使用 `-v`）退出码 0 |
-| GitHub Actions CI | 历史运行已通过；本次 Wrapper 变更尚未核验 | 提交 `f70a807` 及之前的 `mvn -B -ntp clean verify` 运行已成功。工作流现已改为 `./mvnw -B -ntp clean verify`。该命令在 GitHub Actions 上的结果要等本次提交推送后的实际运行，当前不得记为通过 |
+| GitHub Actions CI | 通过 | 提交 `d285fff` 的运行 [47359322120](https://github.com/david606/data-platform/actions/runs/47359322120) 结论为 success。Runner 使用 Temurin 21.0.13，执行 `./mvnw -B -ntp clean verify`，reactor `BUILD SUCCESS`。同一次运行的 Compose 配置检查也通过。日志有 Node.js 20 与 `setup-java` v4 的弃用提示，没有导致失败 |
 
 **不得将静态文件存在描述为构建通过，也不得将配置存在描述为服务已经启动。**
 
@@ -158,8 +158,7 @@ distributionSha256Sum=4ec3f26fb1a692473aea0235c300bd20f0f9fe741947c82c1234cefd76
 
 ## 7. 尚未通过或尚未执行
 
-1. 本次把 CI 改为 `./mvnw` 之后的 GitHub Actions 运行还没有结果。
-2. MySQL、Redis、Kafka、Doris 仍未纳入开发编排。
-3. 订单、支付、退款业务闭环仍未实现。
+1. MySQL、Redis、Kafka、Doris 仍未纳入开发编排。
+2. 订单、支付、退款业务闭环仍未实现。
 
-本地构建、进程和 Compose 验收通过后，下一步才是补充开发基础设施，并开始首个业务闭环。在本次 CI 运行被实际观察到之前，不把 CI 记为通过。
+08-02 的本地构建、进程、Compose 和本次 Wrapper CI 均已按实际结果通过。下一步才是补充开发基础设施，并开始首个业务闭环。
