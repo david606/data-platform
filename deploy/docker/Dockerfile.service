@@ -1,0 +1,21 @@
+# Build from the repository root, for example:
+# docker build -f deploy/docker/Dockerfile.service \
+#   --build-arg MODULE_PATH=services/gateway \
+#   --build-arg ARTIFACT_ID=gateway-service .
+ARG MAVEN_IMAGE=maven:3.9.9-eclipse-temurin-21
+FROM ${MAVEN_IMAGE} AS build
+WORKDIR /workspace
+COPY . .
+ARG MODULE_PATH
+ARG ARTIFACT_ID
+RUN test -n "$MODULE_PATH" && test -n "$ARTIFACT_ID" \
+    && mvn -B -ntp -pl "$MODULE_PATH" -am -DskipTests package \
+    && cp "$MODULE_PATH/target/$ARTIFACT_ID-1.0.0-SNAPSHOT.jar" /workspace/app.jar
+
+FROM eclipse-temurin:21-jre
+WORKDIR /app
+RUN useradd --system --uid 10001 --create-home appuser
+COPY --from=build /workspace/app.jar /app/app.jar
+USER 10001
+EXPOSE 8080
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75.0", "-jar", "/app/app.jar"]
