@@ -16,63 +16,63 @@ services:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.service
       args: { MODULE_PATH: services/gateway, ARTIFACT_ID: gateway-service }
-    ports: ["8081:8081"]
+    ports: ["127.0.0.1:8081:8081"]
   identity:
     <<: *app-defaults
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.service
       args: { MODULE_PATH: services/identity, ARTIFACT_ID: identity-service }
-    ports: ["8082:8082"]
+    ports: ["127.0.0.1:8082:8082"]
   platform-management:
     <<: *app-defaults
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.service
       args: { MODULE_PATH: services/platform-management, ARTIFACT_ID: platform-management-service }
-    ports: ["8083:8083"]
+    ports: ["127.0.0.1:8083:8083"]
   ingestion:
     <<: *app-defaults
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.service
       args: { MODULE_PATH: services/ingestion, ARTIFACT_ID: ingestion-service }
-    ports: ["8084:8084"]
+    ports: ["127.0.0.1:8084:8084"]
   pipeline:
     <<: *app-defaults
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.service
       args: { MODULE_PATH: services/pipeline, ARTIFACT_ID: pipeline-service }
-    ports: ["8085:8085"]
+    ports: ["127.0.0.1:8085:8085"]
   scheduler:
     <<: *app-defaults
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.service
       args: { MODULE_PATH: services/scheduler, ARTIFACT_ID: scheduler-service }
-    ports: ["8086:8086"]
+    ports: ["127.0.0.1:8086:8086"]
   task-control:
     <<: *app-defaults
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.service
       args: { MODULE_PATH: services/task-control, ARTIFACT_ID: task-control-service }
-    ports: ["8087:8087"]
+    ports: ["127.0.0.1:8087:8087"]
   worker-runtime:
     <<: *app-defaults
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.service
       args: { MODULE_PATH: services/worker-runtime, ARTIFACT_ID: worker-runtime-service }
-    ports: ["8088:8088"]
+    ports: ["127.0.0.1:8088:8088"]
   data-service:
     <<: *app-defaults
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.service
       args: { MODULE_PATH: services/data-service, ARTIFACT_ID: data-service }
-    ports: ["8089:8089"]
+    ports: ["127.0.0.1:8089:8089"]
 
 networks:
   platform:
