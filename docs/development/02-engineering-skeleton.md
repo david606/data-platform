@@ -1,7 +1,7 @@
 # 工程骨架初始化记录 V1.0
 
 > 文档类型：工程实施记录（不是第二份工程结构设计）  
-> 状态：初始代码骨架已提交；Maven 构建、服务启动与容器验证尚未通过实际执行  
+> 状态：初始代码骨架已提交；GitHub Actions 已完成一次 Java 21 + Maven 全量构建与九个应用上下文测试；Compose 配置验证已加入后续 CI，容器启动仍待验证  
 > 权威依据：[工程结构与 Maven 模块设计 V1.0](01-engineering-structure.md)  
 > 维护责任：工程负责人  
 > 用途：记录首轮工程骨架实际创建范围、技术基线、验证状态和未完成事项。
@@ -59,14 +59,14 @@
 |---|---|---|
 | GitHub 文件写入 | 已完成 | 文件已写入 main 并通过仓库树核验 |
 | 九个应用模块目录与启动类 | 已完成（静态核验） | 已核对模块路径和启动类存在 |
-| 根 POM / BOM 结构 | 待执行 | 尚未在 Maven 环境运行 reactor |
-| Java 编译 | 待执行 | 当前执行环境有 Java 21，但未安装 Maven |
-| 单元/上下文测试 | 待执行 | 已创建最小 Spring Boot 上下文测试 |
+| 根 POM / BOM 结构 | 通过 | GitHub Actions 的 `mvn -B -ntp clean verify` 成功 |
+| Java 编译 | 通过 | CI 使用 Java 21，Maven reactor 全量构建成功 |
+| 单元/上下文测试 | 通过（基础上下文测试） | 九个应用各执行 1 个 Spring Boot 上下文测试，9/9 通过；尚无业务逻辑测试 |
 | Spring Boot 服务启动 | 待执行 | 尚未启动任一应用进程 |
 | Actuator health 检查 | 待执行 | 端点配置已提交，未实际请求 |
 | Docker 镜像构建 | 待执行 | 未执行 Docker build |
 | Compose 配置与九服务启动 | 待执行 | 未执行 docker compose config/up |
-| GitHub Actions CI | 已配置，运行状态待确认 | 工作流文件已提交；当前未读取到对应运行记录 |
+| GitHub Actions CI | 已运行成功（基线提交） | 提交 `1dde34f` 对应的 `clean verify` 成功；九个应用和公共模块均为 SUCCESS。后续已增加 Compose 配置检查与同分支并发去重 |
 
 **不得将静态文件存在描述为构建通过，也不得将配置存在描述为服务已经启动。**
 
@@ -75,11 +75,10 @@
 按顺序执行：
 
 1. 生成并提交 Apache Maven Wrapper（优先采用官方 only-script 类型），固定 Maven 发行版和校验和。
-2. 在 Java 21 + Maven Wrapper 环境执行 `./mvnw -B -ntp clean verify`。
-3. 修复根 POM、BOM、Spring Boot 4.2 依赖或测试发现的实际问题。
-4. 对九个应用分别执行独立构建，确认可执行 JAR 产物。
-5. 启动九个服务，逐个检查 `/actuator/health`、`/actuator/health/liveness` 和 `/actuator/health/readiness`。
-6. 执行 `docker compose -f deploy/compose/compose.yaml config`，再构建并启动九个应用容器。
-7. 根据实际验证结果更新本文状态，不得预先勾选通过。
+2. 在 Java 21 + Maven Wrapper 环境执行 `./mvnw -B -ntp clean verify`，统一本地和 CI 构建入口。
+3. 对九个应用分别执行独立构建，确认可执行 JAR 产物。
+4. 启动九个服务，逐个检查 `/actuator/health`、`/actuator/health/liveness` 和 `/actuator/health/readiness`。
+5. 等待 CI 中新增的 Compose 配置检查通过，再构建并启动九个应用容器。
+6. 根据实际验证结果更新本文状态，不得预先勾选通过。
 
 通过上述验收后，再增加 MySQL、Redis、Kafka、Doris 的开发基础设施编排，并开始首个订单、支付、退款业务闭环。
