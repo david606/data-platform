@@ -37,8 +37,11 @@
 | [应用架构设计 V1.0](architecture/02-application-architecture.md) | 逻辑服务职责、数据所有权、REST/Kafka 通信、首期部署单元建议和业务数据链路 | V1.0 基线（部署组合待验证） |
 | [部署架构设计 V1.0](architecture/03-deployment-architecture.md) | 首期部署单元、网络分区、持久化、安全、健康检查、扩缩容和演进路径 | V1.0 基线（生产参数待验证） |
 
+### 工程开发权威文档
+
+- [工程结构与 Maven 模块设计 V1.0](development/01-engineering-structure.md)：Monorepo 目录、共享模块、九个应用模块、依赖规则、测试与构建约定。
+
 ### 待建立的架构专项
-- 工程结构：Monorepo、Maven 模块、依赖规则、构建和发布。
 - 数据架构：业务概念模型、数据流、分层模型、物理模型和质量规则。
 - 技术契约专项：API、Kafka 消息、Task Control 状态机等，按实施需要建立，避免重复建设平行文档。
 
