@@ -65,8 +65,8 @@
 | Spring Boot 服务启动 | 待执行 | 尚未启动任一应用进程 |
 | Actuator health 检查 | 待执行 | 端点配置已提交，未实际请求 |
 | Docker 镜像构建 | 待执行 | 未执行 Docker build |
-| Compose 配置与九服务启动 | 待执行 | 未执行 docker compose config/up |
-| GitHub Actions CI | 已运行成功（基线提交） | 提交 `1dde34f` 对应的 `clean verify` 成功；九个应用和公共模块均为 SUCCESS。后续已增加 Compose 配置检查与同分支并发去重 |
+| Compose 配置 | 通过 | GitHub Actions 中 `docker compose -f deploy/compose/compose.yaml config --quiet` 已成功；九服务容器启动仍待执行 |
+| GitHub Actions CI | 已运行成功（基线提交） | 提交 `1dde34f` 对应的 `clean verify` 成功；九个应用和公共模块均为 SUCCESS。后续已增加 Compose 配置检查与同分支并发去重；Compose 配置检查在提交 `f70a807` 对应运行中已通过，完整 Maven 验证正在执行 |
 
 **不得将静态文件存在描述为构建通过，也不得将配置存在描述为服务已经启动。**
 
@@ -78,7 +78,7 @@
 2. 在 Java 21 + Maven Wrapper 环境执行 `./mvnw -B -ntp clean verify`，统一本地和 CI 构建入口。
 3. 对九个应用分别执行独立构建，确认可执行 JAR 产物。
 4. 启动九个服务，逐个检查 `/actuator/health`、`/actuator/health/liveness` 和 `/actuator/health/readiness`。
-5. 等待 CI 中新增的 Compose 配置检查通过，再构建并启动九个应用容器。
+5. Compose 配置检查已通过；下一步构建并启动九个应用容器。
 6. 根据实际验证结果更新本文状态，不得预先勾选通过。
 
 通过上述验收后，再增加 MySQL、Redis、Kafka、Doris 的开发基础设施编排，并开始首个订单、支付、退款业务闭环。
