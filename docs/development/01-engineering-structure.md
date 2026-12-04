@@ -1,11 +1,11 @@
 # 工程结构与 Maven 模块设计 V1.0
 
 > 文档类型：工程开发权威文档  
-> 状态：V1.0 工程结构基线（模块边界与依赖规则已形成；具体技术版本、插件配置和 CI 策略在骨架初始化时验证）  
+> 状态：V1.0 工程结构基线（模块边界已形成；初始 Maven 骨架已提交，构建与运行验收见 [工程骨架初始化记录](02-engineering-skeleton.md)）  
 > 适用工程：`david606/data-platform`  
 > 上位依据：[总体架构](../architecture/01-overall-architecture.md)、[应用架构](../architecture/02-application-architecture.md)、[部署架构](../architecture/03-deployment-architecture.md)  
 > 用途：规定 Monorepo 目录、Maven 聚合结构、模块职责、依赖方向和首期构建交付方式。  
-> 边界：本文是工程结构设计，不代表 Maven 骨架、服务代码、Dockerfile 或 Compose 已经创建。
+> 边界：本文定义目标工程结构；实际创建范围与验证状态以 [工程骨架初始化记录](02-engineering-skeleton.md) 为准。
 
 ## 1. 设计目标与约束
 
