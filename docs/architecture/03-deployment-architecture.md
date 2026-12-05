@@ -254,7 +254,7 @@ RPO/RTO 数值、保留天数和备份频率需由业务连续性要求及实际
 
 ## 9. Docker Compose 开发环境规范
 
-首期 Compose 用于本地开发、集成测试和端到端联调，建议按以下边界组织：
+首期 Compose 用于本地开发、集成测试和端到端联调。当前仓库已实现九个应用服务与独立 Nacos Server 2.5.1 的基础编排；MySQL、Redis、Kafka、Doris 和可观测性组件尚未加入该 Compose。后续扩展按以下边界组织：
 - 应用服务：每个部署单元一个独立 service 定义。
 - 基础设施：Nacos、MySQL、Redis、Kafka、Doris 独立 service。
 - 可观测性：按开发机资源情况选择轻量组件或先使用结构化 stdout 日志。
@@ -265,7 +265,7 @@ RPO/RTO 数值、保留天数和备份频率需由业务连续性要求及实际
 - 调试：仅将必要端口绑定到本机 loopback；禁止默认暴露全部基础设施端口。
 - 资源：提供适合开发机的默认值，但与生产配置分开维护。
 
-Compose 文件属于后续工程骨架交付物；本文不代表仓库中已经存在可运行的 Compose 配置。
+当前 `deploy/compose/compose.yaml` 已提供九服务与 Nacos 2.5.1 的可运行开发/集成测试编排，并由 CI 验证配置、镜像构建、服务健康、Nacos 注册和注销。完整基础设施栈、生产 HA 与生产网络策略仍属于后续交付，不应由当前 Compose 验收结果推定已完成。
 
 ## 10. 从单机开发到多节点生产的演进
 
@@ -315,7 +315,8 @@ Compose 文件属于后续工程骨架交付物；本文不代表仓库中已经
 | Nacos Discovery 开发环境 | Nacos Server 2.5.1；九个服务使用 Discovery Starter 注册与发现 | 工程实施验收 |
 | Nacos 生产隔离 | 独立 Namespace、账号和权限，待生产接入审批与核验 | 生产部署方案 |
 | Observability 组件选型 | 待开发环境验证 | 可观测性专项 |
-| Docker Compose 文件与环境模板 | 尚未实现 | 工程骨架 |
+| 九服务 + Nacos Docker Compose 与环境模板 | 已实现；CI 集成验收通过 | 工程骨架 |
+| MySQL、Redis、Kafka、Doris Compose 服务 | 尚未实现 | 基础设施落地专项 |
 
 ## 13. 与其他权威文档的关系
 
