@@ -3,7 +3,7 @@ package com.mtx.dataplatform.identity;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 
-@SpringBootTest
+@SpringBootTest(properties = "spring.cloud.nacos.discovery.enabled=false")
 class ApplicationContextTest {
     @Test
     void applicationContextLoads() {

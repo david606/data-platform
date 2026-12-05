@@ -29,3 +29,74 @@ jobs:
         run: docker compose -f deploy/compose/compose.yaml config --quiet
       - name: Verify reactor
         run: ./mvnw -B -ntp clean verify
+      - name: Start Nacos and all services
+        run: docker compose -f deploy/compose/compose.yaml up -d --build
+      - name: Verify health, Nacos registration, and graceful deregistration
+        shell: bash
+        run: |
+          set -euo pipefail
+          compose_file=deploy/compose/compose.yaml
+          services=(gateway identity platform-management ingestion pipeline scheduler task-control worker-runtime data-service)
+          ports=(8081 8082 8083 8084 8085 8086 8087 8088 8089)
+
+          for attempt in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:8848/nacos/v1/console/health/readiness >/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8848/nacos/v1/console/health/readiness >/dev/null
+
+          for index in "${!services[@]}"; do
+            service="${services[$index]}"
+            port="${ports[$index]}"
+            healthy=false
+            for attempt in $(seq 1 90); do
+              if curl -fsS "http://127.0.0.1:${port}/actuator/health/readiness" | jq -e '.status == "UP"' >/dev/null; then
+                healthy=true
+                break
+              fi
+              sleep 2
+            done
+            if [ "$healthy" != true ]; then
+              echo "Readiness failed: $service"
+              exit 1
+            fi
+
+            registered=false
+            for attempt in $(seq 1 90); do
+              registry="$(curl -fsS "http://127.0.0.1:8848/nacos/v1/ns/instance/list?serviceName=${service}&groupName=DEFAULT_GROUP")"
+              if jq -e '[.hosts[]? | select(.healthy == true)] | length > 0' <<< "$registry" >/dev/null; then
+                registered=true
+                break
+              fi
+              sleep 2
+            done
+            if [ "$registered" != true ]; then
+              echo "Nacos registration failed: $service"
+              exit 1
+            fi
+          done
+
+          docker compose -f "$compose_file" stop "${services[@]}"
+          for service in "${services[@]}"; do
+            deregistered=false
+            for attempt in $(seq 1 30); do
+              registry="$(curl -fsS "http://127.0.0.1:8848/nacos/v1/ns/instance/list?serviceName=${service}&groupName=DEFAULT_GROUP")"
+              if jq -e '[.hosts[]? | select(.healthy == true)] | length == 0' <<< "$registry" >/dev/null; then
+                deregistered=true
+                break
+              fi
+              sleep 2
+            done
+            if [ "$deregistered" != true ]; then
+              echo "Nacos deregistration failed: $service"
+              exit 1
+            fi
+          done
+      - name: Collect Compose logs on failure
+        if: failure()
+        run: docker compose -f deploy/compose/compose.yaml logs --no-color
+      - name: Stop Compose environment
+        if: always()
+        run: docker compose -f deploy/compose/compose.yaml down
