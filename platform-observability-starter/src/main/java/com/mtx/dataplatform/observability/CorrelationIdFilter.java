@@ -19,9 +19,11 @@ public final class CorrelationIdFilter extends OncePerRequestFilter {
             HttpServletRequest request,
             HttpServletResponse response,
             FilterChain filterChain) throws ServletException, IOException {
+
         CorrelationId correlationId = CorrelationId.fromUntrusted(request.getHeader(HEADER_NAME));
         response.setHeader(HEADER_NAME, correlationId.value());
         MDC.put(MDC_KEY, correlationId.value());
+
         try {
             filterChain.doFilter(request, response);
         } finally {
