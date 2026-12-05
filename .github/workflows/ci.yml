@@ -83,7 +83,7 @@ jobs:
             deregistered=false
             for attempt in $(seq 1 30); do
               registry="$(curl -fsS "http://127.0.0.1:8848/nacos/v1/ns/instance/list?serviceName=${service}&groupName=DEFAULT_GROUP")"
-              if jq -e '[.hosts[]? | select(.healthy == true)] | length == 0' <<< "$registry" >/dev/null; then
+              if jq -e '(.hosts // []) | length == 0' <<< "$registry" >/dev/null; then
                 deregistered=true
                 break
               fi
