@@ -1,7 +1,7 @@
 # 工程骨架初始化记录 V1.0
 
 > 文档类型：工程实施记录（不是第二份工程结构设计）  
-> 状态：初始代码骨架已提交。本地 Java 21 + Maven Wrapper 全量构建、九个应用独立构建、进程健康检查、Docker 镜像构建和 Compose 容器运行已按真实命令完成。提交 `d285fff` 的 GitHub Actions 已用 `./mvnw -B -ntp clean verify` 成功。  
+> 状态：08-02 初始代码骨架验收完成。08-03C 已在 PR #1 分支完成 Spring 技术基线调整与 Nacos Discovery 接入；对应 GitHub Actions 全量构建、容器启动、九服务健康检查、Nacos 注册和优雅注销均已通过。PR 尚未合并，生产 Nacos 接入仍未实施。  
 > 权威依据：[工程结构与 Maven 模块设计 V1.0](01-engineering-structure.md)  
 > 维护责任：工程负责人  
 > 用途：记录首轮工程骨架实际创建范围、技术基线、验证状态和未完成事项。
@@ -17,7 +17,7 @@
 - 九个应用模块：Gateway、Identity、Platform Management、Ingestion、Pipeline、Scheduler、Task Control、Worker Runtime、Data Service。
 - `integration-tests`：后续跨服务集成测试聚合入口。
 - `deploy/docker/Dockerfile.service`：按 Maven 模块参数构建独立应用镜像的通用 Dockerfile。
-- `deploy/compose/compose.yaml`：九个应用的开发启动编排，端口绑定到本机 loopback。
+- `deploy/compose/compose.yaml`：九个应用与独立 Nacos Server 2.5.1 的开发启动编排；应用端口和 Nacos 8848 端口仅绑定到本机 loopback。
 - `.github/workflows/ci.yml`：Java 21 环境下执行 Maven reactor `clean verify` 的 CI 工作流。构建命令已切换为 `./mvnw`。
 - Apache Maven Wrapper（only-script）：`mvnw`、`mvnw.cmd`、`.mvn/wrapper/maven-wrapper.properties`。未提交 Wrapper JAR。
 
@@ -28,7 +28,11 @@
 | 项目 | 当前选择 | 状态 |
 |---|---|---|
 | Java | 21 | 本地验收使用 Temurin 21.0.13.1；CI 仍由 `actions/setup-java` 安装 Temurin 21。机器默认 JDK 仍是 25，验收时通过 `JAVA_HOME` 指定 21 |
-| Spring Boot | 4.2.0 | 初始依赖基线 |
+| Spring Boot | 4.0.0 | 08-03C 验收通过；PR #1 尚未合并 |
+| Spring Cloud | 2025.1.0 | 由平台 BOM 统一管理；08-03C 验收通过 |
+| Spring Cloud Alibaba | 2025.1.0.0 | 正式 GA 兼容线；08-03C 验收通过 |
+| Nacos Client | 由 Spring Cloud Alibaba BOM 管理 | 不在服务 POM 中手工覆盖版本 |
+| Nacos Server | 2.5.1 | 独立开发/集成测试实例；九服务注册与注销验收通过；生产 Namespace、账号和权限隔离待接入时核验 |
 | Maven | 3.9.9 | Wrapper 与容器构建镜像均为 3.9.9。本机预装 Maven 是 3.9.6，不作为验收入口 |
 | Web | Spring MVC | 九个应用的最小 HTTP 运行入口 |
 | Health | Spring Boot Actuator | 暴露 health/info，启用 liveness/readiness probes |
@@ -45,7 +49,7 @@
 本轮创建的是应用骨架，不是完整业务平台：
 
 1. 九个服务尚无真实业务用例、业务数据表和 Repository。
-2. MySQL、Redis、Kafka、Doris 尚未加入 Compose；应用当前不依赖这些基础设施，因此本轮 Compose 只用于验证九个 HTTP 应用能否启动。
+2. MySQL、Redis、Kafka、Doris 尚未加入 Compose；Nacos 2.5.1 已作为服务发现基础设施加入开发编排。
 3. Kafka Topic、消息 Schema 细节、数据库迁移、Doris 表模型、任务状态机和订单/支付/退款处理尚未实现。
 4. Gateway 尚未配置真实路由和认证策略。
 5. Identity 尚未实现用户、组织、角色和权限业务。
@@ -69,7 +73,7 @@
 | Docker 镜像构建 | 通过 | `docker compose -f deploy/compose/compose.yaml build` 退出码 0，九个镜像均构建成功 |
 | Compose 配置 | 通过 | `docker compose -f deploy/compose/compose.yaml config --quiet` 退出码 0 |
 | Compose 容器运行 | 通过 | `up -d` 退出码 0。九个容器状态为 running，无重启；容器内端口与宿主机映射一致；27 个 Actuator 检查通过。随后 `down`（未使用 `-v`）退出码 0 |
-| GitHub Actions CI | 通过 | 提交 `d285fff` 的运行 [47359322120](https://github.com/david606/data-platform/actions/runs/47359322120) 结论为 success。Runner 使用 Temurin 21.0.13，执行 `./mvnw -B -ntp clean verify`，reactor `BUILD SUCCESS`。同一次运行的 Compose 配置检查也通过。日志有 Node.js 20 与 `setup-java` v4 的弃用提示，没有导致失败 |
+| GitHub Actions CI（08-02） | 通过 | 提交 `d285fff` 的运行 [47359322120](https://github.com/david606/data-platform/actions/runs/47359322120) 结论为 success；该记录仅对应 08-02 骨架阶段，不代表 08-03C 集成验收。 |
 
 **不得将静态文件存在描述为构建通过，也不得将配置存在描述为服务已经启动。**
 
@@ -162,3 +166,44 @@ distributionSha256Sum=4ec3f26fb1a692473aea0235c300bd20f0f9fe741947c82c1234cefd76
 2. 订单、支付、退款业务闭环仍未实现。
 
 08-02 的本地构建、进程、Compose 和本次 Wrapper CI 均已按实际结果通过。下一步才是补充开发基础设施，并开始首个业务闭环。
+
+
+## 8. 08-03C Spring 基线与 Nacos Discovery 实施记录
+
+本节记录 08-03C 的实施范围；它不覆盖或改写第 6 节的 08-02 历史验收结果。
+
+### 8.1 目标基线
+
+| 项目 | 目标值 |
+|---|---|
+| Java | 21 |
+| Spring Boot | 4.0.0 |
+| Spring Cloud | 2025.1.0 |
+| Spring Cloud Alibaba | 2025.1.0.0 |
+| Nacos Client | 由 Spring Cloud Alibaba BOM 管理 |
+| Nacos Server | 2.5.1 |
+
+### 8.2 实施边界
+
+- 根工程和平台 BOM 统一管理 Spring Boot、Spring Cloud、Spring Cloud Alibaba 版本。
+- 九个微服务均直接引入 spring-cloud-starter-alibaba-nacos-discovery，由 BOM 管理依赖版本。
+- 九个服务保留各自现有 spring.application.name，作为 Nacos 服务名。
+- Nacos 地址、Namespace、用户名和密码通过环境变量注入；代码和仓库不保存生产地址或真实凭据。
+- 普通 Spring 上下文测试显式关闭 Discovery，避免单元测试依赖外部 Nacos；Compose 集成验收使用真实 Nacos 2.5.1 并验证注册、健康实例和优雅注销。
+- 首期只接入 Discovery，不引入 Nacos Config 或 OpenFeign。
+- Compose DNS 仅用于容器连接 Nacos Server，不作为服务间发现机制。
+- 开发环境默认关闭 Nacos 认证并只绑定 loopback；需要验证认证时通过本地 .env 提供专用测试密钥和账号，禁止复用生产凭据。
+
+### 8.3 验收状态
+
+| 验收项 | 状态 | 证据/边界 |
+|---|---|---|
+| POM 与 BOM 版本调整 | 通过 | CI Maven 全量 Reactor `clean verify` 成功 |
+| 九个服务 Discovery Starter | 通过 | 九个服务均完成镜像构建与启动 |
+| 九个服务 Nacos 环境配置 | 通过 | 九服务在独立 Nacos 2.5.1 中注册为健康实例 |
+| Nacos Server 2.5.1 Compose | 通过 | CI 容器环境启动并通过 readiness 检查 |
+| 九服务健康检查 | 通过 | 九个服务 Actuator readiness 全部通过 |
+| 九服务 Nacos 注册与实例健康 | 通过 | CI 查询 Nacos 实例列表并确认每个服务存在健康实例 |
+| 优雅关闭与实例注销 | 通过 | 停止九个服务后，CI 确认每个服务的实例列表为空 |
+| Nacos 认证开启/错误凭据拒绝 | POC 已验证 | 独立兼容性 POC 已验证；本仓库 CI 默认关闭认证，未纳入认证自动化矩阵 |
+| 生产 Nacos 接入 | 未实施 | 需独立 Namespace、账号、权限和网络审批 |
