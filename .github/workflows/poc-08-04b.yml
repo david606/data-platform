@@ -29,6 +29,9 @@ jobs:
         run: |
           mkdir -p results
           mvn -B -ntp -pl provider,consumer-http,consumer-feign -am dependency:tree -Dverbose | tee results/dependency-tree.txt
+      - name: Package POC applications once
+        working-directory: poc/08-04b-http-clients
+        run: mvn -B -ntp -pl provider,consumer-http,consumer-feign -am package -DskipTests
       - name: Validate Compose and POC script syntax
         working-directory: poc/08-04b-http-clients
         run: |
