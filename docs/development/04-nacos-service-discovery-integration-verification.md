@@ -5,7 +5,8 @@
 - **仓库**：`david606/data-platform`
 - **PR**：[PR #4](https://github.com/david606/data-platform/pull/4)（Draft / Open，未合并）
 - **分支**：`feat/08-04c-http-client-starter`
-- **最终验证 HEAD**：`32699260b80902786740b547b00f1c484d393951`
+- **实现集成验证基线**：`32699260b80902786740b547b00f1c484d393951`（Run #64）
+- **文档修订后完整回归 HEAD**：`192ddba9d56d04db2bf3c19b7c8b2ac1cd30bc6f`（Run #67）
 - **技术基线**：Java 21 / Spring Boot 4.0.0 / Spring Cloud 2025.1.0 / Spring Cloud Alibaba 2025.1.0.0
 - **Nacos Server**：`nacos/nacos-server:v2.5.3`
 - **Nacos Client**：`com.alibaba.nacos:nacos-client:3.1.1`（CI resolved dependency tree 实证）
@@ -18,11 +19,12 @@
 
 1. [Run #61](https://github.com/david606/data-platform/actions/runs/47611982704)：提交 `8c130ed7f5402eb897a71c9ce44f5c2a2a9d3c76`，`completed / success`。验证 Nacos Server 2.5.3 与 Nacos Client 3.1.1 在当前 Compose / CI 拓扑下的配置、服务注册发现和 HTTP Client 集成链路。
 2. [Run #62](https://github.com/david606/data-platform/actions/runs/47612947969)：提交 `c88da9d2319ccf6f0beec79ae3c102b124720b28`，`completed / success`。在拦截器默认 Bean 支持自定义 Bean 退让修复后再次通过集成验证。
-3. [Run #64](https://github.com/david606/data-platform/actions/runs/47613371628)：提交 `32699260b80902786740b547b00f1c484d393951`，`completed / success`。这是当前 PR HEAD 的完整验证，覆盖本报告第 3 节列出的全部检查。
+3. [Run #64](https://github.com/david606/data-platform/actions/runs/47613371628)：提交 `32699260b80902786740b547b00f1c484d393951`，`completed / success`。这是 Starter 实现及回归测试基线的完整验证，覆盖本报告第 3 节列出的全部检查。
+4. [Run #67](https://github.com/david606/data-platform/actions/runs/47613900778)：提交 `192ddba9d56d04db2bf3c19b7c8b2ac1cd30bc6f`，`completed / success`。在 ADR、集成报告和文档索引修订后，再次通过完整 Compose 集成工作流；确认文档修订未破坏构建、服务启动、Nacos 注册发现、HTTP 调用、负载均衡和生命周期验收。
 
-Run #63 因后续提交触发并发工作流而被取消（`cancelled`），不是失败；最终以 Run #64 为准。
+Run #63 因后续提交触发并发工作流而被取消（`cancelled`），不是失败。实现行为验收以 Run #64 为基线，文档修订后的最新完整回归以 Run #67 为准。
 
-**结论边界：** 以上证明当前提交在 GitHub Actions Compose 环境中完成构建、测试和 Nacos 2.5.3 集成验收；不代表生产服务器部署、生产网络拓扑、容量、长时间故障或生产级高可用 SLA 已经验收。
+**结论边界：** Run #64 验证 Starter 实现及回归测试；Run #67 验证文档修订后的当前 HEAD 仍通过完整 GitHub Actions Compose 工作流。以上均不代表生产服务器部署、生产网络拓扑、容量、长时间故障或生产级高可用 SLA 已经验收。
 
 ## 2. 技术兼容性与测试拓扑
 
