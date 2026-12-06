@@ -1,148 +1,160 @@
-# 08-04C-04 Nacos 服务发现真实环境集成验证报告
+# 08-04C-04 Nacos 服务发现与 HTTP Service Clients 集成验证报告
 
-- **状态**：CI 集成验收 PASS；运行时依赖树与生产鉴权仍待补充验证
+- **状态**：CI 集成验收 PASS；生产鉴权与真实部署环境验收待完成
 - **日期**：2026-12-06
 - **仓库**：`david606/data-platform`
-- **PR**：[PR #4](https://github.com/david606/data-platform/pull/4)（Draft，未合并）
+- **PR**：[PR #4](https://github.com/david606/data-platform/pull/4)（Draft / Open，未合并）
 - **分支**：`feat/08-04c-http-client-starter`
-- **已通过 CI 的 HEAD**：`51c3f5a68d009e78a67f93a59473df6f810fb179`
-- **分支状态快照**：本次同步前 PR HEAD 为 `074c627c15d1aec6e080e4594c30fbe0671baabb`。其后续提交仅清理旧的独立 HTTP Client 测试 Compose 文件与脚本；当前生效测试拓扑仍由 `deploy/compose/compose.yaml` 和 `.github/workflows/ci.yml` 管理。
-- **基线**：Java 21 / Spring Boot 4.0.0 / Spring Cloud 2025.1.0 / Spring Cloud Alibaba 2025.1.0.0
+- **本报告证据 HEAD**：`d4ace4c49d57a51d4cda1532949eabd53d7760cd`
+- **技术基线**：Java 21 / Spring Boot 4.0.0 / Spring Cloud 2025.1.0 / Spring Cloud Alibaba 2025.1.0.0
+- **Nacos Server**：`nacos/nacos-server:v3.3.0`
+- **Nacos Client**：`com.alibaba.nacos:nacos-client:3.1.1`（CI resolved dependency tree 实证）
 
-## 1. 结论摘要
+## 1. 最终结论
 
-本轮已完成仓库静态核验、官方兼容性核验，并在 PR #4 分支补齐 Nacos 3.3.0 的测试拓扑和 CI 自动化场景。
+**08-04C-04 CI 集成验收：PASS。**
 
-当前已取得最新 PR HEAD 对应的完整 GitHub Actions 成功记录。CI 已覆盖 Nacos 3.3.0 readiness、服务注册、Consumer 服务名调用、双 Provider 负载均衡、Correlation ID 传播、Provider 生命周期、Nacos 暂时不可用与恢复、服务注销。仍未完成的事项为运行时依赖树留证及生产鉴权/Namespace/最小权限验证：
+PR #4 分支上连续两轮完整 GitHub Actions 验证均成功：
 
-1. 原仓库使用 Nacos Server 2.5.1，与 Spring Cloud Alibaba 2025.1.0.0 管理的 Nacos Client 3.1.1 及默认 `public` Namespace 配置存在版本/命名空间兼容风险。
-2. 已将测试环境调整为 Nacos Server 3.3.0，并将健康检查、实例列表查询切换为 Nacos 3.x API。
-3. 已补充双 Provider 实例、Consumer 服务名调用、负载均衡、Correlation ID 传播、实例停止/恢复，以及 Nacos 暂时不可用/恢复的 CI 验证步骤。
-4. 当前 HEAD `51c3f5a68d009e78a67f93a59473df6f810fb179` 的 GitHub Actions Run `47602037972` 已完整成功；单一 CI Job 的所有步骤均成功，日志收集因无失败而跳过。
+1. Run #44：HEAD `1c593dd52a3f5f7fb40d5e48496bd028b038ea40`，`completed / success`。
+2. Run #45：HEAD `d4ace4c49d57a51d4cda1532949eabd53d7760cd`，`completed / success`。
 
-**因此 08-04C-04 的 CI 集成验收判定为 PASS；整体技术基线冻结仍需补齐运行时依赖树和生产鉴权专项验证。**
+Run #45 对应当前 PR HEAD，完整执行了 Compose 配置校验、Maven Reactor 验证、依赖树生成与归档、Nacos 和全部服务启动、服务注册/发现/负载均衡/生命周期集成探针及 Compose 清理。
 
-## 2. 官方兼容性核验
+本轮已实际检查 Run #45 生成的 Maven resolved dependency tree，确认：
 
-### 2.1 Spring 技术基线
+- `spring-boot-starter-restclient:4.0.0`
+- `spring-cloud-starter-loadbalancer:5.0.0`
+- `spring-cloud-loadbalancer:5.0.0`
+- `com.alibaba.cloud:spring-cloud-starter-alibaba-nacos-discovery:2025.1.0.0`
+- `com.alibaba.nacos:nacos-client:3.1.1`
+- 两份已审计 dependency tree 均未发现 OpenFeign / `spring-cloud-openfeign` 相关依赖。
 
-Spring Cloud Alibaba 官方版本矩阵确认：
+**结论边界：** 这证明当前 PR 分支的 CI 构建、依赖解析及无鉴权 Nacos + HTTP Service Clients 集成链路通过；不代表生产鉴权、生产网络拓扑、密钥管理或用户本地环境已经验收。
 
-- Spring Cloud Alibaba 2025.1.0.0 对应 Spring Boot 4.0.x、Spring Cloud 2025.1.x。
-- 该版本对应的 Nacos Client 版本为 3.1.1。
-- Nacos 3.x 服务端兼容 3.x 客户端。
+## 2. 技术兼容性基线
+
+Spring Cloud Alibaba 官方版本矩阵中，2025.1.0.0 对应 Spring Boot 4.0.x、Spring Cloud 2025.1.x，Nacos Client 为 3.1.1。当前仓库采用的版本与该矩阵一致。
+
+原测试环境曾使用 Nacos Server 2.5.1，并使用空 Namespace（public）配置。当前测试拓扑已统一切换到 Nacos Server 3.3.0，以匹配 Spring Cloud Alibaba 2025.x 对 public/空 Namespace 场景的要求。
 
 参考：
 - [Spring Cloud Alibaba 2025.x 版本说明](https://sca.aliyun.com/docs/2025.x/overview/version-explain/)
+- [Spring Cloud Alibaba Nacos Quick Start](https://sca.aliyun.com/docs/2025.x/user-guide/nacos/quick-start/)
 - [Nacos 3.3 升级与客户端兼容性说明](https://nacos.io/en/docs/latest/manual/admin/upgrading/)
 
-### 2.2 原 Nacos 2.5.1 配置问题
+## 3. CI 测试拓扑与覆盖范围
 
-原 `deploy/compose/compose.yaml` 使用 `nacos/nacos-server:v2.5.1`，而服务配置的 Namespace 为空。Spring Cloud Alibaba 2025.x 官方快速开始文档要求：使用 `public` 或空字符串 ID 的 Namespace 时，应升级至 Nacos Server 3.x。
+测试拓扑包括：
 
-参考：[Spring Cloud Alibaba Nacos Quick Start](https://sca.aliyun.com/docs/2025.x/user-guide/nacos/quick-start/)
-
-### 2.3 Nacos 3.x API
-
-已按 Nacos 3.x 官方 API 调整 CI：
-
-| 用途 | API |
-|---|---|
-| Console readiness | `http://nacos:8080/v3/console/health/readiness` |
-| 服务实例列表 | `http://nacos:8848/nacos/v3/client/ns/instance/list?serviceName=...` |
-
-Nacos 3.x readiness 返回统一响应中的 `data=ok`；实例列表位于 `data` 数组，不再使用旧脚本中的 `hosts` 结构。
-
-参考：
-- [Nacos Console API](https://nacos.io/docs/latest/manual/admin/console-api/)
-- [Nacos Client API](https://nacos.io/docs/latest/manual/user/open-api/)
-
-## 3. 当前仓库静态核验
-
-| 项目 | 核验结果 | 状态 |
-|---|---|---|
-| Root Maven POM | Boot 4.0.0 / Cloud 2025.1.0 / SCA 2025.1.0.0 | PASS（静态） |
-| Platform BOM | 导入 Spring Boot、Spring Cloud、Spring Cloud Alibaba BOM | PASS（静态） |
-| HTTP Client Starter | RestClient + Spring Cloud LoadBalancer；未引入 OpenFeign | PASS（静态） |
-| Nacos Client 版本 | 由 Spring Cloud Alibaba BOM 管理，官方矩阵为 3.1.1 | PASS（官方矩阵） |
-| Nacos Server 镜像 | Compose 已调整为 3.3.0 | PASS（静态） |
-| Nacos 3.x readiness/API | CI 已切换到 3.x 接口与响应结构 | PASS（静态） |
-| Maven resolved dependency tree | 尚未生成并归档可审计证据 | TODO |
-| 当前 HEAD 真实服务注册/发现 | Run `47602037972` 全部集成步骤成功 | PASS（CI） |
-
-## 4. CI 自动化覆盖范围
-
-当前 `.github/workflows/ci.yml` 已增加以下测试步骤：
-
-| 测试编号 | 测试内容 | 当前证据状态 |
-|---|---|---|
-| T01 | Nacos 3.3.0 readiness | PASS（Run `47602037972`） |
-| T02 | 九个业务服务及测试服务注册 | PASS（Run `47602037972`） |
-| T03 | Nacos 实例列表与健康状态核验 | PASS（Run `47602037972`） |
-| T04 | Consumer 通过服务名调用 Provider | PASS（Run `47602037972`） |
-| T05 | 两个 Provider 实例负载均衡、Correlation ID 传播 | PASS（Run `47602037972`） |
-| T06 | Provider 停止后的实例剔除、剩余实例调用、恢复注册 | PASS（Run `47602037972`） |
-| T07 | Nacos 暂时停止时 Consumer readiness 与缓存实例调用、Nacos 恢复后重新注册 | PASS（Run `47602037972`） |
-| T08 | 服务优雅停止及 Nacos 实例注销 | PASS（Run `47602037972`） |
-
-CI 测试拓扑：
 - Nacos Server 3.3.0；
 - 九个正式应用服务；
 - 两个独立 Provider 容器，共用 `http-client-test-provider` 服务名；
-- 一个 Consumer，通过 `@ImportHttpServices` 和 HTTP Service Client 调用 Provider；
-- Consumer 通过 `X-Correlation-Id` 请求头触发关联 ID 传播验证。
+- 一个 Consumer，通过 Spring HTTP Service Clients 调用 Provider；
+- Consumer 使用 `X-Correlation-Id` 验证关联 ID 传播。
 
-CI 中显式关闭 Nacos Client API 鉴权，仅用于隔离的临时测试环境。每次运行动态生成 Nacos token 和 Server identity 值。该测试不代表生产鉴权、账号权限、Namespace 隔离或密钥管理已通过。
-
-## 5. GitHub Actions 证据
-
-| Run | HEAD | 状态 | 验收用途 |
+| 编号 | 验证内容 | Run #44 | Run #45 |
 |---|---|---|---|
-| [Run #33](https://github.com/david606/data-platform/actions/runs/47601572928) | `90716128...` | Cancelled | 早期迭代，不作为证据 |
-| [Run #34](https://github.com/david606/data-platform/actions/runs/47601599787) | `4d913d47...` | Cancelled | 早期迭代，不作为证据 |
-| [Run #35](https://github.com/david606/data-platform/actions/runs/47601609652) | `64c042df...` | Cancelled | 早期迭代，不作为证据 |
-| [Run #36](https://github.com/david606/data-platform/actions/runs/47602037972) | `51c3f5a...` | **Success** | 当前集成验收证据 |
+| T01 | Compose 配置校验 | PASS | PASS |
+| T02 | Maven Reactor / `clean verify` | PASS | PASS |
+| T03 | 依赖树生成与 Artifact 上传 | PASS | PASS |
+| T04 | Nacos readiness 与服务注册 | PASS | PASS |
+| T05 | Consumer 按服务名调用 Provider | PASS | PASS |
+| T06 | 双 Provider 实例负载均衡 | PASS | PASS |
+| T07 | Correlation ID 传播 | PASS | PASS |
+| T08 | Provider 停止、剔除、恢复注册 | PASS | PASS |
+| T09 | Nacos 暂时不可用及恢复 | PASS | PASS |
+| T10 | 服务优雅停止及实例注销 | PASS | PASS |
+| T11 | Compose 环境清理 | PASS | PASS |
 
-Run #36 的 Job `verify` 全部成功：
-- Compose 配置校验：成功；
-- `./mvnw -B -ntp clean verify`：成功；
-- Nacos 与全部服务构建启动：成功；
-- 集成验证脚本（readiness、注册、HTTP 调用、双实例负载均衡、Correlation ID、Provider 生命周期、Nacos 故障恢复、服务注销）：成功；
-- Compose 清理：成功。
+Run #45 的关键步骤均为 success。失败日志收集步骤因无失败而 skipped，Compose 清理步骤成功。
 
-当前 PR HEAD 为 `51c3f5a68d009e78a67f93a59473df6f810fb179`，与 Run #36 的 HEAD 完全一致。
+## 4. 实际依赖树审计
 
-## 6. 本轮已提交的变更
+### 4.1 证据来源
 
-以下提交均位于 PR #4 分支，没有合并到 main：
+- Workflow Run： [Run #45](https://github.com/david606/data-platform/actions/runs/47603964683)
+- Artifact：`resolved-dependency-trees`
+- Artifact ID：`15967509760`
+- Artifact 文件：`run-45-resolved-dependency-trees.zip`
+- Artifact SHA-256：`4505567c03bedbeab12d440037432b40fe5610ab9e4d1051990a0fe9037ab0a9`
 
-| Commit | 内容 |
+### 4.2 已检查文件
+
+- `platform-http-client-starter/target/http-client-starter-dependency-tree.txt`
+- `services/gateway/target/gateway-dependency-tree.txt`
+
+### 4.3 审计结果
+
+| 依赖 | 实际解析版本 | 结论 |
+|---|---:|---|
+| Spring Boot RestClient Starter | 4.0.0 | PASS |
+| Spring Cloud LoadBalancer Starter | 5.0.0 | PASS |
+| Spring Cloud LoadBalancer | 5.0.0 | PASS |
+| Spring Cloud Alibaba Nacos Discovery Starter | 2025.1.0.0 | PASS |
+| Nacos Client | 3.1.1 | PASS |
+| OpenFeign | 未发现 | PASS |
+
+该审计针对上述两份模块依赖树，不应扩大解释为仓库每个模块、每种运行环境的所有依赖都已逐一审计。
+
+## 5. Nacos API 与鉴权测试边界
+
+CI 使用 Nacos 3.x API：
+
+| 用途 | API |
 |---|---|
-| `dedfb718` | Compose 测试环境切换至 Nacos Server 3.3.0，加入双 Provider/Consumer 测试服务及 Nacos Console 端口 |
-| `067e8811` | CI 增加 Nacos 3.x readiness、实例注册、HTTP 服务发现、负载均衡和生命周期验证 |
-| `90716128` | 增加 Consumer HTTP 探针端点，暴露实际 Provider Client 调用 |
-| `4d913d47` | 部署架构文档更新为 Nacos 3.3.0 |
-| `64c042df` | 补充 Nacos 3.3 本地测试鉴权参数说明 |
-| `52b5b069` | CI 增加 Nacos 暂时不可用及恢复后的重新注册验证 |
-| `c6005e62` | 补充 Nacos 与 HTTP Service Clients 集成测试拓扑说明 |
+| Console readiness | `/v3/console/health/readiness` |
+| 服务实例列表 | `/nacos/v3/client/ns/instance/list?serviceName=...` |
 
-PR #4 仍为 Draft，未合并；main 未因本轮操作而修改。
+CI 当前显式关闭 Nacos Client API 鉴权，以验证服务发现和 HTTP 调用链路本身。测试环境会动态生成 Nacos token 与 Server identity 值；这不等同于对生产凭据管理的验收。
 
-## 7. 未完成事项与风险
+以下事项仍未通过本轮 CI 验证：
 
-1. **运行时依赖树尚未归档**：Maven clean verify 成功，但需要单独生成可审计的 resolved dependency tree，并检查 Nacos Client 与 HTTP Client 依赖收敛。
-2. **本机真实环境未核验**：本轮没有连接用户本地 Docker、Nacos 或 Mac 进程，不能声称完成本地真实环境测试。
-3. **生产鉴权未验证**：CI 显式关闭 Client API 鉴权；生产开启鉴权、Namespace、账号和最小权限仍需单独验证。
-4. **运行时依赖树未留证**：虽然 POM/BOM 静态基线正确，但当前 HEAD 的 Maven Reactor 和实际 resolved dependency tree 尚无完整成功证据。
-5. **生产鉴权未验收**：CI 为隔离测试关闭 Client API 鉴权；生产开启鉴权、Namespace、账号和最小权限仍需单独验证。
+1. Client API、Admin API、Console API 三类鉴权开启后的独立行为；
+2. 应用运行账号与管理员账号分离；
+3. Namespace 与服务资源级 RBAC 权限边界；
+4. 未授权注册、查询、管理请求的拒绝行为；
+5. Secret 注入、凭据轮换和生产集群网络隔离；
+6. Nacos gRPC 端口在目标部署网络中的连通性。
+
+Nacos 内置鉴权应按官方安全说明用于可信内部网络中的访问控制，不应视为可替代网络隔离的强安全边界。生产方案需单独完成安全设计和验证。
+
+参考：
+- [Nacos Authorization](https://nacos.io/en/docs/latest/manual/admin/auth/)
+- [Nacos Access Credentials](https://nacos.io/en/docs/latest/manual/user/auth/)
+- [Nacos Java SDK Usage](https://nacos.io/en/docs/latest/manual/user/java-sdk/usage/)
+
+## 6. GitHub Actions 证据
+
+| Run | HEAD | 结论 | 作用 |
+|---|---|---|---|
+| [Run #44](https://github.com/david606/data-platform/actions/runs/47603458407) | `1c593dd52a3f5f7fb40d5e48496bd028b038ea40` | **Success** | 完整集成验证 |
+| [Run #45](https://github.com/david606/data-platform/actions/runs/47603964683) | `d4ace4c49d57a51d4cda1532949eabd53d7760cd` | **Success** | 超时保护及最新 HEAD 验证 |
+
+Run #45 在 CI 探针中增加了 curl 连接超时和总请求超时，并增加阶段日志标记，降低探针无限等待风险。Run #45 对应当前 PR HEAD。
+
+## 7. 本阶段交付与未完成事项
+
+### 已完成
+
+- Nacos 测试服务端升级到 3.3.0；
+- CI 验证 Nacos readiness、服务注册/发现、HTTP Service Client 调用、负载均衡、关联 ID 传播、Provider 生命周期、Nacos 故障恢复及服务注销；
+- Maven resolved dependency tree 生成、归档和实际版本核验；
+- 确认已审计的 HTTP Client 模块和 Gateway 依赖树未引入 OpenFeign；
+- CI 集成探针加入请求超时保护。
+
+### 尚未完成
+
+- 生产 Nacos 鉴权、Namespace、RBAC 和最小权限设计及自动化验收；
+- 本机 Docker/Nacos 真实环境验证；
+- 目标生产环境网络、gRPC 端口、Secret 管理和凭据轮换验证。
 
 ## 8. 最终验收判定
 
-**08-04C-04 CI 集成验收：PASS。** Run #36 在当前 PR HEAD 上完整成功，八项集成场景均通过。
+- **08-04C-04 CI 集成验收：PASS。**
+- **运行时依赖树审计：PASS（限本报告列出的两份模块依赖树）。**
+- **HTTP Client 不引入 OpenFeign：PASS（限本报告列出的两份模块依赖树）。**
+- **生产鉴权与部署验收：NOT YET VERIFIED。**
+- **08-04C 整体技术基线冻结：暂缓，等待生产鉴权方案及对应验证。**
 
-**08-04C 技术基线冻结：暂缓。** 仍需完成：
-- 归档 Maven resolved dependency tree，核对 Nacos Client 实际版本及依赖收敛；
-- 确认 HTTP Client 路径未意外引入 OpenFeign；
-- 单独设计并验证生产 Nacos 鉴权、Namespace 和最小权限。
-
-PR #4 继续保持 Draft，不自动合并。08-05 暂不启动，先完成运行时依赖审计。
+PR #4 保持 Draft / Open，不自动合并。完成鉴权专项设计与带鉴权 CI 验证前，不将生产安全验收标记为通过。
