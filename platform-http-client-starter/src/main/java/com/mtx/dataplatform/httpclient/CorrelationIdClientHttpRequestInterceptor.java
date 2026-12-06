@@ -22,7 +22,9 @@ public final class CorrelationIdClientHttpRequestInterceptor implements ClientHt
             ClientHttpRequestExecution execution) throws IOException {
         String correlationId = MDC.get(CorrelationId.MDC_KEY);
         if (correlationId != null && !correlationId.isBlank()) {
-            if (!request.getHeaders().containsKey(CorrelationId.HEADER_NAME)) {\n                request.getHeaders().set(CorrelationId.HEADER_NAME, correlationId);\n            }
+            if (!request.getHeaders().containsKey(CorrelationId.HEADER_NAME)) {
+                request.getHeaders().set(CorrelationId.HEADER_NAME, correlationId);
+            }
         }
         return execution.execute(request, body);
     }
