@@ -81,6 +81,21 @@ jobs:
             exit 1
           fi
 
+          echo "Waiting for Nacos gRPC naming/config ports"
+          nacos_container="$(docker compose -f deploy/compose/compose.yaml ps -q nacos)"
+          grpc_ready=false
+          for attempt in $(seq 1 90); do
+            if docker exec "$nacos_container" bash -c 'echo > /dev/tcp/127.0.0.1/9848' >/dev/null 2>&1; then
+              grpc_ready=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$grpc_ready" != true ]; then
+            echo "Nacos HTTP health is UP but gRPC port 9848 is not accepting connections"
+            exit 1
+          fi
+
           publish_config() {
             local data_id="$1"
             local config_content="$2"
