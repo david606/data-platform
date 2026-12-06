@@ -112,7 +112,12 @@ jobs:
           publish_config "http-client-test-provider.yaml" "$provider_config"
           publish_config "http-client-test-consumer.yaml" "$consumer_config"
       - name: Start applications
-        run: docker compose -f deploy/compose/compose.yaml up -d --build --scale http-client-test-provider=2
+        run: >-
+          docker compose -f deploy/compose/compose.yaml up -d --build --no-deps
+          --scale http-client-test-provider=2
+          gateway identity platform-management ingestion pipeline scheduler
+          task-control worker-runtime data-service
+          http-client-test-provider http-client-test-consumer
       - name: Verify health, Nacos registration, HTTP service discovery, load balancing, and lifecycle
         shell: bash
         run: |
