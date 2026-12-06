@@ -158,6 +158,46 @@ jobs:
             exit 1
           fi
 
+          docker compose -f "$compose_file" stop nacos
+          sleep 5
+          curl -fsS http://127.0.0.1:8092/actuator/health/readiness | jq -e '.status == "UP"' >/dev/null
+          for attempt in $(seq 1 6); do
+            response="$(curl -fsS -H 'X-Correlation-Id: ci-correlation-nacos-outage' http://127.0.0.1:8092/internal/test-call)"
+            jq -e '.service == "http-client-test-provider" and .correlationId == "ci-correlation-nacos-outage" and (.instance | length > 0)' <<< "$response" >/dev/null
+          done
+
+          docker compose -f "$compose_file" start nacos
+          nacos_recovered=false
+          for attempt in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:8080/v3/console/health/readiness | jq -e '.code == 0 and .data == "ok"' >/dev/null; then
+              nacos_recovered=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$nacos_recovered" != true ]; then
+            echo "Nacos did not recover after restart"
+            exit 1
+          fi
+
+          for service in "${all_services[@]}"; do
+            expected=1
+            if [ "$service" = "http-client-test-provider" ]; then expected=2; fi
+            registered=false
+            for attempt in $(seq 1 90); do
+              registry="$(curl -fsS "http://127.0.0.1:8848/nacos/v3/client/ns/instance/list?serviceName=${service}")"
+              if jq -e --argjson expected "$expected" '[.data[]? | select(.healthy == true and .enabled == true)] | length >= $expected' <<< "$registry" >/dev/null; then
+                registered=true
+                break
+              fi
+              sleep 2
+            done
+            if [ "$registered" != true ]; then
+              echo "Service did not re-register after Nacos recovery: $service"
+              exit 1
+            fi
+          done
+
           docker compose -f "$compose_file" stop "${all_services[@]}"
           for service in "${all_services[@]}"; do
             deregistered=false
