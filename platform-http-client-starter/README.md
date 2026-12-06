@@ -61,7 +61,7 @@ spring:
 
 工程级 Provider / Consumer 验收服务位于 `integration-tests/http-client-provider` 和 `integration-tests/http-client-consumer`，并由主 `deploy/compose/compose.yaml` 统一编排。Consumer 通过 `@ImportHttpServices(group = "http-client-test-provider")` 调用 Provider，不配置固定地址。
 
-CI 使用 Nacos Server 3.3.0 独立验证以下行为：
+CI 使用 Nacos Server 2.5.3（与当前生产部署版本一致）独立验证以下行为：
 
 - Provider 双实例注册和健康状态
 - 仅通过服务名调用及双实例负载均衡
