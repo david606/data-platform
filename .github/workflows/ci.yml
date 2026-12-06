@@ -70,7 +70,7 @@ jobs:
           curl_ci() { curl --connect-timeout 3 --max-time 10 "$@"; }
           ready=false
           for attempt in $(seq 1 90); do
-            if curl_ci -fsS http://127.0.0.1:8080/v3/console/health/readiness | jq -e '.code == 0 and .data == "ok"' >/dev/null; then
+            if curl_ci -fsS http://127.0.0.1:8848/nacos/actuator/health | jq -e '.status == "UP"' >/dev/null; then
               ready=true
               break
             fi
@@ -85,9 +85,9 @@ jobs:
             local data_id="$1"
             local config_content="$2"
             local response
-            response="$(curl_ci -fsS -X POST 'http://127.0.0.1:8848/nacos/v3/admin/cs/config' \
+            response="$(curl_ci -fsS -X POST 'http://127.0.0.1:8848/nacos/v2/cs/config' \
               --data-urlencode "dataId=$data_id" \
-              --data-urlencode "groupName=MTX_INTEGRATION_TEST" \
+              --data-urlencode "group=MTX_INTEGRATION_TEST" \
               --data-urlencode "content=$config_content")"
             jq -e '.code == 0 and .data == true' <<< "$response" >/dev/null
           }
@@ -110,12 +110,12 @@ jobs:
 
           echo "[1/9] Waiting for Nacos readiness"
           for attempt in $(seq 1 90); do
-            if curl_ci -fsS http://127.0.0.1:8080/v3/console/health/readiness | jq -e '.code == 0 and .data == "ok"' >/dev/null; then
+            if curl_ci -fsS http://127.0.0.1:8848/nacos/actuator/health | jq -e '.status == "UP"' >/dev/null; then
               break
             fi
             sleep 2
           done
-          curl_ci -fsS http://127.0.0.1:8080/v3/console/health/readiness | jq -e '.code == 0 and .data == "ok"' >/dev/null
+          curl_ci -fsS http://127.0.0.1:8848/nacos/actuator/health | jq -e '.status == "UP"' >/dev/null
 
           echo "[2/9] Waiting for application readiness"
           for index in "${!app_services[@]}"; do
@@ -141,8 +141,8 @@ jobs:
             if [ "$service" = "http-client-test-provider" ]; then expected=2; fi
             registered=false
             for attempt in $(seq 1 90); do
-              registry="$(curl_ci -fsS "http://127.0.0.1:8848/nacos/v3/client/ns/instance/list?serviceName=${service}")"
-              if jq -e --argjson expected "$expected" '[.data[]? | select(.healthy == true and .enabled == true)] | length >= $expected' <<< "$registry" >/dev/null; then
+              registry="$(curl_ci -fsS "http://127.0.0.1:8848/nacos/v2/ns/instance/list?serviceName=${service}")"
+              if jq -e --argjson expected "$expected" '[.data.hosts[]? | select(.healthy == true and .enabled == true)] | length >= $expected' <<< "$registry" >/dev/null; then
                 registered=true
                 break
               fi
@@ -176,9 +176,9 @@ jobs:
             local data_id="$1"
             local config_content="$2"
             local response
-            response="$(curl_ci -fsS -X POST 'http://127.0.0.1:8848/nacos/v3/admin/cs/config' \
+            response="$(curl_ci -fsS -X POST 'http://127.0.0.1:8848/nacos/v2/cs/config' \
               --data-urlencode "dataId=$data_id" \
-              --data-urlencode "groupName=MTX_INTEGRATION_TEST" \
+              --data-urlencode "group=MTX_INTEGRATION_TEST" \
               --data-urlencode "content=$config_content")"
             jq -e '.code == 0 and .data == true' <<< "$response" >/dev/null
           }
@@ -230,8 +230,8 @@ jobs:
 
           remaining_instance=false
           for attempt in $(seq 1 90); do
-            registry="$(curl_ci -fsS 'http://127.0.0.1:8848/nacos/v3/client/ns/instance/list?serviceName=http-client-test-provider')"
-            if jq -e '[.data[]? | select(.healthy == true and .enabled == true)] | length == 1' <<< "$registry" >/dev/null; then
+            registry="$(curl_ci -fsS 'http://127.0.0.1:8848/nacos/v2/ns/instance/list?serviceName=http-client-test-provider')"
+            if jq -e '[.data.hosts[]? | select(.healthy == true and .enabled == true)] | length == 1' <<< "$registry" >/dev/null; then
               remaining_instance=true
               break
             fi
@@ -259,8 +259,8 @@ jobs:
           docker start "${provider_ids[0]}" >/dev/null
           recovered=false
           for attempt in $(seq 1 90); do
-            registry="$(curl_ci -fsS 'http://127.0.0.1:8848/nacos/v3/client/ns/instance/list?serviceName=http-client-test-provider')"
-            if jq -e '[.data[]? | select(.healthy == true and .enabled == true)] | length == 2' <<< "$registry" >/dev/null; then
+            registry="$(curl_ci -fsS 'http://127.0.0.1:8848/nacos/v2/ns/instance/list?serviceName=http-client-test-provider')"
+            if jq -e '[.data.hosts[]? | select(.healthy == true and .enabled == true)] | length == 2' <<< "$registry" >/dev/null; then
               recovered=true
               break
             fi
@@ -286,7 +286,7 @@ jobs:
           docker compose -f "$compose_file" start nacos
           nacos_recovered=false
           for attempt in $(seq 1 90); do
-            if curl_ci -fsS http://127.0.0.1:8080/v3/console/health/readiness | jq -e '.code == 0 and .data == "ok"' >/dev/null; then
+            if curl_ci -fsS http://127.0.0.1:8848/nacos/actuator/health | jq -e '.status == "UP"' >/dev/null; then
               nacos_recovered=true
               break
             fi
@@ -302,8 +302,8 @@ jobs:
             if [ "$service" = "http-client-test-provider" ]; then expected=2; fi
             registered=false
             for attempt in $(seq 1 90); do
-              registry="$(curl_ci -fsS "http://127.0.0.1:8848/nacos/v3/client/ns/instance/list?serviceName=${service}")"
-              if jq -e --argjson expected "$expected" '[.data[]? | select(.healthy == true and .enabled == true)] | length >= $expected' <<< "$registry" >/dev/null; then
+              registry="$(curl_ci -fsS "http://127.0.0.1:8848/nacos/v2/ns/instance/list?serviceName=${service}")"
+              if jq -e --argjson expected "$expected" '[.data.hosts[]? | select(.healthy == true and .enabled == true)] | length >= $expected' <<< "$registry" >/dev/null; then
                 registered=true
                 break
               fi
@@ -319,8 +319,8 @@ jobs:
           for service in "${all_services[@]}"; do
             deregistered=false
             for attempt in $(seq 1 45); do
-              registry="$(curl_ci -fsS "http://127.0.0.1:8848/nacos/v3/client/ns/instance/list?serviceName=${service}")"
-              if jq -e '(.data // []) | length == 0' <<< "$registry" >/dev/null; then
+              registry="$(curl_ci -fsS "http://127.0.0.1:8848/nacos/v2/ns/instance/list?serviceName=${service}")"
+              if jq -e '(.data.hosts // []) | length == 0' <<< "$registry" >/dev/null; then
                 deregistered=true
                 break
               fi
