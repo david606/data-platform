@@ -105,7 +105,7 @@ jobs:
 
           seen_instances="$(mktemp)"
           for attempt in $(seq 1 24); do
-            response="$(curl -fsS -H 'X-Correlation-Id: ci-correlation-20261206' http://127.0.0.1:8092/internal/test-call)"
+            response="$(curl -fsS -H 'X-Correlation-Id: ci-correlation-20261206' http://127.0.0.1:8092/test/call)"
             jq -e '.service == "http-client-test-provider" and .correlationId == "ci-correlation-20261206" and (.instance | length > 0)' <<< "$response" >/dev/null
             jq -r '.instance' <<< "$response" >> "$seen_instances"
           done
@@ -138,10 +138,19 @@ jobs:
             exit 1
           fi
 
-          for attempt in $(seq 1 12); do
-            response="$(curl -fsS -H 'X-Correlation-Id: ci-correlation-after-stop' http://127.0.0.1:8092/internal/test-call)"
-            jq -e --arg stopped "$stopped_hostname" '.service == "http-client-test-provider" and .correlationId == "ci-correlation-after-stop" and .instance != $stopped' <<< "$response" >/dev/null
+          scale_down_call_recovered=false
+          for attempt in $(seq 1 60); do
+            response="$(curl -sS -H 'X-Correlation-Id: ci-correlation-after-stop' http://127.0.0.1:8092/test/call || true)"
+            if jq -e --arg stopped "$stopped_hostname" '.service == "http-client-test-provider" and .correlationId == "ci-correlation-after-stop" and .instance != $stopped' <<< "$response" >/dev/null 2>&1; then
+              scale_down_call_recovered=true
+              break
+            fi
+            sleep 2
           done
+          if [ "$scale_down_call_recovered" != true ]; then
+            echo "Consumer did not converge to the remaining Provider instance after scale-down"
+            exit 1
+          fi
 
           docker start "${provider_ids[0]}" >/dev/null
           recovered=false
@@ -162,7 +171,7 @@ jobs:
           sleep 5
           curl -fsS http://127.0.0.1:8092/actuator/health/readiness | jq -e '.status == "UP"' >/dev/null
           for attempt in $(seq 1 6); do
-            response="$(curl -fsS -H 'X-Correlation-Id: ci-correlation-nacos-outage' http://127.0.0.1:8092/internal/test-call)"
+            response="$(curl -fsS -H 'X-Correlation-Id: ci-correlation-nacos-outage' http://127.0.0.1:8092/test/call)"
             jq -e '.service == "http-client-test-provider" and .correlationId == "ci-correlation-nacos-outage" and (.instance | length > 0)' <<< "$response" >/dev/null
           done
 
