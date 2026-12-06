@@ -29,6 +29,33 @@ jobs:
         run: docker compose -f deploy/compose/compose.yaml config --quiet
       - name: Verify reactor
         run: ./mvnw -B -ntp clean verify
+      - name: Capture resolved dependency trees
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./mvnw -B -ntp -pl platform-http-client-starter org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree -Dverbose -DoutputFile=target/http-client-starter-dependency-tree.txt
+          ./mvnw -B -ntp -pl services/gateway org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree -Dverbose -DoutputFile=target/gateway-dependency-tree.txt
+          starter_tree="platform-http-client-starter/target/http-client-starter-dependency-tree.txt"
+          gateway_tree="services/gateway/target/gateway-dependency-tree.txt"
+          test -s "$starter_tree"
+          test -s "$gateway_tree"
+          if grep -E 'spring-cloud-starter-openfeign|spring-cloud-openfeign-core' "$starter_tree" "$gateway_tree"; then
+            echo "Unexpected OpenFeign dependency found in HTTP client starter or gateway dependency tree"
+            exit 1
+          fi
+          if ! grep -E 'com\\.alibaba\\.nacos:nacos-client:jar:3\\.1\\.1' "$gateway_tree"; then
+            echo "Expected Nacos Client 3.1.1 was not found in the resolved gateway dependency tree"
+            exit 1
+          fi
+      - name: Upload resolved dependency trees
+        uses: actions/upload-artifact@v4
+        with:
+          name: resolved-dependency-trees
+          path: |
+            platform-http-client-starter/target/http-client-starter-dependency-tree.txt
+            services/gateway/target/gateway-dependency-tree.txt
+          if-no-files-found: error
+          retention-days: 30
       - name: Start Nacos and all services
         shell: bash
         run: |
