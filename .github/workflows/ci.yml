@@ -128,6 +128,13 @@ jobs:
           app_ports=(8081 8082 8083 8084 8085 8086 8087 8088 8089)
           all_services=(gateway identity platform-management ingestion pipeline scheduler task-control worker-runtime data-service http-client-test-provider http-client-test-consumer)
 
+          provider_probe_url() {
+            local index="$1"
+            local mapping
+            mapping="$(docker compose -f "$compose_file" port --index "$index" http-client-test-provider 8091)"
+            printf 'http://127.0.0.1:%s' "${mapping##*:}"
+          }
+
           echo "[1/9] Waiting for Nacos readiness"
           for attempt in $(seq 1 90); do
             if curl_ci -fsS http://127.0.0.1:8848/nacos/actuator/health | jq -e '.status == "UP"' >/dev/null; then
@@ -189,7 +196,10 @@ jobs:
           fi
 
           echo "[5/9] Checking Nacos config import and dynamic refresh"
-          curl_ci -fsS http://127.0.0.1:8091/config/probe | jq -e '.application == "http-client-test-provider" and .banner == "provider-config-v1"' >/dev/null
+          provider_url_1="$(provider_probe_url 1)"
+          provider_url_2="$(provider_probe_url 2)"
+          curl_ci -fsS "$provider_url_1/config/probe" | jq -e '.application == "http-client-test-provider" and .banner == "provider-config-v1"' >/dev/null
+          curl_ci -fsS "$provider_url_2/config/probe" | jq -e '.application == "http-client-test-provider" and .banner == "provider-config-v1"' >/dev/null
           curl_ci -fsS http://127.0.0.1:8092/config/probe | jq -e '.application == "http-client-test-consumer" and .banner == "consumer-config-v1"' >/dev/null
 
           publish_config() {
@@ -209,9 +219,11 @@ jobs:
 
           refreshed=false
           for attempt in $(seq 1 45); do
-            provider_value="$(curl_ci -fsS http://127.0.0.1:8091/config/probe)"
+            provider_value_1="$(curl_ci -fsS "$provider_url_1/config/probe")"
+            provider_value_2="$(curl_ci -fsS "$provider_url_2/config/probe")"
             consumer_value="$(curl_ci -fsS http://127.0.0.1:8092/config/probe)"
-            if jq -e '.banner == "provider-config-v2"' <<< "$provider_value" >/dev/null && \
+            if jq -e '.banner == "provider-config-v2"' <<< "$provider_value_1" >/dev/null && \
+               jq -e '.banner == "provider-config-v2"' <<< "$provider_value_2" >/dev/null && \
                jq -e '.banner == "consumer-config-v2"' <<< "$consumer_value" >/dev/null; then
               refreshed=true
               break
@@ -220,7 +232,8 @@ jobs:
           done
           if [ "$refreshed" != true ]; then
             echo "Nacos dynamic refresh did not converge for both test applications"
-            echo "Provider: $provider_value"
+            echo "Provider instance 1: $provider_value_1"
+            echo "Provider instance 2: $provider_value_2"
             echo "Consumer: $consumer_value"
             exit 1
           fi
@@ -299,7 +312,8 @@ jobs:
             response="$(curl_ci -fsS -H 'X-Correlation-Id: ci-correlation-nacos-outage' http://127.0.0.1:8092/test/call)"
             jq -e '.service == "http-client-test-provider" and .correlationId == "ci-correlation-nacos-outage" and (.instance | length > 0)' <<< "$response" >/dev/null
           done
-          curl_ci -fsS http://127.0.0.1:8091/config/probe | jq -e '.banner == "provider-config-v2"' >/dev/null
+          curl_ci -fsS "$provider_url_1/config/probe" | jq -e '.banner == "provider-config-v2"' >/dev/null
+          curl_ci -fsS "$provider_url_2/config/probe" | jq -e '.banner == "provider-config-v2"' >/dev/null
           curl_ci -fsS http://127.0.0.1:8092/config/probe | jq -e '.banner == "consumer-config-v2"' >/dev/null
 
           echo "[9/9] Checking Nacos restart, service re-registration, and deregistration"
