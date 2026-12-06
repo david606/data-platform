@@ -2,6 +2,7 @@ package com.mtx.dataplatform.httpclient;
 
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.web.client.support.RestClientHttpServiceGroupConfigurer;
 
@@ -24,6 +25,7 @@ public class PlatformHttpClientAutoConfiguration {
     }
 
     @Bean
+    @ConditionalOnMissingBean(CorrelationIdClientHttpRequestInterceptor.class)
     CorrelationIdClientHttpRequestInterceptor correlationIdClientHttpRequestInterceptor() {
         return new CorrelationIdClientHttpRequestInterceptor();
     }
