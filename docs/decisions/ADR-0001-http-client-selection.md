@@ -1,6 +1,6 @@
 # ADR-0001：首期服务间 HTTP 客户端选型
 
-- **状态**：Proposed（待批准）
+- **状态**：Accepted（已批准）
 - **日期**：2026-12-06
 - **决策范围**：平台内部同步 HTTP 服务间调用
 - **关联基线**：Java 21、Spring Boot 4.0.0、Spring Cloud 2025.1.0、Spring Cloud Alibaba 2025.1.0.0
@@ -47,7 +47,7 @@
 
 ## 4. 建议决策
 
-**建议首期标准采用 Spring HTTP Service Clients + RestClient + Spring Cloud LoadBalancer + Nacos Discovery。**
+**批准：首期标准采用 Spring HTTP Service Clients + RestClient + Spring Cloud LoadBalancer + Nacos Discovery。**
 
 建议理由：
 
@@ -56,7 +56,7 @@
 3. POC 已验证服务名发现、负载均衡、JSON 请求、Header 传递、上游状态映射、读取超时和缩容后恢复。
 4. 客户端接口、HTTP 执行器和负载均衡职责相对清晰，便于平台统一配置和测试。
 
-**本节为待批准建议，不代表该技术选型已经成为已批准工程规范。**
+**本决策已获批准，作为首期内部同步 HTTP 客户端技术标准。**
 
 ## 5. 若批准，首期约束
 
@@ -83,9 +83,9 @@
 
 在对应能力进入实施范围时，应分别补充配置基线和验收测试。
 
-## 7. 批准条件与后续工作
+## 7. 批准记录与后续工作
 
-本 ADR 当前为 **Proposed**。批准后再执行：
+本 ADR 已由项目负责人于 2026-12-06 批准，状态为 **Accepted**。
 
 - 将选型约束更新到工程开发/架构权威文档；
 - 在平台 BOM / 服务模块中引入统一客户端依赖；
@@ -93,4 +93,4 @@
 - 为 Trace 传播、错误映射、超时和服务名负载均衡补充正式集成测试；
 - 在真实服务模块间完成一次端到端调用验证。
 
-在批准之前，不向正式服务模块添加 HTTP Service Clients 或 OpenFeign 依赖，也不把本 ADR 标记为 Accepted。
+正式模块集成仍须按后续实施步骤完成代码与集成测试；在 Starter 验证通过前，不要求所有服务引入该依赖。
