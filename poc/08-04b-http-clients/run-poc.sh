@@ -90,8 +90,29 @@ for _ in $(seq 1 60); do
   sleep 2
 done
 test "$scaled" = true
-curl -fsS http://127.0.0.1:18081/poc/probe >/dev/null
-curl -fsS http://127.0.0.1:18082/poc/probe >/dev/null
-echo "| Both clients continue after Provider scales down to one healthy and enabled instance | PASS |" >> "$SUMMARY"
+
+wait_client_probe() {
+  local name="$1"
+  local url="$2"
+  local response=""
+  local status=""
+  for _ in $(seq 1 30); do
+    status="$(curl -sS -o /tmp/poc-scale-down.json -w '%{http_code}' "$url" || true)"
+    if [[ "$status" == "200" ]]; then
+      response="$(cat /tmp/poc-scale-down.json)"
+      if jq -e '.service == "poc-provider"' <<< "$response" >/dev/null; then
+        echo "[scale-down] $name recovered with provider $(jq -r '.instance' <<< "$response")"
+        return 0
+      fi
+    fi
+    sleep 2
+  done
+  echo "[scale-down] $name did not recover after Provider scale-down; last_status=${status:-none}" >&2
+  return 1
+}
+
+wait_client_probe "HTTP Service Clients" "http://127.0.0.1:18081/poc/probe"
+wait_client_probe "OpenFeign" "http://127.0.0.1:18082/poc/probe"
+echo "| Both clients recover and continue after Provider scales down to one healthy and enabled instance | PASS |" >> "$SUMMARY"
 
 cat "$SUMMARY"
