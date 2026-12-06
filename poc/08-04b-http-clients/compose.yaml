@@ -1,0 +1,70 @@
+name: mtx-http-client-poc
+services:
+  nacos:
+    image: nacos/nacos-server:v2.5.1
+    environment:
+      MODE: standalone
+      NACOS_AUTH_ENABLE: "false"
+    ports:
+      - "127.0.0.1:18848:8848"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8848/nacos/v1/console/health/readiness >/dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 36
+      start_period: 30s
+    networks: [poc]
+  provider:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        APP_MODULE: provider
+        APP_ARTIFACT: poc-provider
+    environment:
+      SPRING_APPLICATION_NAME: poc-provider
+      NACOS_SERVER_ADDR: nacos:8848
+      SERVER_PORT: 8080
+    depends_on:
+      nacos:
+        condition: service_healthy
+    networks: [poc]
+  consumer-http:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        APP_MODULE: consumer-http
+        APP_ARTIFACT: poc-consumer-http
+    environment:
+      SPRING_APPLICATION_NAME: poc-consumer-http
+      NACOS_SERVER_ADDR: nacos:8848
+      SERVER_PORT: 8080
+      SPRING_HTTP_CLIENTS_CONNECT_TIMEOUT: 3s
+      SPRING_HTTP_CLIENTS_READ_TIMEOUT: 2s
+    ports: ["127.0.0.1:18081:8080"]
+    depends_on:
+      nacos:
+        condition: service_healthy
+    networks: [poc]
+  consumer-feign:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        APP_MODULE: consumer-feign
+        APP_ARTIFACT: poc-consumer-feign
+    environment:
+      SPRING_APPLICATION_NAME: poc-consumer-feign
+      NACOS_SERVER_ADDR: nacos:8848
+      SERVER_PORT: 8080
+      SPRING_CLOUD_OPENFEIGN_CLIENT_CONFIG_POC_PROVIDER_CONNECT_TIMEOUT: "3000"
+      SPRING_CLOUD_OPENFEIGN_CLIENT_CONFIG_POC_PROVIDER_READ_TIMEOUT: "2000"
+    ports: ["127.0.0.1:18082:8080"]
+    depends_on:
+      nacos:
+        condition: service_healthy
+    networks: [poc]
+networks:
+  poc:
+    driver: bridge

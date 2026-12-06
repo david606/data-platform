@@ -1,0 +1,145 @@
+name: 08-04B HTTP client comparison POC
+
+on:
+  push:
+    branches:
+      - poc/08-04b-dual-http-client
+    paths:
+      - 'poc/08-04b-http-clients/**'
+      - '.github/workflows/poc-08-04b.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dual-client-poc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Resolve and record dependency trees
+        working-directory: poc/08-04b-http-clients
+        run: |
+          mkdir -p results
+          mvn -B -ntp -pl provider,consumer-http,consumer-feign -am dependency:tree -Dverbose | tee results/dependency-tree.txt
+      - name: Validate Compose
+        working-directory: poc/08-04b-http-clients
+        run: docker compose -f compose.yaml config --quiet
+      - name: Build and start isolated Nacos and POC services
+        working-directory: poc/08-04b-http-clients
+        run: docker compose -f compose.yaml up -d --build --scale provider=2
+      - name: Run equivalent integration checks
+        working-directory: poc/08-04b-http-clients
+        shell: bash
+        run: |
+          set -euo pipefail
+          compose=(docker compose -f compose.yaml)
+          mkdir -p results
+          summary=results/summary.md
+          {
+            echo "# 08-04B POC execution result"
+            echo
+            echo "- Java: 21"
+            echo "- Spring Boot: 4.0.0"
+            echo "- Spring Cloud: 2025.1.0"
+            echo "- Spring Cloud Alibaba: 2025.1.0.0"
+            echo "- Nacos Server: 2.5.1"
+            echo
+            echo "| Check | Result |"
+            echo "|---|---:|"
+          } > "$summary"
+
+          for attempt in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:18848/nacos/v1/console/health/readiness >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:18848/nacos/v1/console/health/readiness >/dev/null
+
+          for port in 18081 18082; do
+            ready=false
+            for attempt in $(seq 1 90); do
+              if curl -fsS "http://127.0.0.1:${port}/actuator/health" | jq -e '.status == "UP"' >/dev/null; then ready=true; break; fi
+              sleep 2
+            done
+            test "$ready" = true
+          done
+
+          registry=""
+          for attempt in $(seq 1 60); do
+            registry="$(curl -fsS 'http://127.0.0.1:18848/nacos/v1/ns/instance/list?serviceName=poc-provider&groupName=DEFAULT_GROUP')"
+            if jq -e '(.hosts // []) | length == 2' <<< "$registry" >/dev/null; then break; fi
+            sleep 2
+          done
+          jq -e '(.hosts // []) | length == 2' <<< "$registry" >/dev/null
+          echo "| Provider registers two instances | PASS |" >> "$summary"
+
+          for spec in "HTTP Service Clients:18081" "OpenFeign:18082"; do
+            name="${spec%%:*}"
+            port="${spec##*:}"
+            instances="$(mktemp)"
+            for index in $(seq 1 30); do
+              response="$(curl -fsS -H "X-Trace-Id: poc-${index}" "http://127.0.0.1:${port}/poc/probe")"
+              jq -e '.service == "poc-provider" and (.traceId | startswith("poc-"))' <<< "$response" >/dev/null
+              jq -r '.instance' <<< "$response" >> "$instances"
+            done
+            distinct="$(sort -u "$instances" | wc -l | tr -d ' ')'
+            test "$distinct" -ge 2
+            rm -f "$instances"
+
+            post="$(curl -fsS -H 'Content-Type: application/json' -d '{"message":"hello","sequence":7}' "http://127.0.0.1:${port}/poc/echo")"
+            jq -e '.body.message == "hello" and .body.sequence == 7' <<< "$post" >/dev/null
+
+            fail_status="$(curl -sS -o /tmp/poc-fail.json -w '%{http_code}' "http://127.0.0.1:${port}/poc/fail")"
+            missing_status="$(curl -sS -o /tmp/poc-missing.json -w '%{http_code}' "http://127.0.0.1:${port}/poc/missing")"
+            test "$fail_status" = "500"
+            test "$missing_status" = "404"
+
+            started="$(date +%s)"
+            slow_status="$(curl -sS --max-time 8 -o /tmp/poc-slow.json -w '%{http_code}' "http://127.0.0.1:${port}/poc/slow?millis=5000")"
+            elapsed="$(( $(date +%s) - started ))"
+            test "$slow_status" = "500"
+            test "$elapsed" -lt 5
+
+            echo "| ${name}: 30 service-name calls, two-instance load balancing | PASS |" >> "$summary"
+            echo "| ${name}: JSON POST and X-Trace-Id propagation | PASS |" >> "$summary"
+            echo "| ${name}: upstream 404/500 status preservation | PASS |" >> "$summary"
+            echo "| ${name}: 2-second read timeout | PASS |" >> "$summary"
+          done
+
+          ${compose[@]} up -d --scale provider=1 provider
+          scaled=false
+          for attempt in $(seq 1 60); do
+            registry="$(curl -fsS 'http://127.0.0.1:18848/nacos/v1/ns/instance/list?serviceName=poc-provider&groupName=DEFAULT_GROUP')"
+            if jq -e '(.hosts // []) | length == 1' <<< "$registry" >/dev/null; then scaled=true; break; fi
+            sleep 2
+          done
+          test "$scaled" = true
+          curl -fsS http://127.0.0.1:18081/poc/probe >/dev/null
+          curl -fsS http://127.0.0.1:18082/poc/probe >/dev/null
+          echo "| Provider scales from two instances to one; both clients continue | PASS |" >> "$summary"
+
+          echo >> "$summary"
+          echo "All scripted assertions passed. See dependency-tree.txt and workflow logs for version and runtime evidence." >> "$summary"
+          cat "$summary"
+      - name: Collect Compose logs
+        if: always()
+        working-directory: poc/08-04b-http-clients
+        run: docker compose -f compose.yaml logs --no-color > results/compose.log 2>&1 || true
+      - name: Stop POC environment
+        if: always()
+        working-directory: poc/08-04b-http-clients
+        run: docker compose -f compose.yaml down -v || true
+      - name: Upload POC evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: 08-04b-http-client-poc-evidence
+          path: poc/08-04b-http-clients/results/
+          if-no-files-found: warn
