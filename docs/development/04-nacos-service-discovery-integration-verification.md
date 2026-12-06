@@ -5,8 +5,8 @@
 - **仓库**：`david606/data-platform`
 - **PR**：[PR #4](https://github.com/david606/data-platform/pull/4)（Draft，未合并）
 - **分支**：`feat/08-04c-http-client-starter`
-- **代码/配置核验 HEAD**：`c6005e62f1ed1834d12c05614d4daf85370b5735`
-- **当前 PR HEAD**：`3551d05e0ae8c95587394d3fccf244c90515ddd0`（后续仅新增本报告与索引、端口说明文档更正；Nacos/CI 测试代码基线仍为上述代码/配置 HEAD）
+- **代码/配置核验 HEAD**：`52b5b069e42f1cc2e4a40318f4c3c2a00c3edfc7`
+- **分支状态快照**：本次同步前 PR HEAD 为 `074c627c15d1aec6e080e4594c30fbe0671baabb`。其后续提交仅清理旧的独立 HTTP Client 测试 Compose 文件与脚本；当前生效测试拓扑仍由 `deploy/compose/compose.yaml` 和 `.github/workflows/ci.yml` 管理。
 - **基线**：Java 21 / Spring Boot 4.0.0 / Spring Cloud 2025.1.0 / Spring Cloud Alibaba 2025.1.0.0
 
 ## 1. 结论摘要
@@ -102,7 +102,7 @@ CI 中显式关闭 Nacos Client API 鉴权，仅用于隔离的临时测试环�
 | [Run #34](https://github.com/david606/data-platform/actions/runs/47601599787) | `4d913d47...` | Cancelled | 否 |
 | [Run #35](https://github.com/david606/data-platform/actions/runs/47601609652) | `64c042df...` | 当时 In Progress | 否；不是当前 HEAD，且不包含最后追加的 Nacos 故障恢复测试 |
 
-当前 PR HEAD 为 `3551d05e0ae8c95587394d3fccf244c90515ddd0`；Nacos/CI 测试代码与配置基线为 `c6005e62f1ed1834d12c05614d4daf85370b5735`。截至本报告编写时，未取得当前代码/配置基线对应的完整 CI 成功记录。
+本次同步前 PR HEAD 为 `074c627c15d1aec6e080e4594c30fbe0671baabb`；Nacos/CI 测试代码与配置基线为 `52b5b069e42f1cc2e4a40318f4c3c2a00c3edfc7`。截至本报告编写时，未取得该代码/配置基线对应的完整 CI 成功记录。
 
 ## 6. 本轮已提交的变更
 
