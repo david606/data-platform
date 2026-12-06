@@ -40,6 +40,7 @@ for spec in "HTTP_Service_Clients:18081" "OpenFeign:18082"; do
   name="${spec%%:*}"
   port="${spec##*:}"
   name="${name//_/ }"
+  echo "[$name] starting service discovery and load-balancing checks"
   instance_file="$(mktemp)"
   for index in $(seq 1 30); do
     response="$(curl -fsS -H "X-Trace-Id: poc-${index}" "http://127.0.0.1:${port}/poc/probe")"
@@ -48,19 +49,27 @@ for spec in "HTTP_Service_Clients:18081" "OpenFeign:18082"; do
   done
   distinct="$(sort -u "$instance_file" | wc -l | tr -d ' ')"
   rm -f "$instance_file"
+  echo "[$name] observed provider instances: $distinct"
   test "$distinct" -ge 2
 
+  echo "[$name] checking JSON POST and trace propagation"
   post_response="$(curl -fsS -H 'Content-Type: application/json' -d '{"message":"hello","sequence":7}' "http://127.0.0.1:${port}/poc/echo")"
   jq -e '.body.message == "hello" and .body.sequence == 7' <<< "$post_response" >/dev/null
 
+  echo "[$name] checking upstream HTTP error status mapping"
   fail_status="$(curl -sS -o /tmp/poc-fail.json -w '%{http_code}' "http://127.0.0.1:${port}/poc/fail")"
   missing_status="$(curl -sS -o /tmp/poc-missing.json -w '%{http_code}' "http://127.0.0.1:${port}/poc/missing")"
+  echo "[$name] observed upstream statuses: fail=$fail_status missing=$missing_status"
   test "$fail_status" = "500"
   test "$missing_status" = "404"
 
+  echo "[$name] checking configured 2-second read timeout"
   started="$(date +%s)"
-  slow_status="$(curl -sS --max-time 8 -o /tmp/poc-slow.json -w '%{http_code}' "http://127.0.0.1:${port}/poc/slow?millis=5000")"
+  slow_curl_exit=0
+  slow_status="$(curl -sS --max-time 8 -o /tmp/poc-slow.json -w '%{http_code}' "http://127.0.0.1:${port}/poc/slow?millis=5000")" || slow_curl_exit=$?
   elapsed="$(($(date +%s) - started))"
+  echo "[$name] slow-call result: curl_exit=$slow_curl_exit http_status=${slow_status:-none} elapsed_seconds=$elapsed"
+  test "$slow_curl_exit" = "0"
   test "$slow_status" = "500"
   test "$elapsed" -lt 5
 
@@ -70,6 +79,7 @@ for spec in "HTTP_Service_Clients:18081" "OpenFeign:18082"; do
   echo "| $name: 2-second read timeout | PASS |" >> "$SUMMARY"
 done
 
+echo "[scale-down] reducing Provider from two instances to one"
 docker compose -f compose.yaml up -d --scale provider=1 provider
 scaled=false
 for _ in $(seq 1 60); do
