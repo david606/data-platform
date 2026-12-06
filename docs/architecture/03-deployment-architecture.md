@@ -267,6 +267,15 @@ RPO/RTO 数值、保留天数和备份频率需由业务连续性要求及实际
 
 当前 `deploy/compose/compose.yaml` 已提供九服务与 Nacos 3.3.0 的可运行开发/集成测试编排，并由 CI 验证配置、镜像构建、服务健康、Nacos 注册和注销。完整基础设施栈、生产 HA 与生产网络策略仍属于后续交付，不应由当前 Compose 验收结果推定已完成。
 
+### 9.1 Nacos Discovery 与 HTTP Service Clients 集成验证拓扑
+
+- Nacos Server：3.3.0；控制台 readiness 通过 8080 端口的 `/v3/console/health/readiness` 检查；服务实例列表通过 8848 端口的 `/nacos/v3/client/ns/instance/list` 检查。
+- HTTP Provider：使用服务名 `http-client-test-provider`，在 CI 中运行两个独立容器实例。
+- HTTP Consumer：通过 `@ImportHttpServices` 注册 Provider HTTP Service Client，并通过服务名调用，不配置固定 Provider 地址。
+- CI 验证：两个 Provider 均注册为健康实例；Consumer 通过服务名调用并命中两个实例；`X-Correlation-Id` 能从 Consumer 传播到 Provider；停止一个 Provider 后调用只使用剩余健康实例；恢复 Provider 后重新注册。
+- Nacos 暂时不可用验证：保持应用进程运行，检查 Consumer readiness 和基于已缓存实例的调用行为；Nacos 恢复后检查全部服务重新注册。
+- CI 环境明确关闭 Nacos Client API 鉴权，仅用于隔离的临时测试网络；每次运行动态生成 token 和 Server identity 值。生产环境不得复用该配置或凭据，必须单独完成鉴权、Namespace 和最小权限验证。
+
 ## 10. 从单机开发到多节点生产的演进
 
 | 阶段 | 部署形态 | 主要目标 | 不应提前做的事 |
