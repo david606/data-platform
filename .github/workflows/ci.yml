@@ -70,25 +70,28 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          curl_ci() { curl --connect-timeout 3 --max-time 10 "$@"; }
           compose_file=deploy/compose/compose.yaml
           app_services=(gateway identity platform-management ingestion pipeline scheduler task-control worker-runtime data-service)
           app_ports=(8081 8082 8083 8084 8085 8086 8087 8088 8089)
           all_services=(gateway identity platform-management ingestion pipeline scheduler task-control worker-runtime data-service http-client-test-provider http-client-test-consumer)
 
+          echo "[1/9] Waiting for Nacos readiness"
           for attempt in $(seq 1 90); do
-            if curl -fsS http://127.0.0.1:8080/v3/console/health/readiness | jq -e '.code == 0 and .data == "ok"' >/dev/null; then
+            if curl_ci -fsS http://127.0.0.1:8080/v3/console/health/readiness | jq -e '.code == 0 and .data == "ok"' >/dev/null; then
               break
             fi
             sleep 2
           done
-          curl -fsS http://127.0.0.1:8080/v3/console/health/readiness | jq -e '.code == 0 and .data == "ok"' >/dev/null
+          curl_ci -fsS http://127.0.0.1:8080/v3/console/health/readiness | jq -e '.code == 0 and .data == "ok"' >/dev/null
 
+          echo "[2/9] Waiting for application readiness"
           for index in "${!app_services[@]}"; do
             service="${app_services[$index]}"
             port="${app_ports[$index]}"
             healthy=false
             for attempt in $(seq 1 90); do
-              if curl -fsS "http://127.0.0.1:${port}/actuator/health/readiness" | jq -e '.status == "UP"' >/dev/null; then
+              if curl_ci -fsS "http://127.0.0.1:${port}/actuator/health/readiness" | jq -e '.status == "UP"' >/dev/null; then
                 healthy=true
                 break
               fi
@@ -100,12 +103,13 @@ jobs:
             fi
           done
 
+          echo "[3/9] Waiting for initial Nacos registrations"
           for service in "${all_services[@]}"; do
             expected=1
             if [ "$service" = "http-client-test-provider" ]; then expected=2; fi
             registered=false
             for attempt in $(seq 1 90); do
-              registry="$(curl -fsS "http://127.0.0.1:8848/nacos/v3/client/ns/instance/list?serviceName=${service}")"
+              registry="$(curl_ci -fsS "http://127.0.0.1:8848/nacos/v3/client/ns/instance/list?serviceName=${service}")"
               if jq -e --argjson expected "$expected" '[.data[]? | select(.healthy == true and .enabled == true)] | length >= $expected' <<< "$registry" >/dev/null; then
                 registered=true
                 break
@@ -118,9 +122,10 @@ jobs:
             fi
           done
 
+          echo "[4/9] Checking HTTP consumer readiness"
           consumer_ready=false
           for attempt in $(seq 1 90); do
-            if curl -fsS http://127.0.0.1:8092/actuator/health/readiness | jq -e '.status == "UP"' >/dev/null; then
+            if curl_ci -fsS http://127.0.0.1:8092/actuator/health/readiness | jq -e '.status == "UP"' >/dev/null; then
               consumer_ready=true
               break
             fi
@@ -131,9 +136,10 @@ jobs:
             exit 1
           fi
 
+          echo "[5/9] Checking load balancing and correlation propagation"
           seen_instances="$(mktemp)"
           for attempt in $(seq 1 24); do
-            response="$(curl -fsS -H 'X-Correlation-Id: ci-correlation-20261206' http://127.0.0.1:8092/test/call)"
+            response="$(curl_ci -fsS -H 'X-Correlation-Id: ci-correlation-20261206' http://127.0.0.1:8092/test/call)"
             jq -e '.service == "http-client-test-provider" and .correlationId == "ci-correlation-20261206" and (.instance | length > 0)' <<< "$response" >/dev/null
             jq -r '.instance' <<< "$response" >> "$seen_instances"
           done
@@ -144,6 +150,7 @@ jobs:
             exit 1
           fi
 
+          echo "[6/9] Checking provider stop and recovery"
           provider_ids=($(docker compose -f "$compose_file" ps -q http-client-test-provider))
           if [ "${#provider_ids[@]}" -ne 2 ]; then
             echo "Expected two provider containers, found ${#provider_ids[@]}"
@@ -154,7 +161,7 @@ jobs:
 
           remaining_instance=false
           for attempt in $(seq 1 90); do
-            registry="$(curl -fsS 'http://127.0.0.1:8848/nacos/v3/client/ns/instance/list?serviceName=http-client-test-provider')"
+            registry="$(curl_ci -fsS 'http://127.0.0.1:8848/nacos/v3/client/ns/instance/list?serviceName=http-client-test-provider')"
             if jq -e '[.data[]? | select(.healthy == true and .enabled == true)] | length == 1' <<< "$registry" >/dev/null; then
               remaining_instance=true
               break
@@ -168,7 +175,7 @@ jobs:
 
           scale_down_call_recovered=false
           for attempt in $(seq 1 60); do
-            response="$(curl -sS -H 'X-Correlation-Id: ci-correlation-after-stop' http://127.0.0.1:8092/test/call || true)"
+            response="$(curl_ci -sS -H 'X-Correlation-Id: ci-correlation-after-stop' http://127.0.0.1:8092/test/call || true)"
             if jq -e --arg stopped "$stopped_hostname" '.service == "http-client-test-provider" and .correlationId == "ci-correlation-after-stop" and .instance != $stopped' <<< "$response" >/dev/null 2>&1; then
               scale_down_call_recovered=true
               break
@@ -183,7 +190,7 @@ jobs:
           docker start "${provider_ids[0]}" >/dev/null
           recovered=false
           for attempt in $(seq 1 90); do
-            registry="$(curl -fsS 'http://127.0.0.1:8848/nacos/v3/client/ns/instance/list?serviceName=http-client-test-provider')"
+            registry="$(curl_ci -fsS 'http://127.0.0.1:8848/nacos/v3/client/ns/instance/list?serviceName=http-client-test-provider')"
             if jq -e '[.data[]? | select(.healthy == true and .enabled == true)] | length == 2' <<< "$registry" >/dev/null; then
               recovered=true
               break
@@ -195,18 +202,20 @@ jobs:
             exit 1
           fi
 
+          echo "[7/9] Checking consumer behavior during Nacos outage"
           docker compose -f "$compose_file" stop nacos
           sleep 5
-          curl -fsS http://127.0.0.1:8092/actuator/health/readiness | jq -e '.status == "UP"' >/dev/null
+          curl_ci -fsS http://127.0.0.1:8092/actuator/health/readiness | jq -e '.status == "UP"' >/dev/null
           for attempt in $(seq 1 6); do
-            response="$(curl -fsS -H 'X-Correlation-Id: ci-correlation-nacos-outage' http://127.0.0.1:8092/test/call)"
+            response="$(curl_ci -fsS -H 'X-Correlation-Id: ci-correlation-nacos-outage' http://127.0.0.1:8092/test/call)"
             jq -e '.service == "http-client-test-provider" and .correlationId == "ci-correlation-nacos-outage" and (.instance | length > 0)' <<< "$response" >/dev/null
           done
 
+          echo "[8/9] Checking Nacos restart and service re-registration"
           docker compose -f "$compose_file" start nacos
           nacos_recovered=false
           for attempt in $(seq 1 90); do
-            if curl -fsS http://127.0.0.1:8080/v3/console/health/readiness | jq -e '.code == 0 and .data == "ok"' >/dev/null; then
+            if curl_ci -fsS http://127.0.0.1:8080/v3/console/health/readiness | jq -e '.code == 0 and .data == "ok"' >/dev/null; then
               nacos_recovered=true
               break
             fi
@@ -222,7 +231,7 @@ jobs:
             if [ "$service" = "http-client-test-provider" ]; then expected=2; fi
             registered=false
             for attempt in $(seq 1 90); do
-              registry="$(curl -fsS "http://127.0.0.1:8848/nacos/v3/client/ns/instance/list?serviceName=${service}")"
+              registry="$(curl_ci -fsS "http://127.0.0.1:8848/nacos/v3/client/ns/instance/list?serviceName=${service}")"
               if jq -e --argjson expected "$expected" '[.data[]? | select(.healthy == true and .enabled == true)] | length >= $expected' <<< "$registry" >/dev/null; then
                 registered=true
                 break
@@ -235,11 +244,12 @@ jobs:
             fi
           done
 
+          echo "[9/9] Checking service deregistration"
           docker compose -f "$compose_file" stop "${all_services[@]}"
           for service in "${all_services[@]}"; do
             deregistered=false
             for attempt in $(seq 1 45); do
-              registry="$(curl -fsS "http://127.0.0.1:8848/nacos/v3/client/ns/instance/list?serviceName=${service}")"
+              registry="$(curl_ci -fsS "http://127.0.0.1:8848/nacos/v3/client/ns/instance/list?serviceName=${service}")"
               if jq -e '(.data // []) | length == 0' <<< "$registry" >/dev/null; then
                 deregistered=true
                 break
