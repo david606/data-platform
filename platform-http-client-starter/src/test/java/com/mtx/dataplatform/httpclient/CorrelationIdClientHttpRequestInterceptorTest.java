@@ -1,6 +1,6 @@
 package com.mtx.dataplatform.httpclient;
 
-import com.mtx.dataplatform.observability.CorrelationIdFilter;
+import com.mtx.dataplatform.common.CorrelationId;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
@@ -26,12 +26,12 @@ class CorrelationIdClientHttpRequestInterceptorTest {
 
     @Test
     void propagatesCurrentCorrelationId() throws Exception {
-        MDC.put(CorrelationIdFilter.MDC_KEY, "corr-123");
+        MDC.put(CorrelationId.MDC_KEY, "corr-123");
         MockClientHttpRequest request =
                 new MockClientHttpRequest(HttpMethod.GET, URI.create("http://identity-service/internal/ping"));
 
         interceptor.intercept(request, new byte[0], (outgoing, body) -> {
-            assertEquals("corr-123", outgoing.getHeaders().getFirst(CorrelationIdFilter.HEADER_NAME));
+            assertEquals("corr-123", outgoing.getHeaders().getFirst(CorrelationId.HEADER_NAME));
             return new MockClientHttpResponse(new byte[0], HttpStatus.OK);
         });
     }
