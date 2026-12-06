@@ -32,6 +32,22 @@
 - 开发应用编排：`deploy/compose/compose.yaml`
 - 工程骨架实施与验收状态：[工程骨架初始化记录](docs/development/02-engineering-skeleton.md)
 
+
+## 本地构建与 Compose 启动
+
+Compose 镜像直接打包 Maven 已生成的服务 JAR，不会在每个镜像构建过程中重复执行 Maven。首次启动或代码变更后，先在仓库根目录构建：
+
+```bash
+./mvnw -B -ntp clean verify
+docker compose -f deploy/compose/compose.yaml up -d --build
+```
+
+HTTP Client 集成测试拓扑需要两个 Provider 实例时，使用：
+
+```bash
+docker compose -f deploy/compose/compose.yaml up -d --build --scale http-client-test-provider=2
+```
+
 ## 文档状态
 
 架构、服务边界、部署、工程模块等设计将逐步形成权威文档。设计状态必须明确区分已批准、提议和待验证内容。

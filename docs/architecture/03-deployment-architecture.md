@@ -254,7 +254,7 @@ RPO/RTO 数值、保留天数和备份频率需由业务连续性要求及实际
 
 ## 9. Docker Compose 开发环境规范
 
-首期 Compose 用于本地开发、集成测试和端到端联调。当前仓库已实现九个应用服务与独立 Nacos Server 3.3.0 的基础编排；MySQL、Redis、Kafka、Doris 和可观测性组件尚未加入该 Compose。后续扩展按以下边界组织：
+首期 Compose 用于本地开发、集成测试和端到端联调。应用镜像采用“两阶段”构建：先在仓库根目录执行 `./mvnw -B -ntp clean verify` 生成各模块 JAR，再由 `deploy/docker/Dockerfile.service` 将指定模块 JAR 复制进 JRE 运行时镜像。Dockerfile 不再为每个服务镜像重复运行 Maven。代码变更后必须重新构建 JAR，再执行 Compose `up --build`；CI 必须保持 Maven 验证步骤先于镜像构建步骤。当前仓库已实现九个应用服务与独立 Nacos Server 3.3.0 的基础编排；MySQL、Redis、Kafka、Doris 和可观测性组件尚未加入该 Compose。后续扩展按以下边界组织：
 - 应用服务：每个部署单元一个独立 service 定义。
 - 基础设施：Nacos、MySQL、Redis、Kafka、Doris 独立 service。
 - 可观测性：按开发机资源情况选择轻量组件或先使用结构化 stdout 日志。
