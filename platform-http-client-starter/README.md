@@ -55,3 +55,19 @@ spring:
 - 本模块不定义业务错误码，也不将所有上游异常强制映射成统一 HTTP 状态；API 层按自身契约处理。
 - 默认不启用自动重试。
 - 不适用于 Gateway 内部路由转发；Gateway 应使用其路由与 LoadBalancer 集成，避免对代理链路重复做客户端负载均衡。
+
+
+## 集成验收
+
+工程级 Provider / Consumer 验收服务位于 `integration-tests/http-client-provider` 和 `integration-tests/http-client-consumer`，并由主 `deploy/compose/compose.yaml` 统一编排。Consumer 通过 `@ImportHttpServices(group = "http-client-test-provider")` 调用 Provider，不配置固定地址。
+
+CI 使用 Nacos Server 3.3.0 独立验证以下行为：
+
+- Provider 双实例注册和健康状态
+- 仅通过服务名调用及双实例负载均衡
+- 入站 `X-Correlation-Id` 经 MDC 自动传播到 Provider
+- Provider 缩容后调用切换到健康实例，重启后重新注册
+- Nacos 短暂不可用时，已有实例缓存仍可支撑调用；Nacos 恢复后服务重新注册
+- 正常停止服务后从注册中心注销
+
+上述是集成测试环境的验收项，不代表已验证生产环境容量、网络分区时长或生产级高可用 SLA。
