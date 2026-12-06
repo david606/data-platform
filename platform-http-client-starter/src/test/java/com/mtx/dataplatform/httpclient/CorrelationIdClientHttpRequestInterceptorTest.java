@@ -42,7 +42,7 @@ class CorrelationIdClientHttpRequestInterceptorTest {
                 new MockClientHttpRequest(HttpMethod.GET, URI.create("http://identity-service/internal/ping"));
 
         interceptor.intercept(request, new byte[0], (outgoing, body) -> {
-            assertNull(outgoing.getHeaders().getFirst(CorrelationIdFilter.HEADER_NAME));
+            assertNull(outgoing.getHeaders().getFirst(CorrelationId.HEADER_NAME));
             return new MockClientHttpResponse(new byte[0], HttpStatus.OK);
         });
     }
