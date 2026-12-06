@@ -30,26 +30,34 @@ jobs:
       - name: Verify reactor
         run: ./mvnw -B -ntp clean verify
       - name: Start Nacos and all services
-        run: docker compose -f deploy/compose/compose.yaml up -d --build
-      - name: Verify health, Nacos registration, and graceful deregistration
+        shell: bash
+        run: |
+          set -euo pipefail
+          export NACOS_AUTH_ENABLE=false
+          export NACOS_AUTH_TOKEN="$(openssl rand -base64 32)"
+          export NACOS_AUTH_IDENTITY_KEY="ciNacosServerIdentity"
+          export NACOS_AUTH_IDENTITY_VALUE="$(openssl rand -hex 24)"
+          docker compose -f deploy/compose/compose.yaml up -d --build --scale http-client-test-provider=2
+      - name: Verify health, Nacos registration, HTTP service discovery, load balancing, and lifecycle
         shell: bash
         run: |
           set -euo pipefail
           compose_file=deploy/compose/compose.yaml
-          services=(gateway identity platform-management ingestion pipeline scheduler task-control worker-runtime data-service)
-          ports=(8081 8082 8083 8084 8085 8086 8087 8088 8089)
+          app_services=(gateway identity platform-management ingestion pipeline scheduler task-control worker-runtime data-service)
+          app_ports=(8081 8082 8083 8084 8085 8086 8087 8088 8089)
+          all_services=(gateway identity platform-management ingestion pipeline scheduler task-control worker-runtime data-service http-client-test-provider http-client-test-consumer)
 
           for attempt in $(seq 1 90); do
-            if curl -fsS http://127.0.0.1:8848/nacos/v1/console/health/readiness >/dev/null; then
+            if curl -fsS http://127.0.0.1:8080/v3/console/health/readiness | jq -e '.code == 0 and .data == "ok"' >/dev/null; then
               break
             fi
             sleep 2
           done
-          curl -fsS http://127.0.0.1:8848/nacos/v1/console/health/readiness >/dev/null
+          curl -fsS http://127.0.0.1:8080/v3/console/health/readiness | jq -e '.code == 0 and .data == "ok"' >/dev/null
 
-          for index in "${!services[@]}"; do
-            service="${services[$index]}"
-            port="${ports[$index]}"
+          for index in "${!app_services[@]}"; do
+            service="${app_services[$index]}"
+            port="${app_ports[$index]}"
             healthy=false
             for attempt in $(seq 1 90); do
               if curl -fsS "http://127.0.0.1:${port}/actuator/health/readiness" | jq -e '.status == "UP"' >/dev/null; then
@@ -62,28 +70,100 @@ jobs:
               echo "Readiness failed: $service"
               exit 1
             fi
+          done
 
+          for service in "${all_services[@]}"; do
+            expected=1
+            if [ "$service" = "http-client-test-provider" ]; then expected=2; fi
             registered=false
             for attempt in $(seq 1 90); do
-              registry="$(curl -fsS "http://127.0.0.1:8848/nacos/v1/ns/instance/list?serviceName=${service}&groupName=DEFAULT_GROUP")"
-              if jq -e '[.hosts[]? | select(.healthy == true)] | length > 0' <<< "$registry" >/dev/null; then
+              registry="$(curl -fsS "http://127.0.0.1:8848/nacos/v3/client/ns/instance/list?serviceName=${service}")"
+              if jq -e --argjson expected "$expected" '[.data[]? | select(.healthy == true and .enabled == true)] | length >= $expected' <<< "$registry" >/dev/null; then
                 registered=true
                 break
               fi
               sleep 2
             done
             if [ "$registered" != true ]; then
-              echo "Nacos registration failed: $service"
+              echo "Nacos registration failed: $service (expected healthy instances: $expected)"
               exit 1
             fi
           done
 
-          docker compose -f "$compose_file" stop "${services[@]}"
-          for service in "${services[@]}"; do
+          consumer_ready=false
+          for attempt in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:8092/actuator/health/readiness | jq -e '.status == "UP"' >/dev/null; then
+              consumer_ready=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$consumer_ready" != true ]; then
+            echo "HTTP client test consumer readiness failed"
+            exit 1
+          fi
+
+          seen_instances="$(mktemp)"
+          for attempt in $(seq 1 24); do
+            response="$(curl -fsS -H 'X-Correlation-Id: ci-correlation-20261206' http://127.0.0.1:8092/internal/test-call)"
+            jq -e '.service == "http-client-test-provider" and .correlationId == "ci-correlation-20261206" and (.instance | length > 0)' <<< "$response" >/dev/null
+            jq -r '.instance' <<< "$response" >> "$seen_instances"
+          done
+          distinct_instances="$(sort -u "$seen_instances" | wc -l | tr -d ' ')"
+          if [ "$distinct_instances" -lt 2 ]; then
+            echo "Load balancing did not reach both provider instances; observed: $distinct_instances"
+            cat "$seen_instances"
+            exit 1
+          fi
+
+          provider_ids=($(docker compose -f "$compose_file" ps -q http-client-test-provider))
+          if [ "${#provider_ids[@]}" -ne 2 ]; then
+            echo "Expected two provider containers, found ${#provider_ids[@]}"
+            exit 1
+          fi
+          stopped_hostname="$(docker exec "${provider_ids[0]}" printenv HOSTNAME)"
+          docker stop "${provider_ids[0]}" >/dev/null
+
+          remaining_instance=false
+          for attempt in $(seq 1 90); do
+            registry="$(curl -fsS 'http://127.0.0.1:8848/nacos/v3/client/ns/instance/list?serviceName=http-client-test-provider')"
+            if jq -e '[.data[]? | select(.healthy == true and .enabled == true)] | length == 1' <<< "$registry" >/dev/null; then
+              remaining_instance=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$remaining_instance" != true ]; then
+            echo "Provider instance did not converge to one healthy instance after stop"
+            exit 1
+          fi
+
+          for attempt in $(seq 1 12); do
+            response="$(curl -fsS -H 'X-Correlation-Id: ci-correlation-after-stop' http://127.0.0.1:8092/internal/test-call)"
+            jq -e --arg stopped "$stopped_hostname" '.service == "http-client-test-provider" and .correlationId == "ci-correlation-after-stop" and .instance != $stopped' <<< "$response" >/dev/null
+          done
+
+          docker start "${provider_ids[0]}" >/dev/null
+          recovered=false
+          for attempt in $(seq 1 90); do
+            registry="$(curl -fsS 'http://127.0.0.1:8848/nacos/v3/client/ns/instance/list?serviceName=http-client-test-provider')"
+            if jq -e '[.data[]? | select(.healthy == true and .enabled == true)] | length == 2' <<< "$registry" >/dev/null; then
+              recovered=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$recovered" != true ]; then
+            echo "Provider instance did not re-register after restart"
+            exit 1
+          fi
+
+          docker compose -f "$compose_file" stop "${all_services[@]}"
+          for service in "${all_services[@]}"; do
             deregistered=false
-            for attempt in $(seq 1 30); do
-              registry="$(curl -fsS "http://127.0.0.1:8848/nacos/v1/ns/instance/list?serviceName=${service}&groupName=DEFAULT_GROUP")"
-              if jq -e '(.hosts // []) | length == 0' <<< "$registry" >/dev/null; then
+            for attempt in $(seq 1 45); do
+              registry="$(curl -fsS "http://127.0.0.1:8848/nacos/v3/client/ns/instance/list?serviceName=${service}")"
+              if jq -e '(.data // []) | length == 0' <<< "$registry" >/dev/null; then
                 deregistered=true
                 break
               fi
@@ -94,16 +174,6 @@ jobs:
               exit 1
             fi
           done
-      - name: Start isolated HTTP Client integration environment
-        run: docker compose -f deploy/compose/http-client-test.yaml up -d --build --scale provider=2
-      - name: Verify HTTP Client service discovery, load balancing, and Correlation ID
-        run: bash deploy/scripts/verify-http-client-integration.sh
-      - name: Collect HTTP Client integration logs on failure
-        if: failure()
-        run: docker compose -f deploy/compose/http-client-test.yaml logs --no-color
-      - name: Stop HTTP Client integration environment
-        if: always()
-        run: docker compose -f deploy/compose/http-client-test.yaml down -v
       - name: Collect Compose logs on failure
         if: failure()
         run: docker compose -f deploy/compose/compose.yaml logs --no-color
