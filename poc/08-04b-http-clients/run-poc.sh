@@ -70,13 +70,13 @@ for spec in "HTTP_Service_Clients:18081" "OpenFeign:18082"; do
   elapsed="$(($(date +%s) - started))"
   echo "[$name] slow-call result: curl_exit=$slow_curl_exit http_status=${slow_status:-none} elapsed_seconds=$elapsed"
   test "$slow_curl_exit" = "0"
-  test "$slow_status" = "500"
+  test "$slow_status" = "504"
   test "$elapsed" -lt 5
 
   echo "| $name: service-name calls and two-instance load balancing | PASS |" >> "$SUMMARY"
   echo "| $name: JSON POST and Trace Header | PASS |" >> "$SUMMARY"
   echo "| $name: upstream HTTP 404/500 mapping | PASS |" >> "$SUMMARY"
-  echo "| $name: 2-second read timeout | PASS |" >> "$SUMMARY"
+  echo "| $name: 2-second read timeout mapped to HTTP 504 | PASS |" >> "$SUMMARY"
 done
 
 echo "[scale-down] reducing Provider from two instances to one"
