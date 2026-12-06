@@ -1,0 +1,51 @@
+name: data-platform-http-client-test
+
+x-test-app: &test-app
+  restart: unless-stopped
+  depends_on:
+    nacos:
+      condition: service_healthy
+  networks: [http-client-test]
+
+services:
+  nacos:
+    image: nacos/nacos-server:v2.5.1
+    environment:
+      MODE: standalone
+      NACOS_AUTH_ENABLE: "false"
+    ports:
+      - "127.0.0.1:18848:8848"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8848/nacos/v1/console/health/readiness >/dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 36
+      start_period: 30s
+    networks: [http-client-test]
+
+  provider:
+    <<: *test-app
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.service
+      args:
+        MODULE_PATH: integration-tests/http-client-provider
+        ARTIFACT_ID: http-client-test-provider
+    environment:
+      NACOS_DISCOVERY_ENABLED: "true"
+      NACOS_SERVER_ADDR: nacos:8848
+      SERVER_PORT: 8091
+
+  consumer:
+    <<: *test-app
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.service
+      args:
+        MODULE_PATH: integration-tests/http-client-consumer
+        ARTIFACT_ID: http-client-test-consumer
+    environment:
+      NACOS_DISCOVERY_ENABLED: "true"
+      NACOS_SERVER_ADDR: nacos:8848
+      SERVER_PORT: 8092
+    ports: ["127.0.0.1:18092:8092"]
