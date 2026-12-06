@@ -304,6 +304,28 @@ jobs:
             exit 1
           fi
 
+          # Re-resolve published ports after a container restart instead of retaining
+          # host mappings captured before the stop/start lifecycle transition.
+          provider_url_1="$(provider_probe_url 1)"
+          provider_url_2="$(provider_probe_url 2)"
+          for provider_url in "$provider_url_1" "$provider_url_2"; do
+            provider_ready=false
+            for attempt in $(seq 1 30); do
+              if curl_ci -fsS "$provider_url/actuator/health/readiness" | jq -e '.status == "UP"' >/dev/null; then
+                provider_ready=true
+                break
+              fi
+              sleep 2
+            done
+            if [ "$provider_ready" != true ]; then
+              echo "Provider host port did not become ready after restart: $provider_url"
+              docker compose -f "$compose_file" ps http-client-test-provider
+              docker compose -f "$compose_file" port http-client-test-provider 8091 || true
+              exit 1
+            fi
+            curl_ci -fsS "$provider_url/config/probe" | jq -e '.banner == "provider-config-v2"' >/dev/null
+          done
+
           echo "[8/9] Checking consumer behavior during Nacos outage"
           docker compose -f "$compose_file" stop nacos
           sleep 5
