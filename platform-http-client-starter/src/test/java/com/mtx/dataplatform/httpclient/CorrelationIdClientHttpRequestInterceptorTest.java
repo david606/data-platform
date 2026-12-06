@@ -46,4 +46,17 @@ class CorrelationIdClientHttpRequestInterceptorTest {
             return new MockClientHttpResponse(new byte[0], HttpStatus.OK);
         });
     }
+
+    @Test
+    void preservesCorrelationIdAlreadyProvidedByCaller() throws Exception {
+        MDC.put(CorrelationId.MDC_KEY, "corr-from-mdc");
+        MockClientHttpRequest request =
+                new MockClientHttpRequest(HttpMethod.GET, URI.create("http://identity-service/internal/ping"));
+        request.getHeaders().set(CorrelationId.HEADER_NAME, "corr-from-caller");
+
+        interceptor.intercept(request, new byte[0], (outgoing, body) -> {
+            assertEquals("corr-from-caller", outgoing.getHeaders().getFirst(CorrelationId.HEADER_NAME));
+            return new MockClientHttpResponse(new byte[0], HttpStatus.OK);
+        });
+    }
 }
