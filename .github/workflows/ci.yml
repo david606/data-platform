@@ -43,7 +43,7 @@ jobs:
             echo "Unexpected OpenFeign dependency found in HTTP client starter or gateway dependency tree"
             exit 1
           fi
-          if ! grep -E 'com\\.alibaba\\.nacos:nacos-client:jar:3\\.1\\.1' "$gateway_tree"; then
+          if ! grep -E 'com\.alibaba\.nacos:nacos-client:jar:3\.1\.1' "$gateway_tree"; then
             echo "Expected Nacos Client 3.1.1 was not found in the resolved gateway dependency tree"
             exit 1
           fi
