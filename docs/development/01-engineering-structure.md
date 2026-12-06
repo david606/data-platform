@@ -116,7 +116,7 @@ data-platform/
 | `platform-bom` | `pom` | 集中管理依赖版本和内部模块版本 | 不依赖业务模块 |
 | `platform-contracts` | `jar` | 对外 REST DTO、Kafka 事件契约、Schema、公开错误模型 | 不依赖任何服务实现 |
 | `platform-common-core` | `jar` | 少量无业务含义的通用类型和基础抽象 | 不依赖服务模块和具体基础设施实现 |
-| `platform-observability-starter` | `jar` | 统一日志、指标、追踪接入与基础配置 | 不承载业务逻辑；不得反向依赖应用模块 |
+| `platform-observability-starter` | `jar` | 统一请求关联与观测基础能力 | 不承载业务逻辑；不得反向依赖应用模块 |\n| `platform-http-client-starter` | `jar` | Spring HTTP Service Clients + RestClient + Spring Cloud LoadBalancer 集成及 Correlation ID 传播 | 可被需要内部同步 HTTP 调用的应用按需依赖；不承载业务客户端接口 |
 
 ### 4.2 九个应用模块
 
@@ -161,7 +161,7 @@ Platform Management 内部至少保持以下包边界：
 
 ### 5.1 允许的依赖
 
-- 各应用模块可以依赖 `platform-contracts`、`platform-common-core` 和 `platform-observability-starter`。
+- 各应用模块可以依赖 `platform-contracts`、`platform-common-core` 和 `platform-observability-starter`。\n- 需要发起内部同步 HTTP 调用的应用可以按需依赖 `platform-http-client-starter`；不要求所有应用无差别引入。
 - 各应用模块依赖自己的服务内部代码和适配实现。
 - 集成测试模块可以通过公开 API、Kafka 契约和测试环境访问多个应用。
 - `platform-observability-starter` 只向应用提供观测能力，不得引用应用代码。
