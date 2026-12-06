@@ -6,7 +6,7 @@
 
 ## 1. 结论摘要
 
-京东外卖**不能**进入 V2 的订单、支付、退款标准化。旧系统代码里的生产入口是 HTTP `POST /jd/djsw/{messageType}`，不是本仓库里的京东 MQ 消费者。回调本身不写订单事实；带状态版本的类型只触发后续订单或售后查询。V2 仓库没有京东原始报文。
+京东外卖**不能**进入 V2 的订单、支付、退款标准化。旧系统 Ingress 代码实现的入口是 HTTP `POST /jd/djsw/{messageType}`，本仓库没有京东 MQ 消费者。这不能单独证明生产只使用 HTTP。回调本身不写订单事实；带状态版本的类型只触发后续订单或售后查询。V2 仓库没有京东原始报文。生产事件表只有主键尾部的一条类型名，不是完整报文，也不是全量流量。
 
 可以考虑的只有原文留存：按 form 保存已验签的 `jd_param_json`。在拿到脱敏报文、并确认开放平台实际订阅的是 HTTP 而不是另一套 MQ 之前，不冻结字段和状态映射。
 
@@ -40,7 +40,7 @@ PE-11 只读到 `trade_thirdparty_event` 主键尾部一行 `source_system=4`、
 3. 验签读取 form。字段包括 `app_key`、`sign`、明文 `jd_param_json` 或密文 `encrypt_jd_param_json`。密文用 `AES/CBC/NoPadding` 解密后再参与签名。签名是参数名排序后与密钥拼接的 MD5 大写十六进制。`VERIFIED_CODE`。
 4. 验签失败仍返回 `code=0,msg=success`，不写 Storage。保存或发布失败返回 `code=-10000,msg=business retry`。`VERIFIED_CODE`。
 5. 验签通过后保存原始字节，并写来源事件。事件键含 `app_key` 与签名。是否进入分析由 `JdCallbackContract` 决定。
-6. `JdTradeEventHandler` 对普通回调返回空变更集。订单、商品、优惠来自 `ORDER_DETAIL` 与 `AMOUNT_SPLIT` 查询事件；支付和退款来自 `JD_AFS_*` 与结算金额查询。`VERIFIED_CODE`。因此 HTTP 通知本身不是完整订单事实。
+6. `JdTradeEventHandler` 对普通回调返回空变更集。订单、商品、优惠来自 `ORDER_DETAIL` 与 `AMOUNT_SPLIT` 查询事件；支付和退款分支来自 `JD_AFS_*` 与结算金额查询。`VERIFIED_CODE`。这是代码分支，不是官方业务定义。查询结果没有样本，售后或结算查询也不能写成退款到账。HTTP 通知本身不是完整订单事实。
 
 `JdCallbackContractType` 里 `queryTrigger()` 为真的类型会带状态版本，包括 `newOrder`、`userCancelOrder`、`applyCancelOrder`、`pushDeliveryStatus`、`finishOrder`、`orderAdjust`、`newApplyAfterSaleBill`。售后三类走售后详情，不把售后单号当订单号。`orderFinish`、`storeCrud` 等 `ties` 为空，只做来源留存。这些状态码到版本号的表是代码合同，不是 V2 业务定义。
 
@@ -62,7 +62,7 @@ PE-11 只读到 `trade_thirdparty_event` 主键尾部一行 `source_system=4`、
 | 用户取消 | BLOCKED | NOT_FOUND | `userCancelOrder` 触发查询 | NOT_FOUND |
 | 取消审核 | BLOCKED | NOT_FOUND | `venderAuditApplyCancelOrder` 触发查询 | NOT_FOUND |
 | 订单修改 | BLOCKED | NOT_FOUND | `orderInfoChange`、`orderAdjust` | NOT_FOUND |
-| 配送 | BLOCKED | 只有类型名 `pushDeliveryStatus` | 触发查询，不直接写配送事实 | 类型名已入库 |
+| 配送 | BLOCKED | 只有类型名 `pushDeliveryStatus` | 触发查询，不直接写配送事实 | 仅尾部一行类型名。无正文，不是全量 |
 | 完成 | BLOCKED | NOT_FOUND | `finishOrder` 触发查询；`orderFinish` 只留存 | NOT_FOUND |
 | 支付 | BLOCKED | NOT_FOUND | 金融包查询写入，回调无支付交易号字段合同 | NOT_FOUND |
 | 退款 | BLOCKED | NOT_FOUND | 售后消息触发售后查询，不把申请当成到账 | NOT_FOUND |
@@ -77,7 +77,7 @@ PE-11 只读到 `trade_thirdparty_event` 主键尾部一行 `source_system=4`、
 
 ## 9. Kafka 与落库
 
-生产者是 `trade-ingress` 的 `thirdPartyCallbacks`，京东分区为 4。`VERIFIED_CODE`。消费组名在代码测试里出现过 `tradeAnalytics_callback`，生产消费位点 `NOT_FOUND`。原始字节进 Storage，事件行进 `trade_thirdparty_event`。Doris 目标表是既有 `dwd_trade_*`，没有京东样本到行的对照。
+生产者是 `trade-ingress` 的 `thirdPartyCallbacks`，京东分区为 4。`VERIFIED_CODE`。消费组名在代码测试里出现过 `tradeAnalytics_callback`，生产消费位点 `NOT_FOUND`。原始字节进 Storage，事件行进 `trade_thirdparty_event`。既有库清单里有 `dwd_trade_*`，没有京东样本到 Doris 行的对照。表存在不是本渠道的写入证据。
 
 重复通知：同一 `app_key` 加同一签名构成事件键。验签失败被回成功，平台不会重推，这条消息可能丢失。保存失败回 `-10000`，要求平台重试。这两条都是 `VERIFIED_CODE`，没有生产重试日志。
 
@@ -87,6 +87,7 @@ PE-11 只读到 `trade_thirdparty_event` 主键尾部一行 `source_system=4`、
 - 回调与订单事实之间隔着查询。查询失败时，来源行在而事实不在。
 - 未知消息类型仍可能被保存为 capture，但不进入事实映射。
 - 密文与明文两条 form 都在验签代码里，生产用哪一种没有样本。
+- 17:22 的一条 `pushDeliveryStatus` 只证明类型名入库。它不是完整报文，也不是全天流量。
 
 ## 11. 尚缺失证据
 

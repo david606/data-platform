@@ -30,7 +30,7 @@
 | PE-38 | [38-meituan-protocol-and-payload-audit.md](38-meituan-protocol-and-payload-audit.md) | 美团协议与原始报文证据链 | PARTIALLY_VERIFIED |
 | PE-39 | [39-jd-waimai-protocol-and-payload-audit.md](39-jd-waimai-protocol-and-payload-audit.md) | 京东外卖协议与报文 | PARTIALLY_VERIFIED |
 | PE-40 | [40-taobao-shangou-protocol-and-payload-audit.md](40-taobao-shangou-protocol-and-payload-audit.md) | 淘宝闪购协议与报文 | PARTIALLY_VERIFIED |
-| PE-41 | [41-pos-dine-in-protocol-and-payload-audit.md](41-pos-dine-in-protocol-and-payload-audit.md) | 富智云堂食协议与报文 | PARTIALLY_VERIFIED |
+| PE-41 | [41-pos-dine-in-protocol-and-payload-audit.md](41-pos-dine-in-protocol-and-payload-audit.md) | POS 接入证据。代码为富友/富智云，`orderType=03` 不是堂食订单 | PARTIALLY_VERIFIED |
 | PE-42 | [42-channel-integration-evidence-comparison.md](42-channel-integration-evidence-comparison.md) | 三渠道证据对比 | PARTIALLY_VERIFIED |
 
 没有把密码、Token、顾客身份信息写入这些文件。
