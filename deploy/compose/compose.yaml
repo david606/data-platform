@@ -107,6 +107,7 @@ services:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.service
       args: { MODULE_PATH: integration-tests/http-client-provider, ARTIFACT_ID: http-client-test-provider }
+    ports: ["127.0.0.1::8091"]
 
   http-client-test-consumer:
     <<: *app-defaults
