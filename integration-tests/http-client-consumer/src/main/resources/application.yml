@@ -9,6 +9,14 @@ spring:
         namespace: ${NACOS_NAMESPACE:}
         username: ${NACOS_USERNAME:}
         password: ${NACOS_PASSWORD:}
+      config:
+        server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:8848}
+        namespace: ${NACOS_NAMESPACE:}
+        username: ${NACOS_USERNAME:}
+        password: ${NACOS_PASSWORD:}
+  config:
+    import:
+      - "optional:nacos:${spring.application.name}.yaml?group=MTX_INTEGRATION_TEST&refreshEnabled=true"
 server:
   port: ${SERVER_PORT:8092}
 management:
