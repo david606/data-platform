@@ -25,4 +25,4 @@
 
 ## 阅读顺序
 
-从 [22-final-investigation-report.md](22-final-investigation-report.md) 看结论，再按 [manifest.md](manifest.md) 回溯证据。
+从 [22-final-investigation-report.md](22-final-investigation-report.md) 看结论，再按 [manifest.md](manifest.md) 回溯证据。美团报文证据链见 [38-meituan-protocol-and-payload-audit.md](38-meituan-protocol-and-payload-audit.md)，它不替代 `docs/integration/` 里的接入契约。

@@ -27,5 +27,6 @@
 | PE-20 | [20-v2-capability-gap-analysis.md](20-v2-capability-gap-analysis.md) | 与 V2 对照 | PARTIALLY_VERIFIED |
 | PE-21 | [21-v2-development-priorities.md](21-v2-development-priorities.md) | 开发优先级 | INFERRED |
 | PE-22 | [22-final-investigation-report.md](22-final-investigation-report.md) | 总结 | PARTIALLY_VERIFIED |
+| PE-38 | [38-meituan-protocol-and-payload-audit.md](38-meituan-protocol-and-payload-audit.md) | 美团协议与原始报文证据链 | PARTIALLY_VERIFIED |
 
 没有把密码、Token、顾客身份信息写入这些文件。
