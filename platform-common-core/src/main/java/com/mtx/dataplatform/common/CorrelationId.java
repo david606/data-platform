@@ -4,7 +4,7 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 
 /** Validated request correlation identifier shared by technical adapters. */
-public record CorrelationId(String value) {
+public record CorrelationId(String value) {\n    public static final String HEADER_NAME = "X-Correlation-Id";\n    public static final String MDC_KEY = "correlationId";
     private static final Pattern SAFE_VALUE = Pattern.compile("[A-Za-z0-9._:-]{1,128}");
 
     public CorrelationId {
