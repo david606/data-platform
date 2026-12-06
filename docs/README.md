@@ -68,7 +68,10 @@
 
 - [工程结构与 Maven 模块设计 V1.0](development/01-engineering-structure.md)：Monorepo 目录、共享模块、九个应用模块、依赖规则、测试与构建约定。
 - [工程骨架初始化记录 V1.0](development/02-engineering-skeleton.md)：初始 Maven 模块、九个应用启动入口、技术基线，以及构建、进程健康检查、Compose 运行和 CI 验收结果。
-- [08-04C-04 Nacos 服务发现真实环境集成验证报告](development/04-nacos-service-discovery-integration-verification.md)：记录 Nacos 3.3.0 兼容性核验、HTTP Client 集成测试拓扑、CI 证据与当前 BLOCKED 状态。\n- [服务间 HTTP Client 配置规范](development/03-http-client-configuration.md)：首期 HTTP Service Clients 的接口归属、服务名、超时、错误分类、关联上下文、安全和测试约束（Proposed）。\n\n### 已批准架构决策\n- [ADR-0001：首期服务间 HTTP 客户端选型](decisions/ADR-0001-http-client-selection.md)：已批准采用 Spring HTTP Service Clients + RestClient + Spring Cloud LoadBalancer + Nacos Discovery。
+- [08-04C-04 Nacos 服务发现与 HTTP Service Clients CI 集成验证报告](development/04-nacos-service-discovery-integration-verification.md)：记录 Nacos Server 2.5.3 / Client 3.1.1 的 CI 集成证据、HTTP Client 验收范围和生产环境验证边界。
+
+### 已批准架构决策
+- [ADR-0001：首期服务间 HTTP 客户端选型](decisions/ADR-0001-http-client-selection.md)：已批准采用 Spring HTTP Service Clients + RestClient + Spring Cloud LoadBalancer + Nacos Discovery，并明确当前 Starter 的 Correlation ID、Trace 与错误处理边界。
 
 ### 待建立的架构专项
 - 数据架构：业务概念模型、数据流、分层模型、物理模型和质量规则。
