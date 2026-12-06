@@ -5,7 +5,8 @@
 - **仓库**：`david606/data-platform`
 - **PR**：[PR #4](https://github.com/david606/data-platform/pull/4)（Draft，未合并）
 - **分支**：`feat/08-04c-http-client-starter`
-- **报告对应 HEAD**：`c6005e62f1ed1834d12c05614d4daf85370b5735`
+- **代码/配置核验 HEAD**：`c6005e62f1ed1834d12c05614d4daf85370b5735`
+- **当前 PR HEAD**：`3551d05e0ae8c95587394d3fccf244c90515ddd0`（后续仅新增本报告与索引、端口说明文档更正；Nacos/CI 测试代码基线仍为上述代码/配置 HEAD）
 - **基线**：Java 21 / Spring Boot 4.0.0 / Spring Cloud 2025.1.0 / Spring Cloud Alibaba 2025.1.0.0
 
 ## 1. 结论摘要
@@ -101,7 +102,7 @@ CI 中显式关闭 Nacos Client API 鉴权，仅用于隔离的临时测试环�
 | [Run #34](https://github.com/david606/data-platform/actions/runs/47601599787) | `4d913d47...` | Cancelled | 否 |
 | [Run #35](https://github.com/david606/data-platform/actions/runs/47601609652) | `64c042df...` | 当时 In Progress | 否；不是当前 HEAD，且不包含最后追加的 Nacos 故障恢复测试 |
 
-当前 PR HEAD 为 `c6005e62f1ed1834d12c05614d4daf85370b5735`。截至本报告编写时，未取得该 HEAD 对应的完整 CI 成功记录。
+当前 PR HEAD 为 `3551d05e0ae8c95587394d3fccf244c90515ddd0`；Nacos/CI 测试代码与配置基线为 `c6005e62f1ed1834d12c05614d4daf85370b5735`。截至本报告编写时，未取得当前代码/配置基线对应的完整 CI 成功记录。
 
 ## 6. 本轮已提交的变更
 
