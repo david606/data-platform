@@ -15,7 +15,7 @@
 | BE 健康 | `http://172.21.0.2:8040/api/health` 返回 OK | VERIFIED |
 | 内存与合并 | `mem_limit = 50%`；`be_custom.conf` 中累积合并和 Base 合并线程都是 2 | VERIFIED。与仓库部署说明一致 |
 | 管理接口 | `/rest/v2/manager/cluster/cluster_info/conn_info` 返回 401 | BLOCKED |
-| MySQL 协议 | 本机 `ubuntu` 连接 `9030` 被拒绝 | BLOCKED。没有 `SHOW CREATE TABLE`、`SHOW PARTITIONS`、`SHOW FRONTENDS` |
+| MySQL 协议 | 17:20，`doris_read_only`@`127.0.0.1` 登录。`VERSION()` 仍是 `5.7.99`，这是协议兼容号 | VERIFIED 登录。`SHOW FRONTENDS` 没有执行 |
 | FE `/api/bootstrap` | HTTP 200，但 version 和端口字段是空值 | 该接口不能用来证明版本。版本以 FE 指标为准 |
 
 ## 当时正在被访问的表
@@ -41,14 +41,28 @@
 
 这 11 秒不能代表全库对象，也不能代表没有别的用户。它能说明：现行写入账号 `doris_rw` 当时在写并查询 CDM 事实表；current 是被查询的名字；尾部没有 `ods_`、`dws_`、`ads_`。
 
-`update` 出现 11 次。没有 SQL 正文，不能区分这是显式 UPDATE 还是审计对导入的分类。Unique Key / Merge-on-Write 因此仍是 `BLOCKED`。
+`update` 出现 11 次。没有 SQL 正文，不能区分这是显式 UPDATE 还是审计对导入的分类。键模型见下一节，不再依赖这段审计。
 
 ## 历史对象清单
 
-2026-11-23 报告：`trade_warehouse` 基表 26 张、视图 11 个；`SELECT VERSION()` 的 `5.7.99` 是协议兼容号。视图定义当时要从 `information_schema.views` 读。该清单今天没有重导。12 月 4 日 Doris SQL 是否已执行，`BLOCKED`。
+2026-12-06 17:20 的 `information_schema.tables`：`trade_warehouse` 基表 27 张、视图 12 个。相对 11 月 23 日的 26 张基表和 11 个视图，新增 `dws_trade_shop_daily_reconciliation_v1` 及其 `*_current` 视图，创建时间都是 2026-12-04 18:05:31。基表 `UPDATE_TIME` 是 2026-12-06 10:00:37。没有 `ods_` 或 `ads_` 前缀。
+
+`TABLE_ROWS` 是 FE 元数据数字，不是 `COUNT(*)`。订单事实 16,445,164，订单商品 40,158,015，支付 12,641,460，优惠 9,400,031，退款 159,287，退款商品 120,250，团购核销 482,067，充值 62,489，结算 37，投诉 0，门店日对账 1,302。投诉表 `DATA_LENGTH` 也是 0，最近元数据时间是 2026-12-01 00:03:00。
+
+抽查的建表子句：
+
+| 表 | 模型 |
+|---|---|
+| `dwd_trade_order_fact_v1` | `UNIQUE KEY(order_created_date, platform_code, platform_order_id)`，按日期范围分区，16 桶，`enable_unique_key_merge_on_write=true`，副本 `tag.location.default: 1` |
+| `dwd_trade_order_item_fact_v1` | 在订单键后加 `item_line_key`，同样是 Merge-on-Write，16 桶 |
+| `dwd_trade_payment_fact_v1` | `UNIQUE KEY(payment_date, platform_code, payment_id, payment_line_key)`，8 桶，Merge-on-Write |
+| `dwd_trade_refund_fact_v1` | `UNIQUE KEY(refund_date, platform_code, refund_id)`，8 桶，Merge-on-Write |
+| `dws_trade_shop_daily_reconciliation_v1` | `UNIQUE KEY(business_date, brand_id, internal_shop_id)`，按天自动分区，4 桶，Merge-on-Write |
+
+`dwd_trade_order_fact_v1` 已有 `payment_fee_amount` 和 `merchant_income_amount`，类型都是可空 `bigint`。`dwd_trade_order_fact_current` 的视图定义包含这两列。其余表没有逐列重放。
 
 仓库写明物理事实版本是 `v1`，查询走 `*_current`。生产 Analytics YAML 写 `doris-facts-physical-version: v1`，`target-modes.v1: STREAM_LOAD`，默认模式 `JDBC`。运行中的 `dorisDataSource` 为 UP，与“Analytics 正在使用这条连接”一致。Stream Load 是否在那 11 秒内发生，审计分类没有单独的 stream 关键字，状态 `NOT_FOUND`。
 
 ## 分层
 
-生产命名里有 `dwd_` 和 `dim_` 的历史设计。本次审计尾部只看到 `dwd_trade_*`。没有证据表明 ODS、DWS、ADS 已经建成独立层。旧 Flink 版本表是否还在，本次 `BLOCKED`。
+当前库里有 `dim_`、`dwd_` 和一张 `dws_`。没有 `ods_`、`ads_`。这不是完整的五层数仓。旧 Flink 版本表没有按历史名单逐个重对，这次返回的表名里没有另一套 `v0` 事实表。

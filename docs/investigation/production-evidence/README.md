@@ -3,7 +3,7 @@
 - 文档类型：调查记录。不是 V2 架构权威文档，不能覆盖 `docs/architecture/` 或 `docs/integration/`。
 - 调查对象：旧系统 `trade-flow`，仓库 `main`，HEAD `240f117ee32e092d94129f1a22a91e3429866341`（2026-12-05 18:22:42 +0800），工作区干净。
 - 归档仓库：MTX Data Platform V2，分支 `feat/meituan-waimai-ingestion`。成果只写在本目录。
-- 采集窗口：2026-12-06 16:42:34 至 16:45:55 +0800。此后按要求停止生产主机访问，没有再连生产。
+- 采集窗口：2026-12-06 16:42:34 至 16:45:55 +0800 的主机只读检查。17:20:33 至 17:22:40 +0800 经本机 SSH 隧道补做了 MySQL 与 Doris 的只读元数据查询，账号分别是 `flink_cdc` 和 `doris_read_only`。没有执行写入、DDL 或 `COUNT(*)`。
 - 维护：下次获得生产只读窗口时复核标成 `BLOCKED` 或 `PARTIALLY_VERIFIED` 的项。本目录不进入日常开发上下文。
 
 ## 准入

@@ -1,6 +1,6 @@
 # 证据清单
 
-采集窗口：2026-12-06 16:42:34–16:45:55 +0800。窗口结束后没有新的生产证据。
+采集窗口：2026-12-06 16:42:34–16:45:55 +0800 的主机检查，以及 17:20:33–17:22:40 +0800 的 MySQL / Doris 只读元数据查询。
 
 | 编号 | 文件 | 范围 | 最高状态 |
 |---|---|---|---|
@@ -15,9 +15,9 @@
 | PE-08 | [08-payment-business-rules.md](08-payment-business-rules.md) | 支付规则 | INFERRED |
 | PE-09 | [09-refund-business-rules.md](09-refund-business-rules.md) | 退款规则 | INFERRED |
 | PE-10 | [10-promotion-and-amount-rules.md](10-promotion-and-amount-rules.md) | 优惠与金额 | INFERRED |
-| PE-11 | [11-real-business-lifecycle-cases.md](11-real-business-lifecycle-cases.md) | 生命周期案例 | BLOCKED |
-| PE-12 | [12-mysql-production-data-inventory.md](12-mysql-production-data-inventory.md) | MySQL 版本与历史结构 | PARTIALLY_VERIFIED |
-| PE-13 | [13-doris-production-data-inventory.md](13-doris-production-data-inventory.md) | Doris 版本与当时写入表 | PARTIALLY_VERIFIED |
+| PE-11 | [11-real-business-lifecycle-cases.md](11-real-business-lifecycle-cases.md) | 主键尾部的实时事件 | PARTIALLY_VERIFIED |
+| PE-12 | [12-mysql-production-data-inventory.md](12-mysql-production-data-inventory.md) | MySQL 当前库表 | PARTIALLY_VERIFIED |
+| PE-13 | [13-doris-production-data-inventory.md](13-doris-production-data-inventory.md) | Doris 当前库表与键模型 | PARTIALLY_VERIFIED |
 | PE-14 | [14-data-sync-and-quality.md](14-data-sync-and-quality.md) | 同步与质量 | PARTIALLY_VERIFIED |
 | PE-15 | [15-scheduler-and-recovery.md](15-scheduler-and-recovery.md) | 调度 | INFERRED |
 | PE-16 | [16-idempotency-and-exception-handling.md](16-idempotency-and-exception-handling.md) | 幂等与异常 | INFERRED |

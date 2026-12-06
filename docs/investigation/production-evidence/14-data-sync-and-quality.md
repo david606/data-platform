@@ -22,6 +22,6 @@
 
 ## 质量
 
-总览和 12 月 3 日脚本名 `trade-analytics-quality-retirement-2026-12-03.sql` 提示质量表可能在退役。11 月 23 日库里还有 `trade_analysis_quality_*` 四张表。脚本是否执行，`BLOCKED`。因此不能说质量检查仍在跑，也不能说已经删除。
+`trade_analytics` 里四张 `trade_analysis_quality_*` 已经不在。质量检查因此不能再说还落在这四张表上。`trade_query` 另有四张 `quality_*` 表，`quality_run` 的 `UPDATE_TIME` 是 2026-12-06 12:00:08。
 
-没有看到独立的 MySQL 与 Doris 对账作业成功记录。门店日对账是设计中的每日 10:00 任务，不是本次执行证据。
+`dws_trade_shop_daily_reconciliation_v1` 的 `UPDATE_TIME` 是 2026-12-06 10:00:37，和设计中的每天 10:00 对上了时间，不能代替对账结果正确的证明。没有做 MySQL 与 Doris 的逐行对账。

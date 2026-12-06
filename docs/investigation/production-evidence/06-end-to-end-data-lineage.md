@@ -10,7 +10,7 @@
 |---|---|---|---|---|---|---|
 | 外部回调入口 | 调用方未在窗口内抓包 | Nginx `172.21.0.7:10000` | HTTP | Nginx 1.24.0 | `/order/`、`/payment/`、`/fzy/`、`/tb/`、`/mt/`、`/jd/` | VERIFIED 路由存在 |
 | Nginx 到 Ingress | `trade_ingress_active` | `127.0.0.1:8125` | HTTP | `trade-ingress` `777-trade_ingress` | context-path `/trade-ingress` | VERIFIED。ping 经 18115 仍落到该实例 |
-| 原文与来源事件 | Ingress | 本机 MySQL | JDBC 池健康为 UP | Ingress | 仓库表 `trade_storage*`、`trade_thirdparty_event`、`trade_order_event`、`trade_payment_event` | PARTIALLY_VERIFIED。池是 UP，表是否仍是这些名字没有重查 |
+| 原文与来源事件 | Ingress | 本机 MySQL | JDBC 池健康为 UP | Ingress | `trade_storage` 及 100+100 分表、`trade_thirdparty_event`、`trade_order_event`、`trade_payment_event` 都在 | VERIFIED 表存在。一行原文没有读出 |
 | 回调运输 | Ingress | Analytics | Kafka `172.21.0.8:9092`，代码另有 MySQL fallback | 两端 `kafkaDelay` UP | 代码 Topic `tradeIngress_thirdPartyCallbacks` | PARTIALLY_VERIFIED。Broker 在，Topic 全名未可靠列出 |
 | 补拉唤醒 | Analytics | Analytics | 代码中的 `tradePickupDue` 延迟 Topic | Analytics | 生产 Metadata 解出 `tradeAnalytics_tradePickupDue_delay300s_dlt` | PARTIALLY_VERIFIED |
 | 分析账本 | Analytics | 本机 MySQL `trade_analytics` | JDBC | Analytics `778-trade_analytics` | `analyticsDataSource` UP | PARTIALLY_VERIFIED。库名来自仓库 YAML |

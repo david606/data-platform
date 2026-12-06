@@ -6,6 +6,8 @@
 
 证据 PE-15-001：2026-12-06 16:45，Analytics 与 Ingress 为 running。调度平台进程 `NOT_FOUND`。
 
+`dws_trade_shop_daily_reconciliation_v1` 在 2026-12-06 10:00:37 有元数据更新。这只说明该表在接近 10:00 被写过，不说明 Cron 每次都成功。
+
 ## 代码中的任务
 
 状态 `INFERRED`。清单来自 `ClusterScheduledAdoptionContractTest` 和总览，对应 HEAD `240f117e`。
