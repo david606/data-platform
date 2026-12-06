@@ -19,7 +19,7 @@ x-app-defaults: &app-defaults
 
 services:
   nacos:
-    image: nacos/nacos-server:v2.5.1
+    image: nacos/nacos-server:v3.3.0
     restart: unless-stopped
     environment:
       MODE: standalone
@@ -28,6 +28,7 @@ services:
       NACOS_AUTH_IDENTITY_KEY: ${NACOS_AUTH_IDENTITY_KEY:-nacosServerIdentity}
       NACOS_AUTH_IDENTITY_VALUE: ${NACOS_AUTH_IDENTITY_VALUE:-local-only-change-me}
     ports:
+      - "127.0.0.1:8080:8080"
       - "127.0.0.1:8848:8848"
     volumes:
       - nacos-data:/home/nacos/data
@@ -97,6 +98,21 @@ services:
       dockerfile: deploy/docker/Dockerfile.service
       args: { MODULE_PATH: services/data-service, ARTIFACT_ID: data-service }
     ports: ["127.0.0.1:8089:8089"]
+
+  http-client-test-provider:
+    <<: *app-defaults
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.service
+      args: { MODULE_PATH: integration-tests/http-client-provider, ARTIFACT_ID: http-client-test-provider }
+
+  http-client-test-consumer:
+    <<: *app-defaults
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.service
+      args: { MODULE_PATH: integration-tests/http-client-consumer, ARTIFACT_ID: http-client-test-consumer }
+    ports: ["127.0.0.1:8092:8092"]
 
 networks:
   platform:
