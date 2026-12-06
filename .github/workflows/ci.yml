@@ -44,7 +44,7 @@ jobs:
             echo "Unexpected OpenFeign dependency found in HTTP client starter or gateway dependency tree"
             exit 1
           fi
-          if ! grep -E 'com\\.alibaba\\.nacos:nacos-client:jar:3\\.1\\.1' "$gateway_tree"; then
+          if ! grep -E 'com\.alibaba\\.nacos:nacos-client:jar:3\.1\.1' "$gateway_tree"; then
             echo "Expected Nacos Client 3.1.1 was not found in the resolved gateway dependency tree"
             exit 1
           fi
@@ -92,8 +92,8 @@ jobs:
             jq -e '.code == 0 and .data == true' <<< "$response" >/dev/null
           }
 
-          provider_config="$(printf 'mtx:\\n  integration:\\n    provider-banner: provider-config-v1\\n')"
-          consumer_config="$(printf 'mtx:\\n  integration:\\n    consumer-banner: consumer-config-v1\\n')"
+          provider_config="$(printf 'mtx:\n  integration:\n    provider-banner: provider-config-v1\n')"
+          consumer_config="$(printf 'mtx:\n  integration:\n    consumer-banner: consumer-config-v1\n')"
           publish_config "http-client-test-provider.yaml" "$provider_config"
           publish_config "http-client-test-consumer.yaml" "$consumer_config"
       - name: Start applications
@@ -182,8 +182,8 @@ jobs:
               --data-urlencode "content=$config_content")"
             jq -e '.code == 0 and .data == true' <<< "$response" >/dev/null
           }
-          provider_config="$(printf 'mtx:\\n  integration:\\n    provider-banner: provider-config-v2\\n')"
-          consumer_config="$(printf 'mtx:\\n  integration:\\n    consumer-banner: consumer-config-v2\\n')"
+          provider_config="$(printf 'mtx:\n  integration:\n    provider-banner: provider-config-v2\n')"
+          consumer_config="$(printf 'mtx:\n  integration:\n    consumer-banner: consumer-config-v2\n')"
           publish_config "http-client-test-provider.yaml" "$provider_config"
           publish_config "http-client-test-consumer.yaml" "$consumer_config"
 
