@@ -94,6 +94,16 @@ jobs:
               exit 1
             fi
           done
+      - name: Start isolated HTTP Client integration environment
+        run: docker compose -f deploy/compose/http-client-test.yaml up -d --build --scale provider=2
+      - name: Verify HTTP Client service discovery, load balancing, and Correlation ID
+        run: bash deploy/scripts/verify-http-client-integration.sh
+      - name: Collect HTTP Client integration logs on failure
+        if: failure()
+        run: docker compose -f deploy/compose/http-client-test.yaml logs --no-color
+      - name: Stop HTTP Client integration environment
+        if: always()
+        run: docker compose -f deploy/compose/http-client-test.yaml down -v
       - name: Collect Compose logs on failure
         if: failure()
         run: docker compose -f deploy/compose/compose.yaml logs --no-color
