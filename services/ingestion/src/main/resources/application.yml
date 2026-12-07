@@ -1,4 +1,10 @@
 spring:
+  datasource:
+    url: ${INGESTION_DB_URL:jdbc:mysql://127.0.0.1:3306/ingestion_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8}
+    username: ${INGESTION_DB_USERNAME:ingestion_app}
+    password: ${INGESTION_DB_PASSWORD}
+    hikari:
+      connection-timeout: 5000
   application:
     name: ingestion
   cloud:
