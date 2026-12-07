@@ -1,12 +1,13 @@
-# 08-04C-02：服务间 HTTP Client 配置规范（提议稿）
+# 08-04C-02：服务间 HTTP Client 配置基线
 
-> **状态：Proposed，依赖 ADR-0001 获批后生效。**
+> **状态：实施基线（ADR-0001 已 Accepted）。**
+> 本文中的首期技术选型与基础配置约束已经生效；具体能力的验证状态以本文标注为准，未验证事项不得视为生产就绪。
 > 适用范围：平台内部同步 HTTP 服务间调用。
 > 技术候选：Spring HTTP Service Clients + RestClient + Spring Cloud LoadBalancer + Nacos Discovery。
 > 关联决策：[ADR-0001 首期服务间 HTTP 客户端选型](../decisions/ADR-0001-http-client-selection.md)。
 > 验证依据：[08-04B POC Run #8](https://github.com/david606/data-platform/actions/runs/47599715356)。
 
-本文定义统一配置和代码组织约束，不表示相关 Starter 或正式服务依赖已经实现。
+本文定义首期统一配置和代码组织约束。`platform-http-client-starter` 已建立并纳入工程，且已通过当前 Compose/CI 集成验收；这不等于所有业务服务均已接入，也不等于生产部署、安全和容量验收完成。
 
 ## 1. 目标与非目标
 
@@ -24,7 +25,7 @@
 
 ## 2. 配置架构建议
 
-建议新增平台模块 `platform-http-client-starter`，作为可选基础设施 Starter，由需要发起内部 HTTP 调用的服务显式依赖。
+平台模块 `platform-http-client-starter` 已建立，作为可选基础设施 Starter，由确有内部同步 HTTP 调用需求的服务显式依赖。当前 CI 已验证 Starter 与 Nacos Server 2.5.3 的集成；是否由具体业务服务引入，仍按实际调用需求逐个决定。
 
 职责：
 1. 提供基于 Spring Boot HTTP Service Clients / RestClient 的统一配置入口；
@@ -68,7 +69,7 @@ calling-service
 6. 不允许业务代码自行拼接实例 IP、端口或从注册中心直接查询实例后发起请求。
 7. 不允许在 Controller/业务方法中临时创建 RestClient；客户端创建与基础设施配置统一管理。
 
-POC 已验证的注册方式为 `@ImportHttpServices(group = "<service-name>", types = ...)`。正式实现可沿用该方式，也可在多个客户端接口时评估统一扫描/注册机制；不得为追求自动扫描引入不必要的复杂框架。
+独立 POC 验证过 `@ImportHttpServices(group = "<service-name>", types = ...)` 注册方式。正式 Starter 的具体注册实现以代码为准；后续新增客户端时不得为追求自动扫描引入不必要的复杂框架。
 
 ## 4. 服务名与环境配置
 
@@ -126,7 +127,7 @@ spring:
 - 首期至少记录下游服务名、接口操作、HTTP 状态类别、结果分类和耗时。
 - 指标标签不得使用订单号、用户 ID、完整 URL、Trace ID 等高基数字段。
 - 日志禁止记录认证令牌、Cookie、密码、密钥和未经脱敏的业务敏感字段。
-- POC 当前只验证显式 Trace Header 传递；W3C Trace Context、Span 关联和指标完整性仍需正式集成测试。
+- 当前 Starter CI 已验证 `X-Correlation-Id` 端到端传播，但这属于业务 Correlation ID，不等同于 W3C Trace Context。W3C Trace Context、Span 关联和指标完整性仍需独立正式集成测试。
 
 ## 8. 重试、熔断与并发隔离
 
@@ -153,19 +154,33 @@ spring:
 
 | 测试类别 | 最低验收 |
 |---|---|
-| 服务发现 | 使用 Nacos 服务名调用，不依赖固定实例地址 |
-| 负载均衡 | 多实例可被选中；实例下线后客户端最终收敛 |
-| 请求契约 | GET/POST、JSON 序列化、参数和 Header 正确 |
+| 服务发现 | 使用 Nacos 服务名调用，不依赖固定实例地址 | 已由 Starter CI 集成场景验证 |
+| 负载均衡 | 多实例可被选中；实例下线后客户端最终收敛 | 已由 Starter CI 验证双实例、缩容/恢复场景 |
+| 请求契约 | GET/POST、JSON 序列化、参数和 Header 正确 | Starter CI 已覆盖服务名 HTTP 调用及 Correlation ID Header；具体业务 API 契约由调用方测试 |
 | 超时 | 连接超时与读取超时分别验证 |
 | 错误分类 | 下游 4xx/5xx 与连接失败/超时分类正确 |
-| Trace | Trace Context 与业务 Correlation ID 分别验证 |
+| Trace | Trace Context 与业务 Correlation ID 分别验证 | Correlation ID 已验证；W3C Trace Context / Span 仍待验证 |
 | 安全 | 凭证不进入日志；TLS/身份认证按生产安全方案测试 |
 | 兼容性 | 在锁定的 Java / Boot / Cloud / SCA / Nacos 版本组合下运行 |
 | 配置 | 默认值、下游覆盖、非法值与缺失配置行为明确 |
 
 每个调用方服务应对自己的客户端适配器编写契约测试；平台 Starter 负责通用配置与基础设施集成测试。Mock 测试不能替代至少一条真实 Nacos + Provider 的集成测试。
 
-## 11. 尚未冻结的实现选择
+## 11. 已验证能力与未验证事项
+
+| 能力 | 当前状态 | 说明 |
+|---|---|---|
+| ADR-0001 技术选型 | Accepted | 首期采用 Spring HTTP Service Clients + RestClient + Spring Cloud LoadBalancer + Nacos Discovery |
+| Starter 模块 | 已实现 | 已纳入工程模块与平台依赖管理；按需引入 |
+| Nacos 2.5.3 集成 | CI 已验证 | Starter 主 Compose/CI 使用 Nacos Server 2.5.3；不等于生产部署验收 |
+| 服务名调用与负载均衡 | CI 已验证 | 覆盖双实例、缩容/恢复及服务生命周期场景 |
+| Correlation ID | CI 已验证 | 覆盖 `X-Correlation-Id` 传播与自定义拦截器退让行为 |
+| W3C Trace Context / Span | 未验证 | 不得将 Correlation ID 传播等同于分布式追踪完整传播 |
+| 生产身份认证、TLS/mTLS | 未验证 | 生产互调前需完成安全方案和验证 |
+| 连接池容量、并发压力、故障注入及生产 SLA | 未验证 | 需基于实际调用规模专项验收 |
+| 真实业务服务调用 | 待验收 | 需要在实际 U04/U07/U08 等服务调用场景中验证契约、超时、错误映射和链路上下文 |
+
+## 12. 尚未冻结的实现选择
 
 | 事项 | 当前处理 |
 |---|---|
@@ -180,9 +195,12 @@ spring:
 
 ## 12. 实施顺序
 
-ADR-0001 获批后：
-1. 建立 `platform-http-client-starter`，先实现最小自动配置与配置属性绑定；
-2. 在一个调用方/Provider 服务对中验证真实 Nacos 服务名调用；
-3. 加入超时、错误分类和 Trace Context 集成测试；
-4. 通过后再让其他确有同步调用需求的服务按需引入；
-5. 不要求九个服务为了形式统一而全部引入 HTTP Client Starter。
+ADR-0001 已获批准，Starter 最小实现及当前自动化集成验收已完成。后续实施顺序：
+1. 在真实业务服务调用场景中接入 Starter，优先选择确有同步 HTTP 依赖的一组服务；
+2. 验证实际业务 API 契约、连接/读取超时、错误分类及服务不可用行为；
+3. 独立补齐 W3C Trace Context / Span 传播验证，不以 Correlation ID 测试替代；
+4. 在生产接入前完成服务身份认证、TLS/证书、日志脱敏和安全审批；
+5. 根据实际并发和资源数据完成连接池、容量与故障隔离评估；
+6. 通过后再让其他确有同步调用需求的服务按需引入；不要求九个服务为了形式统一而全部引入 Starter。
+
+说明：独立 08-04B POC Run #8 使用 Nacos Server 2.5.1；当前 Starter CI 已另行使用 Nacos Server 2.5.3。两项证据不可混写。
