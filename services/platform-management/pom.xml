@@ -6,6 +6,7 @@
   <artifactId>platform-management-service</artifactId>
   <name>Platform Management Service</name>
   <dependencies>
+    <dependency><groupId>com.alibaba.cloud</groupId><artifactId>spring-cloud-starter-alibaba-nacos-discovery</artifactId></dependency>
     <dependency><groupId>com.mtx.dataplatform</groupId><artifactId>platform-contracts</artifactId></dependency>
     <dependency><groupId>com.mtx.dataplatform</groupId><artifactId>platform-common-core</artifactId></dependency>
     <dependency><groupId>com.mtx.dataplatform</groupId><artifactId>platform-observability-starter</artifactId></dependency>
