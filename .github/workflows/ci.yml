@@ -16,6 +16,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -29,30 +30,127 @@ jobs:
         run: docker compose -f deploy/compose/compose.yaml config --quiet
       - name: Verify reactor
         run: ./mvnw -B -ntp clean verify
-      - name: Start Nacos and all services
-        run: docker compose -f deploy/compose/compose.yaml up -d --build
-      - name: Verify health, Nacos registration, and graceful deregistration
+      - name: Capture resolved dependency trees
         shell: bash
         run: |
           set -euo pipefail
-          compose_file=deploy/compose/compose.yaml
-          services=(gateway identity platform-management ingestion pipeline scheduler task-control worker-runtime data-service)
-          ports=(8081 8082 8083 8084 8085 8086 8087 8088 8089)
+          ./mvnw -B -ntp -pl platform-http-client-starter org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree -Dverbose -DoutputFile=target/http-client-starter-dependency-tree.txt
+          ./mvnw -B -ntp -pl services/gateway org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree -Dverbose -DoutputFile=target/gateway-dependency-tree.txt
+          starter_tree="platform-http-client-starter/target/http-client-starter-dependency-tree.txt"
+          gateway_tree="services/gateway/target/gateway-dependency-tree.txt"
+          test -s "$starter_tree"
+          test -s "$gateway_tree"
+          if grep -E 'spring-cloud-starter-openfeign|spring-cloud-openfeign-core' "$starter_tree" "$gateway_tree"; then
+            echo "Unexpected OpenFeign dependency found in HTTP client starter or gateway dependency tree"
+            exit 1
+          fi
+          if ! grep -E 'com\.alibaba\.nacos:nacos-client:jar:3\.1\.1' "$gateway_tree"; then
+            echo "Expected Nacos Client 3.1.1 was not found in the resolved gateway dependency tree"
+            exit 1
+          fi
+      - name: Upload resolved dependency trees
+        uses: actions/upload-artifact@v4
+        with:
+          name: resolved-dependency-trees
+          path: |
+            platform-http-client-starter/target/http-client-starter-dependency-tree.txt
+            services/gateway/target/gateway-dependency-tree.txt
+          if-no-files-found: error
+          retention-days: 30
+      - name: Start Nacos and seed POC configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          export NACOS_AUTH_ENABLE=false
+          export NACOS_AUTH_TOKEN="$(openssl rand -base64 32)"
+          export NACOS_AUTH_IDENTITY_KEY="ciNacosServerIdentity"
+          export NACOS_AUTH_IDENTITY_VALUE="$(openssl rand -hex 24)"
+          docker compose -f deploy/compose/compose.yaml up -d nacos
 
+          curl_ci() { curl --connect-timeout 3 --max-time 10 "$@"; }
+          ready=false
           for attempt in $(seq 1 90); do
-            if curl -fsS http://127.0.0.1:8848/nacos/v1/console/health/readiness >/dev/null; then
+            if curl_ci -fsS http://127.0.0.1:8848/nacos/actuator/health | jq -e '.status == "UP"' >/dev/null; then
+              ready=true
               break
             fi
             sleep 2
           done
-          curl -fsS http://127.0.0.1:8848/nacos/v1/console/health/readiness >/dev/null
+          if [ "$ready" != true ]; then
+            echo "Nacos did not become ready before config seeding"
+            exit 1
+          fi
 
-          for index in "${!services[@]}"; do
-            service="${services[$index]}"
-            port="${ports[$index]}"
+          echo "Waiting for Nacos gRPC naming/config ports"
+          nacos_container="$(docker compose -f deploy/compose/compose.yaml ps -q nacos)"
+          grpc_ready=false
+          for attempt in $(seq 1 90); do
+            if docker exec "$nacos_container" bash -c 'echo > /dev/tcp/127.0.0.1/9848' >/dev/null 2>&1; then
+              grpc_ready=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$grpc_ready" != true ]; then
+            echo "Nacos HTTP health is UP but gRPC port 9848 is not accepting connections"
+            exit 1
+          fi
+
+          publish_config() {
+            local data_id="$1"
+            local config_content="$2"
+            local response
+            response="$(curl_ci -fsS -X POST 'http://127.0.0.1:8848/nacos/v2/cs/config' \
+              --data-urlencode "dataId=$data_id" \
+              --data-urlencode "group=MTX_INTEGRATION_TEST" \
+              --data-urlencode "content=$config_content")"
+            jq -e '.code == 0 and .data == true' <<< "$response" >/dev/null
+          }
+
+          provider_config="$(printf 'mtx:\n  integration:\n    provider-banner: provider-config-v1\n')"
+          consumer_config="$(printf 'mtx:\n  integration:\n    consumer-banner: consumer-config-v1\n')"
+          publish_config "http-client-test-provider.yaml" "$provider_config"
+          publish_config "http-client-test-consumer.yaml" "$consumer_config"
+      - name: Start applications
+        run: >-
+          docker compose -f deploy/compose/compose.yaml up -d --build --no-deps
+          --scale http-client-test-provider=2
+          gateway identity platform-management ingestion pipeline scheduler
+          task-control worker-runtime data-service
+          http-client-test-provider http-client-test-consumer
+      - name: Verify health, Nacos registration, HTTP service discovery, load balancing, and lifecycle
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl_ci() { curl --connect-timeout 3 --max-time 10 "$@"; }
+          compose_file=deploy/compose/compose.yaml
+          app_services=(gateway identity platform-management ingestion pipeline scheduler task-control worker-runtime data-service)
+          app_ports=(8081 8082 8083 8084 8085 8086 8087 8088 8089)
+          all_services=(gateway identity platform-management ingestion pipeline scheduler task-control worker-runtime data-service http-client-test-provider http-client-test-consumer)
+
+          provider_probe_url() {
+            local index="$1"
+            local mapping
+            mapping="$(docker compose -f "$compose_file" port --index "$index" http-client-test-provider 8091)"
+            printf 'http://127.0.0.1:%s' "${mapping##*:}"
+          }
+
+          echo "[1/9] Waiting for Nacos readiness"
+          for attempt in $(seq 1 90); do
+            if curl_ci -fsS http://127.0.0.1:8848/nacos/actuator/health | jq -e '.status == "UP"' >/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          curl_ci -fsS http://127.0.0.1:8848/nacos/actuator/health | jq -e '.status == "UP"' >/dev/null
+
+          echo "[2/9] Waiting for application readiness"
+          for index in "${!app_services[@]}"; do
+            service="${app_services[$index]}"
+            port="${app_ports[$index]}"
             healthy=false
             for attempt in $(seq 1 90); do
-              if curl -fsS "http://127.0.0.1:${port}/actuator/health/readiness" | jq -e '.status == "UP"' >/dev/null; then
+              if curl_ci -fsS "http://127.0.0.1:${port}/actuator/health/readiness" | jq -e '.status == "UP"' >/dev/null; then
                 healthy=true
                 break
               fi
@@ -62,28 +160,223 @@ jobs:
               echo "Readiness failed: $service"
               exit 1
             fi
+          done
 
+          echo "[3/9] Waiting for initial Nacos registrations"
+          for service in "${all_services[@]}"; do
+            expected=1
+            if [ "$service" = "http-client-test-provider" ]; then expected=2; fi
             registered=false
             for attempt in $(seq 1 90); do
-              registry="$(curl -fsS "http://127.0.0.1:8848/nacos/v1/ns/instance/list?serviceName=${service}&groupName=DEFAULT_GROUP")"
-              if jq -e '[.hosts[]? | select(.healthy == true)] | length > 0' <<< "$registry" >/dev/null; then
+              registry="$(curl_ci -fsS "http://127.0.0.1:8848/nacos/v2/ns/instance/list?serviceName=${service}")"
+              if jq -e --argjson expected "$expected" '[.data.hosts[]? | select(.healthy == true and .enabled == true)] | length >= $expected' <<< "$registry" >/dev/null; then
                 registered=true
                 break
               fi
               sleep 2
             done
             if [ "$registered" != true ]; then
-              echo "Nacos registration failed: $service"
+              echo "Nacos registration failed: $service (expected healthy instances: $expected)"
               exit 1
             fi
           done
 
-          docker compose -f "$compose_file" stop "${services[@]}"
-          for service in "${services[@]}"; do
-            deregistered=false
+          echo "[4/9] Checking HTTP consumer readiness"
+          consumer_ready=false
+          for attempt in $(seq 1 90); do
+            if curl_ci -fsS http://127.0.0.1:8092/actuator/health/readiness | jq -e '.status == "UP"' >/dev/null; then
+              consumer_ready=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$consumer_ready" != true ]; then
+            echo "HTTP client test consumer readiness failed"
+            exit 1
+          fi
+
+          echo "[5/9] Checking Nacos config import and dynamic refresh"
+          provider_url_1="$(provider_probe_url 1)"
+          provider_url_2="$(provider_probe_url 2)"
+          curl_ci -fsS "$provider_url_1/config/probe" | jq -e '.application == "http-client-test-provider" and .banner == "provider-config-v1"' >/dev/null
+          curl_ci -fsS "$provider_url_2/config/probe" | jq -e '.application == "http-client-test-provider" and .banner == "provider-config-v1"' >/dev/null
+          curl_ci -fsS http://127.0.0.1:8092/config/probe | jq -e '.application == "http-client-test-consumer" and .banner == "consumer-config-v1"' >/dev/null
+
+          publish_config() {
+            local data_id="$1"
+            local config_content="$2"
+            local response
+            response="$(curl_ci -fsS -X POST 'http://127.0.0.1:8848/nacos/v2/cs/config' \
+              --data-urlencode "dataId=$data_id" \
+              --data-urlencode "group=MTX_INTEGRATION_TEST" \
+              --data-urlencode "content=$config_content")"
+            jq -e '.code == 0 and .data == true' <<< "$response" >/dev/null
+          }
+          provider_config="$(printf 'mtx:\n  integration:\n    provider-banner: provider-config-v2\n')"
+          consumer_config="$(printf 'mtx:\n  integration:\n    consumer-banner: consumer-config-v2\n')"
+          publish_config "http-client-test-provider.yaml" "$provider_config"
+          publish_config "http-client-test-consumer.yaml" "$consumer_config"
+
+          refreshed=false
+          for attempt in $(seq 1 45); do
+            provider_value_1="$(curl_ci -fsS "$provider_url_1/config/probe")"
+            provider_value_2="$(curl_ci -fsS "$provider_url_2/config/probe")"
+            consumer_value="$(curl_ci -fsS http://127.0.0.1:8092/config/probe)"
+            if jq -e '.banner == "provider-config-v2"' <<< "$provider_value_1" >/dev/null && \
+               jq -e '.banner == "provider-config-v2"' <<< "$provider_value_2" >/dev/null && \
+               jq -e '.banner == "consumer-config-v2"' <<< "$consumer_value" >/dev/null; then
+              refreshed=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$refreshed" != true ]; then
+            echo "Nacos dynamic refresh did not converge for both test applications"
+            echo "Provider instance 1: $provider_value_1"
+            echo "Provider instance 2: $provider_value_2"
+            echo "Consumer: $consumer_value"
+            exit 1
+          fi
+
+          echo "[6/9] Checking load balancing and correlation propagation"
+          seen_instances="$(mktemp)"
+          for attempt in $(seq 1 24); do
+            response="$(curl_ci -fsS -H 'X-Correlation-Id: ci-correlation-20261206' http://127.0.0.1:8092/test/call)"
+            jq -e '.service == "http-client-test-provider" and .correlationId == "ci-correlation-20261206" and (.instance | length > 0)' <<< "$response" >/dev/null
+            jq -r '.instance' <<< "$response" >> "$seen_instances"
+          done
+          distinct_instances="$(sort -u "$seen_instances" | wc -l | tr -d ' ')"
+          if [ "$distinct_instances" -lt 2 ]; then
+            echo "Load balancing did not reach both provider instances; observed: $distinct_instances"
+            cat "$seen_instances"
+            exit 1
+          fi
+
+          echo "[7/9] Checking provider stop and recovery"
+          provider_ids=($(docker compose -f "$compose_file" ps -q http-client-test-provider))
+          if [ "${#provider_ids[@]}" -ne 2 ]; then
+            echo "Expected two provider containers, found ${#provider_ids[@]}"
+            exit 1
+          fi
+          stopped_hostname="$(docker exec "${provider_ids[0]}" printenv HOSTNAME)"
+          docker stop "${provider_ids[0]}" >/dev/null
+
+          remaining_instance=false
+          for attempt in $(seq 1 90); do
+            registry="$(curl_ci -fsS 'http://127.0.0.1:8848/nacos/v2/ns/instance/list?serviceName=http-client-test-provider')"
+            if jq -e '[.data.hosts[]? | select(.healthy == true and .enabled == true)] | length == 1' <<< "$registry" >/dev/null; then
+              remaining_instance=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$remaining_instance" != true ]; then
+            echo "Provider instance did not converge to one healthy instance after stop"
+            exit 1
+          fi
+
+          scale_down_call_recovered=false
+          for attempt in $(seq 1 60); do
+            response="$(curl_ci -sS -H 'X-Correlation-Id: ci-correlation-after-stop' http://127.0.0.1:8092/test/call || true)"
+            if jq -e --arg stopped "$stopped_hostname" '.service == "http-client-test-provider" and .correlationId == "ci-correlation-after-stop" and .instance != $stopped' <<< "$response" >/dev/null 2>&1; then
+              scale_down_call_recovered=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$scale_down_call_recovered" != true ]; then
+            echo "Consumer did not converge to the remaining Provider instance after scale-down"
+            exit 1
+          fi
+
+          docker start "${provider_ids[0]}" >/dev/null
+          recovered=false
+          for attempt in $(seq 1 90); do
+            registry="$(curl_ci -fsS 'http://127.0.0.1:8848/nacos/v2/ns/instance/list?serviceName=http-client-test-provider')"
+            if jq -e '[.data.hosts[]? | select(.healthy == true and .enabled == true)] | length == 2' <<< "$registry" >/dev/null; then
+              recovered=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$recovered" != true ]; then
+            echo "Provider instance did not re-register after restart"
+            exit 1
+          fi
+
+          # Re-resolve published ports after a container restart instead of retaining
+          # host mappings captured before the stop/start lifecycle transition.
+          provider_url_1="$(provider_probe_url 1)"
+          provider_url_2="$(provider_probe_url 2)"
+          for provider_url in "$provider_url_1" "$provider_url_2"; do
+            provider_ready=false
             for attempt in $(seq 1 30); do
-              registry="$(curl -fsS "http://127.0.0.1:8848/nacos/v1/ns/instance/list?serviceName=${service}&groupName=DEFAULT_GROUP")"
-              if jq -e '(.hosts // []) | length == 0' <<< "$registry" >/dev/null; then
+              if curl_ci -fsS "$provider_url/actuator/health/readiness" | jq -e '.status == "UP"' >/dev/null; then
+                provider_ready=true
+                break
+              fi
+              sleep 2
+            done
+            if [ "$provider_ready" != true ]; then
+              echo "Provider host port did not become ready after restart: $provider_url"
+              docker compose -f "$compose_file" ps http-client-test-provider
+              docker compose -f "$compose_file" port http-client-test-provider 8091 || true
+              exit 1
+            fi
+            curl_ci -fsS "$provider_url/config/probe" | jq -e '.banner == "provider-config-v2"' >/dev/null
+          done
+
+          echo "[8/9] Checking consumer behavior during Nacos outage"
+          docker compose -f "$compose_file" stop nacos
+          sleep 5
+          curl_ci -fsS http://127.0.0.1:8092/actuator/health/readiness | jq -e '.status == "UP"' >/dev/null
+          for attempt in $(seq 1 6); do
+            response="$(curl_ci -fsS -H 'X-Correlation-Id: ci-correlation-nacos-outage' http://127.0.0.1:8092/test/call)"
+            jq -e '.service == "http-client-test-provider" and .correlationId == "ci-correlation-nacos-outage" and (.instance | length > 0)' <<< "$response" >/dev/null
+          done
+          curl_ci -fsS "$provider_url_1/config/probe" | jq -e '.banner == "provider-config-v2"' >/dev/null
+          curl_ci -fsS "$provider_url_2/config/probe" | jq -e '.banner == "provider-config-v2"' >/dev/null
+          curl_ci -fsS http://127.0.0.1:8092/config/probe | jq -e '.banner == "consumer-config-v2"' >/dev/null
+
+          echo "[9/9] Checking Nacos restart, service re-registration, and deregistration"
+          docker compose -f "$compose_file" start nacos
+          nacos_recovered=false
+          for attempt in $(seq 1 90); do
+            if curl_ci -fsS http://127.0.0.1:8848/nacos/actuator/health | jq -e '.status == "UP"' >/dev/null; then
+              nacos_recovered=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$nacos_recovered" != true ]; then
+            echo "Nacos did not recover after restart"
+            exit 1
+          fi
+
+          for service in "${all_services[@]}"; do
+            expected=1
+            if [ "$service" = "http-client-test-provider" ]; then expected=2; fi
+            registered=false
+            for attempt in $(seq 1 90); do
+              registry="$(curl_ci -fsS "http://127.0.0.1:8848/nacos/v2/ns/instance/list?serviceName=${service}")"
+              if jq -e --argjson expected "$expected" '[.data.hosts[]? | select(.healthy == true and .enabled == true)] | length >= $expected' <<< "$registry" >/dev/null; then
+                registered=true
+                break
+              fi
+              sleep 2
+            done
+            if [ "$registered" != true ]; then
+              echo "Service did not re-register after Nacos recovery: $service"
+              exit 1
+            fi
+          done
+
+          docker compose -f "$compose_file" stop "${all_services[@]}"
+          for service in "${all_services[@]}"; do
+            deregistered=false
+            for attempt in $(seq 1 45); do
+              registry="$(curl_ci -fsS "http://127.0.0.1:8848/nacos/v2/ns/instance/list?serviceName=${service}")"
+              if jq -e '(.data.hosts // []) | length == 0' <<< "$registry" >/dev/null; then
                 deregistered=true
                 break
               fi

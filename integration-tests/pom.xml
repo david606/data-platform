@@ -6,4 +6,8 @@
   <artifactId>integration-tests</artifactId>
   <packaging>pom</packaging>
   <name>Platform Integration Tests</name>
+  <modules>
+    <module>http-client-provider</module>
+    <module>http-client-consumer</module>
+  </modules>
 </project>

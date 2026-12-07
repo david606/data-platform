@@ -21,6 +21,7 @@
     <module>platform-contracts</module>
     <module>platform-common-core</module>
     <module>platform-observability-starter</module>
+    <module>platform-http-client-starter</module>
     <module>services/gateway</module>
     <module>services/identity</module>
     <module>services/platform-management</module>

@@ -1,7 +1,7 @@
 # 部署架构设计 V1.0
 
 > 文档类型：架构权威文档  
-> 状态：V1.1 部署基线（开发 Nacos 服务发现拓扑已纳入；生产 HA、容量与网络参数待环境验证）  
+> 状态：V1.2 部署基线（开发 Nacos Server 3.3.0 与 HTTP Service Client 集成验证拓扑已纳入；生产 HA、容量与网络参数待环境验证）  
 > 适用工程：`david606/data-platform`  
 > 维护责任：工程负责人  
 > 上位依据：[新工程总体架构设计 V1.0](01-overall-architecture.md)、[应用架构设计 V1.0](02-application-architecture.md)  
@@ -53,7 +53,7 @@
 |---|---|---|---|
 | MySQL | 服务事务数据、配置和任务控制状态 | 独立容器与持久化卷 | 独立实例/集群、备份和恢复演练 |
 | Redis | 缓存、短期协调、限流等 | 独立容器与持久化策略按用途配置 | 明确持久化需求、淘汰策略、容量与高可用 |
-| Nacos | 微服务注册、发现与实例变更通知 | 独立 Nacos Server 2.5.1 测试实例 | 生产独立 Namespace、账号和权限；不得与其他业务系统共享权限边界 |
+| Nacos | 微服务注册、发现与实例变更通知 | 独立 Nacos Server 3.3.0 测试实例；CI 使用隔离的单机实例 | 生产独立 Namespace、账号和权限；不得与其他业务系统共享权限边界 |
 | Kafka | 接入事件、任务分发和状态事件 | 独立容器；开发可单 Broker | 根据吞吐、保留、可用性要求规划 Broker、副本和分区 |
 | Doris | ODS/DWD/DIM/DWS/ADS 分析存储与查询 | 独立容器或开发集群 | 按 FE/BE 角色、数据量、查询和写入负载规划集群 |
 | Observability | 日志、指标、追踪、告警 | 轻量单机组件或开发日志输出 | 集中采集、保留策略、告警路由和容量规划 |
@@ -161,7 +161,7 @@ Docker Compose 开发环境可以使用一个或多个 bridge network 实现；�
 1. 只有 Gateway/经批准的外部回调入口需要对开发机或外部网络发布端口。
 2. 应用服务默认只暴露容器网络内部端口；管理和健康端点不得无保护地暴露公网。
 3. MySQL、Redis、Kafka、Doris 管理端口默认不映射到公网。
-4. 本机调试确需端口映射时，绑定 loopback 地址并使用开发环境凭证。Nacos 控制台/API 的 8848 端口仅在开发机 loopback 发布；客户端 gRPC 通信端口只在应用内部网络开放。
+4. 本机调试确需端口映射时，绑定 loopback 地址并使用开发环境凭证。Nacos 控制台 8080 与客户端 API 8848 端口仅在开发机 loopback 发布；客户端 gRPC 通信端口只在应用内部网络开放。
 5. 服务间实例寻址通过 Nacos Discovery 获取；DNS 仅用于解析基础设施端点或 Nacos Server，不在代码中写死容器 IP。
 6. 端口登记表由工程结构/配置基线维护，变更需检查冲突和防火墙规则。
 
@@ -192,7 +192,7 @@ RPO/RTO 数值、保留天数和备份频率需由业务连续性要求及实际
 - 镜像中不得写入环境专属地址、密码、Token 或证书私钥。
 - 配置按 `local`、`test`、`production` 等环境注入；环境差异不得通过分叉代码实现。
 - Nacos Discovery 的 `server-addr`、Namespace、用户名和密码通过环境变量或环境配置注入；服务实例注册到指定 Namespace。
-- 开发/集成测试使用独立 Nacos 2.5.1；未来生产接入现有 Nacos Server 时，必须使用独立 Namespace、账号和最小权限，不得复用 OIS 的业务 Namespace 或凭据。
+- 开发/集成测试使用独立 Nacos 3.3.0；未来生产接入现有 Nacos Server 时，必须使用独立 Namespace、账号和最小权限，不得复用 OIS 的业务 Namespace 或凭据。
 - 敏感配置通过 Secret、受控环境变量或密钥管理系统注入；不得提交真实密钥到 Git。
 - 日志、Kafka 事件、任务消息和异常堆栈不得输出明文凭证。
 - Resource Service 只向有授权的 Worker 提供短期凭证或凭证引用；避免把长期密钥复制到任务消息。
@@ -254,7 +254,7 @@ RPO/RTO 数值、保留天数和备份频率需由业务连续性要求及实际
 
 ## 9. Docker Compose 开发环境规范
 
-首期 Compose 用于本地开发、集成测试和端到端联调。当前仓库已实现九个应用服务与独立 Nacos Server 2.5.1 的基础编排；MySQL、Redis、Kafka、Doris 和可观测性组件尚未加入该 Compose。后续扩展按以下边界组织：
+首期 Compose 用于本地开发、集成测试和端到端联调。应用镜像采用“两阶段”构建：先在仓库根目录执行 `./mvnw -B -ntp clean verify` 生成各模块 JAR，再由 `deploy/docker/Dockerfile.service` 将指定模块 JAR 复制进 JRE 运行时镜像。Dockerfile 不再为每个服务镜像重复运行 Maven。代码变更后必须重新构建 JAR，再执行 Compose `up --build`；CI 必须保持 Maven 验证步骤先于镜像构建步骤。当前仓库已实现九个应用服务与独立 Nacos Server 3.3.0 的基础编排；MySQL、Redis、Kafka、Doris 和可观测性组件尚未加入该 Compose。后续扩展按以下边界组织：
 - 应用服务：每个部署单元一个独立 service 定义。
 - 基础设施：Nacos、MySQL、Redis、Kafka、Doris 独立 service。
 - 可观测性：按开发机资源情况选择轻量组件或先使用结构化 stdout 日志。
@@ -265,7 +265,16 @@ RPO/RTO 数值、保留天数和备份频率需由业务连续性要求及实际
 - 调试：仅将必要端口绑定到本机 loopback；禁止默认暴露全部基础设施端口。
 - 资源：提供适合开发机的默认值，但与生产配置分开维护。
 
-当前 `deploy/compose/compose.yaml` 已提供九服务与 Nacos 2.5.1 的可运行开发/集成测试编排，并由 CI 验证配置、镜像构建、服务健康、Nacos 注册和注销。完整基础设施栈、生产 HA 与生产网络策略仍属于后续交付，不应由当前 Compose 验收结果推定已完成。
+当前 `deploy/compose/compose.yaml` 已提供九服务与 Nacos 3.3.0 的可运行开发/集成测试编排，并由 CI 验证配置、镜像构建、服务健康、Nacos 注册和注销。完整基础设施栈、生产 HA 与生产网络策略仍属于后续交付，不应由当前 Compose 验收结果推定已完成。
+
+### 9.1 Nacos Discovery 与 HTTP Service Clients 集成验证拓扑
+
+- Nacos Server：3.3.0；控制台 readiness 通过 8080 端口的 `/v3/console/health/readiness` 检查；服务实例列表通过 8848 端口的 `/nacos/v3/client/ns/instance/list` 检查。
+- HTTP Provider：使用服务名 `http-client-test-provider`，在 CI 中运行两个独立容器实例。
+- HTTP Consumer：通过 `@ImportHttpServices` 注册 Provider HTTP Service Client，并通过服务名调用，不配置固定 Provider 地址。
+- CI 验证：两个 Provider 均注册为健康实例；Consumer 通过服务名调用并命中两个实例；`X-Correlation-Id` 能从 Consumer 传播到 Provider；停止一个 Provider 后调用只使用剩余健康实例；恢复 Provider 后重新注册。
+- Nacos 暂时不可用验证：保持应用进程运行，检查 Consumer readiness 和基于已缓存实例的调用行为；Nacos 恢复后检查全部服务重新注册。
+- CI 环境明确关闭 Nacos Client API 鉴权，仅用于隔离的临时测试网络；每次运行动态生成 token 和 Server identity 值。生产环境不得复用该配置或凭据，必须单独完成鉴权、Namespace 和最小权限验证。
 
 ## 10. 从单机开发到多节点生产的演进
 
@@ -312,7 +321,7 @@ RPO/RTO 数值、保留天数和备份频率需由业务连续性要求及实际
 | Doris FE/BE 节点与资源规划 | 待定义 | Doris 专项 |
 | CPU、内存、磁盘与副本数 | 无压测数据，暂不冻结 | 容量规划 |
 | RPO/RTO、备份频率和保留周期 | 待业务要求确定 | 运维与可靠性基线 |
-| Nacos Discovery 开发环境 | Nacos Server 2.5.1；九个服务使用 Discovery Starter 注册与发现 | 工程实施验收 |
+| Nacos Discovery 开发环境 | Nacos Server 3.3.0；九个服务使用 Discovery Starter 注册与发现 | 工程实施验收 |
 | Nacos 生产隔离 | 独立 Namespace、账号和权限，待生产接入审批与核验 | 生产部署方案 |
 | Observability 组件选型 | 待开发环境验证 | 可观测性专项 |
 | 九服务 + Nacos Docker Compose 与环境模板 | 已实现；CI 集成验收通过 | 工程骨架 |
@@ -331,4 +340,5 @@ RPO/RTO 数值、保留天数和备份频率需由业务连续性要求及实际
 | 版本 | 状态 | 说明 |
 |---|---|---|
 | V1.0 | 历史基线 | 定义首期部署单元、网络分区、持久化、安全、健康检查、扩缩容和演进路径 |
-| V1.1 | 当前基线 | 纳入 Nacos 服务发现、开发测试独立实例及生产 Namespace/账号隔离原则 |
+| V1.1 | 历史基线 | 纳入 Nacos 服务发现、开发测试独立实例及生产 Namespace/账号隔离原则 |
+| V1.2 | 当前基线 | 开发测试 Nacos Server 升级到 3.3.0，并纳入 HTTP Service Clients 双实例集成验证拓扑 |
