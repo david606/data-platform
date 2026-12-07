@@ -1,4 +1,10 @@
 spring:
+  datasource:
+    url: ${WORKER_RUNTIME_DB_URL:jdbc:mysql://127.0.0.1:3306/worker_runtime_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8}
+    username: ${WORKER_RUNTIME_DB_USERNAME:worker_runtime_app}
+    password: ${WORKER_RUNTIME_DB_PASSWORD}
+    hikari:
+      connection-timeout: 5000
   application:
     name: worker-runtime
   cloud:

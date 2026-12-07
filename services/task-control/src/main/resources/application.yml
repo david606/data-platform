@@ -1,4 +1,10 @@
 spring:
+  datasource:
+    url: ${TASK_CONTROL_DB_URL:jdbc:mysql://127.0.0.1:3306/task_control_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8}
+    username: ${TASK_CONTROL_DB_USERNAME:task_control_app}
+    password: ${TASK_CONTROL_DB_PASSWORD}
+    hikari:
+      connection-timeout: 5000
   application:
     name: task-control
   cloud:
