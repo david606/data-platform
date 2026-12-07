@@ -2,9 +2,9 @@ name: build
 
 on:
   push:
-    branches: [main]
+    branches: [main, feat/08-04c-http-client-adr]
   pull_request:
-    branches: [main]
+    branches: [main, feat/08-04c-http-client-adr]
 
 concurrency:
   group: maven-verify-${{ github.ref }}
