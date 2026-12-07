@@ -1,0 +1,37 @@
+flowchart LR
+  subgraph verified [本次运行证据]
+    cb[外部 HTTP 调用方]
+    ngx["Nginx 172.21.0.7:10000<br/>order payment fzy tb mt jd"]
+    ing["trade-ingress green :8125<br/>release 777<br/>db redis kafka discovery UP"]
+    ana["trade-analytics blue :8117<br/>release 778<br/>mysql redis doris kafka UP"]
+    dw["dwops :8131 healthz UP"]
+    my["MySQL 8.0.45<br/>172.21.0.7 mysql_up 1"]
+    kf["Kafka broker<br/>172.21.0.8:9092 单节点"]
+    doris["Doris 4.0.7-rc02<br/>FE+BE 172.21.0.2"]
+  end
+
+  subgraph inferred [仓库或未完成核对]
+    storage["Storage 分表与来源事件"]
+    topics["回调与补拉 Topic"]
+    facts["dwd_trade_*_fact_v1 与 current 视图"]
+    query["trade-query"]
+    flink["Flink CDC shop goods member"]
+    ruoyi["takeout 上的 ruoyi 进程"]
+  end
+
+  cb --> ngx
+  ngx --> ing
+  ing --> my
+  ana --> my
+  ana --> doris
+  dw --> ana
+  ing -.-> kf
+  kf -.-> ana
+  ing -.-> storage
+  storage -.-> my
+  kf -.-> topics
+  doris -.-> facts
+  ana -.-> facts
+  query -.-> doris
+  flink -.-> doris
+  ruoyi -.-> kf
