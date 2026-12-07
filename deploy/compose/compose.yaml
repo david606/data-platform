@@ -1,5 +1,13 @@
 name: data-platform
 
+x-app-environment: &app-environment
+  JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=75.0
+  NACOS_DISCOVERY_ENABLED: "true"
+  NACOS_SERVER_ADDR: nacos:8848
+  NACOS_NAMESPACE: ${NACOS_NAMESPACE:-}
+  NACOS_USERNAME: ${NACOS_USERNAME:-}
+  NACOS_PASSWORD: ${NACOS_PASSWORD:-}
+
 x-app-defaults: &app-defaults
   build:
     context: ../..
@@ -8,12 +16,7 @@ x-app-defaults: &app-defaults
   depends_on:
     - nacos
   environment:
-    JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=75.0
-    NACOS_DISCOVERY_ENABLED: "true"
-    NACOS_SERVER_ADDR: nacos:8848
-    NACOS_NAMESPACE: ${NACOS_NAMESPACE:-}
-    NACOS_USERNAME: ${NACOS_USERNAME:-}
-    NACOS_PASSWORD: ${NACOS_PASSWORD:-}
+    <<: *app-environment
   networks:
     - platform
 
@@ -61,6 +64,16 @@ services:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.service
       args: { MODULE_PATH: services/ingestion, ARTIFACT_ID: ingestion-service }
+    depends_on:
+      nacos:
+        condition: service_started
+      mysql:
+        condition: service_healthy
+    environment:
+      <<: *app-environment
+      INGESTION_DB_URL: "jdbc:mysql://mysql:3306/ingestion_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8"
+      INGESTION_DB_USERNAME: ingestion_app
+      INGESTION_DB_PASSWORD: ${INGESTION_DB_PASSWORD:?INGESTION_DB_PASSWORD is required}
     ports: ["127.0.0.1:8084:8084"]
   pipeline:
     <<: *app-defaults
@@ -82,6 +95,16 @@ services:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.service
       args: { MODULE_PATH: services/task-control, ARTIFACT_ID: task-control-service }
+    depends_on:
+      nacos:
+        condition: service_started
+      mysql:
+        condition: service_healthy
+    environment:
+      <<: *app-environment
+      TASK_CONTROL_DB_URL: "jdbc:mysql://mysql:3306/task_control_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8"
+      TASK_CONTROL_DB_USERNAME: task_control_app
+      TASK_CONTROL_DB_PASSWORD: ${TASK_CONTROL_DB_PASSWORD:?TASK_CONTROL_DB_PASSWORD is required}
     ports: ["127.0.0.1:8087:8087"]
   worker-runtime:
     <<: *app-defaults
@@ -89,6 +112,16 @@ services:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.service
       args: { MODULE_PATH: services/worker-runtime, ARTIFACT_ID: worker-runtime-service }
+    depends_on:
+      nacos:
+        condition: service_started
+      mysql:
+        condition: service_healthy
+    environment:
+      <<: *app-environment
+      WORKER_RUNTIME_DB_URL: "jdbc:mysql://mysql:3306/worker_runtime_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8"
+      WORKER_RUNTIME_DB_USERNAME: worker_runtime_app
+      WORKER_RUNTIME_DB_PASSWORD: ${WORKER_RUNTIME_DB_PASSWORD:?WORKER_RUNTIME_DB_PASSWORD is required}
     ports: ["127.0.0.1:8088:8088"]
   data-service:
     <<: *app-defaults
@@ -100,6 +133,7 @@ services:
 
 networks:
   platform:
+    name: data-platform_platform
     driver: bridge
 
 volumes:
