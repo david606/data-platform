@@ -3,7 +3,7 @@
 > **状态：实施基线（ADR-0001 已 Accepted）。**
 > 本文中的首期技术选型与基础配置约束已经生效；具体能力的验证状态以本文标注为准，未验证事项不得视为生产就绪。
 > 适用范围：平台内部同步 HTTP 服务间调用。
-> 技术候选：Spring HTTP Service Clients + RestClient + Spring Cloud LoadBalancer + Nacos Discovery。
+> 首期采用：Spring HTTP Service Clients + RestClient + Spring Cloud LoadBalancer + Nacos Discovery。
 > 关联决策：[ADR-0001 首期服务间 HTTP 客户端选型](../decisions/ADR-0001-http-client-selection.md)。
 > 验证依据：[08-04B POC Run #8](https://github.com/david606/data-platform/actions/runs/47599715356)。
 
@@ -23,7 +23,7 @@
 - 当前不引入自动重试、熔断、限流、OAuth2 Client、mTLS 或服务网格；
 - 不承诺所有 HTTP 调用都必须经过 Gateway。
 
-## 2. 配置架构建议
+## 2. 配置架构基线
 
 平台模块 `platform-http-client-starter` 已建立，作为可选基础设施 Starter，由确有内部同步 HTTP 调用需求的服务显式依赖。当前 CI 已验证 Starter 与 Nacos Server 2.5.3 的集成；是否由具体业务服务引入，仍按实际调用需求逐个决定。
 
@@ -39,7 +39,7 @@
 - 处理业务授权、业务重试或业务补偿；
 - 暴露可被所有服务共享的通用万能 HTTP 工具类。
 
-正式依赖图建议：
+依赖关系：
 
 ```text
 calling-service
