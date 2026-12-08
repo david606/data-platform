@@ -4,7 +4,7 @@
 - **日期**：2026-12-08
 - **决策范围**：Worker 输出隔离、Output Manifest、数据集发布权威、Dataset Version、Published Pointer、查询可见性与回滚
 - **上位依据**：[总体架构](../architecture/01-overall-architecture.md)、[应用架构](../architecture/02-application-architecture.md)
-- **专项依据**：[数据写入与数据集发布架构专项 V1.0](../architecture/05-data-write-and-publication.md)、[Dataset Publication Control 接口与状态机契约 V1.1](../architecture/06-dataset-publication-control-contract.md)
+- **专项依据**：[数据写入与数据集发布架构专项 V1.0](../architecture/05-data-write-and-publication.md)、[Dataset Publication Control 接口与状态机契约 V1.2](../architecture/06-dataset-publication-control-contract.md)
 - **相关决策**：[ADR-0002](ADR-0002-event-contract-and-kafka-standards.md)、[ADR-0003](ADR-0003-kafka-delivery-reliability-and-consumer-governance.md)、[ADR-0004](ADR-0004-task-execution-authority-and-result-fencing.md)
 
 ## 1. 背景
@@ -82,7 +82,7 @@ Data Service 在查询开始时固定 Dataset Version。多 Dataset 查询只有
 
 ## 4. 不在本 ADR 冻结的事项
 
-- Dataset Publication Control 的具体 DDL、字段类型/长度、索引、迁移工具、部署资源和 Published Pointer 的物理持久化位置；逻辑表模型及事务边界提议见接口契约第 10 节，尚未形成可执行 DDL。模块归属已提议为 U03 Platform Management。
+- Dataset Publication Control 的具体 DDL、字段类型/长度、索引、部署资源和 Published Pointer 的物理持久化位置；迁移工具已选用 Flyway，但业务迁移尚未形成可执行 DDL。逻辑表模型及事务边界提议见接口契约第 10 节。模块归属已提议为 U03 Platform Management。
 - Doris 版本、物理表/分区布局、分桶、写入 API 和具体原子操作；候选方案和 DORIS-01 至 DORIS-12 验证矩阵见接口契约第 11 节，尚无目标环境验证结果。
 - Dataset Version、Publication ID 和 Manifest 的最终字段格式；逻辑状态机与内部接口提议见[接口与状态机契约](../architecture/06-dataset-publication-control-contract.md)，不代表具体 JSON Schema 已冻结。
 - 各数据集业务主键、写入模式和质量规则。
