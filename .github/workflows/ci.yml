@@ -24,6 +24,7 @@ jobs:
       INGESTION_DB_PASSWORD: ci-ingestion-db-password
       TASK_CONTROL_DB_PASSWORD: ci-task-control-db-password
       WORKER_RUNTIME_DB_PASSWORD: ci-worker-runtime-db-password
+      PLATFORM_MANAGEMENT_DB_PASSWORD: ci-platform-management-db-password
       KAFKA_CLUSTER_ID: 5L6g3nShT-eMCtK--X86sw
     steps:
       - name: Checkout
@@ -54,9 +55,9 @@ jobs:
               echo "MySQL status: ${status}"
               return 1
             fi
-            count="$(docker compose exec -T mysql mysql --protocol=socket -uroot --password="$MYSQL_ROOT_PASSWORD" --batch --skip-column-names --silent -e "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME IN ('ingestion_db','task_control_db','worker_runtime_db')" || true)"
+            count="$(docker compose exec -T mysql mysql --protocol=socket -uroot --password="$MYSQL_ROOT_PASSWORD" --batch --skip-column-names --silent -e "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME IN ('ingestion_db','task_control_db','worker_runtime_db','platform_management_db')" || true)"
             count="$(tr -d '[:space:]' <<< "$count")"
-            if [ "$count" != "3" ]; then
+            if [ "$count" != "4" ]; then
               echo "MySQL is healthy but application databases are not ready"
               return 1
             fi
@@ -64,11 +65,13 @@ jobs:
               -e INGESTION_DB_PASSWORD \
               -e TASK_CONTROL_DB_PASSWORD \
               -e WORKER_RUNTIME_DB_PASSWORD \
+              -e PLATFORM_MANAGEMENT_DB_PASSWORD \
               mysql bash -c '
               set -euo pipefail
               mysql --protocol=socket -uingestion_app --password="$INGESTION_DB_PASSWORD" -D ingestion_db -e "SELECT 1" >/dev/null
               mysql --protocol=socket -utask_control_app --password="$TASK_CONTROL_DB_PASSWORD" -D task_control_db -e "SELECT 1" >/dev/null
               mysql --protocol=socket -uworker_runtime_app --password="$WORKER_RUNTIME_DB_PASSWORD" -D worker_runtime_db -e "SELECT 1" >/dev/null
+              mysql --protocol=socket -uplatform_management_app --password="$PLATFORM_MANAGEMENT_DB_PASSWORD" -D platform_management_db -e "SELECT 1" >/dev/null
             ' || return 1
           }
 
