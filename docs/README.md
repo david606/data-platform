@@ -66,6 +66,7 @@
 | [事件契约与 Kafka 消息规范 V1.0](architecture/04-event-contract-and-kafka.md) | 平台内部事件信封、Kafka Header、Topic 目录、投递语义和 Schema 兼容规则 | 提议 / 未实现，待 ADR |
 | [数据写入与数据集发布架构专项 V1.0](architecture/05-data-write-and-publication.md) | Worker 输出隔离、Output Manifest、Doris 暂存、数据集版本、发布可见性与回滚 | Proposed / 未实现，待 ADR 与 Doris 验证 |
 | [Dataset Publication Control 接口与状态机契约 V1.2](architecture/06-dataset-publication-control-contract.md) | 状态机、内部 REST、MySQL 逻辑持久化模型、发布事务、Doris 物理版本隔离候选与验证矩阵 | Proposed / 未实现；U03 MySQL 接入已提交，业务 DDL 与 Doris 验证待完成 |
+| [Dataset Publication Control MySQL 数据模型详细设计 V1.0](architecture/07-dataset-publication-control-mysql-data-model.md) | 九张逻辑表的字段、唯一约束、索引、幂等、事务/CAS、Flyway 迁移与验收矩阵 | Proposed / 待评审；未创建业务 DDL |
 
 ### 决策记录（ADR）
 
