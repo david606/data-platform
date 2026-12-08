@@ -187,6 +187,12 @@ Docker Compose 开发环境可以使用一个或多个 bridge network 实现；�
 
 RPO/RTO 数值、保留天数和备份频率需由业务连续性要求及实际容量评估确定，本文不编造数值。
 
+### 5.3 Dataset Publication Control 持久化
+
+Dataset Publication Control 首期提议使用 U03 Platform Management 所属 MySQL Schema 保存 Write Intent、Manifest 元数据、Validation、Dataset Version、Publication、Published Pointer 和状态审计。该模块必须独占这些表的写入权；Metadata 与 Task Control 仅通过公开契约交互，不建立跨服务外键或跨服务数据库事务。逻辑表和 CAS 原子事务模型见[接口与状态机契约第 10 节](06-dataset-publication-control-contract.md#10-mysql-持久化模型提议)。
+
+当前部署架构尚未冻结 U03 的数据库账号/连接配置；开发 Compose 的 MySQL 服务和 Platform Management DataSource 是实施前置项，不得将其他服务的数据库账号借给 U03 使用。
+
 ## 6. 配置与密钥管理
 
 - 镜像中不得写入环境专属地址、密码、Token 或证书私钥。
@@ -254,7 +260,7 @@ RPO/RTO 数值、保留天数和备份频率需由业务连续性要求及实际
 
 ## 9. Docker Compose 开发环境规范
 
-首期 Compose 用于本地开发、集成测试和端到端联调。当前仓库已实现九个应用服务与独立 Nacos Server 2.5.1 的基础编排；MySQL、Redis、Kafka、Doris 和可观测性组件尚未加入该 Compose。后续扩展按以下边界组织：
+首期 Compose 用于本地开发、集成测试和端到端联调。当前仓库已实现九个应用服务与独立 Nacos Server 2.5.1 的基础编排；MySQL、Redis、Kafka、Doris 和可观测性组件尚未加入该 Compose。另经当前分支静态检查，compose.yaml 中 Ingestion、Task Control、Worker Runtime 已声明依赖 mysql 并引用其连接变量，但 services 列表没有 mysql 定义；因此 MySQL 尚未真正进入可运行 Compose，需先补齐服务定义并重新执行 compose config/启动验收。后续扩展按以下边界组织：
 - 应用服务：每个部署单元一个独立 service 定义。
 - 基础设施：Nacos、MySQL、Redis、Kafka、Doris 独立 service。
 - 可观测性：按开发机资源情况选择轻量组件或先使用结构化 stdout 日志。
@@ -316,7 +322,8 @@ RPO/RTO 数值、保留天数和备份频率需由业务连续性要求及实际
 | Nacos 生产隔离 | 独立 Namespace、账号和权限，待生产接入审批与核验 | 生产部署方案 |
 | Observability 组件选型 | 待开发环境验证 | 可观测性专项 |
 | 九服务 + Nacos Docker Compose 与环境模板 | 已实现；CI 集成验收通过 | 工程骨架 |
-| MySQL、Redis、Kafka、Doris Compose 服务 | 尚未实现 | 基础设施落地专项 |
+| MySQL、Redis、Kafka、Doris Compose 服务 | 尚未实现；当前 Compose 对 mysql 有引用但缺少服务定义 | 基础设施落地专项 |
+| Platform Management 数据库连接与发布控制 Schema | 尚未实现 | Dataset Publication Control 契约 V1.1 |
 
 ## 13. 与其他权威文档的关系
 
