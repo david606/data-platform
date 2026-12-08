@@ -1,4 +1,4 @@
-# Dataset Publication Control 接口与状态机契约 V1.0
+# Dataset Publication Control 接口与状态机契约 V1.2
 
 > 文档类型：架构接口契约提议  
 > 状态：Proposed（待评审；未实现）  
@@ -305,7 +305,7 @@ Data Service 在一次查询开始时读取 Pointer 一次并固定 Dataset Vers
 
 Dataset Publication Control 的权威状态必须持久化在 MySQL 事务库，不得只放 Redis、Kafka 或 Doris。首期在现有 MySQL 实例中为 U03 Platform Management 建立独立 Schema platform_management_db，由专用账号 platform_management_app 访问；密码通过 PLATFORM_MANAGEMENT_DB_PASSWORD 注入。Platform Management 使用 Spring JDBC、MySQL Connector/J 与 Flyway 管理版本化 DDL。生产实例参数、凭证管理和备份恢复策略仍由部署基线确认。
 
-当前分支已有独立 infrastructure overlay 提供 MySQL 8.0.46、持久化卷、健康检查和三个应用 Schema/账号；CI 组合两份 Compose 文件并执行 MySQL 健康与账号检查。本轮将补齐 Platform Management 独立 Schema/账号、DataSource 和 Flyway 基础依赖。该连接接入不等于发布控制业务表已落地，业务表仍需后续版本化迁移。
+当前分支已有独立 infrastructure overlay 提供 MySQL 8.0.46、持久化卷、健康检查和三个应用 Schema/账号；CI 组合两份 Compose 文件并执行 MySQL 健康与账号检查。本轮已补齐 Platform Management 独立 Schema/账号、DataSource 和 Flyway 基础依赖。该连接接入不等于发布控制业务表已落地，业务表仍需后续版本化迁移。
 
 ### 10.2 逻辑表清单
 
@@ -420,11 +420,8 @@ PREPARED 记录必须可恢复：进程重启后按 publicationId 查询其状�
 以上是基于当前分支可见文件的静态核对；本轮未连接用户本地环境或生产数据库，没有执行 SQL、Compose、构建或测试。
 
 ## 13. 版本记录
-
-| 版本 | 状态 | 说明 |
-|---|---|---|
-| V1.0 | Proposed / 未实现 | 定义首期逻辑状态机、内部接口、幂等、CAS、查询版本固定与验收场景 |
 | V1.1 | Proposed / 未实现 | 增加 MySQL 逻辑持久化模型、事务边界、Doris 物理版本隔离候选与验证矩阵 |
+| V1.2 | Proposed / 未实现 | 接入 U03 独立 MySQL Schema/账号、DataSource、Flyway 与新旧数据卷初始化/升级路径 |
 
 
 | 版本 | 状态 | 说明 |
