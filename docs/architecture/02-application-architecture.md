@@ -270,6 +270,7 @@ flowchart TB
 - 上位约束：[新工程总体架构设计 V1.0](01-overall-architecture.md)。
 - 本文是应用服务边界、数据所有权和通信模式的权威入口。
 - 下位专项包括：部署架构、工程结构与 Maven 模块、数据架构、API 契约、[事件契约与 Kafka 消息规范 V1.0](04-event-contract-and-kafka.md)、Task Control 状态机。Kafka 文档当前是提议，不是已批准决策。
+- Worker 输出如何成为正式可见数据集，由[数据写入与数据集发布架构专项 V1.0](05-data-write-and-publication.md)定义；该专项当前为 Proposed，Dataset Publication Control 的服务归属和 Doris 原子可见性仍待 ADR/验证。
 - 下位文档可以细化本文；如需改变已确认边界，必须先形成架构决策记录并同步更新本文和上位总体架构。
 
 ## 11. 版本记录
