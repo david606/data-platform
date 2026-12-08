@@ -73,7 +73,7 @@ flowchart TB
   end
   subgraph CP[Control Plane 网络]
     ID[Identity]
-    PM[Platform Management]
+    PM[Platform Management / Registry]
     PL[Pipeline]
     SC[Scheduler]
     TC[Task Control]
@@ -81,6 +81,7 @@ flowchart TB
   subgraph EP[Execution Plane 网络]
     IN[Ingestion]
     WK[Worker Runtime x N]
+    OP[Output Publisher]
   end
   subgraph DATA[数据服务网络]
     DS[Data Service]
@@ -108,6 +109,11 @@ flowchart TB
   WK --> PM
   WK --> MYSQL
   WK --> DORIS
+  WK --> OP
+  OP --> PM
+  PM --> MQ
+  MQ --> TC
+  MQ --> DS
   DS --> DORIS
   G -. service discovery .-> NACOS
   ID -. service discovery .-> NACOS
