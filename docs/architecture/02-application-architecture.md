@@ -6,7 +6,7 @@
 > 维护责任：工程负责人  
 > 上位依据：[新工程总体架构设计 V1.0](01-overall-architecture.md)  
 > 用途：定义逻辑服务边界、数据所有权、服务通信、首期部署组合和端到端应用协作。  
-> 边界：本文不定义具体 REST 字段、Kafka Topic/Partition、数据库 DDL、资源配额和生产 HA 参数；这些由接口契约、数据架构、Kafka 专项及部署架构继续细化。
+> 边界：本文不定义具体 REST 字段、Kafka Topic/Partition、数据库 DDL、资源配额和生产 HA 参数；这些由接口契约、数据架构、Kafka 专项及部署架构继续细化。数据集发布控制的逻辑接口和状态机见[Dataset Publication Control 接口与状态机契约](06-dataset-publication-control-contract.md)（Proposed）。
 
 ## 1. 设计结论
 
