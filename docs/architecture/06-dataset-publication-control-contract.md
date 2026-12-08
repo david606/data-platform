@@ -148,6 +148,32 @@ Validation Result 是不可变记录，不复用同一记录覆盖新结果：
 
 回滚权限、审批策略和保留期限由安全/运维专项确定；未配置审批策略时不得默认开放给普通调用者。
 
+### 4.6 跨服务执行结果裁决与恢复边界（V1 首期规则）
+
+Task Control 与 Publication Control 不共享本地事务，因此禁止把远程 Task Control 调用放入 MySQL 发布事务。跨服务一致性以 Task Control 已提交的执行结果接受事实为边界：
+
+1. Task Control 必须按 ADR-0004，在同一任务权威事务中串行化“接受执行结果”与“撤销/授予新 fencingToken”。先提交接受的成功结果，则该 `taskId + attemptId + fencingToken + resultDigest` 成为不可变接受事实；先提交撤销/新令牌，则旧结果被拒绝。
+2. Publication Control 在登记 Manifest、验证开始及创建 PREPARED Publication 前，读取并核对 Task Control 的接受结果凭证。凭证至少绑定 taskId、attemptId、fencingToken、resultDigest、acceptedAt；不得仅凭 Worker 自报字段放行。
+3. 一旦成功结果已被 Task Control 接受，后续流程引用该不可变接受事实，不得因租约到期或后续查询暂时不可用而将其追溯作废。Task Control 不得在接受成功结果后静默撤销该接受事实；若业务确需撤销，必须定义新的显式补偿协议，本期不支持。
+4. 最终发布事务只校验本地已登记的接受凭证与 Intent/Manifest 的身份、摘要一致性，不在事务内调用 Task Control。Task Control 不可用时不得创建新的 PREPARED Publication；对已 PREPARED 的恢复则先重新读取同一接受事实，无法确认时保持 PREPARED 并等待重试，不得 fail-open。
+5. 上述规则避免跨服务 TOCTOU：执行结果接受与 fencingToken 撤销由 Task Control 自己的任务行锁串行化；Publication Control 消费已提交且不可变的接受事实，不尝试跨两个数据库制造分布式事务。
+
+### 4.7 Publication 恢复和历史提交查询
+
+- `Publication=COMMITTED` 是该 Publication 已提交的权威历史事实。即使当前 Pointer 后来被另一 Publication 推进，也必须返回该历史 Publication 的 COMMITTED 结果；响应可同时返回当前 Pointer，但不得把历史提交改判为失败。
+- `Publication=PREPARED` 且 Pointer 仍等于该 Publication 固定的 expected revision/previous version：可在重新确认接受凭证、Manifest/物理对象完整性及 Validation 结果后继续尝试提交。
+- `Publication=PREPARED` 且 Pointer 已由另一 Publication 推进：这是正常并发冲突，必须将本 Publication/Intent 裁决为 CONFLICTED，不得当作系统不变量损坏，也不得自动改写 expected revision。
+- `Publication=PREPARED` 但 Pointer 已指向该 Publication 自身的 publicationId/targetVersion：违反“Pointer 与 COMMITTED 同一 MySQL 事务提交”的不变量，进入隔离告警和人工处置；不得猜测或自动补写 COMMITTED。
+- CAS 冲突的裁决必须在 Pointer 更新事务回滚后，通过独立短事务锁定对应 Intent/Publication，写入 CONFLICTED 与审计；不得在一个已发生 CAS 失败的事务中保留任何 Pointer 部分更新。
+
+### 4.8 PUBLISH 与 ROLLBACK 的事务分支
+
+两种操作共享 Pointer 行锁、Revision CAS、Publication 状态更新和审计原子提交，但数据对象更新不同：
+
+- PUBLISH：Publication 必须绑定非空 writeIntentId；目标 Dataset Version 必须由该 Intent 创建且处于 PREPARED；同一事务将目标版本改为 AVAILABLE，并将 Intent 从 PUBLISHING 改为 PUBLISHED。
+- ROLLBACK：writeIntentId 必须为空；目标必须是同 Dataset 的既有 AVAILABLE 历史版本；不创建/更新 Dataset Version，不读写 Write Intent。只更新 Pointer、ROLLBACK Publication 和对应审计。
+- 两条路径均要求所有预期更新影响行数符合预期，否则整体回滚。ROLLBACK 的目标资格检查必须在锁定/稳定的事务语义下完成，且与 Pointer CAS 同事务提交。
+
 ## 5. 内部接口契约
 
 以下为逻辑 REST 接口提议，路径前缀统一为 `/internal/v1`。它们是服务间接口，不是面向浏览器或外部客户的公开 API。请求/响应 JSON Schema、分页、字段长度和错误响应标准需在实现前补齐。
