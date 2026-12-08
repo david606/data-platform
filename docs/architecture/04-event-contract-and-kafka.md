@@ -615,4 +615,4 @@ Task Control 完整状态机、租约时长、续租频率和取消语义仍应�
 | V1.0 | 提议 / 未实现 | 建立统一信封、Header、命名、首期 Topic 目录、可靠性和 Schema 规则 |
 | V1.0 评审修订 1 | 提议 / 未实现 | 区分 `createdAt` 与 Broker 记录时间；补充基础重试、死信确认和执行结果校验 |
 | V1.0 评审修订 2 | 提议 / 未实现 | 固定 Schema 不可变版本与 expand/contract 发布；增加 fencing token 执行权；补齐 DLT 持久化转发台账、重复识别、重试耗尽和人工处置规则 |
-| V1.0 评审修订 3 | 提议 / 未实现，待 ADR 评审 | 补齐普通消费重试持久化与崩溃恢复；以 Cluster ID/Topic ID 定义 DLT 物理身份；明确消费组生命周期与 Schema 发布门禁；固定信封与 Payload 版本边界；增加 claimToken 防止过期消费实例提交副作用；将重试上限明确为可配置默认值；补充普通消费台账的 `claimToken` 接管 fencing |
+| V1.0 评审修订 3 | 提议 / 未实现，待 ADR 评审 | 补齐普通消费重试持久化与崩溃恢复；以 Cluster ID/Topic ID 定义 DLT 物理身份；明确消费组生命周期与 Schema 发布门禁；固定信封与 Payload 版本边界；增加 claimToken 与 dltClaimToken 防止过期消费实例/死信发布器覆盖状态；将重试上限明确为可配置默认值；补充普通消费台账的 `claimToken` 接管 fencing |
