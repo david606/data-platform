@@ -305,7 +305,7 @@ Data Service 在一次查询开始时读取 Pointer 一次并固定 Dataset Vers
 
 Dataset Publication Control 的权威状态必须持久化在 MySQL 事务库，不得只放 Redis、Kafka 或 Doris。首期提议在现有 MySQL 实例中为 U03 Platform Management 建立独立 Schema，逻辑名建议为 platform_management_db，由该部署单元专用账号访问；具体账号、密码注入、迁移工具和生产实例参数由部署/工程基线确认。
 
-当前 Platform Management 尚无数据库连接配置。现有 Compose 文件也尚未定义 MySQL 服务，尽管部分应用已引用 mysql 主机和数据库环境变量。因此本节是目标模型，不代表当前服务已经可连接 MySQL；落地前必须先修复并验收开发基础设施配置。
+当前分支已有独立 infrastructure overlay 提供 MySQL 8.0.46、持久化卷、健康检查和三个应用 Schema/账号；CI 组合两份 Compose 文件并执行 MySQL 健康与账号检查。本轮将补齐 Platform Management 独立 Schema/账号、DataSource 和 Flyway 基础依赖。该连接接入不等于发布控制业务表已落地，业务表仍需后续版本化迁移。
 
 ### 10.2 逻辑表清单
 
@@ -405,18 +405,17 @@ PREPARED 记录必须可恢复：进程重启后按 publicationId 查询其状�
 
 截至本分支静态检查：
 
-1. services/platform-management/src/main/resources/application.yml 只有 Nacos Discovery 和 HTTP 端口配置，没有 MySQL DataSource 配置。
-2. services/platform-management/pom.xml 尚未包含数据库驱动、持久化 starter 或迁移工具依赖；不能据此认定持久化方案已经选定。
-3. deploy/compose/compose.yaml 中 Ingestion、Task Control、Worker Runtime 引用了 MySQL 服务，但当前文件未定义 mysql service；部署架构 V1.1 也记录 MySQL 尚未加入 Compose。需要先修复并重新执行 Compose 配置校验。
-4. 当前部署架构记录 MySQL、Redis、Kafka、Doris 尚未加入 Compose；当前仓库没有在本专项证据中确认 Doris 精确目标版本或运行实例。
-5. Platform Management 尚无发布控制 Schema、账号、迁移脚本或 Doris Adapter 实现。
+1. deploy/compose/compose.infrastructure.yaml 已定义 MySQL 8.0.46、命名持久化卷、健康检查和初始化脚本；CI 通过 COMPOSE_FILE 合并基础设施与应用 Compose，并检查数据库及三个应用账号。
+2. 本轮为 Platform Management 增加独立 platform_management_db、platform_management_app、DataSource 和 Flyway 依赖；这只建立持久化连接基础，不代表发布控制业务表已迁移。
+3. MySQL 初始化脚本通过环境变量注入账号密码，并限制为本地允许字符集；CI 使用一次性凭证验证账号连接。
+4. Redis、Doris 尚未加入当前开发 Compose；当前仓库没有在本专项证据中确认 Doris 精确目标版本或运行实例。
+5. Dataset Publication Control 业务 Schema/迁移、Doris Adapter 和实际发布验证仍未实现。
 
 因此下一阶段实施前置顺序为：
-1. 明确并修复 MySQL 开发基础设施 Compose 定义、健康检查、持久化卷和初始化账号/Schema；重新验证 Compose 配置。
-2. 为 Platform Management 建立专用数据库连接与迁移基线，确保其数据访问边界符合模块所有权。
-3. 按本节逻辑表模型形成 DDL 草案并进行 MySQL 版本/索引/事务验证。
-4. 建立可重复的 Doris 验证环境，先确认精确版本与拓扑，再执行 DORIS-01 至 DORIS-12。
-5. 验证通过后冻结 Doris 物理布局与 Data Service 版本解析契约，再进入业务代码实现。
+1. 完成本轮 U03 数据库连接接入，并由 CI 验证 MySQL Schema、独立账号和服务启动。
+2. 按本节逻辑表模型形成 Flyway 版本化 DDL，评审唯一约束、索引、CAS 事务与恢复行为。
+3. 建立可重复的 Doris 验证环境，先确认精确版本与拓扑，再执行 DORIS-01 至 DORIS-12。
+4. 验证通过后冻结 Doris 物理布局与 Data Service 版本解析契约，再进入发布控制业务代码实现。
 
 以上是基于当前分支可见文件的静态核对；没有连接用户本地环境或生产数据库，没有执行 SQL、Compose、构建或测试。
 
