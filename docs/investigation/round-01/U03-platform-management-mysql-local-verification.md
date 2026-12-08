@@ -5,7 +5,8 @@
 - **维护责任**：本次验证执行记录；后续复验时更新本文件，不把结论写回架构权威文档
 - **准入**：任务明确要求留下可追溯的执行证据。架构权威文档不能承载一次本地验证的通过、失败和未执行项。本记录不进入日常开发上下文。
 - **验证日期**：2026-12-08
-- **总体结论**：**BLOCKED**。功能分支上的 U03 工程改动已核对，但本地缺少 `PLATFORM_MANAGEMENT_DB_PASSWORD`，且 Docker 守护进程未运行。数据库启动、升级、账号验证和 Maven 测试均未执行。
+- **第一次验证结论**：**BLOCKED**。功能分支上的 U03 工程改动已核对，但本地缺少 `PLATFORM_MANAGEMENT_DB_PASSWORD`，且 Docker 守护进程未运行。数据库启动、升级、账号验证和 Maven 测试均未执行。第 1–9 节是这次验证的原文，后续续跑没有改写这些结论。
+- **第二次续跑结论**：见第 10 节。前置条件满足后，MySQL、升级脚本、Schema、应用账号、权限隔离和 Maven 测试已实际执行。
 
 ## 1. 验证基本信息
 
@@ -190,3 +191,106 @@ Platform Management 的 Compose 服务依赖 `mysql` 的 `service_healthy`。容
 | U03 已具备进入下一阶段的本地执行证据 | **BLOCKED** |
 
 容器没有启动。不能把静态检查或 CI 文件内容当成这次本地验证通过。
+
+## 10. 第二次续跑（2026-12-08）
+
+续跑没有切换分支，没有合并，没有推送，没有删除数据卷。工作区在续跑开始时是干净的。
+
+### 10.1 提交关系
+
+| 项 | 值 |
+| --- | --- |
+| 第一次报告中的验证提交 | `453c2df75fca50a3e05aa063152ec285581b5ee8` |
+| 续跑时 HEAD | `a77eaf120b0bc66f5c217979357847f1537fe37a` |
+| 关系 | `453c2df` 是当前 HEAD 的祖先。两者之间只有 `a77eaf1`，该提交只新增本报告 |
+| 续跑所在分支 | `architecture/data-write-publication-v1` |
+
+第一次报告对应当时的 HEAD `453c2df`。当前报告文件已包含在 `a77eaf1` 中，续跑结果写在该提交之后的工作区修改里，还没有提交。U03 工程文件相对 `453c2df` 没有变化。
+
+### 10.2 前置条件
+
+| 项 | 状态 | 证据 |
+| --- | --- | --- |
+| 当前分支 | PASS | `architecture/data-write-publication-v1` |
+| `PLATFORM_MANAGEMENT_DB_PASSWORD` | PASS | 已配置，字符集符合 `[A-Za-z0-9_-]`。值未打印 |
+| Docker 守护进程 | PASS | Docker Desktop，服务端 29.8.0 |
+
+### 10.3 MySQL 启动
+
+`docker compose up -d mysql` 退出码 0。已有容器 `5fc4c5aed6a1` 被重建为 `43d8ca256364`，镜像 `mysql:8.0.46`。命名卷 `data-platform-mysql-data` 仍在，创建时间仍是 `2026-12-07T06:55:41Z`。新容器挂载了该卷、init 目录和 `/opt/data-platform/mysql-upgrade`。健康检查结果是 healthy，端口 `127.0.0.1:3306`。
+
+### 10.4 升级脚本
+
+升级前只读清单：存在 `ingestion_db`、`task_control_db`、`worker_runtime_db`，字符集 `utf8mb4`，排序规则 `utf8mb4_0900_ai_ci`。每库只有空的 `flyway_schema_history`，`COUNT(*)` 为 0。当时没有 `platform_management_db`，也没有 `platform_management_app`。
+
+| 次数 | 退出码 | 输出 |
+| --- | --- | --- |
+| 第一次 | 0 | `Platform Management database and account are provisioned.` |
+| 第二次 | 0 | 同一句成功信息 |
+
+两次执行后，原有三个 Schema 和三张空表仍在。`platform_management_db` 已创建，字符集和排序规则与其他库一致。第二次执行没有删除 Schema、表或数据卷。幂等性：**PASS**。
+
+### 10.5 Schema、账号和权限
+
+| 检查 | 状态 | 证据 |
+| --- | --- | --- |
+| 四个 Schema 存在 | PASS | 升级后四库都在，字符集 `utf8mb4`，排序规则 `utf8mb4_0900_ai_ci` |
+| 应用账号连接 | PASS | `platform_management_app@%` 连接到 `platform_management_db`，退出码 0 |
+| 自身 Schema 基本操作 | PASS | 应用账号创建、写入、查询并删除临时表 `u03_priv_probe`。结束后 `SHOW TABLES` 为空 |
+| 读取其他业务 Schema | PASS | 对三个库的 `flyway_schema_history` 均返回 `ERROR 1142`，用户是 `platform_management_app` |
+| 读取 `mysql.user` | PASS | 同样被 `ERROR 1142` 拒绝 |
+| 授权元数据 | PASS | `SHOW GRANTS` 为 `USAGE ON *.*` 和 `ALL PRIVILEGES ON platform_management_db.*`。`mysql.user` 中 Super、Grant、Create、Drop、File、Shutdown 均为 `N`。`mysql.db` 只有 `platform_management_db` |
+| 对其他 Schema 的真实写入 | NOT VERIFIED | 按要求没有执行。根据授权元数据推断无权限，这个推断不是 PASS |
+
+没有用 root 连接成功代替应用账号验证。root 只用于升级脚本和只读清单。
+
+### 10.6 原有数据
+
+| 检查 | 状态 |
+| --- | --- |
+| 原有三个 Schema 仍在 | PASS |
+| 原有三张 `flyway_schema_history` 仍在，行数升级前后都是 0 | PASS |
+| 数据卷 `data-platform-mysql-data` 仍在，创建时间未变 | PASS |
+| 全量数据内容校验 | NOT VERIFIED |
+
+这次有升级前清单，并比较了 Schema、表和既有表行数。既有表没有数据行，也没有做逻辑导出或校验和。不能把清单一致写成全部数据内容已经校验。
+
+Maven 测试随后让 Flyway 在 `platform_management_db` 创建了 `flyway_schema_history`。该表有 0 行，没有业务迁移版本。原有三张表的行数仍是 0。
+
+### 10.7 Maven 和 Flyway
+
+命令：`./mvnw -pl services/platform-management -am test`
+
+| 项 | 结果 |
+| --- | --- |
+| 构建 | **PASS**，`BUILD SUCCESS`，总时间 4.249 秒 |
+| Java | 21.0.13.1 |
+| Spring Boot | 4.0.0 |
+| 测试 | Tests run: 1，Failures: 0，Errors: 0，Skipped: 0 |
+| 测试类 | `ApplicationContextTest.applicationContextLoads` |
+| Hikari | 已启动并加入一条 MySQL 连接 |
+| Flyway | 连接到 `jdbc:mysql://127.0.0.1:3306/platform_management_db`，MySQL 8.0；校验 0 个 migration；创建历史表后报告 schema 为空且无需迁移 |
+| migration 文件 | 仍然不存在。Flyway 发出 “No migrations found” 警告。这是允许状态 |
+| JDBC 依赖、MySQL 驱动、Flyway、flyway-mysql | PASS，与第一次静态检查一致 |
+| DataSource | PASS。密码无默认值，测试进程从环境变量取得密码，日志中的 JDBC URL 不含密码 |
+| ADR-0005 | 仍为 Proposed |
+| Dataset Publication Control 业务表 | 未创建 |
+
+### 10.8 第二次结论
+
+| 范围 | 状态 |
+| --- | --- |
+| Docker 与 MySQL healthy | PASS |
+| 升级脚本两次执行 | PASS |
+| 四个 Schema 和独立应用账号连接 | PASS |
+| 权限隔离中的已执行检查 | PASS |
+| 其他 Schema 的真实写入探测 | NOT VERIFIED |
+| 原有 Schema、表、数据卷保留 | PASS |
+| 全量数据内容校验 | NOT VERIFIED |
+| Maven 测试 | PASS |
+| Flyway 基础接入 | PASS |
+| 业务 DDL | 未创建，允许 |
+| 第一次验证的 BLOCKED 记录 | 保留，不改写 |
+| U03 MySQL 接入是否具备进入下一阶段的本地执行证据 | **PASS** |
+
+没有剩余 BLOCKED 项。未验证项是有意不做的跨库写入，以及没有数据行可做的全量内容校验。下一阶段仍应单独评审并增加 Flyway 业务迁移，不把 ADR-0005 改为 Accepted。
