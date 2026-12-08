@@ -145,6 +145,27 @@ sequenceDiagram
 4. 若 Registry 已提交但 Outbox 尚未发布，Registry 发布器重启后继续发送同一 eventId；若 Task Control 消费后事务失败，Inbox 吸收重投。不能重新执行计算或创建新 publicationId。
 5. Data Service 订阅同一权威激活事件并更新本地活动版本投影。它只读取已投影的活动版本；投影刷新延迟必须被观测。如果要求“任务成功即所有查询节点已可见”，还需要 Data Service 可见性确认协议，当前提议不作此承诺。
 
+### 4.3 Registry 状态与调用身份
+
+Registry 对每个 publicationId 至少维护以下单向状态：
+
+- `PREPARED`：Task Control 已准备发布；候选版本尚未激活。
+- `COMMITTED`：活动版本指针与激活 Outbox 已在同一事务提交；终态，不可回退。
+- `REVOKED`：Task Control 撤销先于激活提交；终态，不可再激活。
+- `CONFLICT`：预期数据集版本 CAS 失败；该发布意图终止，不能自动改写 expectedDatasetVersion。
+
+`COMMITTED` 与 `REVOKED` 互斥。对同一 publicationId 的重复请求只能返回既有状态，不能让终态重新变成 PREPARED。
+
+服务身份要求：
+
+- 只有经认证的 Task Control 服务身份可以创建 PREPARED 记录或请求撤销。
+- 只有经认证的 Worker Runtime 服务身份可以提交候选版本激活请求；请求中的 publicationId、taskId、attemptId、fencingToken、Manifest 摘要、datasetId 和 expectedDatasetVersion 必须与 Registry 已保存的 PREPARED 记录完全一致。
+- Worker 不能仅凭 Kafka 消息自称拥有发布权；Registry 必须核对服务身份和持久化授权记录。
+- Data Service 只能读取活动版本，不得创建、撤销或激活 publicationId。
+- 服务间认证方式和凭证轮换由安全专项定义；未完成服务身份校验前，不得开放 Registry 写接口。
+
+CAS 冲突后若业务决定基于新数据集版本重新发布，必须由 Task Control 创建新的 publicationId 和新的 expectedDatasetVersion，并重新完成 prepare；旧 CONFLICT 记录保留审计。不得在原 publicationId 上静默重试不同的目标版本。
+
 ## 5. 两层并发保护：Task Fencing 与 Dataset CAS
 
 `fencingToken` 和数据集版本 CAS 保护不同的竞争面，不能相互替代。
@@ -184,7 +205,7 @@ sequenceDiagram
 | Registry 准备成功，授权事件未发出 | Registry 有 PREPARED 记录，Task Control 有 Outbox | Task Control 重发 Outbox；Registry 幂等返回 | 不可见 |
 | Doris 候选版本物化完成，Registry 激活前崩溃 | 候选版本与 Manifest 存在，Registry 未激活 | 重试校验后继续激活，或按受控清理策略回收候选版本 | 不可见 |
 | Registry 激活成功，Worker 未收到响应 | Registry 已记录 COMMITTED 与活动版本 | Worker/Task Control 按 publicationId 查询；重复激活返回原结果 | 已可见 |
-| Registry 激活成功，Worker 未报告 Task Control | Registry 已提交，Task Control 仍处于发布处理中 | 重投发布请求或查询 Registry，补发相同 publicationId 的成功结果 | 已可见；任务状态暂时滞后 |
+| Registry 激活成功，但激活事件尚未送达 Task Control | Registry 已提交活动版本和 Outbox，Task Control 仍处于发布处理中 | Registry Outbox 重发同一 eventId；Task Control 不依赖 Worker 成功通知 | 已可见；任务状态暂时滞后 |
 | Task Control 收到 Registry 激活事件但本地事务失败 | Registry 已提交，Task Control 未最终完成 | Registry Outbox 重投；Task Control Inbox 幂等收敛 | 已可见；任务状态暂时滞后 |
 | 两个任务并发发布同一 dataset | 各自 publicationId 与 expectedDatasetVersion | 仅一个 CAS 成功；另一个显式冲突 | 只显示胜出的版本 |
 | 旧 attempt 发布请求迟到 | Registry 保存的授权与 token 状态 | token 已撤销或 publication 已撤销时拒绝 | 不可见 |
@@ -211,9 +232,8 @@ sequenceDiagram
 | 逻辑事实 | 方向 | 用途 |
 |---|---|---|
 | Output publication requested | Task Control → Worker Runtime | 携带已接受的 publicationId、执行权和 Manifest 引用，授权一次发布 |
-| Output publication succeeded | Worker Runtime → Task Control | 报告 Registry 已提交活动版本 |
-| Output publication failed | Worker Runtime → Task Control | 报告失败类别；由 Task Control 决定重试、终止或人工处置 |
-| Dataset version activated | Metadata Registry → Task Control、Data Service | Task Control 据此确认发布并最终完成任务；Data Service 更新活动版本只读投影 |
+| Output publication failed | Worker Runtime → Task Control | 报告物化/激活前失败；Task Control 决定重试、终止或人工处置 |
+| Dataset version activated | Metadata Registry → Task Control、Data Service | Registry 原子提交活动指针后发布权威事件；Task Control 据此完成任务，Data Service 更新只读投影 |
 
 这些是逻辑事件名称，不是批准的 `eventType` 或 Topic 名称。必须补齐对应 Schema、Key、顺序、Inbox/Outbox、重试、DLT 和消费组发布门禁后，才能进入 Kafka ADR。
 
