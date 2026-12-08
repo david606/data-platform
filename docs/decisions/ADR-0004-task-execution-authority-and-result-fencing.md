@@ -5,7 +5,7 @@
 - **决策范围**：Task Control 执行权唯一性、attemptId、fencingToken、执行结果接受与迟到/重复/冲突裁决
 - **上位依据**：[总体架构](../architecture/01-overall-architecture.md)、[应用架构](../architecture/02-application-architecture.md)
 - **专项依据**：[事件契约与 Kafka 消息规范 V1.0](../architecture/04-event-contract-and-kafka.md)
-- **相关决策**：[ADR-0002：平台事件契约与 Kafka 通信标准](ADR-0002-event-contract-and-kafka-standards.md)、[ADR-0003：Kafka 消息可靠性与消费治理](ADR-0003-kafka-delivery-reliability-and-consumer-governance.md)
+- **相关决策**：[ADR-0002：平台事件契约与 Kafka 通信标准](ADR-0002-event-contract-and-kafka-standards.md)、[ADR-0003：Kafka 消息可靠性与消费治理](ADR-0003-kafka-delivery-reliability-and-consumer-governance.md)、[ADR-0005：数据集写入与发布协议](ADR-0005-dataset-write-and-publication-protocol.md)
 
 ## 1. 背景
 
