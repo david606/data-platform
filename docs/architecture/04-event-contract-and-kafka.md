@@ -1,8 +1,8 @@
 # 事件契约与 Kafka 消息规范 V1.0
 
 > 文档类型：架构专项设计  
-> 状态：提议 / 未实现，可进入 ADR 审批。本文不是已批准 ADR，也不是已交付能力说明。
-> 代码基线：`main` `0ec8749990650d338c6d3a53d6905ddf34a89340`
+> 状态：提议 / 未实现。第三轮修订待评审；本文不是已批准 ADR，也不是已交付能力说明。
+> 文档修订基线：`main` `99e68b00c6d5eb38509660fdf8e0c38f3cd0f019`；代码现状核验基线仍为 `0ec8749990650d338c6d3a53d6905ddf34a89340`
 > 上位约束：[新工程总体架构设计 V1.0](01-overall-architecture.md)、[应用架构设计 V1.0](02-application-architecture.md)  
 > 维护责任：架构主题。事件目录、Topic、信封字段、兼容规则或可靠性语义变化时更新本文。  
 > 默认加载：否。仅在事件契约、Kafka 或跨服务异步协作任务中加载。
@@ -153,15 +153,36 @@ Topic 主版本只在分区 Key、顺序承诺或消费者无法并行处理的�
 
 `eventType` 中的点保留，作为目录名的字面量。例如 `ingestion.record.accepted/v1.schema.json`。在第一个真实事件实现之前不创建空 Schema 目录。
 
-### 4.4 版本升级
+### 4.4 Schema 版本与 Topic 主版本
 
-| 变更 | 处理 |
-|---|---|
-| Payload 增加可选字段，旧消费者可忽略 | 保持 `schemaVersion` 和 Topic 主版本 |
-| 收紧字段、改类型、改含义、删除或把可选改为必填 | `schemaVersion` 加 1，并保留旧 Schema 文件 |
-| 分区 Key 或顺序承诺变化 | 新 Topic 主版本；旧 Topic 在消费者迁移完成前继续保留 |
-| 信封增加可选且可忽略的字段 | 不增加 `schemaVersion` |
-| 信封删除或改变已有字段含义 | 新 Topic 主版本，并先完成 ADR |
+```text
+schemaVersion = 某一 eventType 的不可变 Payload Schema 修订号
+Topic major   = Kafka 传输契约、分区 Key 或顺序承诺的主版本
+```
+
+两者解决不同问题，不得混为一谈：
+
+- `schemaVersion` 标识一份确定且不可变的 Payload Schema。任何已发布 Payload 结构变化，包括新增可选字段，都必须创建新的 `schemaVersion` 文件；已发布文件永不原地修改。
+- Topic 主版本标识传输层兼容边界。只改变 Payload Schema、且消费者能够在同一 Topic 中按 `schemaVersion` 分支处理时，不必升级 Topic 主版本。
+- 分区 Key、分区路由语义、顺序承诺或消息传输语义发生不兼容变化时，必须升级 Topic 主版本。
+- 若消费者无法在同一 Topic 中安全并存处理新旧 Payload 版本，则必须采用新 Topic 主版本，而不是让消费者猜测。
+
+| 变更 | Schema 处理 | Topic 处理 |
+|---|---|---|
+| 增加可选字段 | 新建 `schemaVersion + 1`，旧文件不变 | 通常不变 |
+| 增加必填字段 | 新建 `schemaVersion + 1`，旧文件不变 | 消费者能显式兼容双版本时可不变；否则升级主版本 |
+| 删除字段、重命名、改变类型或既有字段含义 | 新建 `schemaVersion + 1`，旧文件不变 | 消费者能显式兼容双版本时可不变；否则升级主版本 |
+| 改变 Key、分区策略或顺序承诺 | Schema 按需变化 | 必须升级主版本 |
+| 信封删除字段或改变已有字段含义 | 先形成 ADR 和新信封契约版本 | 必须升级主版本 |
+
+发布顺序采用 expand/contract：
+
+1. 先发布消费者版本：同时携带新旧 Schema，显式支持迁移窗口内的所有版本，并实现相应分支；新增可选字段必须被旧业务逻辑安全忽略。
+2. 确认该 Topic 的所有活跃消费组均已部署支持新 `schemaVersion` 的消费者，并通过消费组登记/发布门禁核验。
+3. 再发布生产者版本，开始发送新 `schemaVersion`。
+4. 旧版本消息排空且回放窗口结束后，才可在后续消费者版本中移除旧版本支持。旧 Schema 文件仍永久保留。
+
+如果有任一活跃消费组尚不支持目标版本，生产者不得开始发送该版本。消费者收到自己未声明支持的 `schemaVersion` 时，不得猜测或按旧 Schema 强行解析；应暂停该分区、告警并等待消费者升级或回滚生产者，不提交 Offset，也不将其误判为业务毒消息。已知版本但内容不符合 Schema 的消息，才按格式错误进入死信流程。
 
 ## 5. Topic 设计
 
@@ -221,30 +242,54 @@ Task Control 改变任务全局状态时，状态更新和因此产生的 Outbox
 
 ### 6.3 重试、死信和分区阻塞
 
-一条记录最多处理 5 次，包含第一次处理。前一次失败后才允许下一次处理。两次处理之间等待 `min(30s, 1s × 2^(n-1))`，其中 `n` 是已经失败的次数。单次等待不超过 30 秒。第 5 次仍然失败时，不再延长等待，转入死信。
+一条业务记录最多处理 5 次，包含第一次处理。前一次失败后才允许下一次处理。两次处理之间等待 `min(30s, 1s × 2^(n-1))`，其中 `n` 是已经失败的次数。单次等待不超过 30 秒。第 5 次仍然失败时，转入死信。
 
 | 类别 | 判定 | 处理 |
 |---|---|---|
 | 重复投递 | 相同 `eventId` 已成功处理 | 提交 Offset，不重复执行业务结果 |
 | 可重试失败 | 依赖超时、短暂不可用、锁冲突 | 按上述次数和退避重试。期间不提交 Offset |
-| 不可重试失败 | Schema 不合法、Header 与信封冲突、Key 与 Payload 身份不一致、无法解析 | 不占用上述业务重试次数，直接转入死信 |
+| 不可重试失败 | 已知 Schema 校验失败、Header 与信封冲突、Key 与 Payload 身份不一致、无法解析 | 直接转入死信 |
+| 未支持的 Schema 版本 | 消费者未声明支持该版本 | 暂停该分区并告警；不提交 Offset，不进入 DLT，等待升级消费者或回滚生产者 |
 | 业务失败 | 处理已完成，业务结果是失败 | 发布对应失败事件；本地事务提交后再提交原 Offset。不把正常业务失败当作死信 |
 
-死信发布规则：
+#### 死信记录身份与发布
 
-1. 死信记录保留原 Key、原信封和原 Header，并增加失败分类与安全错误码。错误文本不得包含凭证、原始密钥或无界堆栈。
-2. 生产者必须收到 Broker 对死信记录的确认，死信发布才算完成。
-3. 只有死信确认之后，才提交原 Topic 的 Offset。
-4. 死信发布失败、超时或确认丢失时，不提交原 Offset。消费者按同一退避上限重试死信发布，不得把原记录当作已经处理。
+每条原始 Kafka 记录的死信身份固定为：
 
-分区阻塞规则：
+`sourceTopic + sourcePartition + sourceOffset + eventId`
 
-- 同一分区按记录顺序处理。当前记录未提交 Offset 前，该分区的后续记录不得被确认或跳过。
-- 可重试期间、等待死信确认期间，阻塞范围只限于这条记录所在的分区。
-- 其他分区继续消费。
+消费者为该身份生成稳定的 `dltRecordId`。相同原始记录无论被重新消费或重试多少次，都必须生成相同 `dltRecordId`。死信记录至少保留原 Key、原信封、原 Header、原始 Topic/Partition/Offset、`eventId`、失败分类、稳定错误码和首次失败时间。不得写入凭证、原始密钥或无界堆栈。
+
+死信发布与原 Offset 提交不是天然原子操作。首期采用至少一次转发，明确允许物理重复，不假设跨 Topic 发布和源 Offset 提交具备原子性：
+
+1. 先把原始记录身份及 DLT 转发状态写入消费者自己的持久化失败台账。
+2. 发布带稳定 `dltRecordId` 的死信记录。
+3. 收到 Broker 对死信记录的确认后，将台账标记为已确认。
+4. 只有台账确认状态持久化成功后，才提交原 Topic 的 Offset。
+5. 若 Broker 已接收死信但确认丢失，重试可能产生物理重复；重复记录必须携带相同 `dltRecordId`。
+6. 若死信确认成功但原 Offset 提交失败，原消息会再次消费；消费者查询持久化台账，仍可重发相同 `dltRecordId` 或确认已转发，再提交 Offset，不得生成新的逻辑死信身份。
+
+DLT 消费者必须以 `dltRecordId` 建立 Inbox 幂等约束。物理上可能有多条相同 `dltRecordId` 的 DLT 记录，但只能产生一条逻辑死信和一次处置副作用。不得只依赖 DLT 的 Kafka offset 去重。
+
+#### DLT 发布故障处置
+
+单条死信转发最多自动尝试 5 次，使用有上限的退避；尝试次数和当前状态写入上述持久化台账，进程重启或分区重新分配后不得归零。
+
+5 次仍未获得 Broker 确认时：
+
+- 不提交原 Topic Offset，不删除失败台账，不丢弃原记录。
+- 暂停该记录所在分区的消费，阻止该分区 Offset 越过该记录；其他分区继续工作。
+- 发出包含 Topic、Partition、Offset、eventId、dltRecordId 和错误码的告警，不包含消息敏感内容。
+- 进入人工处置：检查 Broker、权限、配额和 DLT Topic 状态；修复后由受控操作恢复该记录的 DLT 发布。
+- 人工处置必须记录操作者、时间、原因和操作结果。不得通过手动提交 Offset 绕过未确认的 DLT 记录。
+
+#### 分区阻塞与顺序
+
+- 同一分区按记录顺序处理。当前记录未完成业务处理或未完成死信确认前，该分区后续记录不得被确认或跳过。
+- 可重试期间、等待 DLT 确认期间，阻塞范围限于该记录所在分区；其他分区继续消费。
 - 禁止在死信确认前把 Offset 前移到失败记录之后。
-
-死信会把该记录移出主 Topic 的连续顺序。该 Key 的后续消息可以继续处理；被移出的记录只能通过显式重放回到处理路径。首期不另建重试 Topic。
+- 死信确认并提交源 Offset 后，该记录离开主 Topic 的连续处理序列；其后续记录可以继续处理。被移出的记录只能通过显式重放回到处理路径，不能声称仍保持原 Topic 的连续顺序。
+- 首期不另建重试 Topic。
 
 ### 6.4 重放、审计与顺序边界
 
@@ -267,51 +312,102 @@ Worker 不能根据消息到达顺序宣布任务的全局状态。只有 Task C
 
 Worker 只通过 `task.execution.succeeded` 或 `task.execution.failed` 报告一次尝试的执行结果。领取、续租、心跳、取消和查询走 REST。REST 不提交执行结果，也不修改任务全局状态。
 
-Task Control 收到结果事件后，按下列顺序校验。任一校验失败都不得把全局状态改成 Worker 所报告的结果。
+每次执行权由 Task Control 授予，并在执行请求和执行结果中携带：
+
+- `taskId`：任务标识。
+- `attemptId`：本次执行尝试标识。
+- `fencingToken`：Task Control 为该 task 单调递增分配的执行权令牌。每次授予新 attempt 或撤销旧执行权时递增；同一 task 的令牌不得复用、回退或由 Worker 生成。
+- `leaseExpiresAt` 仅用于诊断和执行端主动停止工作的参考，不作为 Task Control 接受结果的唯一依据。
+
+Task Control 是执行权和任务状态的唯一权威。租约时间使用 Task Control 所在数据库/服务端的权威时钟计算；Worker 本地时钟只用于日志和诊断，不作为授权依据。
+
+#### 执行权与重新分发规则
+
+1. Task Control 在自己的事务中授予 attempt，写入当前 `attemptId`、新的 `fencingToken`、租约截止时间及执行请求 Outbox 事件。
+2. Worker 只能使用执行请求中收到的 `attemptId` 和 `fencingToken` 工作，并在结果事件中原样回传。Worker 不得自行续造或递增令牌。
+3. 租约到期表示 Task Control 可以启动回收/重新分发，不代表 Worker 提交的本地时间戳自动使结果有效或无效。
+4. Task Control 回收过期执行权时，必须在一个本地事务中锁定任务、确认租约已到期、撤销旧令牌、递增 fencing token、创建新 attempt 并写入新执行请求 Outbox。新执行权生效后，旧令牌永久失效。
+5. 若旧结果先于回收事务被 Task Control 接受，则任务状态按状态机推进，回收事务必须重新检查状态并不得再分发；若回收事务先完成，旧结果因令牌已失效而被拒绝。
+6. 结果事件的 `occurredAt`、`createdAt` 和 Kafka Broker 时间都不能替代 fencing token，也不能单独证明 Worker 在租约到期前完成工作。
+
+#### Task Control 结果校验
+
+Task Control 收到结果事件后，在单个本地事务中锁定任务和当前执行权记录，按以下顺序校验：
 
 | 顺序 | 校验 | 不满足时 |
 |---|---|---|
-| 1 | `eventId` 是否已经处理 | 按重复投递提交 Offset，不再次改变状态 |
-| 2 | 消息 Key、`subject` 和 Payload 中的 `taskId` 是否一致且任务存在 | 视为不可重试失败，转入死信，不改变状态 |
-| 3 | `attemptId` 是否属于该 `taskId` | 同上 |
-| 4 | `attemptId` 是否仍是该任务当前授予的执行尝试 | 旧 attempt。持久化拒绝记录，不改变全局状态，然后提交 Offset |
-| 5 | `occurredAt` 是否落在该 attempt 被授予的租约区间内 | 过期结果。持久化拒绝记录，不改变全局状态，然后提交 Offset |
-| 6 | 当前全局状态是否仍接受该 attempt 的结果 | 状态已终结且结论一致时按重复结果处理；结论冲突时持久化冲突记录，不改变状态 |
+| 1 | `eventId` 是否已经处理 | 已处理则按重复投递提交 Offset，不再次改变状态 |
+| 2 | 消息 Key、`subject` 和 Payload 中的 `taskId` 是否一致且任务存在 | 格式/身份错误，写入拒绝记录并转入 DLT |
+| 3 | `attemptId` 是否属于该 `taskId` | 身份错误，写入拒绝记录并转入 DLT |
+| 4 | `attemptId` 与 `fencingToken` 是否同时等于 Task Control 当前授予的执行尝试和令牌，且令牌未被撤销 | 旧 attempt/旧令牌，持久化拒绝记录，不改变全局状态，然后提交 Offset |
+| 5 | 当前任务状态是否仍接受该 attempt 的结果 | 不接受则持久化迟到/冲突记录，不改变全局状态，然后提交 Offset |
 
 通过全部校验后：
 
 - 成功结果由 Task Control 按自己的状态机接受，并在同一事务中写入状态变化和后续 Outbox 事件。
 - 失败结果同样只由 Task Control 决定重试、新 attempt 或终结。失败事件本身不直接写成全局状态。
-- 同一 `attemptId` 已经有被接受的结果时，后来的另一 `eventId` 是重复结果。结论一致则不再迁移；结论冲突则只记录冲突。
-- 消费延迟不改变判定。`occurredAt` 仍在租约区间内时，即使 Task Control 消费时租约已经到期，结果仍然有效。`occurredAt` 晚于租约到期时间时，结果过期。
+- 同一 `attemptId + fencingToken` 已有被接受的结果时，后来的另一 `eventId` 是重复结果。结论一致则不再迁移；结论冲突则只记录冲突，不覆盖第一次已接受的结果。
+- 任务行锁/版本检查必须使“接受结果”和“撤销令牌并重新分发”串行化，不能让两个事务同时获胜。
+- 消费延迟不改变执行权判断：如果该 token 仍是 Task Control 当前未撤销的令牌，且状态机仍接受该结果，即使租约时间已过但尚未完成撤销，也可以接受；一旦撤销/新令牌事务先提交，旧结果必须拒绝。
+- Worker 与 Task Control 时钟偏差不影响授权结论，因为授权依据是 Task Control 持久化的当前令牌和状态，不是 Worker 上报时间。
 
-拒绝记录和冲突记录与 Inbox 写入处于同一事务，保证再投递不会重复产生副作用。任务状态机的具体状态名、租约时长和取消流程仍由 Task Control 专项定义；本文只固定结果进入状态机之前的判定和事务边界。
+拒绝记录、冲突记录和 Inbox 写入处于同一事务，保证再投递不会重复产生副作用。任务状态机的具体状态名、租约时长、续租频率和取消流程仍由 Task Control 专项定义；本文只固定执行权令牌、并发裁决和结果进入状态机之前的边界。
 
 ## 7. Schema 兼容
 
 首期 Schema 使用 JSON Schema，由 Git 管理，放在 `platform-contracts`。不引入 Schema Registry，也不把 Schema 放进某个服务的私有源码。
 
-Payload 与服务内部 Java 实体分离。消费者按 `eventType` 加 `schemaVersion` 选择 Schema，不按生产者的类名反序列化。每个已发布 Schema 设置 `additionalProperties: false`。按消息声明的版本校验时，未在该 Schema 中声明的 Payload 字段无效。
+### 7.1 不可变版本规则
 
-消费者对高于自己所实现版本的未知字段必须忽略，不得仅因不认识新增可选字段而拒绝旧版本契约能够理解的消息。生产者只能发送所声明 `schemaVersion` 中列出的字段。
+- 每个 `eventType + schemaVersion` 唯一对应一份确定的 Payload Schema。该版本一旦进入已发布/可生产消费状态，文件内容永久不可变；修正描述性文字以外的任何约束都必须创建新版本。
+- 任何 Payload 结构变化都创建新的 `schemaVersion`，包括新增可选字段。这样消费者始终按消息声明的版本选择精确 Schema，不会出现“旧 Schema 禁止新字段、但又要求旧消费者忽略新字段”的矛盾。
+- `schemaVersion` 只描述 Payload，不描述信封。信封的兼容演进另按第 2、4 节和 ADR 管理。
+- 每个版本的 Schema 对该版本自身的对象结构采用明确约束；建议设置 `additionalProperties: false`。生产者必须严格通过自己声明版本的 Schema 校验后才能发布。
+- 消费者先按消息中的 `schemaVersion` 选择该版本 Schema 并校验完整 Payload，再由业务处理器读取自己理解的字段。消费者业务代码必须忽略该版本 Schema 中它不使用的可选字段，但不得跳过 Schema 校验或把未知版本按旧版本解析。
+- 未声明支持的 `schemaVersion` 属于部署/契约协商失败：暂停分区、告警、不提交 Offset，等待消费者升级或生产者回滚；不得静默丢弃，也不得直接当成坏消息进入 DLT。
 
-| 变更 | 兼容性 | 版本处理 |
-|---|---|---|
-| 增加可选字段，且该字段不进入 `required`，不改变缺省时的既有含义 | 兼容 | 修改当前 Schema 文件，不增加 `schemaVersion` |
-| 增加必填字段 | 不兼容 | `schemaVersion` 加 1，新增文件，旧文件保持不变 |
-| 删除字段、重命名、改变类型、删除枚举值，或把可选改为必填 | 不兼容 | 同上 |
-| 旧版本文件发生任何内容变化 | 不允许 | 兼容修改只能发生在当前版本文件；旧版本文件必须保持不变 |
+### 7.2 兼容发布流程
 
-不兼容变更期间，消费者同时接受迁移窗口内仍在流通的旧 `schemaVersion`。只增加 Payload 可选字段不升级 Topic 主版本。
+生产者发布新 Schema 版本前，必须先完成消费者扩展，再切换生产者：
+
+1. 将新 Schema 文件、样例和消费者兼容代码合并发布；消费者同时支持迁移窗口内的旧、新版本。
+2. 对每个消费组核对其部署版本和支持版本清单。所有活跃消费组都支持目标版本后，才允许生产者发送该版本。
+3. 生产者切换到新版本；在迁移窗口内，消费者继续支持旧版本。
+4. 旧版本消息和允许重放的历史记录排空后，后续消费者版本才可以移除旧版本处理代码。Schema 文件仍保留，不删除、不覆写。
+
+若某个消费者不能同时支持两个 Payload 版本，必须先建立新 Topic 主版本并完成独立迁移，不允许在旧 Topic 上强行切换。
+
+### 7.3 版本示例
+
+**示例 A：新增可选字段**
+
+- v1：`payload` 包含必填的 `taskId` 和 `attemptId`。
+- v2：保留所有 v1 字段，新增可选的 `workerPool`，不改变旧字段含义。
+- 创建 `v2.schema.json`；`v1.schema.json` 保持原样。
+- 消费者先升级为同时校验 v1/v2，并在没有 `workerPool` 时沿用原行为；不认识或不使用 `workerPool` 的业务逻辑忽略它。
+- 全部活跃消费者就绪后，生产者才开始声明 `schemaVersion=2`。旧 v1 消息仍按 v1 Schema 校验。
+- 该变化通常不改变 Topic 主版本。
+
+**示例 B：字段类型变化或新增必填字段**
+
+- v1：`amount` 为字符串，且 `currency` 可选。
+- v2：若要把 `amount` 改为数值，或把 `currency` 改为必填，创建新的 v2 Schema；不得修改 v1 文件。
+- 消费者先发布能按 v1/v2 分支处理的版本，并验证两套样例和集成测试。
+- 所有活跃消费者就绪后，生产者才切换到 v2。
+- 若业务语义变化导致旧、新版本无法在同一消费者/Topic 中安全并存，则新建 Topic 主版本，按独立迁移窗口切换。
+
+### 7.4 自动化契约检查
 
 第一份 Schema 进入仓库时，下列检查成为构建门槛。当前仓库没有 Schema 文件，因此该检查尚未启用：
 
-1. 每个版本的合法样例通过对应 Schema；缺少任一必填字段的样例失败。
-2. 含有未声明字段的样例，在其声明的 `schemaVersion` 上校验失败。
-3. 省略新增可选字段的旧样例，对更新后的当前 Schema 仍然通过。
-4. 比较当前 Schema 文件与它的上一修订：只有新增可选字段且 `required`、既有字段类型都未变化时通过；出现删除、类型变化或必填性变化时失败。
-5. 新增更高 `schemaVersion` 文件时，旧文件的内容必须不变，两个版本各自的样例只通过自己的 Schema。新版本新增必填字段时，旧样例不得通过新 Schema。
-6. 不兼容差异没有对应的新 `schemaVersion` 文件时，检查失败。
+1. 每个 Schema 文件必须有对应合法样例；合法样例通过对应版本，缺少必填字段、类型错误和违反约束的样例失败。
+2. 每个版本的样例只能按其声明的 `schemaVersion` 校验；不得拿最新 Schema 校验历史消息。
+3. 已发布 Schema 文件与其发布基线做内容哈希比较；任何内容变化都失败，新增版本文件除外。
+4. 新增版本必须有明确的兼容性变更说明、迁移样例和消费者支持矩阵。
+5. 新增可选字段的兼容测试必须证明旧业务处理器对该字段缺失和存在两种情况行为一致，且消费者升级后能校验 v1/v2。
+6. 不兼容变更必须增加新版本文件；消费者未实现对应版本处理分支时，契约检查失败。
+7. Topic 主版本变更必须有 Key、顺序或消费者并存能力的理由和迁移计划；不得仅因 Payload 可选字段变化而机械升级 Topic。
+8. 所有活跃消费组的支持版本登记必须覆盖生产者准备发布的版本；未覆盖时阻断生产者发布流水线。
 
 ## 8. 安全和数据保护
 
@@ -328,9 +424,9 @@ Payload 与服务内部 Java 实体分离。消费者按 `eventType` 加 `schema
 | eventType | 含义 | 生产者 | 消费者 | Key | Payload 责任方 |
 |---|---|---|---|---|---|
 | `ingestion.record.accepted` | 一条外部输入已被接收、完成幂等登记并可追溯 | Ingestion | Task Control | `ingestionRecordId` | Ingestion。内容是接入标识、来源代码、摘要和存储引用 |
-| `task.execution.requested` | Task Control 已决定分发一次执行尝试 | Task Control | Worker Runtime | `taskId` | Task Control。内容至少包含 `taskId`、`attemptId`、任务类型、输入引用、Pipeline 标识和不可变版本、资源引用 |
-| `task.execution.succeeded` | 某次尝试已执行完成，执行侧认为结果成功 | Worker Runtime | Task Control | `taskId` | Worker Runtime。内容包含 `taskId`、`attemptId` 和输出引用。全局任务状态仍由 Task Control 决定 |
-| `task.execution.failed` | 某次尝试已执行完成，执行侧认为结果失败 | Worker Runtime | Task Control | `taskId` | Worker Runtime。内容包含 `taskId`、`attemptId`、失败类别和安全错误码 |
+| `task.execution.requested` | Task Control 已决定分发一次执行尝试 | Task Control | Worker Runtime | `taskId` | Task Control。内容至少包含 `taskId`、`attemptId`、单调递增的 `fencingToken`、任务类型、输入引用、Pipeline 标识和不可变版本、资源引用 |
+| `task.execution.succeeded` | 某次尝试已执行完成，执行侧认为结果成功 | Worker Runtime | Task Control | `taskId` | Worker Runtime。内容包含 `taskId`、`attemptId`、原样回传的 `fencingToken` 和输出引用。全局任务状态仍由 Task Control 决定 |
+| `task.execution.failed` | 某次尝试已执行完成，执行侧认为结果失败 | Worker Runtime | Task Control | `taskId` | Worker Runtime。内容包含 `taskId`、`attemptId`、原样回传的 `fencingToken`、失败类别和安全错误码 |
 
 执行请求中的 Pipeline 版本在该次尝试期间固定。Payload 引用版本，不在执行中改读“最新定义”。Scheduler 的触发标识通过 `correlationId` 或输入引用进入 Task Control，不单独占用首期 Topic。
 
@@ -400,4 +496,5 @@ Task Control 状态机、租约和取消语义仍应单独形成设计，不放�
 | 版本 | 状态 | 说明 |
 |---|---|---|
 | V1.0 | 提议 / 未实现 | 建立统一信封、Header、命名、首期 Topic 目录、可靠性和 Schema 规则 |
-| V1.0 评审修订 1 | 提议 / 未实现，待 ADR | 区分 `createdAt` 与 Broker 记录时间；固定重试、死信确认和分区阻塞；补充执行结果校验；把 Schema 兼容写成可自动检查的规则 |
+| V1.0 评审修订 1 | 提议 / 未实现 | 区分 `createdAt` 与 Broker 记录时间；补充基础重试、死信确认和执行结果校验 |
+| V1.0 评审修订 2 | 提议 / 未实现，待第三轮评审 | 固定 Schema 不可变版本与 expand/contract 发布；增加 fencing token 执行权；补齐 DLT 持久化转发台账、重复识别、重试耗尽和人工处置规则 |
