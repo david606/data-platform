@@ -1,10 +1,10 @@
 # 数据集发布协议架构决策收敛记录
 
-> 状态：决策建议 / 待架构负责人确认 / 未批准 ADR / 未实现
+> 状态：D1–D8 已由架构负责人确认 / 待正式 ADR 归档 / 未实现 / 未实现
 > 适用工程：`david606/data-platform`
 > 关联提案：[任务执行结果与数据集发布协议](05-task-execution-and-data-publication.md)
 > 对照基线：应用架构、总体架构、事件契约与 Kafka 规范
-> 本文目的：将发布协议中的 D1–D8 收敛为可审议的明确建议；不代表这些建议已经成为批准规范。
+> 本文目的：记录架构负责人对 D1–D8 的确认结论及其必要协议约束。该确认作为上位架构同步依据；在正式 ADR 归档前，本文仍不是正式批准 ADR，也不代表相关能力已经实现。
 
 ## 1. 决策原则
 
@@ -15,18 +15,18 @@
 5. Kafka 负责发布事实传播，不替代 Registry 的权威状态，也不承担跨服务事务。
 6. 任何未经目标 Doris 版本 POC 验证的物理能力，都只能标记为待验证，不得写成平台现有能力。
 
-## 2. D1–D8 决策建议
+## 2. 已确认的 D1–D8 架构决策
 
-| ID | 决策主题 | 建议结论 | 理由 / 约束 | 状态 |
+| ID | 决策主题 | 已确认结论 | 理由 / 约束 | 状态 |
 |---|---|---|---|---|
-| D1 | Registry 逻辑归属 | 在 Platform Management 内设独立的 Dataset Publication Registry 逻辑模块；首期与 Platform Management 同部署 | 现有 Metadata 目录管理数据集、字段、表和血缘；发布 Registry 管理发布事务状态、CAS、撤销和活动版本指针。两者可协作，但不应混成同一职责或共享表 | 待确认 |
-| D2 | Doris 输出发布模型 | attempt 隔离暂存 → 不可变候选版本 → Registry 激活指针；活动指针保存在 Registry 的事务数据库，不放在 Doris 中承担跨系统原子切换 | MySQL Registry 事务与 Doris 数据写入不可能天然构成同一事务；先保证候选输出不可见，再由唯一权威指针决定可见版本 | 待确认；物理方案待 POC |
-| D3 | Data Service 可见性 | Data Service 通过 Registry 权威事件维护本地只读活动版本投影；接受有界监控的最终一致延迟，不承诺任务成功瞬间所有查询节点都已刷新 | 避免查询服务同步调用 Registry 形成每次查询的控制面依赖；投影必须有延迟指标、版本水位和重建能力。若未来需要 read-after-publish 强一致，另行设计显式可见性确认协议 | 待确认 |
-| D4 | 同一 dataset 并发发布 | 使用 expectedDatasetVersion + Registry CAS；一个版本竞争窗口只允许一个 publication 成功，其余进入终态 CONFLICT | fencingToken 只保护同一 task 的执行权，不能用于跨 task 的 dataset 并发仲裁 | 待确认 |
-| D5 | 取消与激活竞争 | Registry 对同一 publicationId 的 revoke/activate 串行裁决；REVOKED 与 COMMITTED 互斥且终态；COMMITTED 后取消不能撤销已发布版本 | Registry 是发布裁决唯一权威。Task Control 必须根据 Registry 最终状态收敛，不能先行把任务标记为已取消 | 待确认 |
+| D1 | Registry 逻辑归属 | 在 Platform Management 内设独立的 Dataset Publication Registry 逻辑模块；首期与 Platform Management 同部署 | 现有 Metadata 目录管理数据集、字段、表和血缘；发布 Registry 管理发布事务状态、CAS、撤销和活动版本指针。两者可协作，但不应混成同一职责或共享表 | 已确认 |
+| D2 | Doris 输出发布模型 | attempt 隔离暂存 → 不可变候选版本 → Registry 激活指针；活动指针保存在 Registry 的事务数据库，不放在 Doris 中承担跨系统原子切换 | MySQL Registry 事务与 Doris 数据写入不可能天然构成同一事务；先保证候选输出不可见，再由唯一权威指针决定可见版本 | 已确认；物理方案待 POC |
+| D3 | Data Service 可见性 | Data Service 通过 Registry 权威事件维护本地只读活动版本投影；接受有界监控的最终一致延迟，不承诺任务成功瞬间所有查询节点都已刷新 | 避免查询服务同步调用 Registry 形成每次查询的控制面依赖；投影必须有延迟指标、版本水位和重建能力。若未来需要 read-after-publish 强一致，另行设计显式可见性确认协议 | 已确认 |
+| D4 | 同一 dataset 并发发布 | 使用 expectedDatasetVersion + Registry CAS；一个版本竞争窗口只允许一个 publication 成功，其余进入终态 CONFLICT | fencingToken 只保护同一 task 的执行权，不能用于跨 task 的 dataset 并发仲裁 | 已确认 |
+| D5 | 取消与激活竞争 | Registry 对同一 publicationId 的 revoke/activate 串行裁决；REVOKED 与 COMMITTED 互斥且终态；COMMITTED 后取消不能撤销已发布版本 | Registry 是发布裁决唯一权威。Task Control 必须根据 Registry 最终状态收敛，不能先行把任务标记为已取消 | 已确认 |
 | D6 | Doris 物理实现 | 先做目标 Doris 版本 POC，验证候选数据隔离、写入提交后可读、候选版本不可提前暴露、Registry 指针切换后的查询路径和故障恢复；通过后再冻结物理模型 | 不预设 Doris 的表模型、事务或视图能力足以实现跨存储原子发布 | 阻断实施 |
-| D7 | Registry 模块边界 | 独立逻辑模块、独立表与迁移、Repository、内部 API、权限和指标；其他模块只能通过受控 API/事件交互，不得直接访问 Registry 表；首期不独立部署 | 保持模块所有权和事务边界清晰，避免同部署演变成共享数据库耦合 | 待确认 |
-| D8 | Data Service 投影顺序 | Kafka 事件以 datasetId 为 Key；事件携带单调 datasetVersion、publicationId、eventId；消费者 Inbox 去重，只允许投影版本单调前进 | Kafka 分区内顺序与消费端版本校验共同防止重复、延迟和乱序事件使活动指针回退 | 待确认 |
+| D7 | Registry 模块边界 | 独立逻辑模块、独立表与迁移、Repository、内部 API、权限和指标；其他模块只能通过受控 API/事件交互，不得直接访问 Registry 表；首期不独立部署 | 保持模块所有权和事务边界清晰，避免同部署演变成共享数据库耦合 | 已确认 |
+| D8 | Data Service 投影顺序 | Kafka 事件以 datasetId 为 Key；事件携带单调 datasetVersion、publicationId、eventId；消费者 Inbox 去重，只允许投影版本单调前进 | Kafka 分区内顺序与消费端版本校验共同防止重复、延迟和乱序事件使活动指针回退 | 已确认 |
 
 ## 3. 必须同时冻结的协议约束
 
@@ -71,7 +71,7 @@
 
 ## 4. 与现有架构文档的同步要求
 
-只有在本记录的决策获得确认后，才同步修改权威文档：
+D1–D8 已确认，以下权威文档按确认结论完成同步：
 
 | 文档 | 需要同步的内容 |
 |---|---|
@@ -85,8 +85,8 @@
 
 以下条件全部满足之前，不进入生产发布协议编码：
 
-1. D1–D8 决策经架构负责人确认。
-2. 01/02/03/04/05 权威文档完成一致性同步与交叉引用检查。
+1. D1–D8 已获得架构负责人确认；本项已满足。
+2. 01/02/03/04/05 权威文档完成一致性同步与交叉引用检查，并通过静态一致性复核。
 3. 事件 Schema、Key、Topic/分区顺序和消费组支持矩阵通过独立契约审查。
 4. Doris POC 证明候选版本不可提前暴露、可验证读取、活动指针切换和故障恢复行为。
 5. Task Control/Registry 的恢复、取消、CAS 冲突、重复事件和乱序投影设计级测试用例通过评审。
@@ -98,3 +98,4 @@
 | 版本 | 状态 | 说明 |
 |---|---|---|
 | V0.1 | 决策建议 / 待确认 | 将 V0.2 提案中的 D1–D8 收敛为明确建议，并补充逻辑模块边界、Registry 指针归属、跨服务恢复、物化证明和实施门禁 |
+| V0.2 | D1–D8 已确认 / 未实现 | 记录架构负责人确认结论；正式 ADR 归档、事件契约审查、Doris POC 和设计测试仍未完成 |
