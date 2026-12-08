@@ -1,0 +1,113 @@
+# ADR-0002：平台事件契约与 Kafka 通信标准
+
+- **状态**：Proposed（待评审批准）
+- **日期**：2026-12-08
+- **决策范围**：平台内部事件信封、Kafka Header、Payload Schema 治理、首期 Topic 目录与消息 Key
+- **上位依据**：[新工程总体架构](../architecture/01-overall-architecture.md)、[应用架构](../architecture/02-application-architecture.md)
+- **专项依据**：[事件契约与 Kafka 消息规范 V1.0](../architecture/04-event-contract-and-kafka.md)
+- **前置决策**：[ADR-0001：首期服务间 HTTP 客户端选型](ADR-0001-http-client-selection.md)
+
+## 1. 背景
+
+平台已确定 Kafka 是首期异步消息骨干，REST 负责同步请求和控制操作。应用架构要求服务边界、数据所有权和异步协作契约保持稳定，但尚未批准统一事件信封、Header、Schema 版本、Topic 命名和首期事件目录。
+
+事件契约专项已经形成第三轮提议，明确区分信封版本与 Payload Schema 版本，并提出首期四类事件。该专项尚未实现，不能把文档提议当作运行能力。
+
+## 2. 决策问题
+
+需要统一回答：
+
+1. 平台事件采用什么信封与 Header 规则？
+2. 信封兼容变化与 Payload Schema 变化如何分别管理？
+3. 是否使用 Schema Registry，Schema 的权威来源在哪里？
+4. 首期采用哪些 Topic、Key 和生产/消费责任？
+5. 如何防止 Topic 主版本与 Payload Schema 版本混用？
+
+## 3. 提议决策
+
+### 3.1 统一事件信封
+
+批准平台内部事件采用专项文档第 2 节定义的统一 JSON 信封，首期信封格式为 V1，包含：
+
+- `eventId`、`eventType`、`schemaVersion`
+- `occurredAt`、`createdAt`
+- `producer`、`subject`
+- `correlationId`、可选 `causationId`
+- `payload`
+
+`eventId` 是事件幂等身份；`occurredAt` 表示业务事实发生时间；`createdAt` 表示事件与 Outbox 记录一起持久化的时间。Kafka Broker 记录时间只使用 Broker 元数据，不复制进信封。
+
+平台服务名称使用 `producer`。外部来源系统标识属于接入 Payload 或原始报文元数据，不占用平台生产者字段。
+
+### 3.2 Header 规则
+
+批准专项第 3 节定义的 Header 清单。Header 只承载路由、追踪和传输元数据；与信封重复的身份字段必须字节级一致。不一致时按格式错误处理，不猜测哪一侧正确。
+
+首期保留 `eventId`、`eventType`、`schemaVersion`、`correlationId`、`content-type`；追踪启用后使用 W3C `traceparent` 和可选 `tracestate`。
+
+### 3.3 信封兼容与 Payload Schema 分离
+
+- 首期信封格式 V1 不单独增加 `envelopeVersion`。
+- `schemaVersion` 只表示特定 `eventType` 的 Payload Schema 版本，不表示信封版本或 Topic 主版本。
+- 同一 Topic 主版本内，信封只允许增加可选字段；旧消费者必须忽略未知可选信封字段。
+- 新增必填信封字段、删除/重命名字段、改变类型或既有字段含义，属于不兼容传输变化，必须先形成 ADR，再升级 Topic 主版本并执行迁移。
+- Payload 的任何结构变化（包括新增可选字段）都创建新的不可变 `schemaVersion` 文件；已发布 Schema 不得原地修改。
+
+### 3.4 Schema 管理
+
+首期不引入 Schema Registry。JSON Schema 由 Git 管理，放在 `platform-contracts`：
+
+`platform-contracts/src/main/resources/schemas/events/{eventType}/v{schemaVersion}.schema.json`
+
+每个已发布版本必须有合法样例、非法样例、兼容性说明和消费者支持矩阵。生产者发布前校验 Payload；消费者按消息声明的版本选择精确 Schema 校验，不得用最新 Schema 解析历史消息，也不得把未知版本静默降级为旧版本。
+
+### 3.5 首期 Topic 目录
+
+批准以下四个逻辑 Topic 和 Key 作为首期目标目录：
+
+| Topic | eventType | 生产者 | 消费者 | Key |
+|---|---|---|---|---|
+| `dp.ingestion.record-accepted.v1` | `ingestion.record.accepted` | Ingestion | Task Control | `ingestionRecordId` |
+| `dp.task.execution-requested.v1` | `task.execution.requested` | Task Control | Worker Runtime | `taskId` |
+| `dp.task.execution-succeeded.v1` | `task.execution.succeeded` | Worker Runtime | Task Control | `taskId` |
+| `dp.task.execution-failed.v1` | `task.execution.failed` | Worker Runtime | Task Control | `taskId` |
+
+同一 Topic 的其他独立消费者必须使用独立消费组。Scheduler 通过 REST 请求 Task Control 创建任务，不直接发布执行 Topic。Worker 通过 Kafka 报告执行结果，不通过 REST 提交结果。
+
+### 3.6 Topic 主版本
+
+Topic 主版本表示传输契约、Key/分区路由和顺序承诺的兼容边界。Key、分区路由语义、顺序承诺或不兼容信封变化必须升级 Topic 主版本。仅 Payload Schema 变化且消费者能够在同一 Topic 中按版本安全并存时，不必升级 Topic 主版本。
+
+## 4. 不在本 ADR 冻结的事项
+
+以下事项继续由部署、容量和运行验证决定，不得从示例或 Broker 默认值推断：
+
+- Topic 生产分区数、副本数、最小同步副本。
+- 消息保留时长、单分区容量及死信保留时长。
+- 生产环境 Kafka 集群拓扑、HA、RPO/RTO。
+- 具体 Schema 文件、生产者/消费者代码和部署配置。
+- 追踪后端选型及采样策略。
+
+## 5. 影响与约束
+
+- `platform-contracts` 成为平台公开事件 Schema 的版本化来源，不得放入服务私有实体。
+- Topic 与事件目录必须登记生产者、消费者、Key、Schema 支持范围和变更记录。
+- 任何改变服务所有权、Task Control 权威地位或 REST/Kafka 分工的方案，不由本 ADR 默许，必须另行评审。
+- 本 ADR 获批不代表 Kafka 生产者、消费者、Topic 或 Schema 已经实现。
+
+## 6. 验收条件
+
+批准并进入实施前，至少满足：
+
+1. 信封字段、Header 清单和时间语义在专项文档中一致。
+2. 信封兼容规则与 Payload Schema 版本规则没有混淆。
+3. 四个 Topic 的名称、生产者、消费者、Key 与应用架构协作矩阵一致。
+4. 旧消费者忽略新增可选信封字段的测试方案明确。
+5. 未支持 Schema 版本必须失败关闭，不提交 Offset、不静默降级。
+6. 不将分区数、副本数、保留时长或 HA 参数伪装成已批准值。
+
+## 7. 评审记录
+
+- 当前状态：Proposed，尚未批准。
+- 批准人、批准日期和评审结论：待项目负责人确认。
+- 批准后更新专项文档、应用架构和文档索引；实现工作另行安排。
