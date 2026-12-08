@@ -1,7 +1,7 @@
 # 事件契约与 Kafka 消息规范 V1.0
 
 > 文档类型：架构专项设计  
-> 状态：提议 / 未实现。已纳入数据集发布逻辑事件扩展，待事件契约 ADR 审查；本文不是已批准 ADR，也不是已交付能力说明。
+> 状态：第四轮修订草案 / 待复审 / 未批准 ADR / 未实现。本文记录推荐方案和待 ADR 批准项，不代表 Topic、Schema、表或运行能力已交付。
 > 文档修订基线：`main` `99e68b00c6d5eb38509660fdf8e0c38f3cd0f019`；代码现状核验基线仍为 `0ec8749990650d338c6d3a53d6905ddf34a89340`
 > 上位约束：[新工程总体架构设计 V1.0](01-overall-architecture.md)、[应用架构设计 V1.0](02-application-architecture.md)  
 > 维护责任：架构主题。事件目录、Topic、信封字段、兼容规则或可靠性语义变化时更新本文。  
@@ -53,7 +53,7 @@
 
 ## 2. 统一事件模型
 
-事件正文是一个 JSON 对象，UTF-8 编码。信封字段承载传输和追溯语义，`payload` 承载该事件类型自己的业务事实。未知的信封字段必须被消费者忽略，以便以后增加可选字段。
+事件正文是一个 JSON 对象，UTF-8 编码。信封字段承载传输和追溯语义，`payload` 承载该事件类型自己的业务事实。第四轮推荐采用**固定信封方案**：每个 Topic major 对应冻结的信封字段集合；消费者忽略该 major 明确允许的未知可选字段，但不得忽略缺失的必填字段或把未知 Topic major 当作已知版本解析。新增信封必填字段、删除字段、类型变化或既有语义变化必须升级 Topic major。该方案待事件契约 ADR 批准。
 
 时间一律使用 UTC，序列化为带 `Z` 的 ISO-8601 字符串。标识字段使用字符串，不使用来源平台的私有主键类型作为信封类型。
 
@@ -98,11 +98,11 @@ PlatformEventEnvelope(eventId, eventType, schemaVersion, occurredAt, source, cor
 | 目标字段 | 当前字段 | 评估 |
 |---|---|---|
 | `eventId`、`eventType`、`schemaVersion`、`occurredAt`、`correlationId`、`payload` | 同名存在 | 保留。`schemaVersion` 继续使用整数，语义限定为 Payload 版本 |
-| `producer` | `source` | 建议以后把 `source` 改为 `producer`。当前名称容易被理解成外部来源系统 |
+| `producer` | `source` | 首个生产事件发布前完成迁移；不得在同一 Topic major 混用两种含义。迁移方案见第 2.1 节 |
 | `createdAt`、`subject`、`causationId` | 不存在 | 目标模型需要这些字段。不增加 `publishedAt`，避免把 Outbox 创建时间当成 Kafka 发布时间。本次不修改 Java record |
 | 外部来源系统 | 没有独立信封字段 | 继续放在 Ingestion Payload 或原始报文中，不占用 `source` |
 
-在第一个事件真正发布之前，生产者和消费者应一次完成信封调整。在此之前不要向 Kafka 发布半套字段。本次不修改该类，因此仓库里的 record 仍是未接入运行路径的初始类型。
+推荐在首个生产事件发布前，将 `source` 统一迁移为 `producer`，并补齐 `createdAt`、`subject`、`causationId`；这属于信封首次启用前的一次性契约调整，不通过兼容别名长期双写。发布边界前不得向生产 Topic 写入旧形态消息。若迁移无法在首发前完成，必须先通过新 Topic major 隔离，不能让同一 Topic major 内的消费者猜测字段含义。本轮只修订文档，不修改 Java record。
 
 ## 3. Kafka Headers
 
@@ -174,16 +174,51 @@ Topic major   = Kafka 传输契约、分区 Key 或顺序承诺的主版本
 | 增加必填字段 | 新建 `schemaVersion + 1`，旧文件不变 | 消费者能显式兼容双版本时可不变；否则升级主版本 |
 | 删除字段、重命名、改变类型或既有字段含义 | 新建 `schemaVersion + 1`，旧文件不变 | 消费者能显式兼容双版本时可不变；否则升级主版本 |
 | 改变 Key、分区策略或顺序承诺 | Schema 按需变化 | 必须升级主版本 |
-| 信封删除字段或改变已有字段含义 | 先形成 ADR 和新信封契约版本 | 必须升级主版本 |
+| 信封新增可选字段 | 同一 Topic major 的固定信封允许增加可忽略 optional 字段；仍须记录字段定义 | 不变 |
+| 信封新增必填字段、删除字段、改变类型或既有语义 | 不适用旧 major | 必须升级 Topic major |
+| 信封字段迁移（如 `source` → `producer`） | 首个生产事件前完成；不得在同一 major 混用 | 若首发前不能统一完成，使用新 Topic major 隔离 |
 
 发布顺序采用 expand/contract：
 
 1. 先发布消费者版本：同时携带新旧 Schema，显式支持迁移窗口内的所有版本，并实现相应分支；新增可选字段必须被旧业务逻辑安全忽略。
-2. 确认该 Topic 的所有活跃消费组均已部署支持新 `schemaVersion` 的消费者，并通过消费组登记/发布门禁核验。
+2. 确认 Consumer Group Registry 中所有仍有效的消费组（包括离线但仍有历史重放权的组）均已声明并部署支持新 `schemaVersion`，同时核对 Broker 运行时状态；未知组或登记与运行态不一致时失败关闭。
 3. 再发布生产者版本，开始发送新 `schemaVersion`。
 4. 旧版本消息排空且回放窗口结束后，才可在后续消费者版本中移除旧版本支持。旧 Schema 文件仍永久保留。
 
-如果有任一活跃消费组尚不支持目标版本，生产者不得开始发送该版本。消费者收到自己未声明支持的 `schemaVersion` 时，不得猜测或按旧 Schema 强行解析；应暂停该分区、告警并等待消费者升级或回滚生产者，不提交 Offset，也不将其误判为业务毒消息。已知版本但内容不符合 Schema 的消息，才按格式错误进入死信流程。
+如果有任一仍有效的登记消费组尚不支持目标版本，或 Broker 存在未登记运行组，生产者不得开始发送该版本。消费者收到自己未声明支持的 `schemaVersion` 时，不得猜测或按旧 Schema 强行解析；应暂停该分区、告警并等待消费者升级或回滚生产者，不提交 Offset，也不将其误判为业务毒消息。已知版本但内容不符合 Schema 的消息，才按格式错误进入死信流程。
+
+## 4.5 Consumer Group Registry 与生命周期
+
+第四轮推荐建立**受版本控制的 Consumer Group Registry**，作为 Schema/事件发布门禁的声明性事实源；它不是 Kafka Broker 的替代品。登记文件纳入 Git，发布流水线同时读取登记数据并查询 Broker 运行态。首期不预设独立微服务或数据库；登记存储与审批工作流由后续工程设计确定。
+
+每个消费组至少登记：
+
+- `consumerGroupId`、所属服务/部署单元、Topic、消费目的、责任团队/责任人；
+- 部署版本、支持的 `eventType + schemaVersion` 集合、支持的 Topic major；
+- 生命周期状态、登记时间、最近一次兼容性确认时间；
+- 历史 Offset/可重放范围、Topic retention 与人工重放窗口；
+- 退役审批编号、审批人、时间、证据，以及 Offset 清理/迁移记录（如适用）。
+
+生命周期采用以下状态语义：
+
+| 状态 | 含义 | 门禁 |
+|---|---|---|
+| `REGISTERED` | 已登记，尚未确认投入运行 | 纳入目标版本支持声明检查 |
+| `ACTIVE` | Broker 检测到运行成员且登记有效 | 纳入 |
+| `INACTIVE` | 暂无运行成员，但仍保留历史 Offset 或重放权 | 继续纳入 |
+| `DRAINING` | 正在停止消费、排空或关闭重放窗口 | 继续纳入，直到退役条件全部满足 |
+| `RETIRED` | 已完成显式退役审批且不再具有消费/重放权 | 从未来发布门禁移除，保留审计历史 |
+
+门禁规则：
+
+1. 新事件或新 Payload Schema 启用前，所有非 `RETIRED` 消费组必须声明支持目标版本；运行中但未登记的组阻断发布并告警。
+2. `INACTIVE`、`DRAINING` 组只要仍处于 Topic retention 范围、允许人工重放窗口或保留有效历史 Offset，就继续纳入门禁。
+3. 只有责任人发起、授权人审批，且确认不再消费、历史重放窗口关闭，并已按批准流程清理/迁移 Offset（若存在）后，才能转为 `RETIRED`。
+4. 不能仅凭 Broker 当前无活跃成员、查询不到组或组暂时离线自动退役。
+5. 登记数据与 Broker 运行态不一致、Broker 查询失败或发现未知组时，发布门禁失败关闭；不得把“无法确认”解释为“没有消费者”。
+6. Topic retention、人工重放窗口和消费组退役窗口必须在 Topic 上线前共同确定。任一窗口仍开放，相关消费组就不能退役。
+
+以上是第四轮推荐治理方案，登记格式、审批系统和自动化实现留待 ADR/工程设计批准；本轮不创建登记文件或运行代码。
 
 ## 5. Topic 设计
 
@@ -243,54 +278,88 @@ Task Control 改变任务全局状态时，状态更新和因此产生的 Outbox
 
 ### 6.3 重试、死信和分区阻塞
 
-一条业务记录最多处理 5 次，包含第一次处理。前一次失败后才允许下一次处理。两次处理之间等待 `min(30s, 1s × 2^(n-1))`，其中 `n` 是已经失败的次数。单次等待不超过 30 秒。第 5 次仍然失败时，转入死信。
+本节区分三个完全独立的计数域：**消费处理重试、DLT 转发重试、任务执行重试**。三者由不同责任方管理，不共享计数器、状态存储、退避状态或恢复流程。
 
-| 类别 | 判定 | 处理 |
-|---|---|---|
-| 重复投递 | 相同 `eventId` 已成功处理 | 提交 Offset，不重复执行业务结果 |
-| 可重试失败 | 依赖超时、短暂不可用、锁冲突 | 按上述次数和退避重试。期间不提交 Offset |
-| 不可重试失败 | 已知 Schema 校验失败、Header 与信封冲突、Key 与 Payload 身份不一致、无法解析 | 直接转入死信 |
-| 未支持的 Schema 版本 | 消费者未声明支持该版本 | 暂停该分区并告警；不提交 Offset，不进入 DLT，等待升级消费者或回滚生产者 |
-| 业务失败 | 处理已完成，业务结果是失败 | 发布对应失败事件；本地事务提交后再提交原 Offset。不把正常业务失败当作死信 |
+#### 消费处理重试（普通 Retry Ledger）
 
-#### 死信记录身份与发布
+推荐普通消费处理最多自动尝试 **5 次（包含首次处理）**。每次失败后才消耗一次已执行尝试；下一次允许时间采用有上限的指数退避：
 
-每条原始 Kafka 记录的死信身份固定为：
+`delay = min(30s, 1s × 2^(failedAttemptCount - 1))`
 
-`sourceTopic + sourcePartition + sourceOffset + eventId`
+该数值是第四轮推荐参数，仍待 ADR 批准。退避算法、最大次数、上限和参数版本必须作为可审计策略版本保存，不得只写在进程配置或内存计数器中。
 
-消费者为该身份生成稳定的 `dltRecordId`。相同原始记录无论被重新消费或重试多少次，都必须生成相同 `dltRecordId`。死信记录至少保留原 Key、原信封、原 Header、原始 Topic/Partition/Offset、`eventId`、失败分类、稳定错误码和首次失败时间。不得写入凭证、原始密钥或无界堆栈。
+每个消费者在**自己的服务数据库**中维护持久化 Retry Ledger，不跨服务共享表。至少保存：
 
-死信发布与原 Offset 提交不是天然原子操作。首期采用至少一次转发，明确允许物理重复，不假设跨 Topic 发布和源 Offset 提交具备原子性：
+- 完整原始 Kafka 记录身份（见下文 DLT 身份定义）、`eventId`；
+- 状态：`PENDING`、`RETRY_WAIT`、`PROCESSING`、`SUCCEEDED`、`DLT_PENDING`、`DLT_CONFIRMED`、`MANUAL_HOLD`；
+- 已消耗处理尝试次数、`nextAttemptAt`、首次/最近失败时间；
+- 错误分类、稳定错误码、策略版本；
+- 领取者/租约标识、租约到期时间、最后更新时间及必要审计字段。
 
-1. 先把原始记录身份及 DLT 转发状态写入消费者自己的持久化失败台账。
-2. 发布带稳定 `dltRecordId` 的死信记录。
-3. 收到 Broker 对死信记录的确认后，将台账标记为已确认。
-4. 只有台账确认状态持久化成功后，才提交原 Topic 的 Offset。
-5. 若 Broker 已接收死信但确认丢失，重试可能产生物理重复；重复记录必须携带相同 `dltRecordId`。
-6. 若死信确认成功但原 Offset 提交失败，原消息会再次消费；消费者查询持久化台账，仍可重发相同 `dltRecordId` 或确认已转发，再提交 Offset，不得生成新的逻辑死信身份。
+领取与推进必须通过数据库条件更新、行锁或等价机制实现互斥/租约。分区重平衡或进程重启后，接管者从持久化状态恢复；不得把次数归零，也不得允许旧租约持有者继续推进。Ledger 的物理表结构、索引和租约时长留待实现设计，不在本文件虚构。
 
-DLT 消费者必须以 `dltRecordId` 建立 Inbox 幂等约束。物理上可能有多条相同 `dltRecordId` 的 DLT 记录，但只能产生一条逻辑死信和一次处置副作用。不得只依赖 DLT 的 Kafka offset 去重。
+处理顺序和 Offset 规则：
 
-#### DLT 发布故障处置
+1. 每条 Kafka 原始记录先按完整物理身份登记；同一物理记录重投命中同一 Ledger 项。
+2. 只有获得该记录的有效处理租约后才能处理；同一记录不得被两个实例同时推进。
+3. 本地业务事务成功且 Inbox/结果已持久化后，将 Ledger 标记为 `SUCCEEDED`；随后才允许推进该分区 Offset。
+4. 可重试失败时持久化次数、错误和 `nextAttemptAt`，暂停该分区并等待；同分区后续记录不得越过未完成记录。不得依赖内存 sleep/timer 作为唯一恢复依据。
+5. 达到最大处理尝试仍失败时，将状态持久化为 `DLT_PENDING`，进入独立 DLT 转发流程；在 DLT Broker 确认和台账确认完成前不得提交源 Offset。
+6. 成功、DLT 确认或人工处置完成前，不得提交 Offset 越过该记录。其他分区可继续处理。
 
-单条死信转发最多自动尝试 5 次，使用有上限的退避；尝试次数和当前状态写入上述持久化台账，进程重启或分区重新分配后不得归零。
+#### Kafka 原始记录身份与 DLT 身份
 
-5 次仍未获得 Broker 确认时：
+DLT 及普通 Retry Ledger 的原始记录身份必须包含：
 
-- 不提交原 Topic Offset，不删除失败台账，不丢弃原记录。
-- 暂停该记录所在分区的消费，阻止该分区 Offset 越过该记录；其他分区继续工作。
-- 发出包含 Topic、Partition、Offset、eventId、dltRecordId 和错误码的告警，不包含消息敏感内容。
-- 进入人工处置：检查 Broker、权限、配额和 DLT Topic 状态；修复后由受控操作恢复该记录的 DLT 发布。
-- 人工处置必须记录操作者、时间、原因和操作结果。不得通过手动提交 Offset 绕过未确认的 DLT 记录。
+`kafkaClusterId + topicId/topicGenerationId + topicName + partition + offset + eventId`
+
+其中：
+
+- `kafkaClusterId` 是 Kafka 集群稳定 ID；
+- `topicId` 是 Broker 提供且在 Topic 删除重建后不同的 Topic ID；若目标 Kafka 客户端/API 无法稳定取得 Topic ID，则必须使用受控、不可复用的 `topicGenerationId`；
+- `topicName` 仅用于可读性和运维定位，不能单独承担唯一性；
+- `partition`、`offset` 标识该 Topic generation 内的物理记录；
+- `eventId` 用于与事件信封关联，不替代物理记录身份。
+
+`dltRecordId` 必须由以上完整身份采用确定性算法生成。相同物理记录重投、重试时保持不变；Topic 删除重建后，即使名称、分区和 Offset 重用，也必须得到不同身份。具体哈希算法和规范化编码由 ADR/实现设计确定。
+
+如果无法取得 Topic ID，Topic 创建/删除/重建必须经过受控登记，分配新的 generation ID，并记录集群 ID、Topic 名称、generation、操作人、审批、时间和结果。没有可验证 Topic ID 或 generation ID 时，消费者必须失败关闭，不得退回 `topic + partition + offset + eventId` 旧算法。
+
+DLT Payload 与持久化失败台账必须保留完整来源身份、原 Key、原信封、原 Header、失败分类、稳定错误码和首次失败时间。不得写入凭证、原始密钥或无界堆栈。
+
+#### DLT 转发重试
+
+DLT 转发是独立于普通消费处理的第二个计数域。推荐最多自动尝试 5 次，具体退避参数待 ADR 批准；其计数只表示同一原始记录向 DLT Broker 转发的尝试次数，不重新执行业务处理，也不增加 Worker attempt。
+
+至少一次转发流程：
+
+1. 先持久化原始记录身份及 DLT 转发状态。
+2. 发布携带稳定 `dltRecordId` 和完整来源身份的 DLT 记录。
+3. 收到 Broker 确认后，将 DLT 台账标记为已确认并持久化。
+4. 只有台账确认状态持久化成功后，才提交原 Topic Offset。
+5. Broker 已接收但确认丢失时，重试可能产生物理重复；重复记录必须携带相同 `dltRecordId`。
+6. DLT 确认成功但源 Offset 提交失败时，重新消费后查询台账，确认逻辑死信已转发，再提交 Offset；不得创建新的逻辑身份。
+
+DLT 消费者必须以 `dltRecordId` 建立 Inbox 幂等约束。物理上可能出现多条相同 ID 的 DLT 记录，但只能产生一次逻辑处置副作用。
+
+DLT 自动转发次数耗尽后进入 `MANUAL_HOLD`：不提交源 Offset、不删除台账、不丢弃原记录；暂停该记录所在分区并告警。人工修复后由受控操作恢复转发。人工处置记录操作者、时间、原因、证据和结果；不得通过手动提交 Offset 绕过未确认记录。
+
+#### 任务执行重试
+
+任务执行重试只由 Task Control 管理，计数对象是 `taskId` 下的执行 `attempt`。每次创建新 attempt，必须分配新的 `attemptId` 和更大的 `fencingToken`。任务执行重试不增加消费处理次数或 DLT 转发次数；普通消费重试和 DLT 转发也不创建新的 Worker attempt。
+
+| 重试域 | 责任方 | 计数对象 | 终止条件 | 独立性约束 |
+|---|---|---|---|---|
+| 消费处理重试 | 当前事件消费者 | Kafka 原始物理记录身份 | 处理成功或转入 DLT | 不创建新业务事件，不增加 Worker attempt |
+| DLT 转发重试 | 当前事件消费者的 DLT 转发器 | 同一原始物理记录的 DLT 转发 | Broker 确认或转人工处置 | 不重新执行业务处理 |
+| 任务执行重试 | Task Control | `taskId` 下的 attempt | 状态机成功、终结或取消 | 新 attempt 使用新 attemptId 和更大 fencingToken |
 
 #### 分区阻塞与顺序
 
-- 同一分区按记录顺序处理。当前记录未完成业务处理或未完成死信确认前，该分区后续记录不得被确认或跳过。
-- 可重试期间、等待 DLT 确认期间，阻塞范围限于该记录所在分区；其他分区继续消费。
-- 禁止在死信确认前把 Offset 前移到失败记录之后。
-- 死信确认并提交源 Offset 后，该记录离开主 Topic 的连续处理序列；其后续记录可以继续处理。被移出的记录只能通过显式重放回到处理路径，不能声称仍保持原 Topic 的连续顺序。
-- 首期不另建重试 Topic。
+- 同一分区按记录顺序处理；当前记录未完成处理或未完成 DLT 确认前，后续记录不得被确认、跳过或使 Offset 越过。
+- 等待重试、DLT Broker 确认或人工处置时，阻塞范围限于该记录所在分区；其他分区可继续工作。
+- 分区重平衡后，新消费者必须先恢复 Ledger 与租约状态，再继续处理；不得以新消费者身份重新开始计数。
+- 首期不另建重试 Topic；持久化 Retry Ledger 是普通重试恢复依据。
 
 ### 6.4 重放、审计与顺序边界
 
@@ -435,28 +504,50 @@ Task Control 收到结果事件后，在单个本地事务中锁定任务和当�
 
 这四项是提议目录。仓库中还没有对应的 Schema、Topic 或运行代码。
 
-### 9.1 数据集发布事件扩展提议
+### 9.1 数据集发布事件扩展提议（第四轮契约草案）
 
-以下是发布协议所需的逻辑事实目录。名称仅用于架构讨论，不是已批准的 eventType、Topic 名称或 Schema 文件名。最终命名、Payload Schema、Key、Topic 主版本、分区和消费组须在事件契约 ADR 中批准。
+本节把三类逻辑事实收敛为可审查的候选契约。以下 eventType、Topic、Key 和字段清单均为**推荐草案，待 ADR 批准**；不代表 Schema 文件、Topic 或代码已创建。Topic major 与 Payload `schemaVersion` 独立管理。
 
-| 逻辑事实 | 生产者 | 消费者 | 建议顺序键 | 必须表达的事实 |
+| 逻辑事实 | 候选 eventType | 候选 Topic | 生产者 → 消费者 | Key |
 |---|---|---|---|---|
-| Output publication requested | Task Control | Worker Runtime | taskId | Task Control 已接受执行结果，并为特定 publicationId/attempt/fencingToken 持久化发布意图及一次性授权；重复投递必须幂等 |
-| Output publication failed | Worker Runtime | Task Control | taskId | 本次授权发布在 Registry COMMITTED 之前发生确定失败；携带 publicationId、taskId、attemptId、fencingToken 和安全失败分类，不得把不确定超时伪装成确定失败 |
-| Dataset version activated | Platform Management 内 Dataset Publication Registry | Task Control、Data Service | datasetId | Registry 已提交活动版本指针；携带 datasetId、单调 datasetVersion、publicationId、eventId 及必要的模型/范围引用；是任务成功收敛和 Data Service 投影更新的权威事实 |
+| Output publication requested | `task.output-publication.requested` | `dp.task.output-publication-requested.v1` | Task Control → Worker Runtime Output Publisher | `taskId` |
+| Output publication failed | `task.output-publication.failed` | `dp.task.output-publication-failed.v1` | Worker Runtime Output Publisher → Task Control | `taskId` |
+| Dataset version activated | `dataset.version.activated` | `dp.dataset.version-activated.v1` | Platform Management 内 Registry → Task Control、Data Service | `datasetId` |
 
-发布事件约束：
+#### 9.1.1 Output publication requested
 
-1. Registry 只有在活动指针与发布状态在同一 Registry 本地事务中提交后，才能通过 Outbox 发布激活事实；Kafka 不负责裁决活动版本。
-2. Dataset version activated 的 Kafka Key 必须为 datasetId。事件携带单调 datasetVersion、publicationId 和 eventId；消费者在本地事务中完成 Inbox 去重与投影更新。
-3. Data Service 只允许投影版本单调前进；旧版本忽略；相同版本、相同 publicationId 视为重复；相同版本却不同 publicationId 属于一致性故障，告警并停止该 dataset 的投影推进。
-4. Task Control 消费同一权威激活事实并按 publicationId 收敛任务状态；不能依赖 Worker 的成功响应推断 Registry 已提交。
-5. Registry、Task Control、Data Service 的 Outbox/Inbox 和恢复协调器均须有持久化边界。消费者事务未提交前不得提交 Offset。
-6. 消费组支持矩阵必须覆盖已登记但暂时离线、仍保留历史 Offset 的消费组，而不只是当前在线组。新消费者未登记/未支持目标 Schema 时，禁止启用 Registry 对应 Outbox 发布。
-7. Registry 的 prepare/revoke/activate/status query 必须按 publicationId 幂等；网络超时先查询最终状态。revoke 先于 prepare 时保存 REVOKED 墓碑，阻止迟到 prepare 复活。
-8. 事件重试、DLT、分区阻塞和人工重放继续遵守本文第 6 节，不得以新增发布事件为由绕过通用可靠性规则。
+- **事实含义：** Task Control 已在自己的本地事务中接受执行结果、持久化 publication 意图，并创建一次性发布授权；该事件不是“Worker 可以任意发布”的通用命令。
+- **信封：** `subject=task/{taskId}`；Kafka Key 必须等于 Payload 的 `taskId`。
+- **Payload 最低字段：** `publicationId`、`taskId`、`attemptId`、`fencingToken`、授权范围/授权版本、输出 Manifest 不可变引用、目标 `datasetId`、预期 `datasetVersion`（CAS 基线）、写入模式/物化约束版本。
+- **幂等：** `publicationId` 是发布流程稳定业务身份。相同 publicationId 的重复事件必须复用同一授权和相同不可变输入，不得创建第二个 publication 或扩大授权范围；同一 publicationId 对应不同 Manifest/attempt/token 属于契约冲突，失败关闭并告警。
+- **唯一入口推荐：** Output Publisher 只通过该 Kafka 事件接收发布请求。禁止同时开放可触发同一发布流程的 REST 入口；REST 可用于查询状态/诊断，但不能重复触发物化。该唯一入口选择待 ADR 批准。
 
-四项原首期事件仍为提议目录。数据集发布扩展事件同样尚未批准；仓库中尚无上述新增事件的 Schema、Topic 或生产运行代码。
+#### 9.1.2 Output publication failed
+
+- **事实含义：** Output Publisher 已确定本次授权发布在 Registry 尚未进入 `COMMITTED` 前失败，且已将失败事实持久化到 Worker Runtime Outbox。
+- **信封：** `subject=task/{taskId}`；Key 必须等于 Payload 的 `taskId`。
+- **Payload 最低字段：** `publicationId`、`taskId`、`attemptId`、`fencingToken`、稳定失败分类、稳定错误码、是否建议 Task Control 重新评估/重试、失败发生时间及必要的安全诊断引用。
+- **禁止语义：** 网络超时、响应丢失、Registry 查询暂时不可用或状态未知，不是确定失败。遇到不确定结果必须先调用 Registry status query 按 publicationId 查询；只有确认未 COMMITTED 且符合确定失败条件时才可发布 failed 事实。
+- 若 Registry 已为 `COMMITTED`，不得发布 failed 事件；若已 `REVOKED`，应按撤销结果收敛，不伪装成物化失败。
+
+#### 9.1.3 Dataset version activated
+
+- **事实含义：** Registry 已在单个本地事务中提交活动版本指针和 publication 的 `COMMITTED` 状态。这是唯一权威激活事实。
+- **信封：** `subject=dataset/{datasetId}`；Kafka Key 必须等于 Payload 的 `datasetId`。
+- **Payload 最低字段：** `datasetId`、单调递增的 `datasetVersion`、`publicationId`、被激活的不可变版本引用/Manifest 摘要、对应 CAS/前序版本信息及必要的契约版本标识。
+- `eventId` 由信封提供，必须与 Outbox 记录稳定关联；重投复用原 eventId。
+- 只能由 Registry 在活动指针事务提交后经 Outbox 发布。Task Control、Worker Runtime、Data Service 均不得自行生成、推断或替代该事实。
+
+#### 9.1.4 消费与投影规则
+
+1. 每个 Topic 使用独立消费组；首期候选组分别为 `worker-runtime.output-publication-requested`、`task-control.output-publication-failed`、`task-control.dataset-version-activated`、`data-service.dataset-version-activated`。每组均须登记到第 4.5 节 Consumer Group Registry。
+2. Task Control 与 Data Service 消费 activated 事件时，在各自本地事务中完成 Inbox 去重和状态/投影更新，成功后再提交 Offset。
+3. Data Service 以 datasetId 分区；只允许 `datasetVersion` 单调前进。旧版本忽略；相同版本、相同 publicationId 视为重复；相同版本不同 publicationId 是一致性故障，告警并停止该 dataset 投影推进。
+4. Task Control 以 publicationId 收敛任务状态；Worker 的物化成功、HTTP 响应或本地状态不能替代 Registry 激活事实。
+5. requested 重复投递由 publicationId 幂等；failed 仅表达确定失败；activated 仅表达 Registry 已提交。三类事实不得互相替代。
+6. 每个 Topic 的分区数、副本数、保留期、DLT 保留期和 Schema 版本仍需容量/恢复分析后由 ADR 确定；不得把开发 Broker 默认值当作生产参数。
+7. Topic/Schema 发布门禁必须检查所有有效登记组，包括离线但仍有历史重放权的组；运行中未登记组或登记与 Broker 状态不一致时失败关闭。
+8. Registry prepare/revoke/activate/status query 仍按 publicationId 幂等；状态未知先查询。REVOKED 墓碑、COMMITTED 互斥终态和 D1–D8 规则保持不变。
 
 ## 10. 与其他架构文档的关系
 
@@ -481,14 +572,14 @@ Task Control 收到结果事件后，在单个本地事务中锁定任务和当�
 | C2 | 应用架构要求 Kafka 专项冻结 Topic。本文仍是提议，不能提前视为冻结 | 先评审并形成 ADR，再把已批准的目录回写应用架构 |
 | C3 | 总体架构的数据流示意图把 Kafka 直接连到 Pipeline/Worker，没有画出 Task Control | 保持应用架构中的 Task Control 权威路径。以后修正示意图，不按示意图绕过 Task Control |
 | C4 | 部署架构第 9 节和第 12 节仍写 MySQL、Kafka 的 Compose 尚未实现。当前 `deploy/compose/compose.infrastructure.yaml` 已包含 MySQL 8.0.46 和 Kafka 4.1.2；Redis 与 Doris 仍未进入 Compose | 以后用事实修正部署架构的现状描述。单节点 Broker 仍然不是生产 HA 方案 |
-| C5 | 当前信封使用 `source`，应用架构要求事件带“来源”。来源可能指平台服务，也可能指外部业务系统 | 提议用 `producer` 表示平台服务，外部来源放入 Payload。批准前保留现有 Java 字段 |
+| C5 | 当前信封使用 `source`，应用架构要求事件带“来源”。来源可能指平台服务，也可能指外部业务系统 | 第四轮推荐首个生产事件发布前统一迁移为 `producer`，外部来源放入 Payload；不得在同一 Topic major 混用 |
 | C6 | 工程骨架记录写 MySQL、Kafka 尚未进入 Compose | 该文件是当时的验收记录，不回溯改写。当前事实以代码和部署架构的后续修正为准 |
 
 ## 12. 后续实现任务
 
 以下任务不属于本文交付：
 
-1. 评审本文并决定是否形成第 13 节的 ADR。
+1. 评审本文第四轮推荐方案，批准固定信封策略、Retry Ledger、DLT 物理身份、Consumer Group Registry 生命周期及发布事件契约，再形成正式 ADR。
 2. 在批准后调整 `PlatformEventEnvelope`：使用 `createdAt` 表示 Outbox 持久化时间，不增加表示 Broker 发布时间的信封字段。
 3. 为四个首期事件添加 JSON Schema 和兼容性检查。
 4. 按批准的分区与保留参数创建 Topic 和死信 Topic，不使用 Broker 默认分区数代替 Topic 配置。
@@ -525,3 +616,4 @@ Task Control 状态机、租约和取消语义仍应单独形成设计，不放�
 | V1.0 评审修订 1 | 提议 / 未实现 | 区分 `createdAt` 与 Broker 记录时间；补充基础重试、死信确认和执行结果校验 |
 | V1.0 评审修订 2 | 提议 / 未实现，待第三轮评审 | 固定 Schema 不可变版本与 expand/contract 发布；增加 fencing token 执行权；补齐 DLT 持久化转发台账、重复识别、重试耗尽和人工处置规则 |
 | V1.0 评审修订 3 | 提议 / 未实现，待事件契约 ADR | 增加数据集发布逻辑事件、Registry Outbox、Task Control/Data Service 消费者、datasetId 顺序键与离线登记消费组门禁；不冻结最终 eventType/Topic/Schema |
+| V1.0 第四轮修订草案 | 待复审 / 未批准 / 未实现 | 补充普通消费 Retry Ledger、Cluster ID + Topic ID/generation DLT 身份、消费组生命周期门禁、三类重试计数域、固定信封推荐方案及三类数据集发布事件候选契约；所有新推荐仍待 ADR 批准 |
