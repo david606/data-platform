@@ -124,6 +124,22 @@
 
 协议选择应保持简单：REST 负责同步请求和控制操作，Kafka 负责异步事件、任务分发和执行结果报告。不要为了“全部异步”把简单查询事件化，也不要为了“实现简单”让 Worker 与控制面形成长时间同步调用链。Topic 名称、重试参数和 Schema 仍以[事件契约与 Kafka 消息规范 V1.0](04-event-contract-and-kafka.md)的提议为准，待 ADR 批准，本文不把该提议冻结为已批准决策。
 
+### 4.2 数据集发布协作与模块所有权
+
+数据集发布链路在既有部署边界内增加逻辑职责，不新增首期微服务或部署单元：
+
+| 逻辑组件 | 所属边界 | 权威职责 | 禁止事项 |
+|---|---|---|---|
+| Dataset Publication Registry | Platform Management 内独立逻辑模块 | 发布事务状态、publicationId 幂等、prepare/revoke/activate 裁决、expectedDatasetVersion CAS、活动版本指针及权威事件 Outbox | 不执行 Doris 写入；不归属 Metadata 目录模块；其他模块不得直接访问其表 |
+| Metadata Catalog | Platform Management 内 Metadata 模块 | 数据集、字段、表结构、血缘等目录元数据 | 不拥有发布事务状态和活动版本指针 |
+| Output Publisher | Worker Runtime 内部组件 | 按 taskId + attemptId 隔离输出；使用 Task Control 授权物化不可变候选版本；生成 Materialization Receipt；调用 Registry 受控 API | 不直接修改 Registry 表；不在授权前发布；不覆盖已发布版本 |
+| Task Control | 独立部署单元 | 接受执行结果、持久化发布意图和 Outbox；恢复未完成发布；以 Registry 最终状态决定任务最终状态 | 不把 Worker 成功事件直接视为数据集已发布；不手工改写活动指针 |
+| Data Service | 独立部署单元 | 消费 Registry 激活事件，以 Inbox + datasetVersion 单调规则维护本地只读活动版本投影 | 不读取未激活候选版本；不直接写 Registry 表 |
+
+协作顺序固定为：Task Control 接受执行结果并持久化发布意图 → 授权 Output Publisher → Output Publisher 物化候选版本并提交 Receipt → Registry 校验并原子裁决激活 → Registry Outbox 发布 dataset.version.activated 逻辑事件 → Task Control 与 Data Service 分别消费并收敛。事件的最终 eventType、Topic、Schema 和消费组登记由事件契约专项审查，不在应用架构中预先冻结。
+
+Registry 与 Metadata 即使首期同处 Platform Management 进程，也必须拥有独立表、Repository、迁移、内部 API、权限和运行指标。模块间只能通过明确的模块 API 协作，不得因同部署而直接共享表或 Repository。
+
 ## 5. 首期订单、支付、退款数据链路
 
 ### 5.1 端到端流程
@@ -253,6 +269,7 @@ flowchart TB
 | MySQL 按服务 Schema/账号隔离方式 | 待确定 | 数据架构、工程结构 |
 | Ingestion 原始消息持久化容量与归档策略 | 待确定 | 数据架构、部署架构 |
 | Inbox/Outbox 的具体表结构和发布实现 | 原则已确定，技术实现待确定 | 工程开发基线 |
+| Dataset Publication Registry 与 Data Service 投影 | D1–D8 架构方向已确认；表结构、API、事件 Schema 和实现待专项设计 | 发布协议、事件契约与 Doris 专项 |
 | REST API、错误码、鉴权传播契约 | 待定义 | API 契约专项 |
 | Kafka Topic、分区、Schema、保留与 DLQ | 已有提议稿，待 ADR 批准，尚未实现 | [事件契约与 Kafka 消息规范 V1.0](04-event-contract-and-kafka.md) |
 | 任务状态机、租约、重试与取消语义 | 需在实现前细化 | Task Control 设计 |
@@ -270,5 +287,6 @@ flowchart TB
 
 | 版本 | 状态 | 说明 |
 |---|---|---|
-| V1.0 | 当前基线 | 建立 12 个逻辑服务边界、首期部署建议、数据所有权、通信原则和首期业务链路 |
-| V1.0 澄清 | 当前基线 | 明确执行结果走 Kafka、控制操作走 REST，并重申 Task Control 的状态权威和 Outbox/Inbox 事务边界。不批准 Kafka 专项中的 Topic 与重试参数 |
+| V1.0 | 历史基线 | 建立 12 个逻辑服务边界、首期部署建议、数据所有权、通信原则和首期业务链路 |
+| V1.0 澄清 | 历史基线 | 明确执行结果走 Kafka、控制操作走 REST，并重申 Task Control 的状态权威和 Outbox/Inbox 事务边界。不批准 Kafka 专项中的 Topic 与重试参数 |
+| V1.1 | 架构同步修订 | 明确 Registry、Metadata Catalog、Output Publisher、Task Control 与 Data Service 的发布协作边界 |
