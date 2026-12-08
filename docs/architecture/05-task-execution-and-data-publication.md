@@ -92,12 +92,13 @@ sequenceDiagram
     W->>D: 验证暂存输出并完成目标版本物化
     W->>M: 请求激活数据集版本（携带授权）
     M->>M: CAS 检查授权、fencingToken、预期版本
+    M->>M: 同一事务更新活动版本指针并写入 Outbox
     M-->>W: 返回已激活 / 已激活过 / 冲突 / 已撤销
-    W->>K: task.output.publish.succeeded
-    K->>T: 投递发布结果
+    M-->>K: 发布 dataset.version.activated
+    K->>T: Task Control 消费权威激活事件
     T->>T: 校验 publicationId 并最终完成任务
-    M-->>Q: 数据集版本激活事件/投影更新
-    Q->>D: 只查询活动版本
+    K->>Q: Data Service 更新活动版本投影
+    Q->>D: 只查询已投影的活动版本
 ```
 
 此图是目标协作流程，不是当前实现图。Topic 名称和具体 API 尚未批准。
@@ -132,17 +133,17 @@ sequenceDiagram
 1. Worker Runtime 的 Output Publisher 消费授权请求，验证其引用的暂存 Manifest 与授权字段一致。
 2. Output Publisher 将暂存输出物化为目标数据集的不可变候选版本；不得原位覆盖当前活动版本。
 3. 完整性校验通过后，Output Publisher 向 Registry 请求激活该候选版本。
-4. Registry 在自己的事务中校验 publicationId 状态、taskId/attemptId/fencingToken、Manifest 摘要和预期活动版本，并通过 compare-and-swap（CAS）更新活动版本指针。
-5. 只有 Registry 成功提交活动版本切换，才表示数据集版本正式激活。
-6. 已激活的 publicationId 重复请求必须返回原激活结果，不得再次产生版本切换副作用。
+4. Registry 在自己的事务中校验 publicationId 状态、taskId/attemptId/fencingToken、Manifest 摘要和预期活动版本，并通过 compare-and-swap（CAS）更新活动版本指针；同一事务写入发布确认 Outbox。
+5. 只有 Registry 成功提交活动版本切换及 Outbox 记录，才表示数据集版本正式激活。
+6. 已激活的 publicationId 重复请求必须返回原激活结果，不得再次产生版本切换副作用；Outbox 继续保证激活事件最终可投递。
 
 **阶段 E：Task Control 最终完成**
 
-1. Worker 在 Registry 返回激活成功后，通过发布结果事件报告 publicationId、目标 dataset/version 和 Manifest 摘要。
-2. Task Control 校验 publicationId 属于当前已接受 attempt，且与持久化发布意图完全一致。
-3. Task Control 在本地事务中记录发布结果并完成任务最终状态迁移。
-4. 若 Worker 在 Registry 激活后、发布结果事件发送前崩溃，Task Control 必须能通过幂等查询/重试恢复结果；不能重新执行计算或创建新 publicationId。
-5. Data Service 只读取 Registry 已激活版本。活动版本投影的刷新延迟必须被观测；如果要求“任务成功即所有查询节点已可见”，还需要增加 Data Service 可见性确认协议，当前提议不作此承诺。
+1. Registry 在同一个本地事务中更新活动版本指针，并写入 `dataset.version.activated` Outbox 事件；不能先改指针、再靠内存异步发事件。
+2. Task Control 订阅 Registry 发布的权威激活事件。事件必须包含 publicationId、taskId、attemptId、fencingToken、Manifest 摘要、datasetId 和已激活版本。
+3. Task Control 校验事件与本地持久化发布意图完全一致后，在自己的本地事务中记录 Inbox、发布确认并完成任务最终状态迁移。Worker 的成功回报只能作为诊断通知，不能单独作为任务成功依据。
+4. 若 Registry 已提交但 Outbox 尚未发布，Registry 发布器重启后继续发送同一 eventId；若 Task Control 消费后事务失败，Inbox 吸收重投。不能重新执行计算或创建新 publicationId。
+5. Data Service 订阅同一权威激活事件并更新本地活动版本投影。它只读取已投影的活动版本；投影刷新延迟必须被观测。如果要求“任务成功即所有查询节点已可见”，还需要 Data Service 可见性确认协议，当前提议不作此承诺。
 
 ## 5. 两层并发保护：Task Fencing 与 Dataset CAS
 
@@ -184,7 +185,7 @@ sequenceDiagram
 | Doris 候选版本物化完成，Registry 激活前崩溃 | 候选版本与 Manifest 存在，Registry 未激活 | 重试校验后继续激活，或按受控清理策略回收候选版本 | 不可见 |
 | Registry 激活成功，Worker 未收到响应 | Registry 已记录 COMMITTED 与活动版本 | Worker/Task Control 按 publicationId 查询；重复激活返回原结果 | 已可见 |
 | Registry 激活成功，Worker 未报告 Task Control | Registry 已提交，Task Control 仍处于发布处理中 | 重投发布请求或查询 Registry，补发相同 publicationId 的成功结果 | 已可见；任务状态暂时滞后 |
-| Task Control 收到发布成功但本地事务失败 | Registry 已提交，Task Control 未最终完成 | Kafka 重投；Inbox/Registry 幂等收敛 | 已可见；任务状态暂时滞后 |
+| Task Control 收到 Registry 激活事件但本地事务失败 | Registry 已提交，Task Control 未最终完成 | Registry Outbox 重投；Task Control Inbox 幂等收敛 | 已可见；任务状态暂时滞后 |
 | 两个任务并发发布同一 dataset | 各自 publicationId 与 expectedDatasetVersion | 仅一个 CAS 成功；另一个显式冲突 | 只显示胜出的版本 |
 | 旧 attempt 发布请求迟到 | Registry 保存的授权与 token 状态 | token 已撤销或 publication 已撤销时拒绝 | 不可见 |
 
@@ -212,7 +213,7 @@ sequenceDiagram
 | Output publication requested | Task Control → Worker Runtime | 携带已接受的 publicationId、执行权和 Manifest 引用，授权一次发布 |
 | Output publication succeeded | Worker Runtime → Task Control | 报告 Registry 已提交活动版本 |
 | Output publication failed | Worker Runtime → Task Control | 报告失败类别；由 Task Control 决定重试、终止或人工处置 |
-| Dataset version activated | Metadata Registry → Data Service | 更新 Data Service 对活动版本的只读投影 |
+| Dataset version activated | Metadata Registry → Task Control、Data Service | Task Control 据此确认发布并最终完成任务；Data Service 更新活动版本只读投影 |
 
 这些是逻辑事件名称，不是批准的 `eventType` 或 Topic 名称。必须补齐对应 Schema、Key、顺序、Inbox/Outbox、重试、DLT 和消费组发布门禁后，才能进入 Kafka ADR。
 
