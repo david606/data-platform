@@ -75,10 +75,10 @@ D1–D8 已确认，以下权威文档按确认结论完成同步：
 
 | 文档 | 需要同步的内容 |
 |---|---|
-| `01-overall-architecture.md` | 保持总体服务边界；如需增加 Registry 逻辑职责，只补充职责，不增加部署单元 |
-| `02-application-architecture.md` | 明确 Platform Management 内 Registry 与 Metadata 目录的边界、API/事件方向，以及 Data Service 的投影职责 |
-| `03-deployment-architecture.md` | 补充 Registry 事务存储、Doris 候选物化路径和故障边界；不新增部署单元 |
-| `04-event-contract-and-kafka.md` | 扩展事件目录、生产者/消费者、Key、Schema、顺序、Outbox/Inbox、重试、DLT 与消费组发布门禁 |
+| `01-overall-architecture.md` | 已补充 Registry 逻辑职责与执行结果到数据集激活的闭环；未增加部署单元 |
+| `02-application-architecture.md` | 已明确 Registry 与 Metadata Catalog 分责、Output Publisher 调用方向及 Data Service 投影职责 |
+| `03-deployment-architecture.md` | 已补充 Registry 事务存储、Doris 候选物化路径和故障边界；未新增部署单元 |
+| `04-event-contract-and-kafka.md` | 已登记发布逻辑事件及生产者/消费者、建议顺序键、Outbox/Inbox 和离线消费组门禁；Schema/Topic/分区仍待 ADR |
 | `05-task-execution-and-data-publication.md` | 已记录确认的 D1–D8 和跨服务约束；仍待正式 ADR 归档并保留 Doris POC 阻断项 |
 
 ## 5. 实施前置门禁
