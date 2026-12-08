@@ -1,6 +1,6 @@
 # 数据集发布协议架构决策收敛记录
 
-> 状态：D1–D8 已由架构负责人确认 / 待正式 ADR 归档 / 未实现 / 未实现
+> 状态：D1–D8 已由架构负责人确认 / 待正式 ADR 归档 / 未实现
 > 适用工程：`david606/data-platform`
 > 关联提案：[任务执行结果与数据集发布协议](05-task-execution-and-data-publication.md)
 > 对照基线：应用架构、总体架构、事件契约与 Kafka 规范
@@ -65,7 +65,7 @@
 
 ### 3.5 事件契约门禁
 
-- 当前事件契约明确将 Platform Management 与 Data Service 排除在首期事件目录之外。因此在发布链路启用前，必须先扩展事件目录，登记 Registry 生产者、Task Control 与 Data Service 消费者、事件 Key、Schema、分区顺序和支持版本。
+- 事件契约现已纳入数据集发布逻辑事件扩展提议，登记 Registry 生产者、Task Control 与 Data Service 消费者及建议顺序键；最终 eventType、Schema、Topic/分区和消费组支持矩阵仍待独立 ADR 审查。
 - 消费者支持矩阵必须覆盖已登记但暂时离线、仍保留历史 offset 的消费组，而不只是当前在线消费组。
 - 未完成事件契约和消费组门禁前，不得启用 Registry 的 Kafka Outbox 发布。
 
@@ -79,7 +79,7 @@ D1–D8 已确认，以下权威文档按确认结论完成同步：
 | `02-application-architecture.md` | 明确 Platform Management 内 Registry 与 Metadata 目录的边界、API/事件方向，以及 Data Service 的投影职责 |
 | `03-deployment-architecture.md` | 补充 Registry 事务存储、Doris 候选物化路径和故障边界；不新增部署单元 |
 | `04-event-contract-and-kafka.md` | 扩展事件目录、生产者/消费者、Key、Schema、顺序、Outbox/Inbox、重试、DLT 与消费组发布门禁 |
-| `05-task-execution-and-data-publication.md` | 将确认的 D1–D8 和跨服务约束固化为批准协议，保留 Doris POC 阻断项 |
+| `05-task-execution-and-data-publication.md` | 已记录确认的 D1–D8 和跨服务约束；仍待正式 ADR 归档并保留 Doris POC 阻断项 |
 
 ## 5. 实施前置门禁
 
