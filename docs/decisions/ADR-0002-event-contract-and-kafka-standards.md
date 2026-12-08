@@ -72,7 +72,7 @@
 | `dp.task.execution-succeeded.v1` | `task.execution.succeeded` | Worker Runtime | Task Control | `taskId` |
 | `dp.task.execution-failed.v1` | `task.execution.failed` | Worker Runtime | Task Control | `taskId` |
 
-同一 Topic 的其他独立消费者必须使用独立消费组。Scheduler 通过 REST 请求 Task Control 创建任务，不直接发布执行 Topic。Worker 通过 Kafka 报告执行结果，不通过 REST 提交结果。
+同一 Topic 的其他独立消费者必须使用独立消费组。Scheduler 通过 REST 请求 Task Control 创建任务，不直接发布执行 Topic。Worker 通过 Kafka 报告执行结果，不通过 REST 提交结果。四类事件的最小 Payload、subject、Key 和业务幂等身份按专项第 9.1 节执行；Key/subject 必须与 Payload 主键一致。执行请求与结果必须携带 `taskId`、`attemptId` 和 Task Control 授予的 `fencingToken`。
 
 ### 3.6 Topic 主版本
 
@@ -104,7 +104,7 @@ Topic 主版本表示传输契约、Key/分区路由和顺序承诺的兼容边�
 
 1. 信封字段、Header 清单和时间语义在专项文档中一致；已定义单值 Header 的编码和出现次数规则明确。
 2. 信封兼容规则与 Payload Schema 版本规则没有混淆。
-3. 四个 Topic 的名称、生产者、消费者、Key 与应用架构协作矩阵一致。
+3. 四个 Topic 的名称、生产者、消费者、Key、subject、Payload 最小字段与幂等身份在专项第 9.1 节定义，并与应用架构及 ADR-0004 一致。
 4. 旧消费者忽略新增可选信封字段的测试方案明确。
 5. 未支持 Schema 版本必须失败关闭，不提交 Offset、不静默降级。
 6. Topic 的 Key UTF-8 编码、分区器和创建后的分区数保持稳定；任何改变都按新 Topic 主版本迁移，并验证同 Key 顺序边界。
