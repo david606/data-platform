@@ -147,7 +147,7 @@ sequenceDiagram
 
 **阶段 D：物化并激活数据集版本**
 
-1. Worker Runtime 的 Output Publisher 消费授权请求，验证其引用的暂存 Manifest 与授权字段一致。
+1. Worker Runtime 的 Output Publisher **只通过 Kafka 消费 `task.output-publication.requested` 授权事件**启动发布，验证其引用的暂存 Manifest 与授权字段一致。REST 可用于状态查询/诊断，不得作为同一 publication 的第二个触发入口；该唯一入口与 04 第 9.1 节的候选契约一致，仍待事件契约 ADR 批准。
 2. Output Publisher 将暂存输出物化为目标数据集的不可变候选版本；不得原位覆盖当前活动版本。
 3. 完整性校验通过并持久化物化证明后，Output Publisher 向 Registry 请求激活该候选版本；激活请求必须携带候选版本标识和物化证明摘要。
 4. Registry 在自己的事务中校验 publicationId 状态、taskId/attemptId/fencingToken、Manifest 摘要和预期活动版本，并通过 compare-and-swap（CAS）更新活动版本指针；同一事务写入发布确认 Outbox。
@@ -243,19 +243,25 @@ Task Control 在收到取消请求后，应先进入非终态的“取消处理�
 
 ## 9. 与现有事件契约的关系
 
-事件契约专项已补充数据集发布逻辑事件扩展提议（见 04-event-contract-and-kafka.md 第 9.1 节）。最终 eventType、Topic、Schema、Key、分区和消费组支持矩阵仍待独立事件契约 ADR 审查，本稿不冻结这些传输细节。
+事件契约第四轮修订草案见 [04-event-contract-and-kafka.md 第 9.1 节](04-event-contract-and-kafka.md)。以下是与本协议对应的候选契约，名称、Topic、Schema 版本和运行参数仍待独立事件契约 ADR 批准；本节不将其视为已发布接口。
 
-至少需要评审以下逻辑事实：
+| 逻辑事实 | 候选 eventType | 候选 Topic | 方向 / Key | 本协议中的用途 |
+|---|---|---|---|---|
+| Output publication requested | `task.output-publication.requested` | `dp.task.output-publication-requested.v1` | Task Control → Worker Runtime；Key=`taskId` | 携带 publicationId、taskId、attemptId、fencingToken、授权范围、Manifest 引用和目标 dataset/CAS 基线，唯一触发 Output Publisher |
+| Output publication failed | `task.output-publication.failed` | `dp.task.output-publication-failed.v1` | Worker Runtime → Task Control；Key=`taskId` | 只报告 Registry 尚未 COMMITTED 前已确定的失败；状态未知/超时必须先查询 Registry |
+| Dataset version activated | `dataset.version.activated` | `dp.dataset.version-activated.v1` | Registry → Task Control、Data Service；Key=`datasetId` | Registry 活动指针与 COMMITTED 状态事务提交后的权威事实；Task Control 完成状态收敛，Data Service 推进只读投影 |
 
-| 逻辑事实 | 方向 | 用途 |
-|---|---|---|
-| Output publication requested | Task Control → Worker Runtime | 携带已接受的 publicationId、执行权和 Manifest 引用，授权一次发布 |
-| Output publication failed | Worker Runtime → Task Control | 报告物化/激活前失败；Task Control 决定重试、终止或人工处置 |
-| Dataset version activated | Dataset Publication Registry → Task Control、Data Service | Registry 原子提交活动指针后发布权威事件；Task Control 据此完成任务，Data Service 更新只读投影；按 datasetId 分区/排序，携带单调 datasetVersion，消费者 Inbox 去重并拒绝投影回退 |
+契约一致性约束：
 
-这些是逻辑事件名称，不是批准的 `eventType` 或 Topic 名称。逻辑事件已登记在事件契约扩展提议中；在 Schema、Key、Topic/分区、消费者支持矩阵和 ADR 审查完成前，不得启用 Registry 对应 Outbox 发布。消费组门禁必须覆盖已登记但暂时离线、仍保留历史 Offset 的消费组，不能只检查当前在线组。
+1. `task.output-publication.requested` 的重复投递以 `publicationId` 幂等；相同 publicationId 必须绑定相同 taskId、attemptId、fencingToken、授权范围和 Manifest，不得重复授权或创建第二个 publication。
+2. Output Publisher 的发布触发入口唯一为上述 Kafka 授权事件。Registry prepare/revoke/status query/activate 仍按本协议的内部服务 API 协作；这些 API 不得成为第二条“直接触发物化”的入口。
+3. `task.output-publication.failed` 只能表示已确定失败。Worker/Output Publisher 遇到超时、响应丢失或 Registry 状态未知时，先按 publicationId 查询 Registry；若为 COMMITTED，不得发布 failed 事件。
+4. `dataset.version.activated` 只能由 Registry 在活动指针和 COMMITTED 状态本地事务提交后经 Outbox 发布。Worker 成功响应不能替代该事实。
+5. Task Control 与 Data Service 各自独立消费 activated 事件并在本地事务中完成 Inbox 去重；Data Service 以 datasetId 为 Key，按单调 datasetVersion 推进，旧版本不得回退，相同版本不同 publicationId 必须告警并停止该 dataset 投影推进。
+6. 三个候选 Topic 各自使用独立消费组，并登记在 Consumer Group Registry。门禁覆盖活跃组、离线但仍有历史重放权的组和 DRAINING 组；未知运行组或登记与 Broker 状态不一致时失败关闭。
+7. 分区数、副本数、保留期、DLT 保留期和 Payload schemaVersion 不在本稿冻结，须与 04 的事件契约 ADR 一并批准。
 
-Task Control 接受执行结果与发布授权的关系、发布成功后的最终状态迁移，必须在 Task Control 状态机专项中明确；本稿不代替该状态机。
+事件契约、Schema、Key、Topic/分区、消费组支持矩阵和 ADR 审查完成前，不得启用 Registry 对应 Outbox 发布。Task Control 接受执行结果与发布授权的关系、发布成功后的最终状态迁移，仍由 Task Control 状态机专项定义；本稿不代替该状态机。
 
 ## 10. 已确认的架构决策（D1–D8）
 
@@ -314,3 +320,4 @@ D1–D8 已确认，01/02/03/04/05 已按决策方向完成同步；后续仍需
 | V0.2 | 提议 / 未实现 / 待评审 | 补充跨服务恢复与 revoke 墓碑、Doris 物化证明、Data Service 单调投影、CAS 冲突重评估和取消/激活最终裁决 |
 | V0.3 | 历史提议 / 未实现 | 将 Registry 调整为 Platform Management 内独立逻辑模块，不再预设归属 Metadata 目录；关联 D1–D8 决策收敛记录 |
 | V0.4 | D1–D8 已确认 / 未实现 | 固化架构负责人确认的逻辑决策；同步总体、应用、部署和事件契约文档；Doris POC 仍阻断物理实现 |
+| V0.5 | D1–D8 已确认；事件契约第四轮草案待复审 / 未实现 | 对齐 04 第四轮三类发布事件候选契约，明确 Output Publisher 仅由 Kafka 授权事件触发；不批准 Topic、Schema 或实现 |
