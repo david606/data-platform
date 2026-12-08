@@ -64,6 +64,7 @@
 | [应用架构设计 V1.0](architecture/02-application-architecture.md) | 逻辑服务职责、数据所有权、REST/Kafka 通信、首期部署单元建议和业务数据链路 | V1.0 基线（部署组合待验证） |
 | [部署架构设计 V1.0](architecture/03-deployment-architecture.md) | 首期部署单元、网络分区、持久化、安全、健康检查、扩缩容和演进路径 | V1.0 基线（生产参数待验证） |
 | [事件契约与 Kafka 消息规范 V1.0](architecture/04-event-contract-and-kafka.md) | 平台内部事件信封、Kafka Header、Topic 目录、投递语义和 Schema 兼容规则 | 提议 / 未实现，待 ADR |
+| [数据写入与数据集发布架构专项 V1.0](architecture/05-data-write-and-publication.md) | Worker 输出隔离、Output Manifest、Doris 暂存、数据集版本、发布可见性与回滚 | Proposed / 未实现，待 ADR 与 Doris 验证 |
 
 ### 决策记录（ADR）
 
@@ -73,6 +74,7 @@
 | [ADR-0002：平台事件契约与 Kafka 通信标准](decisions/ADR-0002-event-contract-and-kafka-standards.md) | 事件信封、Header、Schema、Topic 与 Key | Proposed |
 | [ADR-0003：Kafka 消息可靠性与消费治理](decisions/ADR-0003-kafka-delivery-reliability-and-consumer-governance.md) | 投递、Outbox/Inbox、重试、DLT、消费组治理 | Proposed |
 | [ADR-0004：任务执行权与结果裁决](decisions/ADR-0004-task-execution-authority-and-result-fencing.md) | 执行权、fencingToken 与结果接受 | Proposed |
+| [ADR-0005：数据集写入与发布协议](decisions/ADR-0005-dataset-write-and-publication-protocol.md) | 写入隔离、Manifest、数据集版本、Published Pointer 与回滚 | Proposed |
 
 Proposed 表示待评审批准，不代表已经冻结或实现。ADR 状态变化时同步更新本表。
 
@@ -82,7 +84,7 @@ Proposed 表示待评审批准，不代表已经冻结或实现。ADR 状态变�
 - [工程骨架初始化记录 V1.0](development/02-engineering-skeleton.md)：初始 Maven 模块、九个应用启动入口、技术基线，以及构建、进程健康检查、Compose 运行和 CI 验收结果。
 
 ### 待建立的架构专项
-- 数据架构：业务概念模型、数据流、分层模型、物理模型和质量规则。
+- 数据架构：业务概念模型、数据流、分层模型、物理模型和质量规则仍需建立；数据写入与数据集发布已有独立提议专项，见[数据写入与数据集发布架构专项 V1.0](architecture/05-data-write-and-publication.md)。
 - 技术契约专项：API 契约和 Task Control 状态机仍待建立。Kafka 消息规范已有提议稿，见[事件契约与 Kafka 消息规范 V1.0](architecture/04-event-contract-and-kafka.md)；该稿尚未批准，也尚未实现。
 
 ### 调查记录（非权威，默认不加载）
