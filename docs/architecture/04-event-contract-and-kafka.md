@@ -69,15 +69,6 @@
 | `causationId` | string | 否 | 直接导致本事件的 `eventId`。链路起点省略 | 直接因果，不是整条链路的关联 ID | 省略与 JSON `null` 等价；消费者都要接受 |
 | `payload` | object | 是 | 由该事件类型的 JSON Schema 约束。不得为 `null`、数组或字符串 | 业务事实。不得放入内部实体或持久化对象 | 按第 7 节演进 |
 
-### 2.2 信封兼容边界
-
-首期采用事件信封格式 V1。V1 不单独增加 `envelopeVersion` 字段；`schemaVersion` 只标识对应 `eventType` 的 Payload Schema，不能用来判断信封格式。
-
-- 在同一 Topic 主版本内，只允许增加可选信封字段；旧消费者必须忽略不认识的信封字段。该规则必须通过真实反序列化配置和契约测试验证，不能只依赖文档约定。
-- 新增必填信封字段、删除/重命名既有字段、改变既有字段含义或改变既有字段类型，均属于不兼容传输契约变化：必须先形成 ADR，再升级 Topic 主版本并按独立迁移流程发布。
-- 新增可选信封字段不改变 Payload 的 `schemaVersion`。Payload Schema 的严格字段约束只作用于 `payload`；信封层必须允许未识别的可选字段。
-- Kafka Header 中已定义的必填字段不得静默删除或改变含义；新增必填 Header 或改变既有 Header 的必填性也属于不兼容传输变化，必须先形成 ADR 并升级 Topic 主版本。新增可选 Header 必须允许旧消费者忽略；重复出现的身份 Header 仍必须与信封逐字节一致。
-
 三个时间彼此独立：
 
 | 时间 | 记录位置 | 含义 |
@@ -111,6 +102,15 @@ PlatformEventEnvelope(eventId, eventType, schemaVersion, occurredAt, source, cor
 | 外部来源系统 | 没有独立信封字段 | 继续放在 Ingestion Payload 或原始报文中，不占用 `source` |
 
 在第一个事件真正发布之前，生产者和消费者应一次完成信封调整。在此之前不要向 Kafka 发布半套字段。本次不修改该类，因此仓库里的 record 仍是未接入运行路径的初始类型。
+
+### 2.2 信封兼容边界
+
+首期采用事件信封格式 V1。V1 不单独增加 `envelopeVersion` 字段；`schemaVersion` 只标识对应 `eventType` 的 Payload Schema，不能用来判断信封格式。
+
+- 在同一 Topic 主版本内，只允许增加可选信封字段；旧消费者必须忽略不认识的信封字段。该规则必须通过真实反序列化配置和契约测试验证，不能只依赖文档约定。
+- 新增必填信封字段、删除/重命名既有字段、改变既有字段含义或改变既有字段类型，均属于不兼容传输契约变化：必须先形成 ADR，再升级 Topic 主版本并按独立迁移流程发布。
+- 新增可选信封字段不改变 Payload 的 `schemaVersion`。Payload Schema 的严格字段约束只作用于 `payload`；信封层必须允许未识别的可选字段。
+- Kafka Header 中已定义的必填字段不得静默删除或改变含义；新增必填 Header 或改变既有 Header 的必填性也属于不兼容传输变化，必须先形成 ADR 并升级 Topic 主版本。新增可选 Header 必须允许旧消费者忽略；重复出现的身份 Header 仍必须与信封逐字节一致。
 
 ## 3. Kafka Headers
 
@@ -584,7 +584,8 @@ Task Control 收到结果事件后，在单个本地事务中锁定任务和当�
 | 平台事件信封与 Header 规则 | 是否批准目标字段、`createdAt` 与 Broker 记录时间的区分、`source` 到 `producer` 的调整，以及 Header 与信封的一致性规则 |
 | 首期不引入 Schema Registry | 是否确认 JSON Schema 由 Git 和 `platform-contracts` 管理 |
 | 投递语义 | 是否确认至少一次、消费幂等、可重放，并明确拒绝跨 MySQL、Kafka、Doris 的端到端 Exactly Once |
-| 首期 Topic 目录与结果通道 | 是否批准四个 Topic、Key、消费组，以及执行结果只通过 Kafka 回传 |\n| 执行权与结果接受 | 是否批准 Task Control 唯一授予执行权、`attemptId + fencingToken` 校验、旧令牌拒绝，以及执行结果接受与数据集对外发布分离 |
+| 首期 Topic 目录与结果通道 | 是否批准四个 Topic、Key、消费组，以及执行结果只通过 Kafka 回传 |
+| 执行权与结果接受 | 是否批准 Task Control 唯一授予执行权、`attemptId + fencingToken` 校验、旧令牌拒绝，以及执行结果接受与数据集对外发布分离 |
 | 消费重试、DLT 与消费组生命周期 | 是否批准普通消费重试的持久化台账、尝试上限/退避、DLT 确认与确定性身份、消费组登记和发布门禁 |
 
 Task Control 状态机、租约和取消语义仍应单独形成设计，不放进上述 Kafka ADR。
@@ -597,7 +598,8 @@ Task Control 状态机、租约和取消语义仍应单独形成设计，不放�
 - 追踪实现选定之前，`traceparent` 的采样和跨异步边界规则。
 - 普通消费重试台账、DLT 转发台账和消费组登记的物理表/配置结构、清理周期及保留期限；本文只规定逻辑身份和必须保持的状态语义。
 - 消费处理租约时长、重试台账清理条件，以及人工处置权限/审批角色；具体值须在工程基线和运维设计中验证。
-- Task Control 状态名、任务执行租约时长和取消迁移。本文只规定结果进入状态机前的校验和事务边界。\n- Doris 暂存结果、结果清单校验、最终数据集发布/回滚及可见性切换协议；由数据写入专项定义，不能由 Kafka 成功事件隐式替代。
+- Task Control 状态名、任务执行租约时长和取消迁移。本文只规定结果进入状态机前的校验和事务边界。
+- Doris 暂存结果、结果清单校验、最终数据集发布/回滚及可见性切换协议；由数据写入专项定义，不能由 Kafka 成功事件隐式替代。
 
 ## 15. 版本记录
 
