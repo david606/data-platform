@@ -114,7 +114,7 @@ PlatformEventEnvelope(eventId, eventType, schemaVersion, occurredAt, source, cor
 
 ## 3. Kafka Headers
 
-信封是事实的权威副本。Header 只放路由、追踪和无需反序列化即可过滤的传输元数据。两边都出现的身份字段必须字节级一致；不一致的消息按毒消息处理，不猜测哪一侧正确。
+信封是事实的权威副本。Header 只放路由、追踪和无需反序列化即可过滤的传输元数据。两边都出现的身份字段必须按本节规定的 UTF-8/十进制规范编码后逐字节一致；不一致的消息按格式错误处理，不猜测哪一侧正确。Kafka Header 允许同名键重复，因此本规范定义的每个单值 Header（`eventId`、`eventType`、`schemaVersion`、`correlationId`、`content-type`，以及出现时的 `traceparent`、`tracestate`）每条记录最多出现一次；必填项必须恰好出现一次。缺失必填项或任一已定义单值 Header 重复出现，均按格式错误处理，不得采用“第一个”或“最后一个”值继续处理。
 
 | Header | 必填 | 与信封的关系 |
 |---|---|---|
