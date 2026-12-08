@@ -91,6 +91,8 @@ jobs:
           docker compose ps mysql || true
           docker compose logs mysql --no-color || true
           exit 1
+      - name: Verify idempotent Platform Management database provisioning
+        run: docker compose exec -T mysql bash /opt/data-platform/mysql-upgrade/01-provision-platform-management.sh
       - name: Verify reactor
         run: ./mvnw -B -ntp clean verify
       - name: Start Nacos and all services
