@@ -193,6 +193,17 @@ Dataset Publication Control 首期提议使用 U03 Platform Management 所属 My
 
 当前开发 Compose 已通过独立 infrastructure overlay 提供 MySQL 8.0.46、持久化卷、健康检查和初始化脚本。Platform Management 使用独立的 platform_management_db 与 platform_management_app 账号；不得借用 Ingestion、Task Control 或 Worker Runtime 的数据库账号。全新数据卷由 init 脚本初始化；已有数据卷必须显式执行只创建/授权、不删除数据的 upgrade 脚本。U03 的 DataSource 和 Flyway 基础依赖已接入，发布控制业务表仍需后续 Flyway 迁移。
 
+已有数据卷升级时，先在 `deploy/compose/.env` 中设置独立的 `PLATFORM_MANAGEMENT_DB_PASSWORD`，并确认 MySQL 已达到 healthy，再从仓库根目录显式执行：
+
+```bash
+docker compose --env-file deploy/compose/.env \
+  -f deploy/compose/compose.infrastructure.yaml \
+  -f deploy/compose/compose.yaml \
+  exec -T mysql bash /opt/data-platform/mysql-upgrade/01-provision-platform-management.sh
+```
+
+该脚本只创建/授权 `platform_management_db` 与 `platform_management_app`，不会删除或重建现有数据库、表或数据卷。禁止为了触发初始化而执行 `docker compose down -v`。
+
 ## 6. 配置与密钥管理
 
 - 镜像中不得写入环境专属地址、密码、Token 或证书私钥。
