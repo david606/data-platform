@@ -191,7 +191,7 @@ RPO/RTO 数值、保留天数和备份频率需由业务连续性要求及实际
 
 Dataset Publication Control 首期提议使用 U03 Platform Management 所属 MySQL Schema 保存 Write Intent、Manifest 元数据、Validation、Dataset Version、Publication、Published Pointer 和状态审计。该模块必须独占这些表的写入权；Metadata 与 Task Control 仅通过公开契约交互，不建立跨服务外键或跨服务数据库事务。逻辑表和 CAS 原子事务模型见[接口与状态机契约第 10 节](06-dataset-publication-control-contract.md#10-mysql-持久化模型提议)。
 
-当前部署架构尚未冻结 U03 的数据库账号/连接配置；开发 Compose 的 MySQL 服务和 Platform Management DataSource 是实施前置项，不得将其他服务的数据库账号借给 U03 使用。
+当前开发 Compose 已通过独立 infrastructure overlay 提供 MySQL 8.0.46、持久化卷、健康检查和初始化脚本。Platform Management 使用独立的 platform_management_db 与 platform_management_app 账号；不得借用 Ingestion、Task Control 或 Worker Runtime 的数据库账号。U03 的连接配置和账号初始化由本轮工程变更接入，发布控制业务表仍需后续 Flyway 迁移。
 
 ## 6. 配置与密钥管理
 
@@ -260,7 +260,7 @@ Dataset Publication Control 首期提议使用 U03 Platform Management 所属 My
 
 ## 9. Docker Compose 开发环境规范
 
-首期 Compose 用于本地开发、集成测试和端到端联调。当前仓库已实现九个应用服务与独立 Nacos Server 2.5.1 的基础编排；MySQL、Redis、Kafka、Doris 和可观测性组件尚未加入该 Compose。另经当前分支静态检查，compose.yaml 中 Ingestion、Task Control、Worker Runtime 已声明依赖 mysql 并引用其连接变量，但 services 列表没有 mysql 定义；因此 MySQL 尚未真正进入可运行 Compose，需先补齐服务定义并重新执行 compose config/启动验收。后续扩展按以下边界组织：
+首期 Compose 用于本地开发、集成测试和端到端联调。当前采用两个 Compose 文件组合：compose.infrastructure.yaml 提供 MySQL 8.0.46 与 Kafka 4.1.2；compose.yaml 提供九个应用服务与 Nacos Server 2.5.1。CI 通过 COMPOSE_FILE 合并两份配置，先校验组合配置并启动 MySQL，检查数据库和独立应用账号，再构建启动全部应用。Redis、Doris 和完整可观测性栈尚未加入开发 Compose。后续扩展按以下边界组织：
 - 应用服务：每个部署单元一个独立 service 定义。
 - 基础设施：Nacos、MySQL、Redis、Kafka、Doris 独立 service。
 - 可观测性：按开发机资源情况选择轻量组件或先使用结构化 stdout 日志。
@@ -271,7 +271,7 @@ Dataset Publication Control 首期提议使用 U03 Platform Management 所属 My
 - 调试：仅将必要端口绑定到本机 loopback；禁止默认暴露全部基础设施端口。
 - 资源：提供适合开发机的默认值，但与生产配置分开维护。
 
-工程骨架记录了九服务与 Nacos 2.5.1 的历史 Compose/CI 验收结果；但当前分支文件静态核对发现 mysql 依赖引用缺少对应 service 定义。因此历史验收记录不能替代当前提交的 Compose 配置校验，修复 MySQL 服务定义后必须重新执行 config、启动、健康检查和清理验收。完整基础设施栈、生产 HA 与生产网络策略仍属于后续交付。
+CI 工作流定义了组合 Compose 配置校验、MySQL 健康/账号检查、Maven verify、九服务健康检查、Nacos 注册/注销和清理步骤。该工作流配置是验收机制，不代表本轮分支已经实际运行 CI；当前仍需以对应提交的 Actions 运行结果确认。完整基础设施栈、生产 HA 与生产网络策略仍属于后续交付。
 
 ## 10. 从单机开发到多节点生产的演进
 
@@ -321,9 +321,10 @@ Dataset Publication Control 首期提议使用 U03 Platform Management 所属 My
 | Nacos Discovery 开发环境 | Nacos Server 2.5.1；九个服务使用 Discovery Starter 注册与发现 | 工程实施验收 |
 | Nacos 生产隔离 | 独立 Namespace、账号和权限，待生产接入审批与核验 | 生产部署方案 |
 | Observability 组件选型 | 待开发环境验证 | 可观测性专项 |
-| 九服务 + Nacos Docker Compose 与环境模板 | 工程骨架记录有历史 CI 验收；当前分支发现 MySQL 依赖引用缺少 service 定义，需修复后重新验收 | 工程骨架 |
-| MySQL、Redis、Kafka、Doris Compose 服务 | 尚未实现；当前 Compose 对 mysql 有引用但缺少服务定义 | 基础设施落地专项 |
-| Platform Management 数据库连接与发布控制 Schema | 尚未实现 | Dataset Publication Control 契约 V1.1 |
+| 九服务 + Nacos Docker Compose 与环境模板 | 已定义；CI 工作流包含组合配置、健康和注册验收步骤，当前提交结果待 Actions 核实 | 工程骨架 |
+| MySQL、Kafka Compose 基础设施 | 已定义于 compose.infrastructure.yaml；MySQL 8.0.46、Kafka 4.1.2 | 基础设施落地专项 |
+| Redis、Doris Compose 服务 | 尚未实现 | 基础设施落地专项 |
+| Platform Management 数据库连接与独立 Schema/账号 | 本轮接入；发布控制业务表迁移尚未实现 | Dataset Publication Control 契约 V1.1 |
 
 ## 13. 与其他权威文档的关系
 
