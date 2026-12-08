@@ -109,7 +109,7 @@ erDiagram
 | output_schema_version | VARCHAR(128) ASCII | NOT NULL | — | 输出 Schema 版本 |
 | expected_pointer_revision | BIGINT UNSIGNED | NOT NULL | IDX | 创建时固定 Pointer Revision |
 | expected_dataset_version_id | VARCHAR(64) ASCII | NULL | FK复合 | 创建时 Pointer 指向版本；初始发布为 NULL |
-| selected_validation_run_id | VARCHAR(64) ASCII | NULL | FK | READY_TO_PUBLISH 后固定的通过验证 Run |
+| selected_validation_run_id | VARCHAR(64) ASCII | NULL | FK复合 | READY_TO_PUBLISH 后固定的通过验证 Run |
 | status | VARCHAR(32) ASCII | NOT NULL | IDX | 初始 OPEN |
 | state_revision | BIGINT UNSIGNED | NOT NULL DEFAULT 0 | — | Intent 状态迁移序号 |
 | created_at | DATETIME(6) | NOT NULL | IDX | 服务端创建时间 |
@@ -123,7 +123,7 @@ erDiagram
 - IDX：idx_intent_dataset_status_created(dataset_id, status, created_at)。
 - IDX：idx_intent_task_attempt(task_id, attempt_id)。
 - UQ：uq_intent_dataset_id(dataset_id, write_intent_id)，供同 Dataset 复合外键引用。
-- FK（建表后补齐）：(dataset_id, expected_dataset_version_id) -> dataset_version(dataset_id, dataset_version_id)；selected_validation_run_id -> dataset_validation_run(validation_run_id)。初始 Pointer 版本为空时复合 FK 不检查该行。
+- FK（建表后补齐）：(dataset_id, expected_dataset_version_id) -> dataset_version(dataset_id, dataset_version_id)；(write_intent_id, selected_validation_run_id) -> dataset_validation_run(write_intent_id, validation_run_id)。初始 Pointer 版本为空时复合 FK 不检查该行。
 - 不可变列：dataset_id、task_id、attempt_id、fencing_token、caller_scope、idempotency_key、request_hash、Pipeline/Input/Contract/Schema 固定版本及预期 Pointer 字段创建后不可更新。仅 status、state_revision、updated_at、terminal_at 可按状态机变更。
 
 ### 4.2 dataset_output_manifest
@@ -202,7 +202,6 @@ erDiagram
 约束与索引：
 - PK：validation_run_id。
 - UQ：uq_validation_intent_run(write_intent_id, validation_run_id)，供 Intent 固定选定 Run。
-- FK（建表后补齐）：(write_intent_id, selected_validation_run_id) -> dataset_validation_run(write_intent_id, validation_run_id)，确保 Intent 不能选择其他 Intent 的验证结果。
 - IDX：idx_validation_intent_created(write_intent_id, created_at)。
 - IDX：idx_validation_intent_result(write_intent_id, result, completed_at)。
 - FK：write_intent_id -> dataset_write_intent，RESTRICT。
@@ -513,6 +512,15 @@ WHERE publication_id = :publication_id
 
 -- 必须 ROW_COUNT() = 1。
 
+-- 仅 publication_type='PUBLISH' 执行以下版本状态切换：
+UPDATE dataset_version
+SET content_state = 'AVAILABLE'
+WHERE dataset_version_id = :target_version_id
+  AND content_state = 'PREPARED';
+
+-- PUBLISH 必须 ROW_COUNT() = 1；ROLLBACK 不执行此 UPDATE，须确认目标历史版本 content_state='AVAILABLE'。
+-- 历史版本保持 AVAILABLE，不做原位改写。
+
 UPDATE dataset_write_intent
 SET status = 'PUBLISHED',
     state_revision = state_revision + 1,
@@ -549,7 +557,7 @@ COMMIT;
 
 ### 7.8 回滚
 
-回滚是新的 Publication，publication_type=ROLLBACK，write_intent_id=NULL，target_dataset_version_id 指向已存在的历史版本，request_hash 固定目标版本、当前 Revision、原因和操作者。
+回滚是新的 Publication，publication_type=ROLLBACK，write_intent_id=NULL，target_dataset_version_id 指向已存在且 content_state=AVAILABLE 的历史版本，request_hash 固定目标版本、当前 Revision、原因和操作者。回滚不创建新的 Dataset Version，也不改变目标历史版本的 content_state。
 
 事务流程与 7.6 相同：锁 Pointer -> 锁 Publication -> 校验历史版本可恢复 -> CAS Revision -> 更新 Pointer -> 将 ROLLBACK Publication 标记 COMMITTED -> 写 Pointer/Publication 审计 -> COMMIT。回滚不修改历史 Dataset Version，不覆盖旧 Publication。审批策略必须先确定；未授权调用不能创建回滚记录。
 
@@ -572,7 +580,7 @@ COMMIT;
 - Dataset Version -> Intent，以及 (write_intent_id, manifest_id) -> Manifest 复合外键。
 - Publication -> Intent（可空，复合键校验 Dataset）、目标/前一 Dataset Version（复合键）。
 - Pointer -> 当前 Dataset Version 和当前 Publication（均以 dataset_id 组成复合外键）。
-- Intent -> expected Dataset Version（复合键）及 selected Validation Run（单列外键）；这些循环引用在相关表创建后补齐。
+- Intent -> expected Dataset Version（复合键）及 selected Validation Run（复合键，包含 write_intent_id）；这些循环引用在相关表创建后补齐。
 
 统一使用 ON DELETE RESTRICT，不使用 CASCADE，避免清理父记录时级联删除审计/版本事实。
 
@@ -681,7 +689,7 @@ COMMIT;
 | 问题 | 当前建议 | 冻结前需要的证据/决定 |
 |---|---|---|
 | 平台统一 ID 格式 | 暂用 VARCHAR(64) ASCII | 对照全工程 ID 契约；若统一 UUID 再评估 BINARY(16) |
-| 选定 Validation Run | Intent.selected_validation_run_id + FK（本设计已纳入） | DDL 通过 ALTER TABLE 补齐循环 FK；实现需验证只允许选定 PASSED Run |
+| 选定 Validation Run | Intent.selected_validation_run_id + 复合 FK（本设计已纳入） | DDL 通过 ALTER TABLE 补齐循环 FK；实现需验证所选 Run 属于该 Intent、结果为 PASSED，且与固定 Manifest/Contract/Rule Set 一致 |
 | Publication 前一版本 FK | 由 Pointer 锁定读取并校验，必要时增加复合 FK | 确定初始 NULL 和同 Dataset 约束实现 |
 | Manifest/审计不可变性 | 运行账号权限 + 拒绝 UPDATE/DELETE 触发器 | 确认迁移账号/运行账号分离和触发器管理策略 |
 | Migration/Runtime 账号 | 建议分离 | 现有 U03 仅验证独立 Schema 连接，尚未验证最小运行权限 |
@@ -696,6 +704,7 @@ COMMIT;
 ## 14. 当前状态与版本记录
 
 - 本文是详细数据模型提议，不是批准后的数据库契约。
+- V1.1 修正 Intent -> Validation Run 的复合外键归属，并明确 Dataset Version 仅在 Pointer 发布事务成功时由 PREPARED 转为 AVAILABLE。
 - 九张表尚未创建；没有新增 Flyway Migration；没有执行 DDL。
 - U03 MySQL 连接与 Flyway 基础依赖已通过本地验证，但这不代表本文模型已验证。
 - ADR-0005 保持 Proposed。
@@ -704,3 +713,4 @@ COMMIT;
 | 版本 | 状态 | 说明 |
 |---|---|---|
 | V1.0 | Proposed / 待评审 | 首次细化九张逻辑表、唯一约束、事务/CAS、幂等、Flyway 方案和验收矩阵 |
+| V1.1 | Proposed / 待评审 | 评审修正：选定 Validation Run 的复合归属外键、提交时 Dataset Version 可见状态切换、回滚目标资格约束 |
