@@ -58,7 +58,7 @@
 
 | 字段 | 类型 | 必填 | 生成规则 | 语义 | 兼容性 |
 |---|---|---|---|---|---|
-| `eventId` | string | 是 | 生产者生成的 UUID 文本，小写。推荐 UUID v7，UUID v4 同样有效。重投、重放必须复用原值 | 事件身份。幂等主键 | 不可改变含义，不可复用给另一件事实 |
+| `eventId` | string | 是 | 生产者生成的平台内全局唯一 UUID 文本，小写。推荐 UUID v7，UUID v4 同样有效。每个逻辑事件只生成一次；重投、重放必须复用原值 | 事件身份。幂等主键 | 不可改变含义，不可复用给另一件事实 |
 | `eventType` | string | 是 | 见第 4 节。由生产者按目录填写 | 事实名称，不是 Topic 名，也不是 Java 类名 | 已发布类型的含义不可更改；新事实使用新类型 |
 | `schemaVersion` | integer | 是 | 该 `eventType` 的不可变 Payload Schema 版本，从 1 开始 | 只描述 `payload`，不描述信封结构 | 任何已发布 Payload 结构变化（包括新增可选字段）都创建新版本；旧版本文件不变 |
 | `occurredAt` | string | 是 | 业务事实成立的时间，由生产者写入 | 业务发生时间。不是 Outbox 写入时间，也不是 Broker 追加时间 | 精度保持毫秒或更高；不得改成本地时区 |
@@ -551,7 +551,7 @@ Task Control 收到结果事件后，在单个本地事务中锁定任务和当�
 一致性约束：
 
 1. 对每条消息，Kafka Key 必须与对应 Payload 中的业务主键一致；执行事件的 `subject` 固定为 `task/{taskId}`，不把 `attemptId` 拼入 Key 或 subject。这样同一任务的不同执行尝试仍落在同一顺序边界内。
-2. Ingestion 事件的 Key 与 subject 都由同一个 `ingestionRecordId` 派生。来源去重身份、平台接入记录身份和 Kafka `eventId` 是三个不同层次，不得互相替代。
+2. Ingestion 事件的 Key 与 subject 都由同一个 `ingestionRecordId` 派生。`sourceInstanceId` 是 Ingestion 配置中稳定的来源接入实例标识，用于界定来源事件 ID 的唯一性范围，不以易变的门店名称或展示名称代替。`payloadSha256` 是原始报文原始字节的 SHA-256 摘要，`rawPayloadRef` 指向不可变原始报文记录。来源去重身份、平台接入记录身份和 Kafka `eventId` 是三个不同层次，不得互相替代。
 3. `eventId` 标识一条不可变事件记录，用于 Outbox 重发、Kafka 重投和 Inbox 去重；`taskId + attemptId` 标识一次执行授权；`taskId + attemptId + fencingToken` 用于 Task Control 结果裁决。
 4. 消费者必须验证 Key、subject 与 Payload 主键一致。执行结果还必须验证 `attemptId` 与 `fencingToken`；任何身份不一致都不得按业务成功处理。
 5. 成功与失败结果分属不同 Topic，Kafka 不提供跨 Topic 的总顺序。Task Control 必须依靠执行权令牌和任务状态机裁决，而不能把两个 Topic 的到达先后当作任务终态顺序。
