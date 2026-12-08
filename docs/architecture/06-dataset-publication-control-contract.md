@@ -298,7 +298,135 @@ Data Service 在一次查询开始时读取 Pointer 一次并固定 Dataset Vers
 
 以上事项不得通过默认值或代码临时约定悄悄冻结，需在工程详细设计/ADR 中确认。
 
-## 10. 版本记录
+
+## 10. MySQL 持久化模型提议
+
+### 10.1 存储归属
+
+Dataset Publication Control 的权威状态必须持久化在 MySQL 事务库，不得只放 Redis、Kafka 或 Doris。首期提议在现有 MySQL 实例中为 U03 Platform Management 建立独立 Schema，逻辑名建议为 platform_management_db，由该部署单元专用账号访问；具体账号、密码注入、迁移工具和生产实例参数由部署/工程基线确认。
+
+当前 Platform Management 尚无数据库连接配置。现有 Compose 文件也尚未定义 MySQL 服务，尽管部分应用已引用 mysql 主机和数据库环境变量。因此本节是目标模型，不代表当前服务已经可连接 MySQL；落地前必须先修复并验收开发基础设施配置。
+
+### 10.2 逻辑表清单
+
+以下为建议的逻辑表，不冻结具体 SQL 类型、字段长度、字符集、索引名称或迁移工具：
+
+| 表 | 主要职责 | 核心唯一性/索引建议 |
+|---|---|---|
+| dataset_write_intent | Intent 绑定 Dataset、task/attempt/fencingToken、输入和契约版本、状态、预期 Pointer Revision | PK write_intent_id；唯一 caller_scope + idempotency_key；索引 dataset_id + status + created_at；唯一 dataset_id + task_id + attempt_id |
+| dataset_output_manifest | Manifest 不可变登记、Schema Version、Digest、Ref 与执行身份 | PK manifest_id；唯一 write_intent_id |
+| dataset_manifest_object | Manifest 中每个物理对象/表/分区/文件成员及其不可变定位、版本、摘要、计数 | PK manifest_object_id；唯一 manifest_id + object_key |
+| dataset_validation_run | 每次验证运行的输入摘要、规则集/Contract 版本和总结果 | PK validation_run_id；索引 write_intent_id + created_at |
+| dataset_validation_rule_result | 每条规则的结果、诊断码和安全诊断引用 | PK rule_result_id；唯一 validation_run_id + rule_id |
+| dataset_version | 不可变 Dataset Version 元数据，关联 Manifest、Intent、Schema 和输入版本 | PK dataset_version_id；唯一 dataset_id + dataset_version；唯一 write_intent_id |
+| dataset_publication | 发布/回滚请求、PREPARED/COMMITTED 等状态、前后版本、请求摘要和操作者 | PK publication_id；索引 dataset_id + created_at |
+| dataset_published_pointer | 每个 Dataset 的当前可见版本及单调 Pointer Revision | PK dataset_id；唯一 current_publication_id |
+| dataset_publication_state_transition | Intent/Publication 状态迁移的追加式审计记录 | PK transition_id；索引 aggregate_type + aggregate_id + occurred_at |
+
+Manifest 正文可以保存在受控不可变对象存储中；MySQL 保存其逻辑引用、版本和摘要。不要把大体积 Manifest 或数据内容直接写进控制表。对象存储在首期是否已具备能力仍待确认，不能擅自假定。
+
+### 10.3 数据所有权和外键边界
+
+- 上述表归 Dataset Publication Control 模块所有；Metadata 模块的 Dataset 目录记录仍由 Metadata 所有。
+- dataset_id 对 Metadata Dataset 的引用通过公开契约校验，不建立跨模块/跨 Schema 外键，也不允许 Publication Control 直接写 Metadata 表。
+- task_id、attempt_id、fencing_token 是 Task Control 权威身份的快照引用；不建立跨服务外键，不复制 Task Control 状态机。
+- 表内关系可以使用同一 Schema 内的外键，也可以由应用层约束；选型需考虑迁移顺序和批量写入。无论是否建立外键，唯一约束和状态机校验都必须在数据库/事务层得到可靠保护。
+- 状态迁移记录只追加，不允许普通业务流程更新/删除历史记录；敏感诊断内容仅保存受控引用。
+
+### 10.4 发布事务边界
+
+Pointer 初始化应在 Dataset 发布能力启用时建立一行：current_dataset_version 为空、pointer_revision 为 0。这样“从未发布”也是明确状态，不需要以缺行猜测。
+
+候选物理数据准备和验证在 MySQL 事务之外完成。真正提交时，在一个 MySQL 本地事务中：
+1. 读取并锁定该 Dataset 的 Pointer 行，或使用带 Revision 前置条件的条件更新实现 CAS；
+2. 确认当前 Revision/前一版本仍等于 Intent 固定的预期值；
+3. 将对应 Publication 从 PREPARED 更新为 COMMITTED；
+4. 更新 Pointer 的 Dataset Version、Publication ID，并将 Revision 加一；
+5. 将 Write Intent 更新为 PUBLISHED；
+6. 写入状态迁移/审计记录；
+7. 一次提交事务。
+
+若条件更新影响行数不是 1，必须回滚事务并裁决为 Pointer 冲突。Pointer、Publication Record、Intent 终态和同事务审计不得出现部分提交。禁止把 Doris 物理写入放进 MySQL 事务中，也不声称存在跨 MySQL/Doris 分布式事务。
+
+PREPARED 记录必须可恢复：进程重启后按 publicationId 查询其状态；只有确认 Pointer 未切换且物理对象仍满足校验时才允许继续提交，否则进入明确失败/人工处置路径。不能根据超时直接假定事务未提交。
+
+### 10.5 版本与时间字段
+
+- pointer_revision 使用可安全单调递增的整数类型；溢出保护和并发更新策略需在 DDL 评审确认。
+- ID、Digest、状态枚举、UTC 时间戳和版本字段应有明确长度/精度及规范化规则，具体 SQL 类型在目标 MySQL 版本验证后冻结。
+- created_at、updated_at、committed_at 由服务端生成；数据库连接统一 UTC。
+- Manifest、Validation Profile、Dataset Contract 和 Schema 均存储不可变版本引用，不使用 mutable latest。
+
+## 11. Doris 物理版本隔离方案与验证矩阵
+
+### 11.1 必须满足的物理契约
+
+无论最终采用哪种 Doris 物理布局，每个已发布 Dataset Version 都必须解析到一组明确、不可变且完整的物理对象。物理对象在发布后不得被后续 attempt 原位覆盖；Data Service 必须根据已固定的 Dataset Version 得到完整对象清单/版本过滤条件。MySQL Pointer 是发布权威，Doris 中对象存在或导入成功都不代表已发布。
+
+### 11.2 候选物理布局
+
+| 方案 | 机制 | 优点 | 风险/验证重点 |
+|---|---|---|---|
+| A. 每版本独立物理对象 | 每个 Dataset Version 使用独立 Doris 表或隔离对象集合，Manifest 记录精确对象身份 | 物理隔离清晰；查询可直接定位版本；不依赖全局表内版本过滤 | 表/对象数量增长、Schema 演进、FE 元数据压力、创建/删除成本 |
+| B. 共享物理表 + Dataset Version 列 | 同一逻辑表保存多个版本行，所有查询强制注入精确 dataset_version 过滤；Upsert 唯一键必须包含版本身份 | 减少表数量，便于统一 Schema | 漏过滤导致版本泄漏；唯一键/模型语义、分区、Compaction、删除和查询性能必须验证 |
+| C. Doris 原生表/分区切换优化 | 在目标 Doris 版本验证后，利用原生表/分区操作缩短切换窗口 | 可能降低查询解析成本 | 不作为发布权威；必须验证多对象原子性、失败恢复、并发查询可见性和回滚 |
+
+首期共同要求是“版本隔离的不可变物理对象”，不是预先选定表/分区技术。方案 A/B 可作为首期候选；方案 C 只能作为经验证的 Adapter 优化，不能替代 MySQL Pointer 和 Data Service 版本契约。若目标 Doris 无法满足所需隔离和快照语义，不得通过绕过 Pointer 降级上线。
+
+### 11.3 Doris Adapter 与 Data Service 解析要求
+
+- Adapter 在写入前生成并登记唯一物理对象身份；禁止 Worker 任意指定正式表名。
+- Manifest 为每个成员记录逻辑对象 ID、物理 locator、Doris Catalog/Database/Table（或经验证的等价定位）、对象版本、Schema 摘要、内容摘要、行数和写入完成证明。
+- Data Service 先读取并固定 Published Pointer，再取得该 Dataset Version 对应的已验证物理成员清单；生成查询计划时只使用该清单。
+- 多表 Dataset 的成员清单必须整体属于同一 Dataset Version；任一成员缺失、版本不符或校验不通过，整个 Dataset Version 不得发布。
+- Data Service 的 Doris 账号只授予受治理查询所需权限；Worker 写入身份仅能写暂存/版本隔离目标；普通业务消费者不得获得可绕过 Data Service 读取暂存数据的权限。
+- 对共享表版本列方案，必须证明所有查询入口都强制添加版本过滤，且版本列参与正确的唯一键/分区设计；只靠开发约定或 SQL 模板不构成安全隔离证明。
+
+### 11.4 必须执行的验证矩阵
+
+| 编号 | 验证主题 | 场景 | 通过标准 |
+|---|---|---|---|
+| DORIS-01 | 环境基线 | 记录 Doris 精确版本、FE/BE 角色/数量、存储介质、部署方式、连接驱动和配置 | 证据可复现；不使用兼容协议版本号代替产品版本 |
+| DORIS-02 | 暂存隔离 | 未发布版本写入期间，Data Service 只能查询旧 Pointer 指向的数据 | 未发布数据不可见 |
+| DORIS-03 | 部分写入 | 多对象 Dataset 只完成部分成员、导入失败或校验失败 | Pointer 不变，整个候选版本不可见 |
+| DORIS-04 | 完整发布 | 所有对象完成后提交 Pointer，分别从新查询验证 | 新查询只看到完整新版本，不出现混合成员 |
+| DORIS-05 | 并发查询 | 长查询读取固定版本时切换 Pointer | 已开始查询不混用新旧物理对象；新查询读取新版本 |
+| DORIS-06 | 并发发布 | 两个候选版本基于同一 Pointer Revision 发布 | MySQL CAS 只允许一个提交；失败者不能覆盖胜者 |
+| DORIS-07 | 重试与重复 | 相同 attempt/相同 Manifest 重复写入，及新 attempt 重跑 | 不产生重复事实；旧 attempt 不能覆盖新版本 |
+| DORIS-08 | 回滚 | Pointer 从新版本切回历史版本 | 新查询读取历史版本；历史对象内容未被修改 |
+| DORIS-09 | 清理 | 清理未发布候选和过期历史版本，期间存在查询/重试引用 | 仍被引用对象不被删除；删除结果可审计 |
+| DORIS-10 | 权限隔离 | Worker、Data Service、普通用户分别尝试访问正式/暂存对象 | 仅授权角色可访问对应范围，不能绕过版本可见性 |
+| DORIS-11 | 容量性能 | 使用接近首期真实规模的多表/多分区数据执行写入、校验和查询 | 记录导入吞吐、校验耗时、查询延迟、FE 元数据和磁盘开销 |
+| DORIS-12 | 故障恢复 | 导入期间、验证期间、Pointer 提交前后分别重启/断连 | 依据 MySQL Publication/Pointer 事实恢复，不出现双重发布或误可见 |
+
+每次验证必须保存测试日期、Doris 精确版本、部署拓扑、配置摘要、数据规模、操作步骤、结果、日志/查询证据和遗留问题。未执行的场景标记 NOT RUN，不得写 PASS。
+
+## 12. 当前工程证据与实施前置项
+
+截至本分支静态检查：
+
+1. services/platform-management/src/main/resources/application.yml 只有 Nacos Discovery 和 HTTP 端口配置，没有 MySQL DataSource 配置。
+2. services/platform-management/pom.xml 尚未包含数据库驱动、持久化 starter 或迁移工具依赖；不能据此认定持久化方案已经选定。
+3. deploy/compose/compose.yaml 中 Ingestion、Task Control、Worker Runtime 引用了 MySQL 服务，但当前文件未定义 mysql service；部署架构 V1.1 也记录 MySQL 尚未加入 Compose。需要先修复并重新执行 Compose 配置校验。
+4. 当前部署架构记录 MySQL、Redis、Kafka、Doris 尚未加入 Compose；当前仓库没有在本专项证据中确认 Doris 精确目标版本或运行实例。
+5. Platform Management 尚无发布控制 Schema、账号、迁移脚本或 Doris Adapter 实现。
+
+因此下一阶段实施前置顺序为：
+1. 明确并修复 MySQL 开发基础设施 Compose 定义、健康检查、持久化卷和初始化账号/Schema；重新验证 Compose 配置。
+2. 为 Platform Management 建立专用数据库连接与迁移基线，确保其数据访问边界符合模块所有权。
+3. 按本节逻辑表模型形成 DDL 草案并进行 MySQL 版本/索引/事务验证。
+4. 建立可重复的 Doris 验证环境，先确认精确版本与拓扑，再执行 DORIS-01 至 DORIS-12。
+5. 验证通过后冻结 Doris 物理布局与 Data Service 版本解析契约，再进入业务代码实现。
+
+以上是基于当前分支可见文件的静态核对；没有连接用户本地环境或生产数据库，没有执行 SQL、Compose、构建或测试。
+
+## 13. 版本记录
+
+| 版本 | 状态 | 说明 |
+|---|---|---|
+| V1.0 | Proposed / 未实现 | 定义首期逻辑状态机、内部接口、幂等、CAS、查询版本固定与验收场景 |
+| V1.1 | Proposed / 未实现 | 增加 MySQL 逻辑持久化模型、事务边界、Doris 物理版本隔离候选与验证矩阵 |
+
 
 | 版本 | 状态 | 说明 |
 |---|---|---|
