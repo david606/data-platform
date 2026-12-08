@@ -550,9 +550,10 @@ COMMIT;
 ### 7.7 提交响应丢失与恢复
 
 - 客户端超时后必须按 publication_id 查询权威记录与 Pointer；禁止生成新 ID 盲目重试。
-- 若 Publication=COMMITTED 且 Pointer 指向该 Publication/Version，则返回已提交成功。
-- 若 Publication=PREPARED 且 Pointer 仍处于预期前置 Revision，才可重新校验物理对象和 Task Control 身份后继续提交。
-- 若 Pointer 已前进但 Publication 仍 PREPARED，视为不变量破坏/历史实现缺陷，进入隔离与人工处置；不得猜测成功。
+- 若 Publication=COMMITTED，始终返回已提交的历史结果；即使当前 Pointer 已被后续 Publication 推进，也不得改判失败，并可附带当前 Pointer。
+- 若 Publication=PREPARED 且 Pointer 仍处于预期前置 Revision，才可重新校验已接受执行结果凭证、物理对象和 Validation 后继续提交。
+- 若 Pointer 已被另一 Publication 推进而本 Publication 仍 PREPARED，属于正常并发冲突，应裁决为 CONFLICTED；不得改写 expected revision。
+- 若 Pointer 已指向本 Publication/目标 Version 而 Publication 仍 PREPARED，才属于违反同事务原子提交不变量，进入隔离与人工处置。
 - 若 Publication=CONFLICTED/FAILED，按明确失败路径处理；不允许复用旧 Intent 悄悄改变预期 Revision。
 
 ### 7.8 回滚
@@ -568,6 +569,20 @@ COMMIT;
 - 对 deadlock/lock wait timeout 只对完整事务做有界退避重试；重试前按 publication_id/intent_id 读取事实，避免重复副作用。
 - 唯一键冲突必须区分幂等重复与身份冲突。
 - CAS 失败不自动换新 expected revision；必须重新创建 Intent/验证流程或由明确业务命令发起新发布。
+
+### 7.9 恢复裁决、历史 Publication 与跨服务边界
+
+- Task Control 的结果接受与撤销由其任务行锁/本地事务串行化。成功结果一旦接受，即成为绑定 taskId、attemptId、fencingToken、resultDigest、acceptedAt 的不可变事实；Publication Control 消费该事实，不在 MySQL 事务内远程调用 Task Control，也不因租约后来到期而追溯否定它。
+- 创建 PREPARED Publication 前必须取得并核对该接受事实；恢复 PREPARED 时重新读取同一接受事实。Task Control 暂时不可用时保持 PREPARED、等待重试，不得 fail-open。
+- Publication=COMMITTED 是永久历史事实。当前 Pointer 后来指向其他 Publication，不改变该 Publication 的提交结果；按 publicationId 查询必须返回其 COMMITTED，并可附带当前 Pointer 信息。
+- PREPARED + Pointer 仍为预期前置值：重新验证后可继续；PREPARED + Pointer 被其他 Publication 推进：正常并发冲突，转 CONFLICTED；PREPARED + Pointer 已指向自身 publicationId/targetVersion：违反同事务原子提交不变量，隔离告警并人工处置。
+- CAS 冲突时先回滚原事务，再用独立短事务记录 Intent/Publication=CONFLICTED 和审计。不得保留部分 Pointer 更新，也不得自动改写 expected revision。
+
+### 7.10 PUBLISH / ROLLBACK 事务分支
+
+- PUBLISH 必须有非空 write_intent_id，目标 Dataset Version 必须属于该 Intent、处于 PREPARED；同一事务完成目标版本 PREPARED -> AVAILABLE、Intent PUBLISHING -> PUBLISHED、Publication PREPARED -> COMMITTED、Pointer CAS 和审计。
+- ROLLBACK 的 write_intent_id 必须为空，目标必须是同 Dataset 的 AVAILABLE 历史版本；不创建/修改 Dataset Version，不读取或更新 Write Intent。只执行 Pointer CAS、ROLLBACK Publication PREPARED -> COMMITTED 和审计。
+- 两种路径共用锁顺序：Pointer -> Intent（仅 PUBLISH）-> Publication -> Dataset Version；所有路径均须检查每个预期更新的影响行数。ROLLBACK 不能执行普通 PUBLISH 伪代码中的 Intent UPDATE。
 
 ## 8. 外键与模块边界策略
 
