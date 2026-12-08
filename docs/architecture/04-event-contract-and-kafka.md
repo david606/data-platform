@@ -537,6 +537,26 @@ Task Control 收到结果事件后，在单个本地事务中锁定任务和当�
 
 执行请求中的 Pipeline 版本在该次尝试期间固定。Payload 引用版本，不在执行中改读“最新定义”。Scheduler 的触发标识通过 `correlationId` 或输入引用进入 Task Control，不单独占用首期 Topic。
 
+### 9.1 首期事件的 Payload、subject 与幂等身份
+
+下表定义首期四类事件的最小契约。它不是具体 JSON Schema；字段类型、格式、长度、引用结构和合法/非法样例须在创建首份 Schema 时补齐。
+
+| eventType | Payload 最小字段 | 信封 `subject` | Kafka Key | 业务身份与幂等规则 |
+|---|---|---|---|---|
+| `ingestion.record.accepted` | `ingestionRecordId`、`sourceId`、`sourceInstanceId`、`payloadSha256`、`rawPayloadRef`；来源提供稳定事件标识时包含 `sourceEventId` | `ingestion-record/{ingestionRecordId}` | Payload 的 `ingestionRecordId` | Ingestion 在接收登记时按来源作用域执行去重：优先使用 `sourceId + sourceInstanceId + sourceEventId`；来源不提供稳定事件标识时，必须由该来源适配器定义并持久化确定性替代幂等键，不得仅凭通用规则臆造。识别为重复接收时不得创建新的接入事实或新的 accepted 事件。 |
+| `task.execution.requested` | `taskId`、`attemptId`、`fencingToken`、`leaseExpiresAt`、`taskType`、输入引用、`pipelineId`、不可变 `pipelineVersion`、资源引用 | `task/{taskId}` | Payload 的 `taskId` | 一次执行授权由 `taskId + attemptId` 唯一标识，`fencingToken` 必须与 Task Control 当前授权一致。同一授权的 Outbox 重发复用原 `eventId`；Worker 对 `taskId + attemptId` 建立唯一执行登记，不得因重复投递再次启动同一尝试。 |
+| `task.execution.succeeded` | `taskId`、`attemptId`、原样回传的 `fencingToken`、输出引用 | `task/{taskId}` | Payload 的 `taskId` | Task Control 先按 `eventId` 去重，再按 `taskId + attemptId + fencingToken` 裁决执行结果。同一尝试已有结论时，相同结论只记幂等命中；相反结论记冲突，不覆盖首次接受的结论。 |
+| `task.execution.failed` | `taskId`、`attemptId`、原样回传的 `fencingToken`、`failureCategory`、`safeErrorCode` | `task/{taskId}` | Payload 的 `taskId` | 与成功事件使用同一结果身份规则；同一尝试不能因成功/失败事件分别位于不同 Topic 而获得两个终态。Task Control 是唯一裁决方。 |
+
+一致性约束：
+
+1. 对每条消息，Kafka Key 必须与对应 Payload 中的业务主键一致；执行事件的 `subject` 固定为 `task/{taskId}`，不把 `attemptId` 拼入 Key 或 subject。这样同一任务的不同执行尝试仍落在同一顺序边界内。
+2. Ingestion 事件的 Key 与 subject 都由同一个 `ingestionRecordId` 派生。来源去重身份、平台接入记录身份和 Kafka `eventId` 是三个不同层次，不得互相替代。
+3. `eventId` 标识一条不可变事件记录，用于 Outbox 重发、Kafka 重投和 Inbox 去重；`taskId + attemptId` 标识一次执行授权；`taskId + attemptId + fencingToken` 用于 Task Control 结果裁决。
+4. 消费者必须验证 Key、subject 与 Payload 主键一致。执行结果还必须验证 `attemptId` 与 `fencingToken`；任何身份不一致都不得按业务成功处理。
+5. 成功与失败结果分属不同 Topic，Kafka 不提供跨 Topic 的总顺序。Task Control 必须依靠执行权令牌和任务状态机裁决，而不能把两个 Topic 的到达先后当作任务终态顺序。
+6. `leaseExpiresAt` 是 Task Control 授权时记录的租约信息，供 Worker 参考和诊断；结果是否有效仍以 Task Control 当前持久化的 `attemptId`、`fencingToken` 和状态为准。
+
 这四项是提议目录。仓库中还没有对应的 Schema、Topic 或运行代码。
 
 ## 10. 与其他架构文档的关系
