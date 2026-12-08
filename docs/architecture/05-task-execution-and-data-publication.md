@@ -1,0 +1,266 @@
+# 任务执行结果与数据集发布协议 V0.1
+
+> 文档类型：架构专项提议稿
+> 状态：提议 / 未实现 / 未批准 ADR。用于第五轮架构评审，不代表当前代码具备这些能力。
+> 适用工程：`david606/data-platform`
+> 修订基线：`docs/event-contract-review-round-3`，commit `d014e8ee1d578e013cf9aea694e1ffd40430c5d4`
+> 上位依据：[总体架构](01-overall-architecture.md)、[应用架构](02-application-architecture.md)、[事件契约与 Kafka 消息规范](04-event-contract-and-kafka.md)
+> 维护责任：架构主题
+> 目标：明确 Worker 执行完成、Task Control 接受结果、Doris 数据集发布和任务最终成功之间的边界。
+
+## 1. 问题与设计结论
+
+现有事件契约已经定义执行结果的 fencing 校验，并要求 Worker 输出先按 `taskId + attemptId` 隔离。但“Task Control 接受执行结果之后，谁有权把暂存数据变成对外可见数据”尚未定义。
+
+本提议采用以下职责划分：
+
+1. **Worker Runtime** 执行计算，将结果写入按 attempt 隔离的不可变暂存输出；不直接修改对外可见的数据集版本。
+2. **Task Control** 是任务状态和执行权的唯一权威。它接受执行结果，签发一次性数据发布授权，并决定任务最终状态。
+3. **Platform Management 内的 Metadata 模块** 增加逻辑上的 Dataset Publication Registry 职责：维护数据集已发布版本及活动版本指针；不执行 Doris 数据写入。
+4. **Worker Runtime 内的 Output Publisher** 使用 Task Control 授权，将已完成的暂存输出发布为一个不可变数据集版本，并请求 Registry 原子激活该版本。它是 Worker Runtime 的内部组件，不新增微服务。
+5. **Data Service** 只查询 Registry 已激活的数据集版本，不读取未发布的 attempt 暂存输出。
+
+该方案不新增独立部署单元。Metadata 的发布登记能力是对现有逻辑边界的细化；是否由 Metadata 模块承担，仍需评审批准。
+
+## 2. 必须区分的四个事实
+
+| 事实 | 含义 | 权威方 | 是否代表任务最终成功 |
+|---|---|---|---|
+| Execution completed | Worker 已完成本次计算，并形成完整暂存输出 | Worker（报告方） | 否 |
+| Execution accepted | Task Control 校验并接受该 attempt 的执行结果 | Task Control | 否 |
+| Dataset version activated | Registry 已原子切换数据集活动版本，Data Service 可按该版本查询 | Metadata Dataset Publication Registry | 否，仍需回报 Task Control |
+| Task succeeded | Task Control 已确认数据发布完成，并完成任务状态迁移 | Task Control | 是 |
+
+禁止把 Worker 的 `task.execution.succeeded` 直接解释为数据集已经对外可见，也禁止在数据集发布确认前将任务标记为最终成功。
+
+## 3. 输出隔离与 Manifest
+
+### 3.1 暂存输出约束
+
+Worker 对每次执行尝试写入独立、不可变的暂存输出，逻辑身份至少包含：
+
+`taskId + attemptId + outputId`
+
+约束：
+
+- 不同 attempt 不得写入同一个可见目标分区或覆盖同一暂存对象。
+- 暂存数据写入完成后不得原位修改；修正数据必须生成新的输出身份。
+- 暂存输出默认不可被 Data Service 查询，也不得被当作已发布数据集。
+- Worker 不得自行更新活动数据集版本、发布指针或数据集可见状态。
+- 任务失败、旧 attempt 或未被接受的输出只能留在隔离区，按保留和审计策略清理。
+
+### 3.2 输出 Manifest
+
+Worker 报告执行成功时，必须引用一个已完成且不可变的输出 Manifest。Manifest 至少描述：
+
+- `taskId`、`attemptId`、`fencingToken`、`outputId`；
+- 目标 dataset 标识及目标数据层（ODS/DWD/DIM/DWS/ADS）；
+- Pipeline 标识和不可变版本；
+- 暂存输出的 Doris 对象/表/分区或受控存储引用；
+- 输出 Schema/模型版本；
+- 数据范围或分区范围；
+- 记录数、内容摘要或可验证校验信息；
+- 写入完成标识、写入协议版本；
+- 输入记录/批次的可追溯引用。
+
+Manifest 是输出描述，不是发布授权。Task Control 必须校验 Manifest 的任务、attempt 和 fencing token 与执行结果完全一致；不能只信任 Worker 传入的目标表名或状态字段。
+
+具体 Manifest 序列化格式、Doris 物理表和校验算法留待数据架构/Doris 专项定义。
+
+## 4. 发布授权与职责流程
+
+### 4.1 逻辑流程
+
+```mermaid
+sequenceDiagram
+    participant W as Worker Runtime
+    participant K as Kafka
+    participant T as Task Control
+    participant M as Metadata Publication Registry
+    participant D as Doris
+    participant Q as Data Service
+
+    W->>D: 写入 attempt 隔离的暂存输出
+    W->>K: task.execution.succeeded + Manifest
+    K->>T: 投递执行结果
+    T->>T: Inbox 去重、锁定任务、校验 attempt/token
+    T->>T: 接受执行结果，进入发布处理中
+    T->>M: 准备 publicationId / 预期数据集版本
+    M-->>T: 幂等准备确认
+    T->>K: 发布数据集发布授权请求
+    K->>W: 投递授权请求
+    W->>D: 验证暂存输出并完成目标版本物化
+    W->>M: 请求激活数据集版本（携带授权）
+    M->>M: CAS 检查授权、fencingToken、预期版本
+    M-->>W: 返回已激活 / 已激活过 / 冲突 / 已撤销
+    W->>K: task.output.publish.succeeded
+    K->>T: 投递发布结果
+    T->>T: 校验 publicationId 并最终完成任务
+    M-->>Q: 数据集版本激活事件/投影更新
+    Q->>D: 只查询活动版本
+```
+
+此图是目标协作流程，不是当前实现图。Topic 名称和具体 API 尚未批准。
+
+### 4.2 分阶段规则
+
+**阶段 A：Worker 暂存**
+
+1. Worker 只写入当前 `taskId + attemptId` 对应的暂存命名空间。
+2. 所有输出写入完成并通过本地完整性检查后，生成不可变 Manifest。
+3. Worker 通过执行结果事件报告 Manifest 引用。
+4. 该事件只表示执行侧完成，不表示 Task Control 已接受，更不表示数据已发布。
+
+**阶段 B：Task Control 接受结果**
+
+1. 按事件契约第 6.5 节校验 eventId、taskId、attemptId、fencingToken 和任务状态。
+2. 在一个 Task Control 本地事务中记录 Inbox、接受的执行结果、Manifest 摘要和发布意图。
+3. 状态进入“执行结果已接受/等待发布”这一逻辑阶段；具体状态名由 Task Control 状态机专项确定。
+4. 创建稳定的 `publicationId`。同一个已接受结果的重投不得创建新的 publicationId。
+5. Task Control 不因 Worker 报告成功就把任务标为最终成功。
+
+**阶段 C：准备发布**
+
+1. Task Control 向 Metadata Dataset Publication Registry 请求准备发布，携带 publicationId、taskId、attemptId、fencingToken、Manifest 摘要、目标 dataset 和预期活动版本。
+2. Registry 持久化发布意图并返回幂等确认；相同 publicationId 和相同内容重复请求返回同一结果。
+3. 相同 publicationId 若出现不同 Manifest 摘要、目标 dataset 或 token，必须拒绝并审计，不能覆盖原记录。
+4. Registry 准备完成后，Task Control 才能通过 Outbox 发布授权请求。
+5. Task Control 与 Registry 不共享数据库事务。准备请求必须幂等；任何一方超时都通过查询/重试恢复，不假设跨服务原子提交。
+
+**阶段 D：物化并激活数据集版本**
+
+1. Worker Runtime 的 Output Publisher 消费授权请求，验证其引用的暂存 Manifest 与授权字段一致。
+2. Output Publisher 将暂存输出物化为目标数据集的不可变候选版本；不得原位覆盖当前活动版本。
+3. 完整性校验通过后，Output Publisher 向 Registry 请求激活该候选版本。
+4. Registry 在自己的事务中校验 publicationId 状态、taskId/attemptId/fencingToken、Manifest 摘要和预期活动版本，并通过 compare-and-swap（CAS）更新活动版本指针。
+5. 只有 Registry 成功提交活动版本切换，才表示数据集版本正式激活。
+6. 已激活的 publicationId 重复请求必须返回原激活结果，不得再次产生版本切换副作用。
+
+**阶段 E：Task Control 最终完成**
+
+1. Worker 在 Registry 返回激活成功后，通过发布结果事件报告 publicationId、目标 dataset/version 和 Manifest 摘要。
+2. Task Control 校验 publicationId 属于当前已接受 attempt，且与持久化发布意图完全一致。
+3. Task Control 在本地事务中记录发布结果并完成任务最终状态迁移。
+4. 若 Worker 在 Registry 激活后、发布结果事件发送前崩溃，Task Control 必须能通过幂等查询/重试恢复结果；不能重新执行计算或创建新 publicationId。
+5. Data Service 只读取 Registry 已激活版本。活动版本投影的刷新延迟必须被观测；如果要求“任务成功即所有查询节点已可见”，还需要增加 Data Service 可见性确认协议，当前提议不作此承诺。
+
+## 5. 两层并发保护：Task Fencing 与 Dataset CAS
+
+`fencingToken` 和数据集版本 CAS 保护不同的竞争面，不能相互替代。
+
+| 机制 | 保护对象 | 解决的问题 |
+|---|---|---|
+| `fencingToken` | 同一个 task 的执行权 | 阻止旧 attempt 的结果或发布授权生效 |
+| `publicationId` | 一次发布操作 | 防止同一发布操作重试时产生重复副作用 |
+| `expectedDatasetVersion` + CAS | 同一 dataset 的活动版本 | 防止不同 task 并发发布时互相覆盖或丢失更新 |
+
+注意：fencingToken 按 task 递增，不同 task 之间不能比较大小。因此不能用两个 task 的 fencingToken 决定哪个数据集版本更新。不同任务并发更新同一 dataset 时，必须通过 dataset 自己的版本号/代次做 CAS。
+
+若 CAS 失败，发布操作不得覆盖当前版本。Task Control 应把它记录为明确的发布冲突，按数据集并发策略重新规划或人工处置；不得静默改用最新版本重试。
+
+## 6. 取消、撤销与发布竞争
+
+发布期间的取消必须与 Registry 激活操作串行化，不能只修改 Task Control 的任务状态。
+
+建议规则：
+
+1. Task Control 收到取消请求后，先停止签发新的发布授权，并向 Registry 请求撤销尚未提交的 publicationId。
+2. Registry 在本地事务中对“撤销”和“激活”执行互斥状态迁移。
+3. 若撤销先提交，后续激活必须拒绝；Task Control 可按取消状态收敛。
+4. 若激活先提交，数据集版本已经可见；取消不能声称撤销了已发布数据。Task Control 应返回“发布已提交，取消太晚”或进入明确的补偿流程。
+5. 已发布数据的回滚采用发布一个新的数据集版本/指针切换，不原位篡改历史版本。
+6. Task Control 与 Registry 之间的请求必须使用稳定 publicationId 和幂等操作标识，以便故障恢复后查询最终裁决。
+
+具体取消状态名和补偿策略由 Task Control 状态机专项定义。
+
+## 7. 故障恢复矩阵
+
+| 故障窗口 | 持久化事实 | 恢复规则 | 对外可见性 |
+|---|---|---|---|
+| 暂存写入中 Worker 崩溃 | 部分 attempt 暂存对象 | attempt 失败/超时后隔离；新 attempt 使用新命名空间 | 不可见 |
+| 暂存完成，结果事件未发布 | 完整 Manifest 可由 Worker 本地执行记录恢复 | Worker 重启后复用原 eventId/Manifest 重发；不能生成新事实覆盖旧输出 | 不可见 |
+| Task Control 接受结果后崩溃 | 接受结果、Inbox、发布意图和 Outbox 同事务提交 | Outbox 重发同一 publicationId | 不可见 |
+| Registry 准备成功，授权事件未发出 | Registry 有 PREPARED 记录，Task Control 有 Outbox | Task Control 重发 Outbox；Registry 幂等返回 | 不可见 |
+| Doris 候选版本物化完成，Registry 激活前崩溃 | 候选版本与 Manifest 存在，Registry 未激活 | 重试校验后继续激活，或按受控清理策略回收候选版本 | 不可见 |
+| Registry 激活成功，Worker 未收到响应 | Registry 已记录 COMMITTED 与活动版本 | Worker/Task Control 按 publicationId 查询；重复激活返回原结果 | 已可见 |
+| Registry 激活成功，Worker 未报告 Task Control | Registry 已提交，Task Control 仍处于发布处理中 | 重投发布请求或查询 Registry，补发相同 publicationId 的成功结果 | 已可见；任务状态暂时滞后 |
+| Task Control 收到发布成功但本地事务失败 | Registry 已提交，Task Control 未最终完成 | Kafka 重投；Inbox/Registry 幂等收敛 | 已可见；任务状态暂时滞后 |
+| 两个任务并发发布同一 dataset | 各自 publicationId 与 expectedDatasetVersion | 仅一个 CAS 成功；另一个显式冲突 | 只显示胜出的版本 |
+| 旧 attempt 发布请求迟到 | Registry 保存的授权与 token 状态 | token 已撤销或 publication 已撤销时拒绝 | 不可见 |
+
+任何恢复流程都不得通过“直接把任务状态改成成功”“手工更新活动指针”或“跳过 Manifest 校验”绕过协议。
+
+## 8. 数据保留、清理与审计
+
+- 活动数据集版本和历史版本必须可区分；已发布版本不可原位覆盖。
+- 暂存输出、候选版本和失败 attempt 输出需要有保留期限、清理状态和审计记录。
+- 只有确认不再被活动版本、回放任务、审计记录或其他数据集版本引用时，才允许清理底层数据。
+- Registry 至少记录 publicationId、taskId、attemptId、fencingToken、Manifest 摘要、目标 dataset、预期版本、提交版本、状态、创建/提交时间和失败码。
+- 清理失败不能影响活动版本；清理操作不得删除当前活动版本。
+- 不在事件、日志或 Manifest 中保存明文凭证。
+
+具体保留时长、Doris 表/分区布局和垃圾回收机制留待数据架构专项确定。
+
+## 9. 与现有事件契约的关系
+
+当前 Kafka 提议目录只有接入事件和执行请求/成功/失败四类事件。本提议意味着需要增加发布授权与发布结果协作契约，但不在本稿中冻结最终 Topic 名称。
+
+至少需要评审以下逻辑事实：
+
+| 逻辑事实 | 方向 | 用途 |
+|---|---|---|
+| Output publication requested | Task Control → Worker Runtime | 携带已接受的 publicationId、执行权和 Manifest 引用，授权一次发布 |
+| Output publication succeeded | Worker Runtime → Task Control | 报告 Registry 已提交活动版本 |
+| Output publication failed | Worker Runtime → Task Control | 报告失败类别；由 Task Control 决定重试、终止或人工处置 |
+| Dataset version activated | Metadata Registry → Data Service | 更新 Data Service 对活动版本的只读投影 |
+
+这些是逻辑事件名称，不是批准的 `eventType` 或 Topic 名称。必须补齐对应 Schema、Key、顺序、Inbox/Outbox、重试、DLT 和消费组发布门禁后，才能进入 Kafka ADR。
+
+Task Control 接受执行结果与发布授权的关系、发布成功后的最终状态迁移，必须在 Task Control 状态机专项中明确；本稿不代替该状态机。
+
+## 10. 尚待评审的关键决策
+
+| 编号 | 待决策 | 本稿建议 | 影响 |
+|---|---|---|---|
+| D1 | Dataset Publication Registry 由谁拥有 | 由 Platform Management 内 Metadata 模块承载，不新建微服务 | 明确活动版本唯一写入者 |
+| D2 | Doris 输出发布模型 | attempt 隔离暂存 + 不可变候选版本 + Registry 活动指针 CAS | 避免 Worker 直接覆盖可见数据 |
+| D3 | Data Service 可见性 | 通过 Metadata 发布事件维护本地只读投影；允许短暂投影延迟并监控 | 明确任务成功与所有查询节点刷新之间的语义 |
+| D4 | 同一 dataset 并发发布 | expectedDatasetVersion CAS，冲突显式返回 | 防止不同 task 的并发覆盖 |
+| D5 | 发布授权撤销 | Registry 对 revoke/activate 串行化；已提交激活不可由取消回滚 | 明确取消竞争语义 |
+| D6 | Doris 物理实现 | 通过真实版本的 Doris POC 验证候选版本物化、原子可见指针和恢复行为后再冻结 | 避免把未经验证的 Doris 能力写成事实 |
+
+## 11. 实施前验收场景
+
+进入代码实现前，至少需要通过设计级测试用例和 Doris POC：
+
+1. 同一 Worker 执行成功事件重复投递，不产生第二个 publicationId。
+2. 旧 attempt 的结果或发布请求在 token 撤销后到达，不能激活数据集版本。
+3. Task Control 接受结果后重启，仍能恢复同一发布意图。
+4. Registry 激活成功但响应丢失，重试能识别同一 publicationId 已提交。
+5. 两个 task 基于同一 expectedDatasetVersion 并发发布，只能有一个 CAS 成功。
+6. 取消与激活并发时，只有 Registry 串行化后的一个结果生效。
+7. Worker 在 Doris 候选版本物化完成后崩溃，恢复不能让未激活版本暴露。
+8. 活动版本切换后，Data Service 不返回未激活候选版本。
+9. 已发布版本不可原位修改；回滚通过新版本完成。
+10. Doris 或 Registry 不可用时，任务保持发布处理中/明确失败状态，不能误报最终成功。
+
+本提议不声称上述场景已通过测试。Doris POC 必须针对仓库实际选定的 Doris 版本与目标表模型执行。
+
+## 12. 与其他文档的同步要求
+
+本提议经评审后，必须同步：
+
+- [总体架构](01-overall-architecture.md)：数据流图应区分执行完成、Task Control 接受结果和数据集发布。
+- [应用架构](02-application-architecture.md)：明确 Metadata Registry、Worker Output Publisher、Data Service 的职责和通信方向。
+- [部署架构](03-deployment-architecture.md)：补充 Metadata 与 Doris 的发布路径和故障边界，不增加未批准的部署单元。
+- [事件契约](04-event-contract-and-kafka.md)：补充发布授权/结果事件、Schema、重试和 DLT 规则。
+- Task Control 状态机专项：定义执行结果接受、发布中、最终成功、取消和冲突迁移。
+- 后续数据架构/Doris 专项：定义 Manifest、物理暂存、候选版本、活动指针、清理和恢复实现。
+
+在这些文档同步之前，本稿只是评审提议，不得据此直接开始实现发布代码。
+
+## 13. 版本记录
+
+| 版本 | 状态 | 说明 |
+|---|---|---|
+| V0.1 | 提议 / 未实现 / 待评审 | 首次明确 Worker 暂存、Task Control 授权、Metadata 发布登记、Doris 候选版本和最终任务成功之间的协作边界 |
