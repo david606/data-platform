@@ -1,4 +1,4 @@
-# 任务执行结果与数据集发布协议 V0.3
+# 任务执行结果与数据集发布协议 V0.4
 
 > 文档类型：架构专项提议稿
 > 状态：D1–D8 架构方向已由架构负责人确认；本文为已确认决策的协议细化稿，尚未实现、尚未形成正式批准 ADR。Doris 物理方案仍受 POC 阻断。
@@ -243,7 +243,7 @@ Task Control 在收到取消请求后，应先进入非终态的“取消处理�
 
 ## 9. 与现有事件契约的关系
 
-当前 Kafka 提议目录只有接入事件和执行请求/成功/失败四类事件。本提议意味着需要增加发布授权与发布结果协作契约，但不在本稿中冻结最终 Topic 名称。
+事件契约专项已补充数据集发布逻辑事件扩展提议（见 04-event-contract-and-kafka.md 第 9.1 节）。最终 eventType、Topic、Schema、Key、分区和消费组支持矩阵仍待独立事件契约 ADR 审查，本稿不冻结这些传输细节。
 
 至少需要评审以下逻辑事实：
 
@@ -253,7 +253,7 @@ Task Control 在收到取消请求后，应先进入非终态的“取消处理�
 | Output publication failed | Worker Runtime → Task Control | 报告物化/激活前失败；Task Control 决定重试、终止或人工处置 |
 | Dataset version activated | Dataset Publication Registry → Task Control、Data Service | Registry 原子提交活动指针后发布权威事件；Task Control 据此完成任务，Data Service 更新只读投影；按 datasetId 分区/排序，携带单调 datasetVersion，消费者 Inbox 去重并拒绝投影回退 |
 
-这些是逻辑事件名称，不是批准的 `eventType` 或 Topic 名称。现有事件契约首期目录尚未包含 Platform Management 和 Data Service 消费者；因此必须先扩展事件目录与生产者/消费者责任，再补齐对应 Schema、Key、分区顺序、Inbox/Outbox、重试、DLT、离线/登记消费组支持矩阵和发布门禁，才能进入 Kafka ADR。不能只检查当前在线消费组，也不能在新消费者尚未登记时直接启用 Registry Outbox 发布。
+这些是逻辑事件名称，不是批准的 `eventType` 或 Topic 名称。逻辑事件已登记在事件契约扩展提议中；在 Schema、Key、Topic/分区、消费者支持矩阵和 ADR 审查完成前，不得启用 Registry 对应 Outbox 发布。消费组门禁必须覆盖已登记但暂时离线、仍保留历史 Offset 的消费组，不能只检查当前在线组。
 
 Task Control 接受执行结果与发布授权的关系、发布成功后的最终状态迁移，必须在 Task Control 状态机专项中明确；本稿不代替该状态机。
 
@@ -294,7 +294,7 @@ Task Control 接受执行结果与发布授权的关系、发布成功后的最�
 
 ## 12. 与其他文档的同步要求
 
-本提议经评审后，必须同步：
+D1–D8 已确认，01/02/03/04/05 已按决策方向完成同步；后续仍需维护以下专项细化：
 
 - [总体架构](01-overall-architecture.md)：数据流图应区分执行完成、Task Control 接受结果和数据集发布。
 - [应用架构](02-application-architecture.md)：明确 Dataset Publication Registry、Metadata 目录、Worker Output Publisher、Data Service 的职责和通信方向。
@@ -304,7 +304,7 @@ Task Control 接受执行结果与发布授权的关系、发布成功后的最�
 - Task Control 状态机专项：定义执行结果接受、发布中、最终成功、取消和冲突迁移。
 - 后续数据架构/Doris 专项：定义 Manifest、物理暂存、候选版本、活动指针、清理和恢复实现。
 
-在这些文档同步之前，本稿只是评审提议，不得据此直接开始实现发布代码。
+文档同步不等于实现授权。正式 ADR、事件契约审查、Doris POC 和设计级测试用例评审全部完成前，不得开始生产发布协议编码。
 
 ## 13. 版本记录
 
@@ -312,5 +312,6 @@ Task Control 接受执行结果与发布授权的关系、发布成功后的最�
 |---|---|---|
 | V0.1 | 提议 / 未实现 / 待评审 | 首次明确 Worker 暂存、Task Control 授权、Metadata 发布登记、Doris 候选版本和最终任务成功之间的协作边界 |
 | V0.2 | 提议 / 未实现 / 待评审 | 补充跨服务恢复与 revoke 墓碑、Doris 物化证明、Data Service 单调投影、CAS 冲突重评估和取消/激活最终裁决 |
-| V0.3 | 提议 / 未实现 / 待确认 | 将 Registry 调整为 Platform Management 内独立逻辑模块，不再预设归属 Metadata 目录；关联 D1–D8 决策收敛记录 |
+| V0.3 | 历史提议 / 未实现 | 将 Registry 调整为 Platform Management 内独立逻辑模块，不再预设归属 Metadata 目录；关联 D1–D8 决策收敛记录 |
+| V0.4 | D1–D8 已确认 / 未实现 | 固化架构负责人确认的逻辑决策；同步总体、应用、部署和事件契约文档；Doris POC 仍阻断物理实现 |
 | V0.4 | D1–D8 已确认 / 未实现 | 固化架构负责人确认的逻辑决策；补齐实施门禁与上位文档同步状态，Doris POC 仍阻断物理实现 |
