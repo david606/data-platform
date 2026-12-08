@@ -65,6 +65,17 @@
 | [部署架构设计 V1.0](architecture/03-deployment-architecture.md) | 首期部署单元、网络分区、持久化、安全、健康检查、扩缩容和演进路径 | V1.0 基线（生产参数待验证） |
 | [事件契约与 Kafka 消息规范 V1.0](architecture/04-event-contract-and-kafka.md) | 平台内部事件信封、Kafka Header、Topic 目录、投递语义和 Schema 兼容规则 | 提议 / 未实现，待 ADR |
 
+### 决策记录（ADR）
+
+| ADR | 决策主题 | 状态 |
+|---|---|---|
+| [ADR-0001：首期服务间 HTTP 客户端选型](decisions/ADR-0001-http-client-selection.md) | 内部同步 HTTP 客户端 | Accepted |
+| [ADR-0002：平台事件契约与 Kafka 通信标准](decisions/ADR-0002-event-contract-and-kafka-standards.md) | 事件信封、Header、Schema、Topic 与 Key | Proposed |
+| [ADR-0003：Kafka 消息可靠性与消费治理](decisions/ADR-0003-kafka-delivery-reliability-and-consumer-governance.md) | 投递、Outbox/Inbox、重试、DLT、消费组治理 | Proposed |
+| [ADR-0004：任务执行权与结果裁决](decisions/ADR-0004-task-execution-authority-and-result-fencing.md) | 执行权、fencingToken 与结果接受 | Proposed |
+
+Proposed 表示待评审批准，不代表已经冻结或实现。ADR 状态变化时同步更新本表。
+
 ### 工程开发权威文档
 
 - [工程结构与 Maven 模块设计 V1.0](development/01-engineering-structure.md)：Monorepo 目录、共享模块、九个应用模块、依赖规则、测试与构建约定。
