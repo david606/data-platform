@@ -577,19 +577,19 @@ Task Control 收到结果事件后，在单个本地事务中锁定任务和当�
 11. 为普通消费重试建立服务本地持久化台账，验证进程重启、分区重分配、处理租约过期和 Offset 提交失败场景。
 12. DLT 转发台账实现确定性 `dltRecordId`、来源 Cluster ID/Topic ID 记录、独立转发尝试计数和人工恢复审计。
 
-## 13. 建议的 ADR
+## 13. 对应的 ADR
 
-| 建议 ADR | 要决定的内容 |
-|---|---|
-| 平台事件信封与 Header 规则 | 是否批准目标字段、`createdAt` 与 Broker 记录时间的区分、`source` 到 `producer` 的调整，以及 Header 与信封的一致性规则 |
-| 首期不引入 Schema Registry | 是否确认 JSON Schema 由 Git 和 `platform-contracts` 管理 |
-| 投递语义 | 是否确认至少一次、消费幂等、可重放，并明确拒绝跨 MySQL、Kafka、Doris 的端到端 Exactly Once |
-| 首期 Topic 目录与结果通道 | 是否批准四个 Topic、Key、消费组，以及执行结果只通过 Kafka 回传 |
-| 执行权与结果接受 | 是否批准 Task Control 唯一授予执行权、`attemptId + fencingToken` 校验、旧令牌拒绝，以及执行结果接受与数据集对外发布分离 |
-| 消费重试、DLT 与消费组生命周期 | 是否批准普通消费重试的持久化台账、尝试上限/退避、DLT 确认与确定性身份、消费组登记和发布门禁 |
+Kafka 专项中的提议决策拆分为三个独立 ADR，避免把传输契约、投递可靠性和任务执行权混成一个批准事项：
 
-Task Control 状态机、租约和取消语义仍应单独形成设计，不放进上述 Kafka ADR。
+| ADR | 决策主题 | 决策范围 |
+|---|---|---|
+| [ADR-0002：平台事件契约与 Kafka 通信标准](../decisions/ADR-0002-event-contract-and-kafka-standards.md) | 事件契约与通信标准 | 信封、Header、Payload Schema、Schema Registry 取舍、首期 Topic、Key 与 Topic 主版本 |
+| [ADR-0003：Kafka 消息可靠性与消费治理](../decisions/ADR-0003-kafka-delivery-reliability-and-consumer-governance.md) | 投递可靠性与消费治理 | 至少一次、Outbox/Inbox、持久化重试、DLT、重放、消费组生命周期与 Schema 发布门禁 |
+| [ADR-0004：任务执行权与结果裁决](../decisions/ADR-0004-task-execution-authority-and-result-fencing.md) | 执行权与结果接受 | Task Control 唯一权威、attemptId/fencingToken、旧令牌拒绝、迟到/冲突结果与数据集发布边界 |
 
+三个 ADR 当前均为 Proposed，尚未批准。批准后应将批准范围回写本文和应用架构；不在 ADR 范围内的参数继续保持待验证状态。
+
+Task Control 完整状态机、租约时长、续租频率和取消语义仍应单独形成设计，不放入上述 Kafka ADR。Doris 暂存、发布、回滚和数据集可见性切换由数据写入专项定义。
 ## 14. 尚未确定的问题
 
 - 四个 Topic 的生产分区数、副本数、最小同步副本、保留时长和死信保留时长。
