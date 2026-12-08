@@ -479,15 +479,15 @@ FOR UPDATE;
 -- 校验 pointer_revision = :expected_revision
 -- 且 current_dataset_version_id 与 previous version 一致。
 
+SELECT status, state_revision, expected_pointer_revision
+FROM dataset_write_intent
+WHERE write_intent_id = :write_intent_id
+FOR UPDATE;
+
 SELECT status, state_revision, write_intent_id,
        target_dataset_version_id, request_hash
 FROM dataset_publication
 WHERE publication_id = :publication_id
-FOR UPDATE;
-
-SELECT status, state_revision, expected_pointer_revision
-FROM dataset_write_intent
-WHERE write_intent_id = :write_intent_id
 FOR UPDATE;
 
 -- 校验 PREPARED、Intent=PUBLISHING、摘要/版本/身份全部匹配。
