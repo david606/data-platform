@@ -24,7 +24,7 @@
 | D3 | Data Service 可见性 | Data Service 通过 Registry 权威事件维护本地只读活动版本投影；接受有界监控的最终一致延迟，不承诺任务成功瞬间所有查询节点都已刷新 | 避免查询服务同步调用 Registry 形成每次查询的控制面依赖；投影必须有延迟指标、版本水位和重建能力。若未来需要 read-after-publish 强一致，另行设计显式可见性确认协议 | 已确认 |
 | D4 | 同一 dataset 并发发布 | 使用 expectedDatasetVersion + Registry CAS；一个版本竞争窗口只允许一个 publication 成功，其余进入终态 CONFLICT | fencingToken 只保护同一 task 的执行权，不能用于跨 task 的 dataset 并发仲裁 | 已确认 |
 | D5 | 取消与激活竞争 | Registry 对同一 publicationId 的 revoke/activate 串行裁决；REVOKED 与 COMMITTED 互斥且终态；COMMITTED 后取消不能撤销已发布版本 | Registry 是发布裁决唯一权威。Task Control 必须根据 Registry 最终状态收敛，不能先行把任务标记为已取消 | 已确认 |
-| D6 | Doris 物理实现 | 先做目标 Doris 版本 POC，验证候选数据隔离、写入提交后可读、候选版本不可提前暴露、Registry 指针切换后的查询路径和故障恢复；通过后再冻结物理模型 | 不预设 Doris 的表模型、事务或视图能力足以实现跨存储原子发布 | 阻断实施 |
+| D6 | Doris 物理实现 | 先做目标 Doris 版本 POC，验证候选数据隔离、写入提交后可读、候选版本不可提前暴露、Registry 指针切换后的查询路径和故障恢复；通过后再冻结物理模型 | 不预设 Doris 的表模型、事务或视图能力足以实现跨存储原子发布 | 已确认；POC 前阻断实施 |
 | D7 | Registry 模块边界 | 独立逻辑模块、独立表与迁移、Repository、内部 API、权限和指标；其他模块只能通过受控 API/事件交互，不得直接访问 Registry 表；首期不独立部署 | 保持模块所有权和事务边界清晰，避免同部署演变成共享数据库耦合 | 已确认 |
 | D8 | Data Service 投影顺序 | Kafka 事件以 datasetId 为 Key；事件携带单调 datasetVersion、publicationId、eventId；消费者 Inbox 去重，只允许投影版本单调前进 | Kafka 分区内顺序与消费端版本校验共同防止重复、延迟和乱序事件使活动指针回退 | 已确认 |
 
