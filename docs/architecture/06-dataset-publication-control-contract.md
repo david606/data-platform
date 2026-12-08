@@ -303,13 +303,13 @@ Data Service 在一次查询开始时读取 Pointer 一次并固定 Dataset Vers
 
 ### 10.1 存储归属
 
-Dataset Publication Control 的权威状态必须持久化在 MySQL 事务库，不得只放 Redis、Kafka 或 Doris。首期提议在现有 MySQL 实例中为 U03 Platform Management 建立独立 Schema，逻辑名建议为 platform_management_db，由该部署单元专用账号访问；具体账号、密码注入、迁移工具和生产实例参数由部署/工程基线确认。
+Dataset Publication Control 的权威状态必须持久化在 MySQL 事务库，不得只放 Redis、Kafka 或 Doris。首期在现有 MySQL 实例中为 U03 Platform Management 建立独立 Schema platform_management_db，由专用账号 platform_management_app 访问；密码通过 PLATFORM_MANAGEMENT_DB_PASSWORD 注入。Platform Management 使用 Spring JDBC、MySQL Connector/J 与 Flyway 管理版本化 DDL。生产实例参数、凭证管理和备份恢复策略仍由部署基线确认。
 
 当前分支已有独立 infrastructure overlay 提供 MySQL 8.0.46、持久化卷、健康检查和三个应用 Schema/账号；CI 组合两份 Compose 文件并执行 MySQL 健康与账号检查。本轮将补齐 Platform Management 独立 Schema/账号、DataSource 和 Flyway 基础依赖。该连接接入不等于发布控制业务表已落地，业务表仍需后续版本化迁移。
 
 ### 10.2 逻辑表清单
 
-以下为建议的逻辑表，不冻结具体 SQL 类型、字段长度、字符集、索引名称或迁移工具：
+以下为建议的逻辑表；使用 Flyway 版本化迁移管理 DDL，但本节不冻结具体 SQL 类型、字段长度、字符集或索引名称：
 
 | 表 | 主要职责 | 核心唯一性/索引建议 |
 |---|---|---|
@@ -406,18 +406,18 @@ PREPARED 记录必须可恢复：进程重启后按 publicationId 查询其状�
 截至本分支静态检查：
 
 1. deploy/compose/compose.infrastructure.yaml 已定义 MySQL 8.0.46、命名持久化卷、健康检查和初始化脚本；CI 通过 COMPOSE_FILE 合并基础设施与应用 Compose，并检查数据库及三个应用账号。
-2. 本轮为 Platform Management 增加独立 platform_management_db、platform_management_app、DataSource 和 Flyway 依赖；这只建立持久化连接基础，不代表发布控制业务表已迁移。
+2. 本轮已为 Platform Management 增加独立 platform_management_db、platform_management_app、DataSource 和 Flyway 依赖；这只建立持久化连接基础，不代表发布控制业务表已迁移。init 脚本负责全新数据卷初始化，upgrade 脚本用于已有数据卷的显式幂等补齐。
 3. MySQL 初始化脚本通过环境变量注入账号密码，并限制为本地允许字符集；CI 使用一次性凭证验证账号连接。
 4. Redis、Doris 尚未加入当前开发 Compose；当前仓库没有在本专项证据中确认 Doris 精确目标版本或运行实例。
 5. Dataset Publication Control 业务 Schema/迁移、Doris Adapter 和实际发布验证仍未实现。
 
 因此下一阶段实施前置顺序为：
-1. 完成本轮 U03 数据库连接接入，并由 CI 验证 MySQL Schema、独立账号和服务启动。
+1. 使用 Compose 显式 upgrade 脚本为已有 MySQL 数据卷补齐 U03 Schema/账号（全新数据卷由 init 脚本初始化）；由 CI 验证初始化和 upgrade 幂等性、账号连接及服务启动。
 2. 按本节逻辑表模型形成 Flyway 版本化 DDL，评审唯一约束、索引、CAS 事务与恢复行为。
 3. 建立可重复的 Doris 验证环境，先确认精确版本与拓扑，再执行 DORIS-01 至 DORIS-12。
 4. 验证通过后冻结 Doris 物理布局与 Data Service 版本解析契约，再进入发布控制业务代码实现。
 
-以上是基于当前分支可见文件的静态核对；没有连接用户本地环境或生产数据库，没有执行 SQL、Compose、构建或测试。
+以上是基于当前分支可见文件的静态核对；本轮未连接用户本地环境或生产数据库，没有执行 SQL、Compose、构建或测试。
 
 ## 13. 版本记录
 
