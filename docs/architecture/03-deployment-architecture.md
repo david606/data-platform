@@ -1,7 +1,7 @@
 # 部署架构设计 V1.0
 
 > 文档类型：架构权威文档  
-> 状态：V1.1 部署基线（开发 Nacos 服务发现拓扑已纳入；生产 HA、容量与网络参数待环境验证）  
+> 状态：V1.2 部署基线（开发 Nacos、MySQL、Kafka Compose 组合及 U03 MySQL 接入已纳入；生产 HA、容量与网络参数待环境验证）  
 > 适用工程：`david606/data-platform`  
 > 维护责任：工程负责人  
 > 上位依据：[新工程总体架构设计 V1.0](01-overall-architecture.md)、[应用架构设计 V1.0](02-application-architecture.md)  
@@ -324,7 +324,7 @@ CI 工作流定义了组合 Compose 配置校验、MySQL 健康/账号检查、M
 | 九服务 + Nacos Docker Compose 与环境模板 | 已定义；CI 工作流包含组合配置、健康和注册验收步骤，当前提交结果待 Actions 核实 | 工程骨架 |
 | MySQL、Kafka Compose 基础设施 | 已定义于 compose.infrastructure.yaml；MySQL 8.0.46、Kafka 4.1.2 | 基础设施落地专项 |
 | Redis、Doris Compose 服务 | 尚未实现 | 基础设施落地专项 |
-| Platform Management 数据库连接与独立 Schema/账号 | 本轮接入；发布控制业务表迁移尚未实现 | Dataset Publication Control 契约 V1.1 |
+| Platform Management 数据库连接与独立 Schema/账号 | 本轮接入；发布控制业务表迁移尚未实现 | Dataset Publication Control 契约 V1.2 |
 
 ## 13. 与其他权威文档的关系
 
@@ -339,4 +339,5 @@ CI 工作流定义了组合 Compose 配置校验、MySQL 健康/账号检查、M
 | 版本 | 状态 | 说明 |
 |---|---|---|
 | V1.0 | 历史基线 | 定义首期部署单元、网络分区、持久化、安全、健康检查、扩缩容和演进路径 |
-| V1.1 | 当前基线 | 纳入 Nacos 服务发现、开发测试独立实例及生产 Namespace/账号隔离原则 |
+| V1.1 | 历史基线 | 纳入 Nacos 服务发现、开发测试独立实例及生产 Namespace/账号隔离原则 |
+| V1.2 | 当前基线 | 明确双 Compose 文件组合、MySQL 8.0.46/Kafka 4.1.2、U03 独立 Schema/账号及已有数据卷安全升级路径 |
