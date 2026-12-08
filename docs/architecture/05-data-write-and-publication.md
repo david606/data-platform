@@ -48,7 +48,7 @@
 
 - **Task Control**：唯一管理 task/attempt 执行权；决定当前有效 attempt；接受 Worker 执行结论。它不直接把 Doris 数据标记为已发布。
 - **Worker Runtime**：按执行授权写入隔离的暂存目标，生成 Output Manifest 和必要统计；不得自行修改正式数据集的可见版本。
-- **Dataset Publication Control**：负责写入意图登记、Manifest 校验、发布状态、Dataset Version、Published Pointer 和回滚记录。首期归属 U03 Platform Management 部署单元，作为独立模块实现，不新增微服务；它拥有发布控制状态的唯一写入权威，与同部署单元中的 Metadata 模块保持独立数据访问边界。
+- **Dataset Publication Control**：负责写入意图登记、Manifest 校验、发布状态、Dataset Version、Published Pointer 和回滚记录。提议首期归属 U03 Platform Management 部署单元，作为独立模块实现，不新增微服务；它拥有发布控制状态的唯一写入权威，与同部署单元中的 Metadata 模块保持独立数据访问边界。
 - **Metadata Service 模块**：只维护 Dataset、字段、层级、所有者和血缘等目录元数据；不持有 Published Pointer 写权限。
 - **Data Service**：只读取发布控制模块公开契约确认的 Dataset Version；查询开始时固定版本并据此访问 Doris，不查询暂存目标，也不自行推断最新成功 attempt。
 - **Doris Adapter**：封装 Doris 暂存写入、数据读取校验、物理清理及经过验证的发布操作；不持有任务执行权。
