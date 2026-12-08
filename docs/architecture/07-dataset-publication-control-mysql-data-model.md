@@ -593,18 +593,18 @@ COMMIT;
 
 ### 8.3 账号与不可变性保护
 
-当前 U03 接入验证证明了应用账号可连接及现有授权配置范围；不等于已具备生产级最小权限。正式业务 DDL 前应评估分离：
+当前 U03 接入验证证明了应用账号可连接及现有授权配置范围；不等于已具备生产级最小权限。首个开发迁移已生成，但尚未在本地 MySQL 执行。当前 U03 应用账号仍拥有 Schema 级全权限，因此本轮先不引入触发器；开发闭环阶段先由模块边界和 Repository 控制写入，进入生产部署前必须拆分 Migration/Runtime 账号并收紧追加表权限。正式生产部署前必须完成账号分离：
 - Flyway Migration 身份：只在部署/迁移阶段使用，具备所需 DDL 权限。
 - Platform Management Runtime 身份：运行时只获得必要 SELECT/INSERT/UPDATE 权限；Manifest/Object/审计等追加表不授予 UPDATE/DELETE。
 - 禁止运行账号拥有 DROP/ALTER/TRIGGER/GRANT 等管理权限。
 
 若首期暂时不能拆分账号，必须记录为临时风险，不得将“同一账号拥有 Schema 全权限”描述为已实现最小权限。对不可变表建议结合运行账号权限和拒绝 UPDATE/DELETE 触发器；触发器由迁移身份管理。
 
-## 9. Flyway 迁移方案（仅设计）
+## 9. Flyway 迁移
 
 ### 9.1 命名与版本
 
-首个业务迁移建议：V1__create_dataset_publication_control_tables.sql。
+首个业务迁移已生成：`services/platform-management/src/main/resources/db/migration/V1__create_dataset_publication_control_tables.sql`。文件创建了九张逻辑表及对应外键、索引和 CHECK 约束；尚未在用户本地 MySQL 执行，不能视为迁移验收通过。
 
 如项目已有 Flyway 版本命名约定，应遵循仓库统一规则，不与其他模块迁移版本冲突。Flyway 的 flyway_schema_history 只记录迁移执行元数据，不是业务审计表。
 
@@ -677,12 +677,11 @@ COMMIT;
 
 ## 12. 实施顺序建议
 
-1. 评审并冻结字段、ID 规范、Validation Run 选定机制、外键和账号权限。
-2. 补齐数据库迁移身份与运行身份的权限设计。
-3. 编写首个 Flyway Migration；在 MySQL 8.0.46 临时实例验证。
-4. 实现 Repository/事务服务，并先完成 DB-03 至 DB-20 的集成测试。
-5. 再接入 Doris Adapter；执行 DORIS-01 至 DORIS-12。不能用 MySQL 集成测试替代 Doris 物理隔离验证。
-6. ADR-0005 在设计、实现和验收证据充分且项目负责人批准前保持 Proposed。
+1. 在本地 MySQL 8.0.46 执行 V1 Flyway Migration，确认九张表、外键和索引真实创建。
+2. 迁移成功后，实现最小 Repository/事务服务，先打通 Intent -> Manifest -> Validation -> Publication -> Pointer。
+3. 用本地 MySQL 集成测试验证幂等、CAS 和事务回滚；暂不扩展复杂恢复与清理功能。
+4. 再接入 Doris Adapter，验证暂存写入与已发布版本隔离；不能用 MySQL 测试替代 Doris 验证。
+5. ADR-0005 在端到端链路验收前保持 Proposed。
 
 ## 13. 尚未冻结的问题
 
@@ -705,7 +704,7 @@ COMMIT;
 
 - 本文是详细数据模型提议，不是批准后的数据库契约。
 - V1.1 修正 Intent -> Validation Run 的复合外键归属，并明确 Dataset Version 仅在 Pointer 发布事务成功时由 PREPARED 转为 AVAILABLE。
-- 九张表尚未创建；没有新增 Flyway Migration；没有执行 DDL。
+- 已新增首个 Flyway Migration：`V1__create_dataset_publication_control_tables.sql`，包含九张表；当前只完成 GitHub 文件提交和静态结构核对，尚未在本地 MySQL 执行，九张表尚不能认定已创建。
 - U03 MySQL 连接与 Flyway 基础依赖已通过本地验证，但这不代表本文模型已验证。
 - ADR-0005 保持 Proposed。
 - Doris 目标版本和物理隔离能力仍未验证。
@@ -714,3 +713,4 @@ COMMIT;
 |---|---|---|
 | V1.0 | Proposed / 待评审 | 首次细化九张逻辑表、唯一约束、事务/CAS、幂等、Flyway 方案和验收矩阵 |
 | V1.1 | Proposed / 待评审 | 评审修正：选定 Validation Run 的复合归属外键、提交时 Dataset Version 可见状态切换、回滚目标资格约束 |
+| V1.2 | Proposed / 未验证 | 生成九张表的首个 Flyway Migration；待本地 MySQL 8.0.46 执行验证 |
