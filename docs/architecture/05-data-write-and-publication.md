@@ -48,10 +48,12 @@
 
 - **Task Control**：唯一管理 task/attempt 执行权；决定当前有效 attempt；接受 Worker 执行结论。它不直接把 Doris 数据标记为已发布。
 - **Worker Runtime**：按执行授权写入隔离的暂存目标，生成 Output Manifest 和必要统计；不得自行修改正式数据集的可见版本。
-- **数据集发布控制能力（Dataset Publication Control）**：负责写入意图登记、Manifest 校验、发布状态、Published Pointer 和回滚记录。建议首期作为独立模块/逻辑边界实现，不预先要求独立微服务。
+- **Dataset Publication Control**：负责写入意图登记、Manifest 校验、发布状态、Dataset Version、Published Pointer 和回滚记录。首期归属 U03 Platform Management 部署单元，作为独立模块实现，不新增微服务；它拥有发布控制状态的唯一写入权威，与同部署单元中的 Metadata 模块保持独立数据访问边界。
+- **Metadata Service 模块**：只维护 Dataset、字段、层级、所有者和血缘等目录元数据；不持有 Published Pointer 写权限。
+- **Data Service**：只读取发布控制模块公开契约确认的 Dataset Version；查询开始时固定版本并据此访问 Doris，不查询暂存目标，也不自行推断最新成功 attempt。
 - **Doris Adapter**：封装 Doris 暂存写入、数据读取校验、物理清理及经过验证的发布操作；不持有任务执行权。
 - **Data Service**：只读取发布控制能力确认的 Dataset Version；不查询暂存目标，不自行推断最新成功 attempt。
-- **Metadata Service**：维护 Dataset、字段、层级、所有者和血缘等目录元数据。它是否同时承载发布控制能力，需要 ADR 明确；不允许两个服务同时拥有 Published Pointer 写权限。
+
 
 ### 3.2 唯一权威规则
 
@@ -62,7 +64,7 @@
 5. Task Control 接受执行结果，不等于 Dataset Publication Control 已发布数据。
 6. Data Service 不得根据 Doris 中“最新时间”“最大分区”或“最大版本号”自行选择可见版本。
 
-发布权威的具体服务归属和持久化实现是 ADR-0005 的待决事项；首期必须只有一个写入者。
+首期发布权威的模块归属确定为 U03 Platform Management 内的 Dataset Publication Control；其具体数据库表结构、Schema、部署资源及 Published Pointer 的物理持久化位置仍待实现设计确定。无论物理存储如何安排，必须只有该模块拥有发布状态的写权限。
 
 ## 4. 端到端写入与发布流程
 
@@ -272,19 +274,25 @@ Data Service 开始一次查询时，应解析并固定本次查询使用的 Dat
 | 数据模型专项 | 定义各业务数据集的粒度、主键、字段、质量规则与物理模型 |
 | 部署架构 | 定义 Doris 部署、网络、资源、备份与运维环境 |
 
-## 14. 待决策事项
+## 14. 已收敛的首期方案与待验证事项
 
-以下事项必须在 ADR-0005 或后续验证中确定：
+### 14.1 首期方案（仍待 ADR 正式批准）
 
-1. Dataset Publication Control 的服务归属、持久化权威和单写者边界。
-2. Published Pointer 存放位置及 CAS/并发控制实现。
-3. 首期是 Data Service 解析版本指针，还是使用 Doris 内部经过验证的发布机制；是否允许 BI 直连。
-4. Doris 暂存对象的物理组织方式及清理策略。
-5. 多表/多层输出的发布原子性范围。
-6. Dataset Version 编号、Publication ID 和 Manifest Schema 的具体格式。
-7. 各数据集的写入模式、业务键和质量规则。
-8. 历史版本、原始输入、Manifest 和审计记录的保留期。
-9. 发布失败、回滚和人工处置的权限与审批要求。
+1. Dataset Publication Control 首期归属 U03 Platform Management 部署单元，作为独立模块，不新增微服务；它是发布状态、Dataset Version、Publication Record 和 Published Pointer 的唯一写入权威。
+2. Metadata 模块只维护目录元数据；Data Service 通过公开契约解析 Published Pointer，并在查询开始时固定 Dataset Version。
+3. 首期受治理数据集通过 Data Service 对外查询；BI/报表客户端不得默认绕过 Data Service 直连 Doris。
+4. 发布原子单位为一个逻辑 Dataset Version。一个 Dataset 可在其 Manifest 中包含多个物理表/分区/对象，这些成员必须整体通过校验后才能发布该 Dataset Version。
+5. 首期不提供多个独立 Dataset 的跨数据集原子发布或全局一致性快照。若业务要求多个主题必须同一时点可见，应将其重新评估为一个具有明确契约边界的逻辑 Dataset，或在后续版本单独设计 Dataset Group/Publication Batch 协议；不得暗示首期已具备该能力。
+
+### 14.2 仍待验证或细化
+
+1. Published Pointer 的物理存放位置、CAS/等价并发控制及事务边界。
+2. Doris 暂存对象的物理组织方式及清理策略。
+3. Doris 目标版本中多表/多分区数据准备、查询隔离、发布切换和失败恢复的实际能力；Doris 内部机制只能作为经过验证的 Adapter 实现，不能替代 Data Service 的版本可见性契约。
+4. Dataset Version 编号、Publication ID 和 Manifest Schema 的具体格式。
+5. 各数据集的写入模式、业务键和质量规则。
+6. 历史版本、原始输入、Manifest 和审计记录的保留期。
+7. 发布失败、回滚和人工处置的权限与审批要求。
 
 ## 15. 验收条件
 
