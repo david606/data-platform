@@ -1,7 +1,7 @@
 # 新工程总体架构设计 V1.0
 
 > 文档类型：架构权威文档  
-> 状态：V1.0 基线（已确认方向 + 待专项细化项）  
+> 状态：V1.1 总体架构基线（已确认方向 + 待专项细化项）  
 > 适用工程：`david606/data-platform`  
 > 维护责任：工程负责人  
 > 用途：作为应用架构、部署架构、工程模块设计和首期实施拆解的上位依据  
@@ -33,8 +33,10 @@ flowchart TB
     G[访问接入层：API Gateway]
     subgraph CP[Control Plane 控制面]
       I[Identity]
-      P[Platform Management]
-      REG[Dataset Publication Registry]
+      subgraph PM[Platform Management]
+        P[Platform Service]
+        REG[Dataset Publication Registry]
+      end
       R[Resource Management]
       S[Scheduler]
       T[Task Control]
