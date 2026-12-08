@@ -119,7 +119,11 @@
 | Worker | Pipeline | REST（按需） | 读取指定版本处理定义；可由任务消息携带版本引用 |
 | Worker | Resource | REST（按需） | 获取经授权的连接配置/凭证引用 |
 | Worker | Doris | 数据库协议/受控写入组件 | 写入 ODS/DWD 等目标数据层 |
-| Data Service | Doris | 数据库协议 | 执行授权查询 |
+| Output Publisher | Platform Management Registry | REST / 受控模块 API | 提交候选版本物化证明、查询/请求发布裁决；不得访问 Registry 表 |
+| Platform Management Registry | Kafka | Outbox | 发布已提交的数据集激活事实 |
+| Kafka | Task Control | Kafka 事件 | 根据 Registry 权威激活事实完成任务状态收敛 |
+| Kafka | Data Service | Kafka 事件 | 更新单调递增的本地活动版本投影 |
+| Data Service | Doris | 数据库协议 | 按活动版本投影执行授权查询 |
 | 各服务 | Observability 基础设施 | OTLP/日志/指标协议等 | 输出日志、指标和追踪 |
 
 协议选择应保持简单：REST 负责同步请求和控制操作，Kafka 负责异步事件、任务分发和执行结果报告。不要为了“全部异步”把简单查询事件化，也不要为了“实现简单”让 Worker 与控制面形成长时间同步调用链。Topic 名称、重试参数和 Schema 仍以[事件契约与 Kafka 消息规范 V1.0](04-event-contract-and-kafka.md)的提议为准，待 ADR 批准，本文不把该提议冻结为已批准决策。
