@@ -41,7 +41,7 @@
 
 ### 3.2 Header 规则
 
-批准专项第 3 节定义的 Header 清单。Header 只承载路由、追踪和传输元数据；与信封重复的身份字段必须字节级一致。不一致时按格式错误处理，不猜测哪一侧正确。
+批准专项第 3 节定义的 Header 清单。Header 只承载路由、追踪和传输元数据；与信封重复的身份字段必须按专项规定的 UTF-8/十进制规范编码后逐字节一致。不一致时按格式错误处理，不猜测哪一侧正确。每个已定义的单值 Header（包括必填身份 Header，以及出现时的 `traceparent`、`tracestate`）每条记录最多出现一次；必填 Header 必须恰好出现一次，重复或缺失均按格式错误处理。未知扩展 Header 不得覆盖已定义 Header 的语义。
 
 首期保留 `eventId`、`eventType`、`schemaVersion`、`correlationId`、`content-type`；追踪启用后使用 W3C `traceparent` 和可选 `tracestate`。
 
@@ -102,7 +102,7 @@ Topic 主版本表示传输契约、Key/分区路由和顺序承诺的兼容边�
 
 批准并进入实施前，至少满足：
 
-1. 信封字段、Header 清单和时间语义在专项文档中一致。
+1. 信封字段、Header 清单和时间语义在专项文档中一致；已定义单值 Header 的编码和出现次数规则明确。
 2. 信封兼容规则与 Payload Schema 版本规则没有混淆。
 3. 四个 Topic 的名称、生产者、消费者、Key 与应用架构协作矩阵一致。
 4. 旧消费者忽略新增可选信封字段的测试方案明确。
