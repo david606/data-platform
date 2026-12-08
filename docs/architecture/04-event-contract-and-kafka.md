@@ -226,7 +226,7 @@ Topic major   = Kafka 传输契约、分区 Key 或顺序承诺的主版本
 
 每个消费组至少登记：
 
-- 稳定的 `groupId`、唯一订阅 Topic、所属服务和责任边界。
+- 稳定的 `groupId`、唯一订阅 Topic、所属服务和责任边界。平台 `groupId` 使用小写 ASCII 格式 `[a-z0-9][a-z0-9._-]{0,127}`，生命周期内不可改名。
 - 所消费的 `eventType`，以及消费者实际实现并通过测试的 `schemaVersion` 集合。
 - 当前部署制品/发布版本及对应的支持版本声明。
 - 生命周期状态、状态变更时间、变更原因和审计记录。
@@ -321,9 +321,11 @@ Task Control 改变任务全局状态时，状态更新和因此产生的 Outbox
 
 #### 死信记录身份与发布
 
-每条原始 Kafka 记录的物理身份固定为：
+Kafka 原始记录的物理身份固定为：
 
 `sourceClusterId + sourceTopicId + sourcePartition + sourceOffset`
+
+同一条 Kafka 记录由不同消费组处理时，属于不同的消费责任和处置记录。因此 DLT 处置身份还必须包含 `consumerGroupId`；不能让两个独立消费组的失败记录互相去重。
 
 - `sourceClusterId` 是 Kafka 集群 ID；`sourceTopicId` 是该 Topic 的不可变 ID，不是 Topic 名称。
 - 消费者通过 Kafka Broker 元数据解析集群 ID 和 Topic ID，并在首次建立消费重试台账时持久化。Topic 删除后以同名重建会产生新的 Topic ID，因此不会与旧 Topic 的记录身份碰撞。
@@ -331,11 +333,11 @@ Task Control 改变任务全局状态时，状态更新和因此产生的 Outbox
 
 确定性死信标识定义为：
 
-`dltRecordId = lowercaseHex(SHA-256(UTF-8(sourceClusterId + "/" + sourceTopicId + "/" + sourcePartition + "/" + sourceOffset)))`
+`dltRecordId = lowercaseHex(SHA-256(UTF-8(consumerGroupId + "/" + sourceClusterId + "/" + sourceTopicId + "/" + sourcePartition + "/" + sourceOffset)))`
 
-相同集群、Topic 实例、分区和 Offset 必须生成相同 `dltRecordId`；Topic 重建或新集群中的同名 Topic 必须生成不同标识。不能仅用 Topic 名、Partition、Offset 或业务 `eventId` 作为 DLT 唯一身份。
+平台 `groupId` 字符集不包含斜杠，Cluster ID/Topic ID 使用其规范 UUID 文本，Partition/Offset 使用无前导零的十进制文本，因此该身份串无字段边界歧义。同一消费组对同一 Kafka 记录必须生成相同 `dltRecordId`；不同消费组、Topic 重建或新集群中的同名 Topic 必须生成不同标识。不能仅用 Topic 名、Partition、Offset 或业务 `eventId` 作为 DLT 唯一身份。
 
-死信记录保留原 Kafka Key、原始 Value 字节和全部原始 Header（包括重复 Header 及其顺序），并追加保留命名空间 `x-dp-dlt-*` 的转发元数据 Header。首期保留的元数据至少包括 `dltRecordId`、来源 Cluster ID、来源 Topic ID、来源 Topic 名、Partition、Offset、可解析的 `eventId`、失败分类、稳定错误码、首次失败时间和普通处理尝试数。正常事件生产者不得使用 `x-dp-dlt-*` 保留 Header 名称。不得写入凭证、原始密钥或无界堆栈。
+死信记录保留原 Kafka Key、原始 Value 字节和全部原始 Header（包括重复 Header 及其顺序），并追加保留命名空间 `x-dp-dlt-*` 的转发元数据 Header。首期保留的元数据至少包括 `dltRecordId`、来源消费组 ID、来源 Cluster ID、来源 Topic ID、来源 Topic 名、Partition、Offset、可解析的 `eventId`、失败分类、稳定错误码、首次失败时间和普通处理尝试数。正常事件生产者不得使用 `x-dp-dlt-*` 保留 Header 名称。不得写入凭证、原始密钥或无界堆栈。
 
 死信发布与原 Offset 提交不是天然原子操作。首期采用至少一次转发，明确允许物理重复，不假设跨 Topic 发布和源 Offset 提交具备原子性：
 
@@ -489,7 +491,7 @@ Task Control 收到结果事件后，在单个本地事务中锁定任务和当�
 8. 所有非 `RETIRED` 消费组（包括 `PAUSED`、`DRAINING`）的支持版本登记必须覆盖生产者准备发布的版本；运行态存在未登记消费组或制品能力不一致时阻断生产者发布流水线。
 9. 信封兼容测试必须证明旧消费者忽略新增可选信封字段；新增必填信封字段、删除/重命名/改变含义必须被判定为 Topic 主版本不兼容变更。
 10. 普通消费处理尝试数、租约和下一次重试时间在进程重启、分区重分配后保持；第五次失败或第五次处理租约失效不得启动第六次业务处理。
-11. DLT 标识在相同 Cluster ID/Topic ID/Partition/Offset 下稳定；缺失 `eventId` 不影响标识，Topic 删除重建后标识不同。
+11. DLT 标识在相同 Consumer Group ID/Cluster ID/Topic ID/Partition/Offset 下稳定；不同消费组标识不同；缺失 `eventId` 不影响标识，Topic 删除重建后标识不同。
 12. DLT 转发重试计数与普通消费处理尝试计数相互独立；Broker 确认丢失时允许物理重复，但 `dltRecordId` 不变。
 
 ## 8. 安全和数据保护
