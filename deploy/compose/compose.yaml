@@ -57,6 +57,16 @@ services:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.service
       args: { MODULE_PATH: services/platform-management, ARTIFACT_ID: platform-management-service }
+    depends_on:
+      nacos:
+        condition: service_started
+      mysql:
+        condition: service_healthy
+    environment:
+      <<: *app-environment
+      PLATFORM_MANAGEMENT_DB_URL: "jdbc:mysql://mysql:3306/platform_management_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8"
+      PLATFORM_MANAGEMENT_DB_USERNAME: platform_management_app
+      PLATFORM_MANAGEMENT_DB_PASSWORD: ${PLATFORM_MANAGEMENT_DB_PASSWORD:?PLATFORM_MANAGEMENT_DB_PASSWORD is required}
     ports: ["127.0.0.1:8083:8083"]
   ingestion:
     <<: *app-defaults
