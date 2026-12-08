@@ -36,7 +36,7 @@ ADR-0004 将 Task Control 确立为任务执行权和执行结果接受的唯一
 
 每次写入必须绑定 `datasetId + taskId + attemptId + fencingToken`，并固定 Pipeline 版本、输入清单版本和输出 Schema 版本。不同 attempt 必须使用独立的暂存命名空间；旧 attempt 的输出可以保留审计或清理，但不得成为当前可见版本。
 
-Worker 不能仅依赖本地检查 fencingToken。发布控制能力在接受候选输出和切换 Published Pointer 前必须再次校验 Task Control 已接受的 attempt 身份及当前有效性。
+Worker 不能仅依赖本地检查 fencingToken。Task Control 按 ADR-0004 在自身事务中串行化结果接受与执行权撤销；一旦成功结果被接受，即形成不可变接受事实。Publication Control 在登记候选输出、验证和创建 PREPARED Publication 时核对该事实，最终本地事务使用已登记的凭证，不跨服务调用或引入分布式事务。
 
 ### 3.3 Output Manifest 与发布门禁
 
@@ -82,7 +82,7 @@ Data Service 在查询开始时固定 Dataset Version。多 Dataset 查询只有
 
 ## 4. 不在本 ADR 冻结的事项
 
-- Dataset Publication Control 的具体 DDL、字段类型/长度、索引、部署资源和 Published Pointer 的物理持久化位置；迁移工具已选用 Flyway，但业务迁移尚未形成可执行 DDL。逻辑表模型及事务边界提议见接口契约第 10 节。模块归属已提议为 U03 Platform Management。
+- Dataset Publication Control 的具体 DDL、字段类型/长度、索引、部署资源和 Published Pointer 的物理持久化位置；首个 Flyway V1 已生成九张控制表及关系约束，但尚未在本地 MySQL 8.0.46 执行验证。逻辑表模型及事务边界提议见接口契约第 10 节。模块归属已提议为 U03 Platform Management。
 - Doris 版本、物理表/分区布局、分桶、写入 API 和具体原子操作；候选方案和 DORIS-01 至 DORIS-12 验证矩阵见接口契约第 11 节，尚无目标环境验证结果。
 - Dataset Version、Publication ID 和 Manifest 的最终字段格式；逻辑状态机与内部接口提议见[接口与状态机契约](../architecture/06-dataset-publication-control-contract.md)，不代表具体 JSON Schema 已冻结。
 - 各数据集业务主键、写入模式和质量规则。
@@ -117,7 +117,7 @@ Data Service 在查询开始时固定 Dataset Version。多 Dataset 查询只有
 
 ## 7. 评审记录
 
-- 当前状态：Proposed，尚未批准。
+- 当前状态：Proposed，尚未批准。\n- 实施规则补充：成功执行结果接受事实不可被静默追溯撤销；Publication 历史 COMMITTED 不受后续 Pointer 推进影响；PREPARED 与 Pointer 的恢复裁决按接口契约 4.6–4.8 执行。
 - 批准人、批准日期和评审结论：待项目负责人确认。
 - Doris 物理实现须经目标版本验证；接口与状态机细节以[Dataset Publication Control 接口与状态机契约](../architecture/06-dataset-publication-control-contract.md)为 Proposed 实施输入。
 - 首期模块归属和发布原子单位已有提议方案，仍须项目负责人评审批准。
