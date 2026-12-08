@@ -52,7 +52,6 @@
 - **Metadata Service 模块**：只维护 Dataset、字段、层级、所有者和血缘等目录元数据；不持有 Published Pointer 写权限。
 - **Data Service**：只读取发布控制模块公开契约确认的 Dataset Version；查询开始时固定版本并据此访问 Doris，不查询暂存目标，也不自行推断最新成功 attempt。
 - **Doris Adapter**：封装 Doris 暂存写入、数据读取校验、物理清理及经过验证的发布操作；不持有任务执行权。
-- **Data Service**：只读取发布控制能力确认的 Dataset Version；不查询暂存目标，不自行推断最新成功 attempt。
 
 
 ### 3.2 唯一权威规则
@@ -64,7 +63,7 @@
 5. Task Control 接受执行结果，不等于 Dataset Publication Control 已发布数据。
 6. Data Service 不得根据 Doris 中“最新时间”“最大分区”或“最大版本号”自行选择可见版本。
 
-首期发布权威的模块归属确定为 U03 Platform Management 内的 Dataset Publication Control；其具体数据库表结构、Schema、部署资源及 Published Pointer 的物理持久化位置仍待实现设计确定。无论物理存储如何安排，必须只有该模块拥有发布状态的写权限。
+本专项提议首期发布权威归属 U03 Platform Management 内的 Dataset Publication Control；其具体数据库表结构、Schema、部署资源及 Published Pointer 的物理持久化位置仍待实现设计确定。无论物理存储如何安排，必须只有该模块拥有发布状态的写权限。
 
 ## 4. 端到端写入与发布流程
 
