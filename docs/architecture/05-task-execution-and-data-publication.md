@@ -1,7 +1,7 @@
 # 任务执行结果与数据集发布协议 V0.3
 
 > 文档类型：架构专项提议稿
-> 状态：提议 / 未实现 / 未批准 ADR。用于第五轮架构评审，不代表当前代码具备这些能力。
+> 状态：D1–D8 架构方向已由架构负责人确认；本文为已确认决策的协议细化稿，尚未实现、尚未形成正式批准 ADR。Doris 物理方案仍受 POC 阻断。
 > 适用工程：`david606/data-platform`
 > 修订基线：`docs/event-contract-review-round-3`，commit `d014e8ee1d578e013cf9aea694e1ffd40430c5d4`
 > 上位依据：[总体架构](01-overall-architecture.md)、[应用架构](02-application-architecture.md)、[事件契约与 Kafka 消息规范](04-event-contract-and-kafka.md)
@@ -20,7 +20,7 @@
 4. **Worker Runtime 内的 Output Publisher** 使用 Task Control 授权，将已完成的暂存输出发布为一个不可变数据集版本，并请求 Registry 原子激活该版本。它是 Worker Runtime 的内部组件，不新增微服务。
 5. **Data Service** 只查询 Registry 已激活的数据集版本，不读取未发布的 attempt 暂存输出。
 
-该方案不新增独立部署单元。Metadata 的发布登记能力是对现有逻辑边界的细化；是否由 Metadata 模块承担，仍需评审批准。
+该方案不新增独立部署单元。Dataset Publication Registry 明确归属 Platform Management 内独立逻辑模块，与 Metadata Catalog 分责；首期同部署但独立表、Repository、迁移、API、权限和指标。
 
 ## 2. 必须区分的四个事实
 
@@ -257,18 +257,20 @@ Task Control 在收到取消请求后，应先进入非终态的“取消处理�
 
 Task Control 接受执行结果与发布授权的关系、发布成功后的最终状态迁移，必须在 Task Control 状态机专项中明确；本稿不代替该状态机。
 
-## 10. 尚待评审的关键决策
+## 10. 已确认的架构决策（D1–D8）
 
-| 编号 | 待决策 | 本稿建议 | 影响 |
+以下决策已由架构负责人确认，作为 01/02/03/04/05 文档同步依据。确认的是逻辑架构与协议边界，不代表物理 Doris 方案、事件契约细节或实现门禁已经通过。
+
+| 编号 | 决策主题 | 已确认结论 | 后续约束 |
 |---|---|---|---|
-| D1 | Dataset Publication Registry 由谁拥有 | 建议作为 Platform Management 内独立逻辑模块，与 Metadata 目录模块分责；首期同部署，不新建微服务 | 明确活动版本唯一写入者，避免发布事务与元数据目录职责混杂 |
-| D2 | Doris 输出发布模型 | attempt 隔离暂存 + 不可变候选版本 + Registry 活动指针 CAS | 避免 Worker 直接覆盖可见数据 |
-| D3 | Data Service 可见性 | 通过 Metadata 发布事件维护本地只读投影；允许短暂投影延迟并监控 | 明确任务成功与所有查询节点刷新之间的语义 |
-| D4 | 同一 dataset 并发发布 | expectedDatasetVersion CAS，冲突显式返回 | 防止不同 task 的并发覆盖 |
-| D5 | 发布授权撤销 | Registry 对 revoke/activate 串行化；已提交激活不可由取消回滚 | 明确取消竞争语义 |
-| D6 | Doris 物理实现 | 通过真实版本的 Doris POC 验证候选版本物化、原子可见指针和恢复行为后再冻结 | 避免把未经验证的 Doris 能力写成事实 |
-| D7 | Registry 模块边界 | 作为 Platform Management 内独立逻辑模块，独立数据表/Repository/API/迁移和运行指标；不新增部署单元，不允许其他模块直接访问其表 | 保持发布事务状态与 Metadata 目录的职责隔离 |
-| D8 | Data Service 投影顺序 | datasetId 作为逻辑顺序键，datasetVersion 单调递增；Inbox 去重并拒绝旧版本回退 | 防止重复、延迟或乱序事件破坏活动版本投影 |
+| D1 | Registry 逻辑归属 | Platform Management 内独立逻辑模块；与 Metadata Catalog 分责，首期同部署 | Registry 独占发布事务状态与活动版本指针；不新增微服务 |
+| D2 | Doris 输出发布模型 | attempt 隔离暂存 → 不可变候选版本 → Registry 活动指针 CAS | 物理实现必须通过目标 Doris 版本 POC；禁止 Worker 直接覆盖可见数据 |
+| D3 | Data Service 可见性 | 消费 Registry 权威激活事件，维护本地只读活动版本投影；接受可观测的短暂最终一致性 | 任务成功表示 Registry 已提交，不代表所有查询实例已刷新 |
+| D4 | 同一 dataset 并发发布 | expectedDatasetVersion + Registry CAS；失败方进入 CONFLICT | fencingToken 不承担跨 task dataset 仲裁 |
+| D5 | 发布授权撤销 | Registry 对 revoke/activate 串行裁决；REVOKED 与 COMMITTED 互斥终态 | COMMITTED 后取消不能撤销已发布版本 |
+| D6 | Doris 物理实现 | 目标 Doris 版本 POC 验证候选隔离、提交后可读、未激活不可见、激活查询路径与故障恢复 | POC 是生产发布实现的阻断门禁，未通过不得冻结物理模型 |
+| D7 | Registry 模块边界 | 独立表、Repository、内部 API、迁移、权限和运行指标；其他模块只能通过 API/事件交互 | 首期同部署，不独立部署；不得跨模块直访表 |
+| D8 | Data Service 投影顺序 | Kafka Key=datasetId；事件携带单调 datasetVersion、publicationId、eventId；Inbox 去重并只允许版本前进 | 相同版本不同 publicationId 告警并停止该 dataset 投影推进 |
 
 ## 11. 实施前验收场景
 
@@ -311,3 +313,4 @@ Task Control 接受执行结果与发布授权的关系、发布成功后的最�
 | V0.1 | 提议 / 未实现 / 待评审 | 首次明确 Worker 暂存、Task Control 授权、Metadata 发布登记、Doris 候选版本和最终任务成功之间的协作边界 |
 | V0.2 | 提议 / 未实现 / 待评审 | 补充跨服务恢复与 revoke 墓碑、Doris 物化证明、Data Service 单调投影、CAS 冲突重评估和取消/激活最终裁决 |
 | V0.3 | 提议 / 未实现 / 待确认 | 将 Registry 调整为 Platform Management 内独立逻辑模块，不再预设归属 Metadata 目录；关联 D1–D8 决策收敛记录 |
+| V0.4 | D1–D8 已确认 / 未实现 | 固化架构负责人确认的逻辑决策；补齐实施门禁与上位文档同步状态，Doris POC 仍阻断物理实现 |
