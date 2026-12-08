@@ -1,4 +1,4 @@
-# 任务执行结果与数据集发布协议 V0.1
+# 任务执行结果与数据集发布协议 V0.2
 
 > 文档类型：架构专项提议稿
 > 状态：提议 / 未实现 / 未批准 ADR。用于第五轮架构评审，不代表当前代码具备这些能力。
@@ -67,6 +67,20 @@ Manifest 是输出描述，不是发布授权。Task Control 必须校验 Manife
 
 具体 Manifest 序列化格式、Doris 物理表和校验算法留待数据架构/Doris 专项定义。
 
+### 3.3 候选版本物化证明
+
+Manifest 描述预期输出；它本身不能证明 Doris 中的数据已经完整提交、可读或与声明的摘要一致。Output Publisher 在请求激活前，必须形成持久化的物化证明（Materialization Receipt），至少绑定：
+
+- `publicationId`、`taskId`、`attemptId`、`fencingToken` 和 Manifest 摘要；
+- 唯一且不可变的候选版本标识，以及对应 Doris 对象/表/分区引用；
+- 实际物化完成标识、Schema/模型版本、数据范围、行数和校验摘要；
+- Doris 写入提交确认及按目标查询路径验证候选数据可读的结果；
+- 物化证明生成时间、协议版本和 Output Publisher 身份。
+
+Registry 必须将该证明与 PREPARED 记录绑定，拒绝缺失证明、身份不匹配或候选版本标识不一致的激活请求。Registry 不因此承担 Doris 数据写入职责，也不假设它能独立验证 Doris 内部事务；证明的可信边界、可读性检查方式和 Doris 提交语义必须由真实 Doris POC 验证。POC 未通过前，不得把“候选版本已物化且可读”当作已具备的系统能力。
+
+候选版本标识必须在物理层面隔离于活动版本；活动指针只能引用已验证的候选版本。不能以修改查询过滤条件或依赖 Worker 约定来代替物理隔离。
+
 ## 4. 发布授权与职责流程
 
 ### 4.1 逻辑流程
@@ -126,13 +140,15 @@ sequenceDiagram
 2. Registry 持久化发布意图并返回幂等确认；相同 publicationId 和相同内容重复请求返回同一结果。
 3. 相同 publicationId 若出现不同 Manifest 摘要、目标 dataset 或 token，必须拒绝并审计，不能覆盖原记录。
 4. Registry 准备完成后，Task Control 才能通过 Outbox 发布授权请求。
-5. Task Control 与 Registry 不共享数据库事务。准备请求必须幂等；任何一方超时都通过查询/重试恢复，不假设跨服务原子提交。
+5. Task Control 与 Registry 不共享数据库事务。Task Control 必须在本地事务中持久化发布意图及待推进阶段，并由恢复协调器扫描未完成意图；对 Registry 的 prepare、revoke 和状态查询均以 publicationId 为幂等键。超时后先查询 Registry 状态，再按持久化意图重试，不能依赖内存回调或仅靠 Worker 再次投递触发恢复。
+6. Registry 必须支持按 publicationId 查询状态。相同 prepare 请求重试返回原记录；如果 Registry 已收到 revoke 墓碑，则迟到的 prepare 必须被拒绝。这样可以覆盖“取消请求先到、prepare 请求后到”的跨服务乱序。
+7. Task Control 的恢复协调器不得仅凭本地“请求超时”推断 Registry 未执行；必须先查询，再决定重试或推进状态。
 
 **阶段 D：物化并激活数据集版本**
 
 1. Worker Runtime 的 Output Publisher 消费授权请求，验证其引用的暂存 Manifest 与授权字段一致。
 2. Output Publisher 将暂存输出物化为目标数据集的不可变候选版本；不得原位覆盖当前活动版本。
-3. 完整性校验通过后，Output Publisher 向 Registry 请求激活该候选版本。
+3. 完整性校验通过并持久化物化证明后，Output Publisher 向 Registry 请求激活该候选版本；激活请求必须携带候选版本标识和物化证明摘要。
 4. Registry 在自己的事务中校验 publicationId 状态、taskId/attemptId/fencingToken、Manifest 摘要和预期活动版本，并通过 compare-and-swap（CAS）更新活动版本指针；同一事务写入发布确认 Outbox。
 5. 只有 Registry 成功提交活动版本切换及 Outbox 记录，才表示数据集版本正式激活。
 6. 已激活的 publicationId 重复请求必须返回原激活结果，不得再次产生版本切换副作用；Outbox 继续保证激活事件最终可投递。
@@ -143,7 +159,7 @@ sequenceDiagram
 2. Task Control 订阅 Registry 发布的权威激活事件。事件必须包含 publicationId、taskId、attemptId、fencingToken、Manifest 摘要、datasetId 和已激活版本。
 3. Task Control 校验事件与本地持久化发布意图完全一致后，在自己的本地事务中记录 Inbox、发布确认并完成任务最终状态迁移。Worker 的成功回报只能作为诊断通知，不能单独作为任务成功依据。
 4. 若 Registry 已提交但 Outbox 尚未发布，Registry 发布器重启后继续发送同一 eventId；若 Task Control 消费后事务失败，Inbox 吸收重投。不能重新执行计算或创建新 publicationId。
-5. Data Service 订阅同一权威激活事件并更新本地活动版本投影。它只读取已投影的活动版本；投影刷新延迟必须被观测。如果要求“任务成功即所有查询节点已可见”，还需要 Data Service 可见性确认协议，当前提议不作此承诺。
+5. Data Service 订阅同一权威激活事件并更新本地活动版本投影。事件以 datasetId 为逻辑顺序键，并携带单调递增的 datasetVersion、publicationId 和 eventId。Data Service 在本地事务中以 Inbox 去重，并仅在事件版本大于当前投影版本时推进指针；相同版本且 publicationId 相同视为重复，版本较旧的迟到事件不得回退指针；相同版本却对应不同 publicationId 属于一致性冲突，必须告警并停止该 dataset 的投影推进，不能自行择一。投影刷新延迟必须被观测。如果要求“任务成功即所有查询节点已可见”，还需要 Data Service 可见性确认协议，当前提议不作此承诺。
 
 ### 4.3 Registry 状态与调用身份
 
@@ -151,7 +167,7 @@ Registry 对每个 publicationId 至少维护以下单向状态：
 
 - `PREPARED`：Task Control 已准备发布；候选版本尚未激活。
 - `COMMITTED`：活动版本指针与激活 Outbox 已在同一事务提交；终态，不可回退。
-- `REVOKED`：Task Control 撤销先于激活提交；终态，不可再激活。
+- `REVOKED`：Task Control 撤销先于激活提交；终态，不可再激活。若 revoke 先于 prepare 到达，Registry 必须为该 publicationId 写入 REVOKED 墓碑，阻止迟到的 prepare 创建 PREPARED 记录。
 - `CONFLICT`：预期数据集版本 CAS 失败；该发布意图终止，不能自动改写 expectedDatasetVersion。
 
 `COMMITTED` 与 `REVOKED` 互斥。对同一 publicationId 的重复请求只能返回既有状态，不能让终态重新变成 PREPARED。
@@ -164,7 +180,7 @@ Registry 对每个 publicationId 至少维护以下单向状态：
 - Data Service 只能读取活动版本，不得创建、撤销或激活 publicationId。
 - 服务间认证方式和凭证轮换由安全专项定义；未完成服务身份校验前，不得开放 Registry 写接口。
 
-CAS 冲突后若业务决定基于新数据集版本重新发布，必须由 Task Control 创建新的 publicationId 和新的 expectedDatasetVersion，并重新完成 prepare；旧 CONFLICT 记录保留审计。不得在原 publicationId 上静默重试不同的目标版本。
+CAS 冲突后，原 publicationId 进入终态 CONFLICT，不能在原记录上改写 expectedDatasetVersion。若业务决定重新发布，Task Control 必须先重新评估数据集当前版本、写入模式、数据范围、输入快照和 Manifest 的适用性，再创建新的 publicationId 并重新 prepare。只有能够证明原候选输出对新版本仍然语义有效时才允许复用；无法证明、输入快照已变化或发布语义要求基于最新版本重算时，必须创建新 attempt 重新执行。禁止把“换 publicationId”当成自动重试策略。
 
 ## 5. 两层并发保护：Task Fencing 与 Dataset CAS
 
@@ -189,11 +205,11 @@ CAS 冲突后若业务决定基于新数据集版本重新发布，必须由 Tas
 1. Task Control 收到取消请求后，先停止签发新的发布授权，并向 Registry 请求撤销尚未提交的 publicationId。
 2. Registry 在本地事务中对“撤销”和“激活”执行互斥状态迁移。
 3. 若撤销先提交，后续激活必须拒绝；Task Control 可按取消状态收敛。
-4. 若激活先提交，数据集版本已经可见；取消不能声称撤销了已发布数据。Task Control 应返回“发布已提交，取消太晚”或进入明确的补偿流程。
+4. 若激活先提交，数据集版本已经可见；取消不能声称撤销了已发布数据。Task Control 必须以 Registry 的 COMMITTED 裁决为准，不能把任务迁移为已取消；应返回“发布已提交，取消太晚”或进入明确的补偿流程。
 5. 已发布数据的回滚采用发布一个新的数据集版本/指针切换，不原位篡改历史版本。
 6. Task Control 与 Registry 之间的请求必须使用稳定 publicationId 和幂等操作标识，以便故障恢复后查询最终裁决。
 
-具体取消状态名和补偿策略由 Task Control 状态机专项定义。
+Task Control 在收到取消请求后，应先进入非终态的“取消处理中”逻辑阶段；只有确认 Registry 为 REVOKED，且不存在已提交激活，才可最终标记取消成功。若查询结果为 COMMITTED，必须按发布成功收敛；若状态暂不可确认，保持处理中并重试查询。具体状态名由 Task Control 状态机专项定义。
 
 ## 7. 故障恢复矩阵
 
@@ -205,6 +221,7 @@ CAS 冲突后若业务决定基于新数据集版本重新发布，必须由 Tas
 | Registry 准备成功，授权事件未发出 | Registry 有 PREPARED 记录，Task Control 有 Outbox | Task Control 重发 Outbox；Registry 幂等返回 | 不可见 |
 | Doris 候选版本物化完成，Registry 激活前崩溃 | 候选版本与 Manifest 存在，Registry 未激活 | 重试校验后继续激活，或按受控清理策略回收候选版本 | 不可见 |
 | Registry 激活成功，Worker 未收到响应 | Registry 已记录 COMMITTED 与活动版本 | Worker/Task Control 按 publicationId 查询；重复激活返回原结果 | 已可见 |
+| Worker 在激活请求超时后报告失败 | Registry 可能已 COMMITTED，也可能仍为 PREPARED/REVOKED/CONFLICT | Task Control 必须先查询 Registry；COMMITTED 时等待/恢复激活事件并按成功收敛，只有确认未提交后才按失败策略处理 | 以 Registry 最终状态为准 |
 | Registry 激活成功，但激活事件尚未送达 Task Control | Registry 已提交活动版本和 Outbox，Task Control 仍处于发布处理中 | Registry Outbox 重发同一 eventId；Task Control 不依赖 Worker 成功通知 | 已可见；任务状态暂时滞后 |
 | Task Control 收到 Registry 激活事件但本地事务失败 | Registry 已提交，Task Control 未最终完成 | Registry Outbox 重投；Task Control Inbox 幂等收敛 | 已可见；任务状态暂时滞后 |
 | 两个任务并发发布同一 dataset | 各自 publicationId 与 expectedDatasetVersion | 仅一个 CAS 成功；另一个显式冲突 | 只显示胜出的版本 |
@@ -233,9 +250,9 @@ CAS 冲突后若业务决定基于新数据集版本重新发布，必须由 Tas
 |---|---|---|
 | Output publication requested | Task Control → Worker Runtime | 携带已接受的 publicationId、执行权和 Manifest 引用，授权一次发布 |
 | Output publication failed | Worker Runtime → Task Control | 报告物化/激活前失败；Task Control 决定重试、终止或人工处置 |
-| Dataset version activated | Metadata Registry → Task Control、Data Service | Registry 原子提交活动指针后发布权威事件；Task Control 据此完成任务，Data Service 更新只读投影 |
+| Dataset version activated | Metadata Registry → Task Control、Data Service | Registry 原子提交活动指针后发布权威事件；Task Control 据此完成任务，Data Service 更新只读投影；按 datasetId 分区/排序，携带单调 datasetVersion，消费者 Inbox 去重并拒绝投影回退 |
 
-这些是逻辑事件名称，不是批准的 `eventType` 或 Topic 名称。必须补齐对应 Schema、Key、顺序、Inbox/Outbox、重试、DLT 和消费组发布门禁后，才能进入 Kafka ADR。
+这些是逻辑事件名称，不是批准的 `eventType` 或 Topic 名称。现有事件契约首期目录尚未包含 Platform Management 和 Data Service 消费者；因此必须先扩展事件目录与生产者/消费者责任，再补齐对应 Schema、Key、分区顺序、Inbox/Outbox、重试、DLT、离线/登记消费组支持矩阵和发布门禁，才能进入 Kafka ADR。不能只检查当前在线消费组，也不能在新消费者尚未登记时直接启用 Registry Outbox 发布。
 
 Task Control 接受执行结果与发布授权的关系、发布成功后的最终状态迁移，必须在 Task Control 状态机专项中明确；本稿不代替该状态机。
 
@@ -249,6 +266,8 @@ Task Control 接受执行结果与发布授权的关系、发布成功后的最�
 | D4 | 同一 dataset 并发发布 | expectedDatasetVersion CAS，冲突显式返回 | 防止不同 task 的并发覆盖 |
 | D5 | 发布授权撤销 | Registry 对 revoke/activate 串行化；已提交激活不可由取消回滚 | 明确取消竞争语义 |
 | D6 | Doris 物理实现 | 通过真实版本的 Doris POC 验证候选版本物化、原子可见指针和恢复行为后再冻结 | 避免把未经验证的 Doris 能力写成事实 |
+| D7 | Registry 模块边界 | 作为 Platform Management 内独立 Metadata 子模块，独立数据表/Repository/API/迁移和运行指标；不新增部署单元，不允许其他模块直接访问其表 | 防止元数据目录职责与发布事务状态混杂 |
+| D8 | Data Service 投影顺序 | datasetId 作为逻辑顺序键，datasetVersion 单调递增；Inbox 去重并拒绝旧版本回退 | 防止重复、延迟或乱序事件破坏活动版本投影 |
 
 ## 11. 实施前验收场景
 
@@ -264,6 +283,9 @@ Task Control 接受执行结果与发布授权的关系、发布成功后的最�
 8. 活动版本切换后，Data Service 不返回未激活候选版本。
 9. 已发布版本不可原位修改；回滚通过新版本完成。
 10. Doris 或 Registry 不可用时，任务保持发布处理中/明确失败状态，不能误报最终成功。
+11. prepare/revoke 跨服务乱序时，Registry 的 REVOKED 墓碑阻止迟到 prepare 复活 publicationId。
+12. Data Service 收到重复、乱序和旧 datasetVersion 事件时，活动版本投影保持单调，不回退；同版本冲突必须告警并停止推进。
+13. 激活请求响应丢失后 Worker 报告失败，Task Control 先查询 Registry 并按 COMMITTED 最终状态收敛。
 
 本提议不声称上述场景已通过测试。Doris POC 必须针对仓库实际选定的 Doris 版本与目标表模型执行。
 
@@ -285,3 +307,4 @@ Task Control 接受执行结果与发布授权的关系、发布成功后的最�
 | 版本 | 状态 | 说明 |
 |---|---|---|
 | V0.1 | 提议 / 未实现 / 待评审 | 首次明确 Worker 暂存、Task Control 授权、Metadata 发布登记、Doris 候选版本和最终任务成功之间的协作边界 |
+| V0.2 | 提议 / 未实现 / 待评审 | 补充跨服务恢复与 revoke 墓碑、Doris 物化证明、Data Service 单调投影、CAS 冲突重评估和取消/激活最终裁决 |
