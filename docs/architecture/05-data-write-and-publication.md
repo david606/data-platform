@@ -306,7 +306,11 @@ Data Service 开始一次查询时，应解析并固定本次查询使用的 Dat
 - 回滚不覆盖历史数据，并留下完整审计。
 - Doris 能力未经目标版本验证前，不在文档或代码中宣称已支持。
 
-## 16. 版本记录
+## 16. 接口与状态机契约
+
+本专项的逻辑状态机、内部 REST 接口、幂等身份、CAS 语义、错误码和首期验收场景，进一步见[Dataset Publication Control 接口与状态机契约 V1.0](06-dataset-publication-control-contract.md)。该契约仍为 Proposed；其接口发起方、Task Control 权威查询 API、Manifest 存储、Pointer 物理持久化及 Doris 版本解析方式尚待实现设计确认。
+
+## 17. 版本记录
 
 | 版本 | 状态 | 说明 |
 |---|---|---|
