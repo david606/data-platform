@@ -66,15 +66,29 @@ Data Service 在查询开始时固定 Dataset Version。多 Dataset 查询只有
 
 回滚通过将 Published Pointer 指向仍然有效且通过校验的历史 Dataset Version 完成，不覆盖历史数据。发布请求必须有稳定 Publication ID，响应丢失后通过该 ID 查询原状态，避免创建重复逻辑版本。
 
+### 3.6 首期模块归属与查询可见性
+
+- Dataset Publication Control 首期归属应用架构定义的 U03 Platform Management 部署单元，作为独立模块实现，不新增微服务。
+- Dataset Publication Control 独占 Write Intent、Validation Result、Publication Record、Dataset Version 和 Published Pointer 等发布控制状态的写入权威。它与 U03 内的 Platform、Resource、Metadata 模块保持独立的数据访问边界，不因共部署而共享 Repository 或直接写对方数据表。
+- Metadata 模块只维护 Dataset、字段、表、层级、所有者和血缘等目录元数据，不拥有 Published Pointer 写权限。
+- Data Service 通过 Dataset Publication Control 的公开契约解析 Published Pointer，并在查询开始时固定 Dataset Version；不得根据 Doris 中的最大分区、最大时间或最新 attempt 推断可见版本。
+- 首期受治理数据集只通过 Data Service 对外查询。BI/报表工具绕过 Data Service 直连 Doris 不在首期支持范围内，若确有需要必须单独评估授权、版本固定、审计和数据隔离后再决策。
+
+### 3.7 发布原子单位
+
+- 首期发布原子单位为一个逻辑 Dataset Version。一个 Dataset 的 Output Manifest 可以包含多个物理表、分区或对象；这些成员必须作为同一个候选 Dataset Version 完整验证，并在一次发布决策中统一切换该 Dataset 的 Published Pointer。
+- 首期不承诺多个独立 Dataset 之间的原子发布或全局一致性快照。多个 Dataset 的发布可先后完成，消费者必须能识别各自 Dataset Version。
+- 如果某组物理对象必须共同可见，应将其建模为同一个逻辑 Dataset 的成员；如果业务语义要求多个独立 Dataset 同步切换，则留待后续 Dataset Group/Publication Batch 专项设计，不得以首期协议暗中承诺。
+
 ## 4. 不在本 ADR 冻结的事项
 
-- Dataset Publication Control 的具体服务归属和数据库表结构。
+- Dataset Publication Control 的数据库表结构、Schema、部署资源和 Published Pointer 的物理持久化位置；模块归属已提议确定为 U03 Platform Management。
 - Doris 版本、物理表/分区布局、分桶、写入 API 和具体原子操作。
 - Dataset Version、Publication ID 和 Manifest 的最终字段格式。
 - 各数据集业务主键、写入模式和质量规则。
 - 暂存对象、历史版本、Manifest 和审计记录的具体保留期限。
 - 发布、回滚和人工处置的具体审批角色。
-- 跨多个 Dataset 的全局一致性快照；首期默认不承诺。
+- 跨多个 Dataset 的全局一致性快照及 Dataset Group/Publication Batch；首期明确不承诺。
 
 上述事项必须通过目标 Doris 版本验证和后续数据模型/运维专项确定，不得把待验证能力写成已支持。
 
