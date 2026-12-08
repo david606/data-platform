@@ -285,8 +285,8 @@ Data Service 开始一次查询时，应解析并固定本次查询使用的 Dat
 
 ### 14.2 仍待验证或细化
 
-1. Published Pointer 的物理存放位置、CAS/等价并发控制及事务边界。
-2. Doris 暂存对象的物理组织方式及清理策略。
+1. MySQL 逻辑表、唯一约束、Pointer CAS 事务与恢复模型，详见[接口与状态机契约第 10 节](06-dataset-publication-control-contract.md#10-mysql-持久化模型提议)。
+2. Doris 暂存对象的物理组织方式及清理策略；候选布局和 DORIS-01 至 DORIS-12 验证矩阵见[接口与状态机契约第 11 节](06-dataset-publication-control-contract.md#11-doris-物理版本隔离方案与验证矩阵)。
 3. Doris 目标版本中多表/多分区数据准备、查询隔离、发布切换和失败恢复的实际能力；Doris 内部机制只能作为经过验证的 Adapter 实现，不能替代 Data Service 的版本可见性契约。
 4. Dataset Version 编号、Publication ID 和 Manifest Schema 的具体格式。
 5. 各数据集的写入模式、业务键和质量规则。
@@ -310,8 +310,13 @@ Data Service 开始一次查询时，应解析并固定本次查询使用的 Dat
 
 本专项的逻辑状态机、内部 REST 接口、幂等身份、CAS 语义、错误码和首期验收场景，进一步见[Dataset Publication Control 接口与状态机契约 V1.0](06-dataset-publication-control-contract.md)。该契约仍为 Proposed；其接口发起方、Task Control 权威查询 API、Manifest 存储、Pointer 物理持久化及 Doris 版本解析方式尚待实现设计确认。
 
-## 17. 版本记录
+## 17. 持久化与 Doris 实施依据
+
+MySQL 控制状态逻辑模型、发布事务边界、Doris 物理版本隔离候选和验证矩阵统一维护在[Dataset Publication Control 接口与状态机契约 V1.1](06-dataset-publication-control-contract.md)。本专项不复制其表清单或验证步骤；实现前必须先解决部署架构记录的 MySQL Compose 缺口，并确认 Doris 目标版本/拓扑。
+
+## 18. 版本记录
 
 | 版本 | 状态 | 说明 |
 |---|---|---|
 | V1.0 | Proposed / 未实现 | 建立写入隔离、Manifest、发布门禁、版本指针、回滚和 Doris 验证边界 |
+| V1.1 | Proposed / 未实现 | 补充与持久化模型、Doris 物理版本隔离候选及验证矩阵的关联 |
