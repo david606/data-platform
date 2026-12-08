@@ -34,6 +34,7 @@ flowchart TB
     subgraph CP[Control Plane 控制面]
       I[Identity]
       P[Platform Management]
+      REG[Dataset Publication Registry]
       R[Resource Management]
       S[Scheduler]
       T[Task Control]
@@ -43,6 +44,7 @@ flowchart TB
       ING[Ingestion]
       PIPE[Pipeline]
       W[Worker Runtime]
+      OP[Output Publisher]
     end
     DS[Data Service]
     subgraph STORE[数据与消息基础设施]
@@ -62,6 +64,10 @@ flowchart TB
     PIPE --> W
     W --> DB
     W --> D
+    OP --> REG
+    REG --> K
+    K --> T
+    K --> DS
     DS --> D
     CP --> DB
     CP --> C
@@ -74,7 +80,10 @@ flowchart TB
 - 图表达逻辑关系，不表示首期必须将每个逻辑服务部署为独立进程。
 - Kafka 是异步事件与任务分发骨干，不替代事务数据库。
 - MySQL、Redis、Kafka、Doris 是基础设施组件，不应嵌入业务服务进程作为内部模块。
-- Data Service 面向数据查询与数据访问，不拥有接入处理或任务调度职责。
+- Data Service 面向数据查询与数据访问，不拥有接入处理或任务调度职责；它通过 Registry 发布事件维护本地只读活动版本投影。
+- Dataset Publication Registry 是 Platform Management 内独立逻辑模块，负责发布事务状态、CAS、撤销和活动版本指针；不归属 Metadata 目录模块，不新增首期部署单元。
+- Worker Runtime 内的 Output Publisher 负责按授权物化不可变候选版本并请求 Registry 激活；Worker 不直接覆盖对外可见数据集。
+- Registry 激活后发布权威数据集版本事件，由 Task Control 收敛任务最终状态、Data Service 更新投影。
 - Observability 是横向平台能力，可按首期规模采用集中式部署或基础组件组合实现。
 
 ## 3. 架构分层与职责
@@ -200,6 +209,12 @@ flowchart LR
 
 该图为数据平台处理链路示意，不替代订单、支付、退款业务系统的权威交易处理流程。
 
+### 7.2 数据集发布与可见性
+
+任务执行完成、Task Control 接受执行结果、数据集版本激活和任务最终成功是四个不同事实。Worker 输出先按 taskId + attemptId 隔离；Task Control 接受结果后创建持久化发布意图；Worker Runtime 内 Output Publisher 依据授权物化不可变候选版本；Platform Management 内 Dataset Publication Registry 通过 expectedDatasetVersion CAS 裁决活动版本。Registry 的 COMMITTED 事件是数据集版本激活的权威事实，Task Control 据此完成任务状态收敛，Data Service 据此更新本地只读投影。
+
+Registry 的活动版本指针保存在其事务数据库中，不假设 MySQL 与 Doris 之间存在跨库原子事务。Data Service 投影允许可观测的短暂最终一致性；任务成功表示 Registry 已提交激活，不表示所有查询实例已同步刷新。Doris 候选物化、不可提前暴露和查询路径必须经目标 Doris 版本 POC 验证后，才允许进入生产实现。
+
 ## 8. 技术选型与演进路线
 
 | 能力 | 首期方案 | 后续演进方向 | 演进触发条件 |
@@ -277,6 +292,7 @@ flowchart LR
 | 12 个候选逻辑服务 | 设计基线 | 具体部署合并方式待应用/部署专项确定 |
 | 首期服务拆分数量 | 待实施验证 | 以业务闭环、团队维护成本和故障隔离为依据 |
 | Kafka Topic/Partition 与消息契约 | 待专项设计 | 不在本文冻结 |
+| 数据集发布协议 D1–D8 | 架构负责人已确认方向 | 逻辑职责与协作边界已同步；事件契约审查、Doris POC 和设计测试仍是实施门禁 |
 | 数据库 Schema 与数仓物理模型 | 待专项设计 | 不在本文冻结 |
 | 容量、HA、备份与资源配额 | 待专项设计 | 需结合实际环境测算 |
 
@@ -296,5 +312,6 @@ flowchart LR
 
 | 版本 | 状态 | 说明 |
 |---|---|---|
-| V1.0 | 当前基线 | 建立总体分层、服务候选边界、技术方向、业务闭环和实施路线 |
+| V1.0 | 历史基线 | 建立总体分层、服务候选边界、技术方向、业务闭环和实施路线 |
+| V1.1 | 架构同步修订 | 纳入已确认的数据集发布职责边界与执行结果到数据可见性的闭环；不新增部署单元 |
 
