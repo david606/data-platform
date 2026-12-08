@@ -141,6 +141,7 @@ CREATE TABLE dataset_version (
     UNIQUE KEY uq_dataset_version_name (dataset_id, dataset_version),
     UNIQUE KEY uq_dataset_version_intent (write_intent_id),
     UNIQUE KEY uq_dataset_version_dataset_id (dataset_id, dataset_version_id),
+    UNIQUE KEY uq_dataset_version_intent_target (dataset_id, write_intent_id, dataset_version_id),
     KEY idx_dataset_version_manifest (manifest_id),
     CONSTRAINT fk_dataset_version_intent FOREIGN KEY (dataset_id, write_intent_id)
         REFERENCES dataset_write_intent (dataset_id, write_intent_id) ON DELETE RESTRICT,
@@ -237,3 +238,12 @@ ALTER TABLE dataset_write_intent
     ADD CONSTRAINT fk_intent_selected_validation_run
         FOREIGN KEY (write_intent_id, selected_validation_run_id)
         REFERENCES dataset_validation_run (write_intent_id, validation_run_id) ON DELETE RESTRICT;
+
+-- For PUBLISH, enforce that the target Dataset Version was created by the same
+-- Write Intent. ROLLBACK keeps write_intent_id NULL and is covered by the
+-- same-Dataset target-version foreign key above.
+ALTER TABLE dataset_publication
+    ADD CONSTRAINT fk_publication_intent_target_version
+        FOREIGN KEY (dataset_id, write_intent_id, target_dataset_version_id)
+        REFERENCES dataset_version (dataset_id, write_intent_id, dataset_version_id)
+        ON DELETE RESTRICT;
