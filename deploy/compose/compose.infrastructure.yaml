@@ -20,6 +20,7 @@ services:
     volumes:
       - data-platform-mysql-data:/var/lib/mysql
       - ./mysql/init:/docker-entrypoint-initdb.d:ro
+      - ./mysql/upgrade:/opt/data-platform/mysql-upgrade:ro
     healthcheck:
       test:
         - CMD-SHELL
