@@ -1,19 +1,19 @@
 # 事件契约与 Kafka 消息规范 V1.0
 
 > 文档类型：架构专项设计  
-> 状态：提议 / 未实现。本文不是已批准 ADR，也不是已交付能力说明。  
-> 代码基线：`main` `b04927f`  
+> 状态：提议 / 未实现，可进入 ADR 审批。本文不是已批准 ADR，也不是已交付能力说明。
+> 代码基线：`main` `0ec8749990650d338c6d3a53d6905ddf34a89340`
 > 上位约束：[新工程总体架构设计 V1.0](01-overall-architecture.md)、[应用架构设计 V1.0](02-application-architecture.md)  
 > 维护责任：架构主题。事件目录、Topic、信封字段、兼容规则或可靠性语义变化时更新本文。  
 > 默认加载：否。仅在事件契约、Kafka 或跨服务异步协作任务中加载。
 
 ## 0. 文档准入与现状边界
 
-本文长期保存平台内部事件的统一模型和 Kafka 使用规则。总体架构把 Topic、分区和消息契约留给专项设计，应用架构把 Kafka Topic、Schema、保留和 DLQ 标为待定义。现有文档没有这一主题的权威正文，因此单独成文，不把规则散落到多份架构文档。
+本文长期保存平台内部事件的统一模型和 Kafka 使用规则。总体架构把 Topic、分区和消息契约留给专项设计。应用架构确定服务边界和可靠发布原则；Topic、分区、保留和死信参数仍待 ADR 批准后才可冻结。本文是该专项的提议稿。
 
 本文只约束平台内部事件。它不定义外部来源的回调协议，不把任何单一来源平台的字段提升为全局信封，也不描述订单、支付、退款的业务状态机。
 
-对照 `b04927f` 的代码与 Compose，能力边界如下。
+对照 `0ec8749990650d338c6d3a53d6905ddf34a89340` 的代码与 Compose，能力边界如下。
 
 | 能力 | 现状 |
 |---|---|
@@ -61,17 +61,27 @@
 | `eventId` | string | 是 | 生产者生成的 UUID 文本，小写。推荐 UUID v7，UUID v4 同样有效。重投、重放必须复用原值 | 事件身份。幂等主键 | 不可改变含义，不可复用给另一件事实 |
 | `eventType` | string | 是 | 见第 4 节。由生产者按目录填写 | 事实名称，不是 Topic 名，也不是 Java 类名 | 已发布类型的含义不可更改；新事实使用新类型 |
 | `schemaVersion` | integer | 是 | 该 `eventType` 的 Payload Schema 版本，从 1 开始 | 只描述 `payload`，不描述信封结构 | 只在 Payload 不兼容变更时加 1 |
-| `occurredAt` | string | 是 | 业务事实成立的时间，由生产者写入 | 业务时间。不是 Broker 追加时间 | 精度保持毫秒或更高；不得改成本地时区 |
-| `publishedAt` | string | 是 | 生产者把事件写入 Outbox 的时间 | 可靠发布意图成立的时间。不是 Kafka 日志时间 | 新增字段；见第 2.1 节 |
+| `occurredAt` | string | 是 | 业务事实成立的时间，由生产者写入 | 业务发生时间。不是 Outbox 写入时间，也不是 Broker 追加时间 | 精度保持毫秒或更高；不得改成本地时区 |
+| `createdAt` | string | 是 | 事件记录写入 Outbox 的时间，与对应业务事务同时提交 | 事件被创建并持久化的时间。不是 Kafka 实际发布时间 | 新增字段；见第 2.1 节 |
 | `producer` | string | 是 | `spring.application.name`，与部署单元一致，如 `ingestion`、`task-control`、`worker-runtime` | 发布该事实的平台服务 | 稳定服务名。来源业务系统不是 producer |
 | `subject` | string | 是 | `{entityType}/{entityId}`，必要时 `{entityType}/{entityId}/{childType}/{childId}` | 事件描述的主体 | 同一事件类型的主体格式保持稳定 |
 | `correlationId` | string | 是 | 沿用 `CorrelationId`：`[A-Za-z0-9._:-]{1,128}`。入口已有 HTTP `X-Correlation-Id` 时原样传递，否则由入口服务生成 | 一条业务处理链的关联标识，可跨多次事件和 HTTP 调用 | 与现有 HTTP 关联标识是同一个值 |
 | `causationId` | string | 否 | 直接导致本事件的 `eventId`。链路起点省略 | 直接因果，不是整条链路的关联 ID | 省略与 JSON `null` 等价；消费者都要接受 |
 | `payload` | object | 是 | 由该事件类型的 JSON Schema 约束。不得为 `null`、数组或字符串 | 业务事实。不得放入内部实体或持久化对象 | 按第 7 节演进 |
 
+三个时间彼此独立：
+
+| 时间 | 记录位置 | 含义 |
+|---|---|---|
+| `occurredAt` | 信封 | 业务事实发生的时间 |
+| `createdAt` | 信封 | 生产者创建事件，并把它持久化到 Outbox 的时间 |
+| Broker 记录时间 | Kafka 记录元数据 | Broker 实际追加该记录的时间。以消费端读到的记录时间戳为准，不写入信封 |
+
+`createdAt` 不表示消息已经到达 Kafka。发布器只有在收到 Broker 确认之后，才能把 Outbox 标为已发布；这个确认时间不进入信封。重投必须保留原来的 `occurredAt` 和 `createdAt`。
+
 补充规则：
 
-- 重投不产生新的 `eventId`、`occurredAt` 或 `payload`。新的业务事实，包括同一次任务的新执行尝试，使用新的 `eventId`，并把前一事件写入 `causationId`。
+- 重投不产生新的 `eventId`、`occurredAt`、`createdAt` 或 `payload`。新的业务事实，包括同一次任务的新执行尝试，使用新的 `eventId`，并把前一事件写入 `causationId`。
 - `correlationId` 在整条链路中保持不变。`causationId` 只指向直接前驱。
 - 分区 Key 可以和 `subject` 不同。Key 决定顺序边界，`subject` 标明业务主体。
 - 信封不包含来源平台名称、店铺、订单号、金额或原始报文字段。这些只属于具体 Payload，或属于 Ingestion 自己的原始报文存储。
@@ -88,7 +98,7 @@ PlatformEventEnvelope(eventId, eventType, schemaVersion, occurredAt, source, cor
 |---|---|---|
 | `eventId`、`eventType`、`schemaVersion`、`occurredAt`、`correlationId`、`payload` | 同名存在 | 保留。`schemaVersion` 继续使用整数，语义限定为 Payload 版本 |
 | `producer` | `source` | 建议以后把 `source` 改为 `producer`。当前名称容易被理解成外部来源系统 |
-| `publishedAt`、`subject`、`causationId` | 不存在 | 目标模型需要这些字段。本次不修改 Java record |
+| `createdAt`、`subject`、`causationId` | 不存在 | 目标模型需要这些字段。不增加 `publishedAt`，避免把 Outbox 创建时间当成 Kafka 发布时间。本次不修改 Java record |
 | 外部来源系统 | 没有独立信封字段 | 继续放在 Ingestion Payload 或原始报文中，不占用 `source` |
 
 在第一个事件真正发布之前，生产者和消费者应一次完成信封调整。在此之前不要向 Kafka 发布半套字段。本次不修改该类，因此仓库里的 record 仍是未接入运行路径的初始类型。
@@ -107,7 +117,7 @@ PlatformEventEnvelope(eventId, eventType, schemaVersion, occurredAt, source, cor
 | `traceparent` | 追踪启用后必填 | 只存在于 Header。W3C Trace Context。信封不复制该值 |
 | `tracestate` | 否 | 只存在于 Header。有 `traceparent` 时按 W3C 规则传递 |
 
-`causationId`、`publishedAt`、`occurredAt`、`producer`、`subject` 和 `payload` 不以 Header 重复保存。追踪后端尚未选型，也没有接入运行环境；在追踪启用前，缺少 `traceparent` 不构成拒绝消息的理由。启用之后，生产者从当前追踪上下文写入，消费者恢复到处理上下文，但不把追踪标识当作业务幂等键。
+`causationId`、`createdAt`、`occurredAt`、`producer`、`subject` 和 `payload` 不以 Header 重复保存。Broker 记录时间只存在于 Kafka 记录元数据，不复制到 Header 或信封。追踪后端尚未选型，也没有接入运行环境；在追踪启用前，缺少 `traceparent` 不构成拒绝消息的理由。启用之后，生产者从当前追踪上下文写入，消费者恢复到处理上下文，但不把追踪标识当作业务幂等键。
 
 禁止放入 Header 或消息体：`Authorization`、Cookie、数据库密码、云凭证、连接串、访问令牌和刷新令牌。
 
@@ -191,9 +201,11 @@ Scheduler 通过 REST 请求 Task Control 创建任务，不直接发布执行 T
 
 ### 6.1 Outbox
 
-生产者在自己的数据库事务中同时提交业务状态和待发布事件。事务提交后，发布器才向 Kafka 发送。收到 Broker 确认后，才能把 Outbox 记录标为已发布。
+生产者在自己的数据库事务中同时提交业务状态和待发布事件。`createdAt` 取该事务写入 Outbox 的时间。事务提交后，发布器才向 Kafka 发送。收到 Broker 确认后，才能把 Outbox 记录标为已发布。Broker 确认时间不是 `createdAt`。
 
-发布器崩溃或确认丢失时允许再次发送同一 `eventId`。禁止只把事件放在内存或请求线程里，待数据库提交后再碰运气发送。Outbox 表结构不在本文定义。
+发布器崩溃或确认丢失时允许再次发送同一 `eventId`，并保留原来的 `createdAt`。禁止只把事件放在内存或请求线程里，待数据库提交后再发送。Outbox 表结构不在本文定义。
+
+Task Control 改变任务全局状态时，状态更新和因此产生的 Outbox 事件属于同一个本地事务。事务提交前，任务状态不得对外呈现为已变更。Worker 的本地执行记录和结果事件也在 Worker 自己的事务中一起提交。Worker 的事务不写入 Task Control 的任务状态。
 
 ### 6.2 Inbox 与 Offset
 
@@ -205,22 +217,42 @@ Scheduler 通过 REST 请求 Task Control 创建任务，不直接发布执行 T
 
 `eventId` 已存在时，本次投递视为已经处理，提交 Offset 并返回，不重复产生业务结果。Offset 提交失败会导致再投递，Inbox 必须吸收这次重复。
 
-消费者不得在业务事务提交前提交 Offset。也不得在确认已经成功处理之前向 Kafka 发送处理完成的应答。
+消费者不得在本地事务提交前提交 Offset。需要进入死信的消息，在死信发布获得 Broker 确认之前，也不得提交原 Offset。
 
-### 6.3 重复、失败、重试和死信
+### 6.3 重试、死信和分区阻塞
+
+一条记录最多处理 5 次，包含第一次处理。前一次失败后才允许下一次处理。两次处理之间等待 `min(30s, 1s × 2^(n-1))`，其中 `n` 是已经失败的次数。单次等待不超过 30 秒。第 5 次仍然失败时，不再延长等待，转入死信。
 
 | 类别 | 判定 | 处理 |
 |---|---|---|
 | 重复投递 | 相同 `eventId` 已成功处理 | 提交 Offset，不重复执行业务结果 |
-| 可重试失败 | 依赖超时、短暂不可用、锁冲突 | 进程内有限次退避重试 |
-| 不可重试失败 | Schema 不合法、Header 与信封冲突、无法解析 | 写入原 Topic 的 `.dlt`，再提交原 Offset |
-| 业务失败 | 处理已完成，业务结果是失败 | 发布对应失败事件；提交原 Offset。不把正常业务失败当作死信 |
+| 可重试失败 | 依赖超时、短暂不可用、锁冲突 | 按上述次数和退避重试。期间不提交 Offset |
+| 不可重试失败 | Schema 不合法、Header 与信封冲突、Key 与 Payload 身份不一致、无法解析 | 不占用上述业务重试次数，直接转入死信 |
+| 业务失败 | 处理已完成，业务结果是失败 | 发布对应失败事件；本地事务提交后再提交原 Offset。不把正常业务失败当作死信 |
 
-重试必须有次数上限。毒消息进入死信后，分区可以继续处理后续消息；因此死信会打断该 Key 的临时顺序。死信保留原 Key、原信封和原 Header，并增加失败分类与安全的错误码。错误文本不得包含凭证、原始密钥或无界堆栈。
+死信发布规则：
 
-### 6.4 重放与顺序边界
+1. 死信记录保留原 Key、原信封和原 Header，并增加失败分类与安全错误码。错误文本不得包含凭证、原始密钥或无界堆栈。
+2. 生产者必须收到 Broker 对死信记录的确认，死信发布才算完成。
+3. 只有死信确认之后，才提交原 Topic 的 Offset。
+4. 死信发布失败、超时或确认丢失时，不提交原 Offset。消费者按同一退避上限重试死信发布，不得把原记录当作已经处理。
 
-重放保持原 `eventId`。纠正后的新事实使用新 `eventId` 和新的 `causationId`，不能覆盖旧事实。
+分区阻塞规则：
+
+- 同一分区按记录顺序处理。当前记录未提交 Offset 前，该分区的后续记录不得被确认或跳过。
+- 可重试期间、等待死信确认期间，阻塞范围只限于这条记录所在的分区。
+- 其他分区继续消费。
+- 禁止在死信确认前把 Offset 前移到失败记录之后。
+
+死信会把该记录移出主 Topic 的连续顺序。该 Key 的后续消息可以继续处理；被移出的记录只能通过显式重放回到处理路径。首期不另建重试 Topic。
+
+### 6.4 重放、审计与顺序边界
+
+重放保持原 `eventId`、`occurredAt`、`createdAt` 和 `payload`。纠正后的新事实使用新的 `eventId` 和新的 `causationId`，不能覆盖旧事实。
+
+人工重放必须先留下审计记录，再重新发布。审计记录至少包含操作者、操作时间、原因、`eventId`、来源 Topic 和来源 Offset。审计记录不属于事件 Payload，也不能代替幂等判断。
+
+重放后的消息仍以 `eventId` 进入 Inbox。已经成功应用的事件再次重放时不产生第二次业务结果。执行结果的重放仍须经过第 6.5 节的校验，不能因为是人工重放就绕过重复、迟到或旧 attempt 规则。
 
 顺序只存在于同一 Topic、同一 Key 的连续成功消费。以下情况都没有全局顺序：
 
@@ -231,20 +263,55 @@ Scheduler 通过 REST 请求 Task Control 创建任务，不直接发布执行 T
 
 Worker 不能根据消息到达顺序宣布任务的全局状态。只有 Task Control 能根据已接受的事实推进任务状态。
 
+### 6.5 执行结果与任务状态
+
+Worker 只通过 `task.execution.succeeded` 或 `task.execution.failed` 报告一次尝试的执行结果。领取、续租、心跳、取消和查询走 REST。REST 不提交执行结果，也不修改任务全局状态。
+
+Task Control 收到结果事件后，按下列顺序校验。任一校验失败都不得把全局状态改成 Worker 所报告的结果。
+
+| 顺序 | 校验 | 不满足时 |
+|---|---|---|
+| 1 | `eventId` 是否已经处理 | 按重复投递提交 Offset，不再次改变状态 |
+| 2 | 消息 Key、`subject` 和 Payload 中的 `taskId` 是否一致且任务存在 | 视为不可重试失败，转入死信，不改变状态 |
+| 3 | `attemptId` 是否属于该 `taskId` | 同上 |
+| 4 | `attemptId` 是否仍是该任务当前授予的执行尝试 | 旧 attempt。持久化拒绝记录，不改变全局状态，然后提交 Offset |
+| 5 | `occurredAt` 是否落在该 attempt 被授予的租约区间内 | 过期结果。持久化拒绝记录，不改变全局状态，然后提交 Offset |
+| 6 | 当前全局状态是否仍接受该 attempt 的结果 | 状态已终结且结论一致时按重复结果处理；结论冲突时持久化冲突记录，不改变状态 |
+
+通过全部校验后：
+
+- 成功结果由 Task Control 按自己的状态机接受，并在同一事务中写入状态变化和后续 Outbox 事件。
+- 失败结果同样只由 Task Control 决定重试、新 attempt 或终结。失败事件本身不直接写成全局状态。
+- 同一 `attemptId` 已经有被接受的结果时，后来的另一 `eventId` 是重复结果。结论一致则不再迁移；结论冲突则只记录冲突。
+- 消费延迟不改变判定。`occurredAt` 仍在租约区间内时，即使 Task Control 消费时租约已经到期，结果仍然有效。`occurredAt` 晚于租约到期时间时，结果过期。
+
+拒绝记录和冲突记录与 Inbox 写入处于同一事务，保证再投递不会重复产生副作用。任务状态机的具体状态名、租约时长和取消流程仍由 Task Control 专项定义；本文只固定结果进入状态机之前的判定和事务边界。
+
 ## 7. Schema 兼容
 
 首期 Schema 使用 JSON Schema，由 Git 管理，放在 `platform-contracts`。不引入 Schema Registry，也不把 Schema 放进某个服务的私有源码。
 
-Payload 与服务内部 Java 实体分离。内部实体可以变化，只要已发布 Schema 仍满足兼容规则。消费者按 `eventType` 加 `schemaVersion` 选择 Schema，不按生产者的类名反序列化。
+Payload 与服务内部 Java 实体分离。消费者按 `eventType` 加 `schemaVersion` 选择 Schema，不按生产者的类名反序列化。每个已发布 Schema 设置 `additionalProperties: false`。按消息声明的版本校验时，未在该 Schema 中声明的 Payload 字段无效。
 
-兼容测试在第一份 Schema 进入仓库时成为构建门槛：
+消费者对高于自己所实现版本的未知字段必须忽略，不得仅因不认识新增可选字段而拒绝旧版本契约能够理解的消息。生产者只能发送所声明 `schemaVersion` 中列出的字段。
 
-- 同一版本的样例必须通过 Schema。
-- 相邻版本的兼容方向必须可自动判定。
-- 只增加可选字段的变更不得被误判为新的 `schemaVersion`。
-- 不兼容变更没有提升 `schemaVersion` 时，检查失败。
+| 变更 | 兼容性 | 版本处理 |
+|---|---|---|
+| 增加可选字段，且该字段不进入 `required`，不改变缺省时的既有含义 | 兼容 | 修改当前 Schema 文件，不增加 `schemaVersion` |
+| 增加必填字段 | 不兼容 | `schemaVersion` 加 1，新增文件，旧文件保持不变 |
+| 删除字段、重命名、改变类型、删除枚举值，或把可选改为必填 | 不兼容 | 同上 |
+| 旧版本文件发生任何内容变化 | 不允许 | 兼容修改只能发生在当前版本文件；旧版本文件必须保持不变 |
 
-该测试目前不存在，本文不把它写成已经启用的 CI 步骤。
+不兼容变更期间，消费者同时接受迁移窗口内仍在流通的旧 `schemaVersion`。只增加 Payload 可选字段不升级 Topic 主版本。
+
+第一份 Schema 进入仓库时，下列检查成为构建门槛。当前仓库没有 Schema 文件，因此该检查尚未启用：
+
+1. 每个版本的合法样例通过对应 Schema；缺少任一必填字段的样例失败。
+2. 含有未声明字段的样例，在其声明的 `schemaVersion` 上校验失败。
+3. 省略新增可选字段的旧样例，对更新后的当前 Schema 仍然通过。
+4. 比较当前 Schema 文件与它的上一修订：只有新增可选字段且 `required`、既有字段类型都未变化时通过；出现删除、类型变化或必填性变化时失败。
+5. 新增更高 `schemaVersion` 文件时，旧文件的内容必须不变，两个版本各自的样例只通过自己的 Schema。新版本新增必填字段时，旧样例不得通过新 Schema。
+6. 不兼容差异没有对应的新 `schemaVersion` 文件时，检查失败。
 
 ## 8. 安全和数据保护
 
@@ -288,7 +355,7 @@ Payload 与服务内部 Java 实体分离。内部实体可以变化，只要已
 
 | 编号 | 冲突 | 建议 |
 |---|---|---|
-| C1 | 应用架构的协作矩阵允许 Worker 用 REST 和 Kafka 提交执行结果。若两条通道都能改变任务状态，权威写入点会分裂 | 提议执行结果只走第 9 节的两个结果事件；REST 保留给租约、心跳、取消和查询。批准前不删除 REST 通道的既有设计 |
+| C1 | 应用架构原先把 Worker 到 Task Control 写成 REST 与 Kafka 都能提交执行结果 | 已在应用架构中澄清：执行结果只通过 Kafka 报告，REST 只保留控制操作。Topic 名称、校验细则和重试参数仍以本文提议为准，待 ADR 批准 |
 | C2 | 应用架构要求 Kafka 专项冻结 Topic。本文仍是提议，不能提前视为冻结 | 先评审并形成 ADR，再把已批准的目录回写应用架构 |
 | C3 | 总体架构的数据流示意图把 Kafka 直接连到 Pipeline/Worker，没有画出 Task Control | 保持应用架构中的 Task Control 权威路径。以后修正示意图，不按示意图绕过 Task Control |
 | C4 | 部署架构第 9 节和第 12 节仍写 MySQL、Kafka 的 Compose 尚未实现。当前 `deploy/compose/compose.infrastructure.yaml` 已包含 MySQL 8.0.46 和 Kafka 4.1.2；Redis 与 Doris 仍未进入 Compose | 以后用事实修正部署架构的现状描述。单节点 Broker 仍然不是生产 HA 方案 |
@@ -300,7 +367,7 @@ Payload 与服务内部 Java 实体分离。内部实体可以变化，只要已
 以下任务不属于本文交付：
 
 1. 评审本文并决定是否形成第 13 节的 ADR。
-2. 在批准后调整 `PlatformEventEnvelope`，并定义 JSON 序列化约定。
+2. 在批准后调整 `PlatformEventEnvelope`：使用 `createdAt` 表示 Outbox 持久化时间，不增加表示 Broker 发布时间的信封字段。
 3. 为四个首期事件添加 JSON Schema 和兼容性检查。
 4. 按批准的分区与保留参数创建 Topic 和死信 Topic，不使用 Broker 默认分区数代替 Topic 配置。
 5. 为三个已声明 Kafka 依赖的服务配置 Broker 地址、手动提交、生产者确认和序列化，并接入 Outbox/Inbox。
@@ -313,7 +380,7 @@ Payload 与服务内部 Java 实体分离。内部实体可以变化，只要已
 
 | 建议 ADR | 要决定的内容 |
 |---|---|
-| 平台事件信封与 Header 规则 | 是否批准目标字段、`source` 到 `producer` 的调整，以及 Header 与信封的一致性规则 |
+| 平台事件信封与 Header 规则 | 是否批准目标字段、`createdAt` 与 Broker 记录时间的区分、`source` 到 `producer` 的调整，以及 Header 与信封的一致性规则 |
 | 首期不引入 Schema Registry | 是否确认 JSON Schema 由 Git 和 `platform-contracts` 管理 |
 | 投递语义 | 是否确认至少一次、消费幂等、可重放，并明确拒绝跨 MySQL、Kafka、Doris 的端到端 Exactly Once |
 | 首期 Topic 目录与结果通道 | 是否批准四个 Topic、Key、消费组，以及执行结果只通过 Kafka 回传 |
@@ -325,12 +392,12 @@ Task Control 状态机、租约和取消语义仍应单独形成设计，不放�
 - 四个 Topic 的生产分区数、副本数、最小同步副本、保留时长和死信保留时长。
 - UUID v7 是否升级为唯一允许的 `eventId` 格式。
 - 原始报文进入 Payload 的大小阈值，以及存储引用的具体地址形式。
-- 进程内可重试次数、退避间隔，以及死信是否还需要单独的重试 Topic。
 - 追踪实现选定之前，`traceparent` 的采样和跨异步边界规则。
-- 执行结果在 ADR 批准前是否暂时保留 REST 提交通道。
+- Task Control 状态名、租约时长和取消迁移。本文只规定结果进入状态机前的校验和事务边界。
 
 ## 15. 版本记录
 
 | 版本 | 状态 | 说明 |
 |---|---|---|
 | V1.0 | 提议 / 未实现 | 建立统一信封、Header、命名、首期 Topic 目录、可靠性和 Schema 规则 |
+| V1.0 评审修订 1 | 提议 / 未实现，待 ADR | 区分 `createdAt` 与 Broker 记录时间；固定重试、死信确认和分区阻塞；补充执行结果校验；把 Schema 兼容写成可自动检查的规则 |

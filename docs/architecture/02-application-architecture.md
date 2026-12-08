@@ -114,14 +114,15 @@
 | Ingestion | Kafka | Kafka | 发布接入成功事件/待处理消息 |
 | Scheduler | Task Control | REST | 请求创建计划任务实例 |
 | Task Control | Kafka | Kafka | 发布任务执行命令 |
-| Worker | Task Control | REST + Kafka 事件 | 领取/续租或提交执行结果；发布状态事件 |
+| Worker | Task Control | REST | 领取、续租、心跳、取消和查询。这些控制操作不提交执行结果，也不修改任务全局状态 |
+| Worker | Task Control | Kafka 事件 | 报告一次尝试的执行结果。只有 Task Control 可以据此决定全局状态 |
 | Worker | Pipeline | REST（按需） | 读取指定版本处理定义；可由任务消息携带版本引用 |
 | Worker | Resource | REST（按需） | 获取经授权的连接配置/凭证引用 |
 | Worker | Doris | 数据库协议/受控写入组件 | 写入 ODS/DWD 等目标数据层 |
 | Data Service | Doris | 数据库协议 | 执行授权查询 |
 | 各服务 | Observability 基础设施 | OTLP/日志/指标协议等 | 输出日志、指标和追踪 |
 
-协议选择应保持简单：REST 负责同步请求，Kafka 负责异步事件和任务分发。不要为了“全部异步”把简单查询事件化，也不要为了“实现简单”让 Worker 与控制面形成长时间同步调用链。
+协议选择应保持简单：REST 负责同步请求和控制操作，Kafka 负责异步事件、任务分发和执行结果报告。不要为了“全部异步”把简单查询事件化，也不要为了“实现简单”让 Worker 与控制面形成长时间同步调用链。Topic 名称、重试参数和 Schema 仍以[事件契约与 Kafka 消息规范 V1.0](04-event-contract-and-kafka.md)的提议为准，待 ADR 批准，本文不把该提议冻结为已批准决策。
 
 ## 5. 首期订单、支付、退款数据链路
 
@@ -150,7 +151,7 @@ flowchart LR
 2. Ingestion 校验来源身份、基本格式、来源事件标识和幂等键，登记接收记录并确保原始内容可追溯。
 3. 接入记录与待发布事件应采用可靠发布机制（首期可采用 MySQL Inbox/Outbox 模式或等效实现），避免“数据库已登记但 Kafka 未发布”造成永久丢失；不能仅依赖内存后再发 Kafka。
 4. Task Control 根据接入事件和处理策略创建任务实例，维护唯一权威状态，并将执行命令发布到 Kafka。
-5. Worker 按任务固定的 Pipeline/契约版本和 Resource 引用执行处理，产出 ODS、DWD 等目标数据并反馈结果。
+5. Worker 按任务固定的 Pipeline/契约版本和 Resource 引用执行处理，产出 ODS、DWD 等目标数据，并通过 Kafka 事件报告本次尝试的结果。
 6. 后续汇总和数据集发布按数仓分层规则推进；Data Service 提供授权查询，不参与写入链路。
 7. 失败消息、任务重试和人工重放必须保留原始事件关联，不能覆盖或丢失原始接收记录。
 
@@ -183,7 +184,9 @@ flowchart LR
 - Task Control 对重复触发、重复创建任务和迟到结果有确定处理规则。
 - Worker 执行超时或进程退出后，由 Task Control 根据租约/心跳和重试策略决定是否重新分发。
 - 重试必须区分可重试错误、不可重试错误和人工处置错误；设置次数上限与退避策略。
-- 事件发布使用 Outbox 或等效可靠机制；消费者使用 Inbox/去重记录或等效机制。具体实现细节在工程基线确定。
+- 事件发布使用 Outbox 或等效可靠机制；消费者使用 Inbox/去重记录或等效机制。业务状态变更与待发布事件在同一本地事务提交。消费者在本地处理提交完成前不提交 Offset；必须进入死信的消息，要等死信发布确认后才提交原 Offset。
+- Task Control 接受执行结果前校验任务、尝试、当前状态和执行权。重复结果、迟到结果和旧 attempt 的结果不得直接改写全局任务状态。Worker 只报告结果。
+- 重试次数、退避时间和 Schema 兼容细则属于事件契约提议，待 ADR 批准。Outbox/Inbox 的表结构仍未确定。
 
 ### 6.3 故障隔离
 
@@ -218,7 +221,7 @@ flowchart TB
 规则：
 1. Gateway 是入口，不成为所有服务的业务依赖中心；服务间内部调用不应绕回 Gateway。
 2. Scheduler 可以调用 Task Control 创建任务，但 Task Control 不反向调用 Scheduler 获取任务状态。
-3. Task Control 通过 Kafka 分发执行命令；Worker 反馈结果，Task Control 决定全局状态。
+3. Task Control 通过 Kafka 分发执行命令；Worker 通过 Kafka 事件报告执行结果，Task Control 决定全局状态。
 4. Worker 只依赖公开的 Pipeline/Resource 契约，不依赖 Platform、Identity 的内部实现。
 5. Pipeline 定义服务不直接调用 Worker；它发布版本化定义，Worker 按任务引用读取。
 6. Data Service 只依赖已发布数据集和授权上下文，不反向依赖 Worker 或 Scheduler。
@@ -251,7 +254,7 @@ flowchart TB
 | Ingestion 原始消息持久化容量与归档策略 | 待确定 | 数据架构、部署架构 |
 | Inbox/Outbox 的具体表结构和发布实现 | 原则已确定，技术实现待确定 | 工程开发基线 |
 | REST API、错误码、鉴权传播契约 | 待定义 | API 契约专项 |
-| Kafka Topic、分区、Schema、保留与 DLQ | 待定义 | Kafka 专项 |
+| Kafka Topic、分区、Schema、保留与 DLQ | 已有提议稿，待 ADR 批准，尚未实现 | [事件契约与 Kafka 消息规范 V1.0](04-event-contract-and-kafka.md) |
 | 任务状态机、租约、重试与取消语义 | 需在实现前细化 | Task Control 设计 |
 | Doris 写入方式、ODS 物理模型和幂等策略 | 待定义 | 数据架构/Doris 专项 |
 | 可观测性组件与部署规格 | 待确定 | 部署架构/可观测性专项 |
@@ -260,7 +263,7 @@ flowchart TB
 
 - 上位约束：[新工程总体架构设计 V1.0](01-overall-architecture.md)。
 - 本文是应用服务边界、数据所有权和通信模式的权威入口。
-- 下位专项包括：部署架构、工程结构与 Maven 模块、数据架构、API 契约、Kafka 消息契约、Task Control 状态机。
+- 下位专项包括：部署架构、工程结构与 Maven 模块、数据架构、API 契约、[事件契约与 Kafka 消息规范 V1.0](04-event-contract-and-kafka.md)、Task Control 状态机。Kafka 文档当前是提议，不是已批准决策。
 - 下位文档可以细化本文；如需改变已确认边界，必须先形成架构决策记录并同步更新本文和上位总体架构。
 
 ## 11. 版本记录
@@ -268,3 +271,4 @@ flowchart TB
 | 版本 | 状态 | 说明 |
 |---|---|---|
 | V1.0 | 当前基线 | 建立 12 个逻辑服务边界、首期部署建议、数据所有权、通信原则和首期业务链路 |
+| V1.0 澄清 | 当前基线 | 明确执行结果走 Kafka、控制操作走 REST，并重申 Task Control 的状态权威和 Outbox/Inbox 事务边界。不批准 Kafka 专项中的 Topic 与重试参数 |

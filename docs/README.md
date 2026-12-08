@@ -63,7 +63,7 @@
 | [新工程总体架构设计 V1.0](architecture/01-overall-architecture.md) | 总体分层、Control Plane / Execution Plane、候选服务边界、技术方向、业务闭环和实施路线 | V1.0 基线 |
 | [应用架构设计 V1.0](architecture/02-application-architecture.md) | 逻辑服务职责、数据所有权、REST/Kafka 通信、首期部署单元建议和业务数据链路 | V1.0 基线（部署组合待验证） |
 | [部署架构设计 V1.0](architecture/03-deployment-architecture.md) | 首期部署单元、网络分区、持久化、安全、健康检查、扩缩容和演进路径 | V1.0 基线（生产参数待验证） |
-| [事件契约与 Kafka 消息规范 V1.0](architecture/04-event-contract-and-kafka.md) | 平台内部事件信封、Kafka Header、Topic 目录、投递语义和 Schema 兼容规则 | 提议 / 未实现 |
+| [事件契约与 Kafka 消息规范 V1.0](architecture/04-event-contract-and-kafka.md) | 平台内部事件信封、Kafka Header、Topic 目录、投递语义和 Schema 兼容规则 | 提议 / 未实现，待 ADR |
 
 ### 工程开发权威文档
 
