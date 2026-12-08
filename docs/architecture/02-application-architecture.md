@@ -169,11 +169,11 @@ flowchart LR
 ### 6.1 任务执行契约
 
 任务执行消息至少应引用：
-- taskId、attemptId、任务类型；
-- sourceId / sourceEventId 或可追溯的输入批次标识；
-- pipelineId 与不可变 pipelineVersion；
+- `taskId`、`attemptId`、单调递增且由 Task Control 授予的 `fencingToken`、任务类型；
+- `sourceId` / `sourceEventId` 或可追溯的输入批次标识；
+- `pipelineId` 与不可变 `pipelineVersion`；
 - 目标数据集/层及必要的资源引用；
-- correlationId、traceId、创建时间和契约版本。
+- `leaseExpiresAt`（执行授权租约信息）、`correlationId`、`createdAt` 和 Payload `schemaVersion`。追踪上下文使用 W3C `traceparent` Header，不以 `traceId` 替代 `correlationId`。
 
 消息不应携带明文凭证。配置在任务创建时解析为受控版本或引用；执行期间不得静默切换到最新配置。
 
