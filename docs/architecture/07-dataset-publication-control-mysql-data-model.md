@@ -202,6 +202,7 @@ erDiagram
 约束与索引：
 - PK：validation_run_id。
 - UQ：uq_validation_intent_run(write_intent_id, validation_run_id)，供 Intent 固定选定 Run。
+- FK（建表后补齐）：(write_intent_id, selected_validation_run_id) -> dataset_validation_run(write_intent_id, validation_run_id)，确保 Intent 不能选择其他 Intent 的验证结果。
 - IDX：idx_validation_intent_created(write_intent_id, created_at)。
 - IDX：idx_validation_intent_result(write_intent_id, result, completed_at)。
 - FK：write_intent_id -> dataset_write_intent，RESTRICT。
@@ -260,8 +261,8 @@ erDiagram
 - UQ：uq_dataset_version_dataset_id(dataset_id, dataset_version_id)，供复合外键保证 Dataset 归属。
 - IDX：idx_dataset_version_manifest(manifest_id)。
 - FK：write_intent_id -> dataset_write_intent，RESTRICT。
+- FK（建表后补齐）：(dataset_id, write_intent_id) -> dataset_write_intent(dataset_id, write_intent_id)，确保创建该版本的 Intent 属于同一 Dataset。
 - FK（建表后补齐）：(write_intent_id, manifest_id) -> dataset_output_manifest(write_intent_id, manifest_id)，确保 Dataset Version 使用该 Intent 登记的 Manifest。
-- UQ：uq_publication_dataset_id(dataset_id, publication_id)，供 Pointer 复合外键引用（在 Publication 表定义中）。
 - dataset_version、Manifest、Schema、Contract 关联一经创建不可更新。
 
 候选版本创建和 Publication PREPARED 可在一个事务内登记。COMMITTED 之前 Data Service 不得查询候选版本。历史版本不能原地覆盖。
