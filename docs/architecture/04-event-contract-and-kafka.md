@@ -76,7 +76,7 @@
 - 在同一 Topic 主版本内，只允许增加可选信封字段；旧消费者必须忽略不认识的信封字段。该规则必须通过真实反序列化配置和契约测试验证，不能只依赖文档约定。
 - 新增必填信封字段、删除/重命名既有字段、改变既有字段含义或改变既有字段类型，均属于不兼容传输契约变化：必须先形成 ADR，再升级 Topic 主版本并按独立迁移流程发布。
 - 新增可选信封字段不改变 Payload 的 `schemaVersion`。Payload Schema 的严格字段约束只作用于 `payload`；信封层必须允许未识别的可选字段。
-- Kafka Header 中已定义的必填字段不得静默删除或改变含义。新增可选 Header 必须允许旧消费者忽略；重复出现的身份 Header 仍必须与信封逐字节一致。
+- Kafka Header 中已定义的必填字段不得静默删除或改变含义；新增必填 Header 或改变既有 Header 的必填性也属于不兼容传输变化，必须先形成 ADR 并升级 Topic 主版本。新增可选 Header 必须允许旧消费者忽略；重复出现的身份 Header 仍必须与信封逐字节一致。
 
 三个时间彼此独立：
 
@@ -337,7 +337,24 @@ Kafka 原始记录的物理身份固定为：
 
 平台 `groupId` 字符集不包含斜杠，Cluster ID/Topic ID 使用其规范 UUID 文本，Partition/Offset 使用无前导零的十进制文本，因此该身份串无字段边界歧义。同一消费组对同一 Kafka 记录必须生成相同 `dltRecordId`；不同消费组、Topic 重建或新集群中的同名 Topic 必须生成不同标识。不能仅用 Topic 名、Partition、Offset 或业务 `eventId` 作为 DLT 唯一身份。
 
-死信记录保留原 Kafka Key、原始 Value 字节和全部原始 Header（包括重复 Header 及其顺序），并追加保留命名空间 `x-dp-dlt-*` 的转发元数据 Header。首期保留的元数据至少包括 `dltRecordId`、来源消费组 ID、来源 Cluster ID、来源 Topic ID、来源 Topic 名、Partition、Offset、可解析的 `eventId`、失败分类、稳定错误码、首次失败时间和普通处理尝试数。正常事件生产者不得使用 `x-dp-dlt-*` 保留 Header 名称。不得写入凭证、原始密钥或无界堆栈。
+死信记录保留原 Kafka Key、原始 Value 字节和全部原始 Header（包括重复 Header 及其顺序），并追加保留命名空间 `x-dp-dlt-*` 的转发元数据 Header。首期 Header 名称固定如下：
+
+| DLT Header | 含义 | 必填 |
+|---|---|---|
+| `x-dp-dlt-record-id` | 确定性 DLT 处置身份 | 是 |
+| `x-dp-dlt-source-consumer-group-id` | 原始消费组 ID | 是 |
+| `x-dp-dlt-source-cluster-id` | 来源 Kafka Cluster ID | 是 |
+| `x-dp-dlt-source-topic-id` | 来源 Kafka Topic ID | 是 |
+| `x-dp-dlt-source-topic` | 来源 Topic 名称，供运维识别 | 是 |
+| `x-dp-dlt-source-partition` | 来源分区号，十进制文本 | 是 |
+| `x-dp-dlt-source-offset` | 来源 Offset，十进制文本 | 是 |
+| `x-dp-dlt-event-id` | 可解析的原事件 ID | 否 |
+| `x-dp-dlt-failure-class` | 稳定失败分类 | 是 |
+| `x-dp-dlt-error-code` | 稳定错误码 | 是 |
+| `x-dp-dlt-first-failed-at` | 首次分类失败或处理租约失效时间 | 是 |
+| `x-dp-dlt-processing-attempt-count` | 普通消费处理已开始的尝试数 | 是 |
+
+Header 值使用 UTF-8；Partition、Offset 和尝试数使用无前导零的十进制文本。正常事件生产者不得使用 `x-dp-dlt-*` 保留 Header 名称。不得写入凭证、原始密钥或无界堆栈。
 
 死信发布与原 Offset 提交不是天然原子操作。首期采用至少一次转发，明确允许物理重复，不假设跨 Topic 发布和源 Offset 提交具备原子性：
 
