@@ -398,7 +398,7 @@ Worker 只通过 `task.execution.succeeded` 或 `task.execution.failed` 报告�
 
 Task Control 是执行权和任务状态的唯一权威。租约时间使用 Task Control 所在数据库/服务端的权威时钟计算；Worker 本地时钟只用于日志和诊断，不作为授权依据。
 
-**数据写入边界：** `fencingToken` 能阻止旧 attempt 的结果事件推进任务全局状态，但它不会自动撤销 Worker 已经对 Doris 或其他外部系统产生的写入。Worker 的输出必须先按 `taskId + attemptId` 隔离为不可变/暂存结果；在 Task Control 接受该 attempt 结果之前，不得覆盖对外可见的最终数据集。若某个写入目标必须原位更新，则写入端也必须校验并拒绝旧 `fencingToken`。具体 Doris 暂存、发布和回滚协议由数据写入专项定义。
+**数据写入边界：** `fencingToken` 能阻止旧 attempt 的结果事件推进任务全局状态，但它不会自动撤销 Worker 已经对 Doris 或其他外部系统产生的写入。Worker 的输出必须先按 `taskId + attemptId` 隔离为不可变/暂存结果；在 Task Control 接受该 attempt 结果之前，不得覆盖对外可见的最终数据集。若某个写入目标必须原位更新，则写入端也必须校验并拒绝旧 `fencingToken`。Task Control 接受执行结果只表示接受该 attempt 的执行结论，不等同于数据集已经发布或对外可见；最终可见性必须由数据写入专项定义的显式发布动作控制。具体 Doris 暂存、发布和回滚协议由数据写入专项定义；该专项完成前，不得把 `task.execution.succeeded` 当作数据已对外发布的证明。
 
 #### 执行权与重新分发规则
 
@@ -565,7 +565,7 @@ Task Control 收到结果事件后，在单个本地事务中锁定任务和当�
 | 平台事件信封与 Header 规则 | 是否批准目标字段、`createdAt` 与 Broker 记录时间的区分、`source` 到 `producer` 的调整，以及 Header 与信封的一致性规则 |
 | 首期不引入 Schema Registry | 是否确认 JSON Schema 由 Git 和 `platform-contracts` 管理 |
 | 投递语义 | 是否确认至少一次、消费幂等、可重放，并明确拒绝跨 MySQL、Kafka、Doris 的端到端 Exactly Once |
-| 首期 Topic 目录与结果通道 | 是否批准四个 Topic、Key、消费组，以及执行结果只通过 Kafka 回传 |
+| 首期 Topic 目录与结果通道 | 是否批准四个 Topic、Key、消费组，以及执行结果只通过 Kafka 回传 |\n| 执行权与结果接受 | 是否批准 Task Control 唯一授予执行权、`attemptId + fencingToken` 校验、旧令牌拒绝，以及执行结果接受与数据集对外发布分离 |
 | 消费重试、DLT 与消费组生命周期 | 是否批准普通消费重试的持久化台账、尝试上限/退避、DLT 确认与确定性身份、消费组登记和发布门禁 |
 
 Task Control 状态机、租约和取消语义仍应单独形成设计，不放进上述 Kafka ADR。
@@ -578,7 +578,7 @@ Task Control 状态机、租约和取消语义仍应单独形成设计，不放�
 - 追踪实现选定之前，`traceparent` 的采样和跨异步边界规则。
 - 普通消费重试台账、DLT 转发台账和消费组登记的物理表/配置结构、清理周期及保留期限；本文只规定逻辑身份和必须保持的状态语义。
 - 消费处理租约时长、重试台账清理条件，以及人工处置权限/审批角色；具体值须在工程基线和运维设计中验证。
-- Task Control 状态名、任务执行租约时长和取消迁移。本文只规定结果进入状态机前的校验和事务边界。
+- Task Control 状态名、任务执行租约时长和取消迁移。本文只规定结果进入状态机前的校验和事务边界。\n- Doris 暂存结果、结果清单校验、最终数据集发布/回滚及可见性切换协议；由数据写入专项定义，不能由 Kafka 成功事件隐式替代。
 
 ## 15. 版本记录
 
