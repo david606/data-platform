@@ -40,7 +40,8 @@
 适用范围：
 
 - 部署单元之间发布的业务事实和任务执行事实，首期包括 Ingestion、Task Control、Worker Runtime，以及被这些事实引用的 Pipeline、Scheduler。
-- Gateway、Identity、Platform Management、Data Service 首期不进入事件目录。以后新增事件必须先登记到第 9 节，不能另起一套信封。
+- 本次架构同步增加一组数据集发布逻辑事件提议：Platform Management 内 Registry 作为生产者，Task Control 与 Data Service 作为消费者，Worker Runtime 参与发布授权/失败协作。
+- Gateway、Identity 首期不进入事件目录；Platform Management 和 Data Service 仅因数据集发布事件进入该扩展目录，不代表它们所有内部活动都改用 Kafka。所有新增事件仍需独立 Schema、Topic/Key、消费组支持矩阵和 ADR 审查。
 
 非目标：
 
@@ -434,6 +435,29 @@ Task Control 收到结果事件后，在单个本地事务中锁定任务和当�
 
 这四项是提议目录。仓库中还没有对应的 Schema、Topic 或运行代码。
 
+### 9.1 数据集发布事件扩展提议
+
+以下是发布协议所需的逻辑事实目录。名称仅用于架构讨论，不是已批准的 eventType、Topic 名称或 Schema 文件名。最终命名、Payload Schema、Key、Topic 主版本、分区和消费组须在事件契约 ADR 中批准。
+
+| 逻辑事实 | 生产者 | 消费者 | 建议顺序键 | 必须表达的事实 |
+|---|---|---|---|---|
+| Output publication requested | Task Control | Worker Runtime | taskId | Task Control 已接受执行结果，并为特定 publicationId/attempt/fencingToken 持久化发布意图及一次性授权；重复投递必须幂等 |
+| Output publication failed | Worker Runtime | Task Control | taskId | 本次授权发布在 Registry COMMITTED 之前发生确定失败；携带 publicationId、taskId、attemptId、fencingToken 和安全失败分类，不得把不确定超时伪装成确定失败 |
+| Dataset version activated | Platform Management 内 Dataset Publication Registry | Task Control、Data Service | datasetId | Registry 已提交活动版本指针；携带 datasetId、单调 datasetVersion、publicationId、eventId 及必要的模型/范围引用；是任务成功收敛和 Data Service 投影更新的权威事实 |
+
+发布事件约束：
+
+1. Registry 只有在活动指针与发布状态在同一 Registry 本地事务中提交后，才能通过 Outbox 发布激活事实；Kafka 不负责裁决活动版本。
+2. Dataset version activated 的 Kafka Key 必须为 datasetId。事件携带单调 datasetVersion、publicationId 和 eventId；消费者在本地事务中完成 Inbox 去重与投影更新。
+3. Data Service 只允许投影版本单调前进；旧版本忽略；相同版本、相同 publicationId 视为重复；相同版本却不同 publicationId 属于一致性故障，告警并停止该 dataset 的投影推进。
+4. Task Control 消费同一权威激活事实并按 publicationId 收敛任务状态；不能依赖 Worker 的成功响应推断 Registry 已提交。
+5. Registry、Task Control、Data Service 的 Outbox/Inbox 和恢复协调器均须有持久化边界。消费者事务未提交前不得提交 Offset。
+6. 消费组支持矩阵必须覆盖已登记但暂时离线、仍保留历史 Offset 的消费组，而不只是当前在线组。新消费者未登记/未支持目标 Schema 时，禁止启用 Registry 对应 Outbox 发布。
+7. Registry 的 prepare/revoke/activate/status query 必须按 publicationId 幂等；网络超时先查询最终状态。revoke 先于 prepare 时保存 REVOKED 墓碑，阻止迟到 prepare 复活。
+8. 事件重试、DLT、分区阻塞和人工重放继续遵守本文第 6 节，不得以新增发布事件为由绕过通用可靠性规则。
+
+四项原首期事件仍为提议目录。数据集发布扩展事件同样尚未批准；仓库中尚无上述新增事件的 Schema、Topic 或生产运行代码。
+
 ## 10. 与其他架构文档的关系
 
 | 文档 | 关系 |
@@ -500,3 +524,4 @@ Task Control 状态机、租约和取消语义仍应单独形成设计，不放�
 | V1.0 | 提议 / 未实现 | 建立统一信封、Header、命名、首期 Topic 目录、可靠性和 Schema 规则 |
 | V1.0 评审修订 1 | 提议 / 未实现 | 区分 `createdAt` 与 Broker 记录时间；补充基础重试、死信确认和执行结果校验 |
 | V1.0 评审修订 2 | 提议 / 未实现，待第三轮评审 | 固定 Schema 不可变版本与 expand/contract 发布；增加 fencing token 执行权；补齐 DLT 持久化转发台账、重复识别、重试耗尽和人工处置规则 |
+| V1.0 评审修订 3 | 提议 / 未实现，待事件契约 ADR | 增加数据集发布逻辑事件、Registry Outbox、Task Control/Data Service 消费者、datasetId 顺序键与离线登记消费组门禁；不冻结最终 eventType/Topic/Schema |
