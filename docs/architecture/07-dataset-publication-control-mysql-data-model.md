@@ -108,7 +108,8 @@ erDiagram
 | contract_version | VARCHAR(128) ASCII | NOT NULL | — | 固定 Contract 版本 |
 | output_schema_version | VARCHAR(128) ASCII | NOT NULL | — | 输出 Schema 版本 |
 | expected_pointer_revision | BIGINT UNSIGNED | NOT NULL | IDX | 创建时固定 Pointer Revision |
-| expected_dataset_version_id | VARCHAR(64) ASCII | NULL | — | 创建时 Pointer 指向版本；初始发布为 NULL |
+| expected_dataset_version_id | VARCHAR(64) ASCII | NULL | FK复合 | 创建时 Pointer 指向版本；初始发布为 NULL |
+| selected_validation_run_id | VARCHAR(64) ASCII | NULL | FK | READY_TO_PUBLISH 后固定的通过验证 Run |
 | status | VARCHAR(32) ASCII | NOT NULL | IDX | 初始 OPEN |
 | state_revision | BIGINT UNSIGNED | NOT NULL DEFAULT 0 | — | Intent 状态迁移序号 |
 | created_at | DATETIME(6) | NOT NULL | IDX | 服务端创建时间 |
@@ -121,6 +122,8 @@ erDiagram
 - UQ：uq_intent_caller_idempotency(caller_scope, idempotency_key)。两列 NOT NULL，避免 NULL 绕过唯一约束。
 - IDX：idx_intent_dataset_status_created(dataset_id, status, created_at)。
 - IDX：idx_intent_task_attempt(task_id, attempt_id)。
+- UQ：uq_intent_dataset_id(dataset_id, write_intent_id)，供同 Dataset 复合外键引用。
+- FK（建表后补齐）：(dataset_id, expected_dataset_version_id) -> dataset_version(dataset_id, dataset_version_id)；selected_validation_run_id -> dataset_validation_run(validation_run_id)。初始 Pointer 版本为空时复合 FK 不检查该行。
 - 不可变列：dataset_id、task_id、attempt_id、fencing_token、caller_scope、idempotency_key、request_hash、Pipeline/Input/Contract/Schema 固定版本及预期 Pointer 字段创建后不可更新。仅 status、state_revision、updated_at、terminal_at 可按状态机变更。
 
 ### 4.2 dataset_output_manifest
@@ -140,6 +143,7 @@ erDiagram
 约束与索引：
 - PK：manifest_id。
 - UQ：write_intent_id，保证一个 Intent 仅有一个正式 Manifest。
+- UQ：uq_manifest_intent_id(write_intent_id, manifest_id)，供下游复合外键确保 Manifest 确实属于该 Intent。
 - IDX：idx_manifest_digest(manifest_digest)，用于摘要定位/审计，不是跨 Intent 去重约束。
 - FK：write_intent_id -> dataset_write_intent，ON DELETE RESTRICT。
 
@@ -197,12 +201,14 @@ erDiagram
 
 约束与索引：
 - PK：validation_run_id。
+- UQ：uq_validation_intent_run(write_intent_id, validation_run_id)，供 Intent 固定选定 Run。
 - IDX：idx_validation_intent_created(write_intent_id, created_at)。
 - IDX：idx_validation_intent_result(write_intent_id, result, completed_at)。
-- FK：write_intent_id -> dataset_write_intent；manifest_id -> dataset_output_manifest，均 RESTRICT。
+- FK：write_intent_id -> dataset_write_intent，RESTRICT。
+- FK（建表后补齐）：(write_intent_id, manifest_id) -> dataset_output_manifest(write_intent_id, manifest_id)，确保 Run 引用的 Manifest 属于同一 Intent。
 - 计数必须非负；PASSED 必须无失败/不确定的必需规则。
 
-验证结果不可覆盖；重试必须新建 Validation Run。进入 READY_TO_PUBLISH 时，Intent 必须引用一个明确的 PASSED Run，且其 Manifest Digest、Contract Version 和 Rule Set Version 与 Intent 固定值一致。现有逻辑模型缺少 selected_validation_run_id；建议在 Intent 增加该列及 FK，避免仅靠查询“最新一条”判断。该列是正式 DDL 前必须解决的模型缺口。
+验证结果不可覆盖；重试必须新建 Validation Run。进入 READY_TO_PUBLISH 时，Intent.selected_validation_run_id 必须指向一个明确的 PASSED Run，且其 Manifest Digest、Contract Version 和 Rule Set Version 与 Intent 固定值一致。该列在本设计中作为 Intent 的正式字段；因 Intent 与 Validation Run 互相引用，FK 在两张表创建后通过 ALTER TABLE 补齐，禁止以查询“最新一条”代替显式选择。
 
 ### 4.5 dataset_validation_rule_result
 
@@ -253,7 +259,9 @@ erDiagram
 - UQ：uq_dataset_version_intent(write_intent_id)。
 - UQ：uq_dataset_version_dataset_id(dataset_id, dataset_version_id)，供复合外键保证 Dataset 归属。
 - IDX：idx_dataset_version_manifest(manifest_id)。
-- FK：write_intent_id -> dataset_write_intent；manifest_id -> dataset_output_manifest，RESTRICT。
+- FK：write_intent_id -> dataset_write_intent，RESTRICT。
+- FK（建表后补齐）：(write_intent_id, manifest_id) -> dataset_output_manifest(write_intent_id, manifest_id)，确保 Dataset Version 使用该 Intent 登记的 Manifest。
+- UQ：uq_publication_dataset_id(dataset_id, publication_id)，供 Pointer 复合外键引用（在 Publication 表定义中）。
 - dataset_version、Manifest、Schema、Contract 关联一经创建不可更新。
 
 候选版本创建和 Publication PREPARED 可在一个事务内登记。COMMITTED 之前 Data Service 不得查询候选版本。历史版本不能原地覆盖。
@@ -282,12 +290,14 @@ erDiagram
 
 约束与索引：
 - PK：publication_id。
-- UQ：write_intent_id。MySQL 允许多个 NULL，因此多个 ROLLBACK 可不绑定 Intent；PUBLISH 必须由应用和 CHECK 确保非空。
+- UQ：write_intent_id。MySQL 允许多个 NULL，因此多个 ROLLBACK 可不绑定 Intent；PUBLISH 必须由 CHECK/服务端校验确保非空。
+- UQ：uq_publication_dataset_id(dataset_id, publication_id)，供 Pointer 复合外键确保当前 Publication 属于同一 Dataset。
 - IDX：idx_publication_dataset_created(dataset_id, created_at)。
 - IDX：idx_publication_dataset_status(dataset_id, status)。
 - IDX：idx_publication_target(dataset_id, target_dataset_version_id)。
 - FK：(dataset_id, target_dataset_version_id) -> dataset_version(dataset_id, dataset_version_id)，RESTRICT。
 - FK：write_intent_id -> dataset_write_intent，RESTRICT。
+- FK（建表后补齐）：(dataset_id, write_intent_id) -> dataset_write_intent(dataset_id, write_intent_id)，确保 PUBLISH 的 Intent 属于同一 Dataset；(dataset_id, previous_dataset_version_id) -> dataset_version(dataset_id, dataset_version_id)，确保前一版本归属正确。
 - PUBLISH/ROLLBACK 字段组合由 CHECK + 服务端校验；目标历史版本必须存在且通过恢复资格检查。
 - 同一 publication_id 重试：request_hash 相同返回原记录；不同则拒绝。由于 publication_id 是 PK，不需额外幂等表。
 
@@ -306,7 +316,7 @@ erDiagram
 约束与索引：
 - PK：dataset_id。
 - FK：(dataset_id, current_dataset_version_id) -> dataset_version(dataset_id, dataset_version_id)，RESTRICT；NULL 表示尚未发布。
-- FK：current_publication_id -> dataset_publication(publication_id)，RESTRICT。
+- FK：(dataset_id, current_publication_id) -> dataset_publication(dataset_id, publication_id)，RESTRICT，确保当前 Publication 属于同一 Dataset。
 - CHECK：revision=0 时当前版本和 Publication 均为 NULL；revision>0 时二者均非 NULL。CHECK 仅作辅助，事务仍须保证一致。
 - 不提供“按 Dataset 取最大版本/最新记录”的替代权威。
 
@@ -556,11 +566,12 @@ COMMIT;
 
 - Manifest -> Intent。
 - Manifest Object -> Manifest。
-- Validation Run -> Intent、Manifest。
+- Validation Run -> Intent，以及 (write_intent_id, manifest_id) -> Manifest 复合外键。
 - Rule Result -> Validation Run。
-- Dataset Version -> Intent、Manifest。
-- Publication -> Intent（可空）、目标 Dataset Version（复合键）。
-- Pointer -> 当前 Dataset Version（复合键）、当前 Publication。
+- Dataset Version -> Intent，以及 (write_intent_id, manifest_id) -> Manifest 复合外键。
+- Publication -> Intent（可空，复合键校验 Dataset）、目标/前一 Dataset Version（复合键）。
+- Pointer -> 当前 Dataset Version 和当前 Publication（均以 dataset_id 组成复合外键）。
+- Intent -> expected Dataset Version（复合键）及 selected Validation Run（单列外键）；这些循环引用在相关表创建后补齐。
 
 统一使用 ON DELETE RESTRICT，不使用 CASCADE，避免清理父记录时级联删除审计/版本事实。
 
@@ -590,7 +601,7 @@ COMMIT;
 
 ### 9.2 建表顺序
 
-1. dataset_write_intent
+1. dataset_write_intent（先不创建指向尚不存在表的循环外键）
 2. dataset_output_manifest
 3. dataset_manifest_object
 4. dataset_validation_run
@@ -599,7 +610,8 @@ COMMIT;
 7. dataset_publication
 8. dataset_published_pointer
 9. dataset_publication_state_transition
-10. 父表创建完成后补齐可选复合外键/触发器（若采用）
+10. 使用 ALTER TABLE 补齐 Intent ↔ Validation Run、Intent/Version ↔ Manifest、Publication/Pointer ↔ Dataset/Version 的循环或复合外键
+11. 创建不可变性触发器（若最终采用）
 
 实际顺序按 FK 依赖拓扑调整；Pointer 依赖 Publication 和 Dataset Version，因此必须晚于两者。
 
@@ -668,7 +680,7 @@ COMMIT;
 | 问题 | 当前建议 | 冻结前需要的证据/决定 |
 |---|---|---|
 | 平台统一 ID 格式 | 暂用 VARCHAR(64) ASCII | 对照全工程 ID 契约；若统一 UUID 再评估 BINARY(16) |
-| 选定 Validation Run | Intent 增加 selected_validation_run_id 及 FK，或候选发布快照 | 明确多次验证后哪次结果允许发布；禁止查询“最新一条”推断 |
+| 选定 Validation Run | Intent.selected_validation_run_id + FK（本设计已纳入） | DDL 通过 ALTER TABLE 补齐循环 FK；实现需验证只允许选定 PASSED Run |
 | Publication 前一版本 FK | 由 Pointer 锁定读取并校验，必要时增加复合 FK | 确定初始 NULL 和同 Dataset 约束实现 |
 | Manifest/审计不可变性 | 运行账号权限 + 拒绝 UPDATE/DELETE 触发器 | 确认迁移账号/运行账号分离和触发器管理策略 |
 | Migration/Runtime 账号 | 建议分离 | 现有 U03 仅验证独立 Schema 连接，尚未验证最小运行权限 |
