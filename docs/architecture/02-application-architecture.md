@@ -173,7 +173,7 @@ flowchart LR
 - `sourceId` / `sourceEventId` 或可追溯的输入批次标识；
 - `pipelineId` 与不可变 `pipelineVersion`；
 - 目标数据集/层及必要的资源引用；
-- `leaseExpiresAt`（执行授权租约信息）、`correlationId`、`createdAt` 和 Payload `schemaVersion`。追踪上下文使用 W3C `traceparent` Header，不以 `traceId` 替代 `correlationId`。
+- `leaseExpiresAt`（执行授权租约信息）、`correlationId`、`createdAt` 和 Payload `schemaVersion`。业务链路关联使用 `correlationId`；分布式追踪上下文通过 W3C `traceparent` Header 传播。两者用途不同，不得互相替代。
 
 消息不应携带明文凭证。配置在任务创建时解析为受控版本或引用；执行期间不得静默切换到最新配置。
 
