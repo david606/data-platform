@@ -79,7 +79,7 @@ Validation Result 是不可变记录，不复用同一记录覆盖新结果：
 - `FAILED`：至少一条必需规则失败。
 - `INDETERMINATE`：依赖服务不可用、超时或无法确认对象状态；不等价于通过，也不应直接判定数据内容错误。
 
-`INDETERMINATE` 可以通过新的 Validation Run 重试；每次重试生成新的 `validationRunId`，并固定同一 Manifest Digest、Dataset Contract Version 和规则集版本。只有最新且与当前 Intent 绑定的必需验证结果为 `PASSED`，Intent 才能进入 `READY_TO_PUBLISH`。
+`INDETERMINATE` 可以通过新的 Validation Run 重试；每次重试生成新的 `validationRunId`，并固定同一 Manifest Digest、Dataset Contract Version 和规则集版本。进入 `READY_TO_PUBLISH` 前，Publication Control 必须在 Intent 上显式固定一个 `selected_validation_run_id`；该 Run 必须属于当前 Intent、结果为 `PASSED`，且 Manifest Digest、Contract Version、Rule Set ID/Version 与 Intent 固定值完全一致。不得以“最新一条”查询结果隐式决定发布资格；后续验证重试若要替换选定结果，必须通过明确状态机命令重新选择并留下审计。
 
 ### 3.3 Publication 状态
 
@@ -92,7 +92,7 @@ Validation Result 是不可变记录，不复用同一记录覆盖新结果：
 
 `PREPARED` 不是可见状态。Data Service 不得返回 PREPARED 的 Dataset Version。`COMMITTED` 与 Published Pointer 更新必须同一事务提交，不允许先写指针后补发布记录，或相反。
 
-回滚也创建新的 Publication，记录 `publicationType=ROLLBACK`，指向一个仍保留且验证有效的历史 Dataset Version；不得删除或改写历史 Publication。
+回滚也创建新的 Publication，记录 `publicationType=ROLLBACK`，指向一个仍保留、`content_state=AVAILABLE` 且满足当前恢复策略的历史 Dataset Version；不得删除或改写历史 Publication，也不得将历史版本改写成新版本。
 
 ## 4. 状态迁移规则
 
@@ -341,10 +341,11 @@ Pointer 初始化应在 Dataset 发布能力启用时建立一行：current_data
 1. 读取并锁定该 Dataset 的 Pointer 行，或使用带 Revision 前置条件的条件更新实现 CAS；
 2. 确认当前 Revision/前一版本仍等于 Intent 固定的预期值；
 3. 将对应 Publication 从 PREPARED 更新为 COMMITTED；
-4. 更新 Pointer 的 Dataset Version、Publication ID，并将 Revision 加一；
-5. 将 Write Intent 更新为 PUBLISHED；
-6. 写入状态迁移/审计记录；
-7. 一次提交事务。
+4. 将目标 Dataset Version 从 PREPARED 更新为 AVAILABLE（必须影响一行；回滚目标历史版本已为 AVAILABLE，不做原位状态改写）；
+5. 更新 Pointer 的 Dataset Version、Publication ID，并将 Revision 加一；
+6. 将 Write Intent 更新为 PUBLISHED；
+7. 写入状态迁移/审计记录；
+8. 一次提交事务。
 
 若条件更新影响行数不是 1，必须回滚事务并裁决为 Pointer 冲突。Pointer、Publication Record、Intent 终态和同事务审计不得出现部分提交。禁止把 Doris 物理写入放进 MySQL 事务中，也不声称存在跨 MySQL/Doris 分布式事务。
 
