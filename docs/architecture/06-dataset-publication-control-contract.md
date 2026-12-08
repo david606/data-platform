@@ -98,7 +98,7 @@ Validation Result 是不可变记录，不复用同一记录覆盖新结果：
 
 ### 4.1 创建 Intent
 
-创建时必须校验 Dataset 存在且可写、调用身份具有权限、任务执行身份字段完整、Pipeline/输入/Schema 版本固定。创建时读取当前 Published Pointer，保存为 `expectedPointerRevision` 与 `expectedDatasetVersion`。
+创建时必须校验 Dataset 存在且可写、调用身份具有权限、任务执行身份字段完整、Pipeline/输入/Schema 版本固定。创建时由 Publication Control 读取当前 Published Pointer，保存为 `expectedPointerRevision` 与 `expectedDatasetVersion`。调用方可以可选提交预期 Pointer Revision 作为前置条件；未提交时以服务端创建事务读取到的当前值为准，避免调用方先读后写产生竞态。
 
 创建操作必须携带 `Idempotency-Key`。相同调用方作用域、相同幂等键和相同请求摘要返回原 `writeIntentId`；相同键但请求摘要不同，返回 `IDEMPOTENCY_KEY_REUSED`。
 
@@ -165,8 +165,7 @@ Validation Result 是不可变记录，不复用同一记录覆盖新结果：
 - `inputManifestRef`、`inputManifestDigest`
 - `schemaVersion`
 - `writeMode`
-- `expectedDatasetVersion`（允许明确表示尚无已发布版本）
-- `expectedPointerRevision`
+- 可选的 `expectedDatasetVersion` 与 `expectedPointerRevision` 条件字段（允许明确表示尚无已发布版本；未提供时由服务端读取并固定当前值）
 - `contractVersion`
 
 响应核心字段：`writeIntentId`、`datasetId`、`status`、`expectedPointerRevision`、`createdAt`。
@@ -201,7 +200,7 @@ Manifest 正文通过受控不可变引用读取，避免大对象直接进入 R
 
 `POST /internal/v1/write-intents/{writeIntentId}/publications`
 
-请求核心字段：`publicationId`、`candidateDatasetVersion`、`expectedPointerRevision`、`expectedDatasetVersion`、`validationRunId`。
+请求核心字段：`publicationId`、`expectedPointerRevision`、`expectedDatasetVersion`、`validationRunId`。候选 Dataset Version 由 Publication Control 生成并绑定 Manifest/Validation Run；调用方不得指定或复用版本号。
 
 响应返回 `publicationId`、`status`、`datasetVersion`、`pointerRevision`、`committedAt`。相同 `publicationId` 和相同请求摘要必须返回同一逻辑发布结果；相同 ID 不同请求摘要返回 `IDEMPOTENCY_KEY_REUSED`。
 
