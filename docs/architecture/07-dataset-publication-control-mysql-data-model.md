@@ -588,6 +588,9 @@ COMMIT;
 
 ### 8.1 建议建立的同 Schema 外键
 
+除以下关系外，V1 还必须建立 Publication 目标版本与 Write Intent 的复合归属约束：`(dataset_id, write_intent_id, target_dataset_version_id) -> dataset_version(dataset_id, write_intent_id, dataset_version_id)`。该外键仅在 PUBLISH 的 write_intent_id 非 NULL 时生效；ROLLBACK 的 write_intent_id 必须为 NULL，并继续由同 Dataset 的目标版本外键约束目标归属。
+
+
 - Manifest -> Intent。
 - Manifest Object -> Manifest。
 - Validation Run -> Intent，以及 (write_intent_id, manifest_id) -> Manifest 复合外键。
