@@ -44,6 +44,8 @@
 - Worker 可以持有执行尝试记录和本地状态，但任务实例的全局状态只能由 Task Control 决定。
 - Resource 的连接凭证应使用受控密钥/配置机制保存或引用，不得明文写入普通配置表、日志或事件。
 - Metadata 的首期模块归属不改变其逻辑边界；达到独立查询、写入或发布节奏后再拆分。
+- Dataset Publication Control 首期作为 U03 Platform Management 内的独立模块，不与 Metadata 的目录元数据模块合并；它是 Dataset Version、Publication Record 和 Published Pointer 的唯一写入权威。该模块与 Metadata 共部署不代表共享 Repository 或跨模块直接写表。
+- Data Service 通过发布控制模块的公开查询契约解析 Published Pointer，并在每次查询开始时固定 Dataset Version；不得自行推断最新分区/attempt，也不得绕过发布状态查询暂存数据。
 
 ### 2.2 首期建议部署单元
 
@@ -51,7 +53,7 @@
 |---|---|---|---|
 | U01 Gateway | S01 Gateway | 独立部署 | 入口流量、路由策略或安全边界需要独立扩容 |
 | U02 Identity | S02 Identity | 独立部署 | 身份安全边界和可用性要求独立 |
-| U03 Platform Management | S03 Platform + S04 Resource + S11 Metadata 模块 | 一个部署单元，内部保持三个模块和各自数据访问边界 | 元数据读写负载、资源管理发布节奏或团队边界形成独立需求 |
+| U03 Platform Management | S03 Platform + S04 Resource + S11 Metadata + Dataset Publication Control 模块 | 一个部署单元；四个模块保持独立职责、数据访问边界和权威数据所有权 | 元数据、资源管理或数据集发布的负载、可用性/安全边界或独立发布节奏形成明确需求后，再评估拆分 |
 | U04 Ingestion | S05 Ingestion | 独立部署 | 外部回调流量、接收 SLA、来源隔离和水平扩容 |
 | U05 Pipeline | S06 Pipeline | 独立部署 | 流程管理与版本发布需要独立生命周期 |
 | U06 Scheduler | S07 Scheduler | 独立部署 | 调度可用性、触发规模或调度引擎替换 |
@@ -70,6 +72,8 @@
 - 首期可以共用一个 MySQL 实例，但应按服务划分 Schema 或至少划分独立表命名空间、账号权限和迁移责任；具体方案在数据架构/工程结构专项确定。
 - 共用 MySQL 实例不等于共享数据库所有权。服务不得直接读写其他服务的表。
 - Doris 中各数仓层及数据集的写入责任按数据模型和 Pipeline/Worker 的处理契约划分；Data Service 原则上只读查询，不直接修改数仓事实数据。
+- Dataset Publication Control 在 U03 内独占发布控制状态的写权限；Metadata 维护 Dataset/字段/表/血缘目录，Data Service 维护查询授权、查询治理与访问审计。三者通过公开契约协作，不共享权威表写入权。
+- 首期受治理的数据集只通过 Data Service 对外查询；未经单独安全与架构评审，不开放 BI/报表客户端绕过 Data Service 直连 Doris 的受治理数据集访问路径。
 - Redis Key 必须带服务/业务域命名空间、定义 TTL 和所有者；禁止将 Redis 当作跨服务无契约共享状态库。
 - Kafka Topic 的生产者、消费者、Schema/事件版本、保留策略和敏感字段规则必须登记；Topic 设计在 Kafka 专项中冻结。
 
