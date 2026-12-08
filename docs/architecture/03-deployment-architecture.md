@@ -271,7 +271,7 @@ Dataset Publication Control 首期提议使用 U03 Platform Management 所属 My
 - 调试：仅将必要端口绑定到本机 loopback；禁止默认暴露全部基础设施端口。
 - 资源：提供适合开发机的默认值，但与生产配置分开维护。
 
-当前 `deploy/compose/compose.yaml` 已提供九服务与 Nacos 2.5.1 的可运行开发/集成测试编排，并由 CI 验证配置、镜像构建、服务健康、Nacos 注册和注销。完整基础设施栈、生产 HA 与生产网络策略仍属于后续交付，不应由当前 Compose 验收结果推定已完成。
+工程骨架记录了九服务与 Nacos 2.5.1 的历史 Compose/CI 验收结果；但当前分支文件静态核对发现 mysql 依赖引用缺少对应 service 定义。因此历史验收记录不能替代当前提交的 Compose 配置校验，修复 MySQL 服务定义后必须重新执行 config、启动、健康检查和清理验收。完整基础设施栈、生产 HA 与生产网络策略仍属于后续交付。
 
 ## 10. 从单机开发到多节点生产的演进
 
@@ -321,7 +321,7 @@ Dataset Publication Control 首期提议使用 U03 Platform Management 所属 My
 | Nacos Discovery 开发环境 | Nacos Server 2.5.1；九个服务使用 Discovery Starter 注册与发现 | 工程实施验收 |
 | Nacos 生产隔离 | 独立 Namespace、账号和权限，待生产接入审批与核验 | 生产部署方案 |
 | Observability 组件选型 | 待开发环境验证 | 可观测性专项 |
-| 九服务 + Nacos Docker Compose 与环境模板 | 已实现；CI 集成验收通过 | 工程骨架 |
+| 九服务 + Nacos Docker Compose 与环境模板 | 工程骨架记录有历史 CI 验收；当前分支发现 MySQL 依赖引用缺少 service 定义，需修复后重新验收 | 工程骨架 |
 | MySQL、Redis、Kafka、Doris Compose 服务 | 尚未实现；当前 Compose 对 mysql 有引用但缺少服务定义 | 基础设施落地专项 |
 | Platform Management 数据库连接与发布控制 Schema | 尚未实现 | Dataset Publication Control 契约 V1.1 |
 
