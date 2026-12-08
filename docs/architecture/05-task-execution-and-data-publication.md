@@ -1,4 +1,4 @@
-# 任务执行结果与数据集发布协议 V0.2
+# 任务执行结果与数据集发布协议 V0.3
 
 > 文档类型：架构专项提议稿
 > 状态：提议 / 未实现 / 未批准 ADR。用于第五轮架构评审，不代表当前代码具备这些能力。
@@ -16,7 +16,7 @@
 
 1. **Worker Runtime** 执行计算，将结果写入按 attempt 隔离的不可变暂存输出；不直接修改对外可见的数据集版本。
 2. **Task Control** 是任务状态和执行权的唯一权威。它接受执行结果，签发一次性数据发布授权，并决定任务最终状态。
-3. **Platform Management 内的 Metadata 模块** 增加逻辑上的 Dataset Publication Registry 职责：维护数据集已发布版本及活动版本指针；不执行 Doris 数据写入。
+3. **Platform Management 内独立的 Dataset Publication Registry 逻辑模块**：维护数据集发布状态及活动版本指针；不执行 Doris 数据写入。该模块首期与 Platform Management 同部署，但不预设归属 Metadata 元数据目录模块；独立数据表、Repository、内部 API、迁移和运行指标。
 4. **Worker Runtime 内的 Output Publisher** 使用 Task Control 授权，将已完成的暂存输出发布为一个不可变数据集版本，并请求 Registry 原子激活该版本。它是 Worker Runtime 的内部组件，不新增微服务。
 5. **Data Service** 只查询 Registry 已激活的数据集版本，不读取未发布的 attempt 暂存输出。
 
@@ -28,7 +28,7 @@
 |---|---|---|---|
 | Execution completed | Worker 已完成本次计算，并形成完整暂存输出 | Worker（报告方） | 否 |
 | Execution accepted | Task Control 校验并接受该 attempt 的执行结果 | Task Control | 否 |
-| Dataset version activated | Registry 已原子切换数据集活动版本，Data Service 可按该版本查询 | Metadata Dataset Publication Registry | 否，仍需回报 Task Control |
+| Dataset version activated | Registry 已原子切换数据集活动版本，Data Service 可按该版本查询 | Dataset Publication Registry | 否，仍需回报 Task Control |
 | Task succeeded | Task Control 已确认数据发布完成，并完成任务状态迁移 | Task Control | 是 |
 
 禁止把 Worker 的 `task.execution.succeeded` 直接解释为数据集已经对外可见，也禁止在数据集发布确认前将任务标记为最终成功。
@@ -90,7 +90,7 @@ sequenceDiagram
     participant W as Worker Runtime
     participant K as Kafka
     participant T as Task Control
-    participant M as Metadata Publication Registry
+    participant M as Dataset Publication Registry
     participant D as Doris
     participant Q as Data Service
 
@@ -251,7 +251,7 @@ Task Control 在收到取消请求后，应先进入非终态的“取消处理�
 |---|---|---|
 | Output publication requested | Task Control → Worker Runtime | 携带已接受的 publicationId、执行权和 Manifest 引用，授权一次发布 |
 | Output publication failed | Worker Runtime → Task Control | 报告物化/激活前失败；Task Control 决定重试、终止或人工处置 |
-| Dataset version activated | Metadata Registry → Task Control、Data Service | Registry 原子提交活动指针后发布权威事件；Task Control 据此完成任务，Data Service 更新只读投影；按 datasetId 分区/排序，携带单调 datasetVersion，消费者 Inbox 去重并拒绝投影回退 |
+| Dataset version activated | Dataset Publication Registry → Task Control、Data Service | Registry 原子提交活动指针后发布权威事件；Task Control 据此完成任务，Data Service 更新只读投影；按 datasetId 分区/排序，携带单调 datasetVersion，消费者 Inbox 去重并拒绝投影回退 |
 
 这些是逻辑事件名称，不是批准的 `eventType` 或 Topic 名称。现有事件契约首期目录尚未包含 Platform Management 和 Data Service 消费者；因此必须先扩展事件目录与生产者/消费者责任，再补齐对应 Schema、Key、分区顺序、Inbox/Outbox、重试、DLT、离线/登记消费组支持矩阵和发布门禁，才能进入 Kafka ADR。不能只检查当前在线消费组，也不能在新消费者尚未登记时直接启用 Registry Outbox 发布。
 
@@ -261,13 +261,13 @@ Task Control 接受执行结果与发布授权的关系、发布成功后的最�
 
 | 编号 | 待决策 | 本稿建议 | 影响 |
 |---|---|---|---|
-| D1 | Dataset Publication Registry 由谁拥有 | 由 Platform Management 内 Metadata 模块承载，不新建微服务 | 明确活动版本唯一写入者 |
+| D1 | Dataset Publication Registry 由谁拥有 | 建议作为 Platform Management 内独立逻辑模块，与 Metadata 目录模块分责；首期同部署，不新建微服务 | 明确活动版本唯一写入者，避免发布事务与元数据目录职责混杂 |
 | D2 | Doris 输出发布模型 | attempt 隔离暂存 + 不可变候选版本 + Registry 活动指针 CAS | 避免 Worker 直接覆盖可见数据 |
 | D3 | Data Service 可见性 | 通过 Metadata 发布事件维护本地只读投影；允许短暂投影延迟并监控 | 明确任务成功与所有查询节点刷新之间的语义 |
 | D4 | 同一 dataset 并发发布 | expectedDatasetVersion CAS，冲突显式返回 | 防止不同 task 的并发覆盖 |
 | D5 | 发布授权撤销 | Registry 对 revoke/activate 串行化；已提交激活不可由取消回滚 | 明确取消竞争语义 |
 | D6 | Doris 物理实现 | 通过真实版本的 Doris POC 验证候选版本物化、原子可见指针和恢复行为后再冻结 | 避免把未经验证的 Doris 能力写成事实 |
-| D7 | Registry 模块边界 | 作为 Platform Management 内独立 Metadata 子模块，独立数据表/Repository/API/迁移和运行指标；不新增部署单元，不允许其他模块直接访问其表 | 防止元数据目录职责与发布事务状态混杂 |
+| D7 | Registry 模块边界 | 作为 Platform Management 内独立逻辑模块，独立数据表/Repository/API/迁移和运行指标；不新增部署单元，不允许其他模块直接访问其表 | 保持发布事务状态与 Metadata 目录的职责隔离 |
 | D8 | Data Service 投影顺序 | datasetId 作为逻辑顺序键，datasetVersion 单调递增；Inbox 去重并拒绝旧版本回退 | 防止重复、延迟或乱序事件破坏活动版本投影 |
 
 ## 11. 实施前验收场景
@@ -295,7 +295,8 @@ Task Control 接受执行结果与发布授权的关系、发布成功后的最�
 本提议经评审后，必须同步：
 
 - [总体架构](01-overall-architecture.md)：数据流图应区分执行完成、Task Control 接受结果和数据集发布。
-- [应用架构](02-application-architecture.md)：明确 Metadata Registry、Worker Output Publisher、Data Service 的职责和通信方向。
+- [应用架构](02-application-architecture.md)：明确 Dataset Publication Registry、Metadata 目录、Worker Output Publisher、Data Service 的职责和通信方向。
+- [发布协议决策收敛记录](06-publication-protocol-decision-record.md)：D1–D8 决策建议与实施前置门禁。
 - [部署架构](03-deployment-architecture.md)：补充 Metadata 与 Doris 的发布路径和故障边界，不增加未批准的部署单元。
 - [事件契约](04-event-contract-and-kafka.md)：补充发布授权/结果事件、Schema、重试和 DLT 规则。
 - Task Control 状态机专项：定义执行结果接受、发布中、最终成功、取消和冲突迁移。
@@ -309,3 +310,4 @@ Task Control 接受执行结果与发布授权的关系、发布成功后的最�
 |---|---|---|
 | V0.1 | 提议 / 未实现 / 待评审 | 首次明确 Worker 暂存、Task Control 授权、Metadata 发布登记、Doris 候选版本和最终任务成功之间的协作边界 |
 | V0.2 | 提议 / 未实现 / 待评审 | 补充跨服务恢复与 revoke 墓碑、Doris 物化证明、Data Service 单调投影、CAS 冲突重评估和取消/激活最终裁决 |
+| V0.3 | 提议 / 未实现 / 待确认 | 将 Registry 调整为 Platform Management 内独立逻辑模块，不再预设归属 Metadata 目录；关联 D1–D8 决策收敛记录 |
