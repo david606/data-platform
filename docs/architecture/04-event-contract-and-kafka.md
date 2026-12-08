@@ -60,7 +60,7 @@
 |---|---|---|---|---|---|
 | `eventId` | string | 是 | 生产者生成的 UUID 文本，小写。推荐 UUID v7，UUID v4 同样有效。重投、重放必须复用原值 | 事件身份。幂等主键 | 不可改变含义，不可复用给另一件事实 |
 | `eventType` | string | 是 | 见第 4 节。由生产者按目录填写 | 事实名称，不是 Topic 名，也不是 Java 类名 | 已发布类型的含义不可更改；新事实使用新类型 |
-| `schemaVersion` | integer | 是 | 该 `eventType` 的 Payload Schema 版本，从 1 开始 | 只描述 `payload`，不描述信封结构 | 只在 Payload 不兼容变更时加 1 |
+| `schemaVersion` | integer | 是 | 该 `eventType` 的不可变 Payload Schema 版本，从 1 开始 | 只描述 `payload`，不描述信封结构 | 任何已发布 Payload 结构变化（包括新增可选字段）都创建新版本；旧版本文件不变 |
 | `occurredAt` | string | 是 | 业务事实成立的时间，由生产者写入 | 业务发生时间。不是 Outbox 写入时间，也不是 Broker 追加时间 | 精度保持毫秒或更高；不得改成本地时区 |
 | `createdAt` | string | 是 | 事件记录写入 Outbox 的时间，与对应业务事务同时提交 | 事件被创建并持久化的时间。不是 Kafka 实际发布时间 | 新增字段；见第 2.1 节 |
 | `producer` | string | 是 | `spring.application.name`，与部署单元一致，如 `ingestion`、`task-control`、`worker-runtime` | 发布该事实的平台服务 | 稳定服务名。来源业务系统不是 producer |
