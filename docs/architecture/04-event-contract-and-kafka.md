@@ -207,7 +207,7 @@ Topic major   = Kafka 传输契约、分区 Key 或顺序承诺的主版本
 | `dp.task.execution-succeeded.v1` | `task.execution.succeeded` | Worker Runtime | Task Control | `taskId` | 同一任务的成功报告保持相对顺序 |
 | `dp.task.execution-failed.v1` | `task.execution.failed` | Worker Runtime | Task Control | `taskId` | 同一任务的失败报告保持相对顺序 |
 
-这四个 Key 都必须是非空 UTF-8 字符串。
+这四个 Key 都必须是非空 UTF-8 字符串。Key 的业务标识先按其规范字符串形式编码为 UTF-8 字节；生产者不得对同一标识进行大小写转换、去空格、数值重格式化或其他不一致的规范化。Topic 清单必须记录实际使用的分区器及其版本/配置。由于本表对每个 Topic 都承诺同一 Key 内保序，Topic 创建后分区数、Key 字节编码和分区器行为必须保持不变；增加分区数可能改变 Key 到分区的映射，不能作为透明扩容。需要改变时必须创建新 Topic 主版本并执行显式迁移、排空和顺序验证。分区数的初始值仍由部署与容量评估确定，不在本专项中预先指定。
 
 消费组按“一个消费部署单元 + 一个 Topic”命名：
 
