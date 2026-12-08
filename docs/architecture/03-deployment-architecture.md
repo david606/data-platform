@@ -142,6 +142,20 @@ Data Service 单独作为数据访问边界；Kafka、MySQL、Redis、Doris 属�
 - Data Service 与 Worker 的 Doris 查询/写入资源应有独立的并发、连接池和资源治理策略。
 - 管理 API 不应暴露 Kafka、MySQL、Redis、Doris 的管理端口。
 
+### 3.3 数据集发布的部署与故障边界
+
+数据集发布复用现有部署单元，不新增服务或基础设施部署单元：
+
+- Dataset Publication Registry 作为 Platform Management 内独立逻辑模块运行；其事务状态、Inbox/Outbox 和活动版本指针持久化在 Platform Management 所属的 MySQL 数据边界内。不得与 Metadata Catalog 共用 Repository 或由其他服务直接访问其表。
+- Output Publisher 作为 Worker Runtime 内部组件运行。它通过受控 API 与 Registry 交互，并使用受控 Doris 写入路径物化 attempt 隔离的候选版本。
+- Doris 只承载候选/已发布的数据物理对象；活动版本权威指针由 Registry 的 MySQL 事务管理。部署设计不得假设 MySQL 与 Doris 之间存在跨库原子事务。
+- Registry 的 Outbox 将激活事实发布到 Kafka；Task Control 与 Data Service 各自通过消费者和本地 Inbox/投影存储恢复。Kafka 暂时不可用不应丢失 Registry 已提交的激活事实。
+- Registry 不可用时，发布流程保持未决/处理中，不得由 Worker 或 Data Service 绕过 Registry 直接宣布发布成功。
+- Data Service 投影延迟应可观测；投影恢复不得反向修改 Registry 权威状态。Data Service 查询只能依据已激活版本投影选择数据，不能枚举并暴露未激活候选对象。
+- Doris POC 必须在目标 Doris 版本和目标查询路径上验证候选隔离、提交后可读、未激活不可见、激活后查询路径和故障恢复。POC 通过前不冻结 Doris 物理发布实现。
+
+网络访问至少允许 Worker Runtime 到 Platform Management Registry 受控 API、Worker Runtime 到 Doris 写入端点、Platform Management/Task Control/Data Service 到 Kafka 的必要连接；禁止 Worker、Data Service 或其他服务直接访问 Registry MySQL 表。
+
 ## 4. 网络与端口边界
 
 ### 4.1 网络分区
@@ -310,6 +324,7 @@ RPO/RTO 数值、保留天数和备份频率需由业务连续性要求及实际
 | MySQL、Redis、Kafka、Doris 生产 HA | 待容量与可用性目标确定 | 基础设施专项 |
 | Kafka Broker/Topic/Partition 规划 | 待定义 | Kafka 专项 |
 | Doris FE/BE 节点与资源规划 | 待定义 | Doris 专项 |
+| 数据集发布的 Registry MySQL 与 Doris 候选物化路径 | 逻辑部署边界已确认；物理模型和恢复行为待 Doris POC | 发布协议 / Doris 专项 |
 | CPU、内存、磁盘与副本数 | 无压测数据，暂不冻结 | 容量规划 |
 | RPO/RTO、备份频率和保留周期 | 待业务要求确定 | 运维与可靠性基线 |
 | Nacos Discovery 开发环境 | Nacos Server 2.5.1；九个服务使用 Discovery Starter 注册与发现 | 工程实施验收 |
@@ -331,4 +346,5 @@ RPO/RTO 数值、保留天数和备份频率需由业务连续性要求及实际
 | 版本 | 状态 | 说明 |
 |---|---|---|
 | V1.0 | 历史基线 | 定义首期部署单元、网络分区、持久化、安全、健康检查、扩缩容和演进路径 |
-| V1.1 | 当前基线 | 纳入 Nacos 服务发现、开发测试独立实例及生产 Namespace/账号隔离原则 |
+| V1.1 | 历史基线 | 纳入 Nacos 服务发现、开发测试独立实例及生产 Namespace/账号隔离原则 |
+| V1.2 | 架构同步修订 | 补充 Registry、Doris 候选物化、Kafka Outbox 和 Data Service 投影的部署与故障边界 |
