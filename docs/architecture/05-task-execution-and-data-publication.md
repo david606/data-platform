@@ -137,7 +137,7 @@ sequenceDiagram
 
 **阶段 C：准备发布**
 
-1. Task Control 向 Metadata Dataset Publication Registry 请求准备发布，携带 publicationId、taskId、attemptId、fencingToken、Manifest 摘要、目标 dataset 和预期活动版本。
+1. Task Control 向 Dataset Publication Registry 请求准备发布，携带 publicationId、taskId、attemptId、fencingToken、Manifest 摘要、目标 dataset 和预期活动版本。
 2. Registry 持久化发布意图并返回幂等确认；相同 publicationId 和相同内容重复请求返回同一结果。
 3. 相同 publicationId 若出现不同 Manifest 摘要、目标 dataset 或 token，必须拒绝并审计，不能覆盖原记录。
 4. Registry 准备完成后，Task Control 才能通过 Outbox 发布授权请求。
