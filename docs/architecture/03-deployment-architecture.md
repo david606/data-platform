@@ -191,7 +191,7 @@ RPO/RTO 数值、保留天数和备份频率需由业务连续性要求及实际
 
 Dataset Publication Control 首期提议使用 U03 Platform Management 所属 MySQL Schema 保存 Write Intent、Manifest 元数据、Validation、Dataset Version、Publication、Published Pointer 和状态审计。该模块必须独占这些表的写入权；Metadata 与 Task Control 仅通过公开契约交互，不建立跨服务外键或跨服务数据库事务。逻辑表和 CAS 原子事务模型见[接口与状态机契约第 10 节](06-dataset-publication-control-contract.md#10-mysql-持久化模型提议)。
 
-当前开发 Compose 已通过独立 infrastructure overlay 提供 MySQL 8.0.46、持久化卷、健康检查和初始化脚本。Platform Management 使用独立的 platform_management_db 与 platform_management_app 账号；不得借用 Ingestion、Task Control 或 Worker Runtime 的数据库账号。U03 的连接配置和账号初始化由本轮工程变更接入，发布控制业务表仍需后续 Flyway 迁移。
+当前开发 Compose 已通过独立 infrastructure overlay 提供 MySQL 8.0.46、持久化卷、健康检查和初始化脚本。Platform Management 使用独立的 platform_management_db 与 platform_management_app 账号；不得借用 Ingestion、Task Control 或 Worker Runtime 的数据库账号。全新数据卷由 init 脚本初始化；已有数据卷必须显式执行只创建/授权、不删除数据的 upgrade 脚本。U03 的 DataSource 和 Flyway 基础依赖已接入，发布控制业务表仍需后续 Flyway 迁移。
 
 ## 6. 配置与密钥管理
 
@@ -260,7 +260,7 @@ Dataset Publication Control 首期提议使用 U03 Platform Management 所属 My
 
 ## 9. Docker Compose 开发环境规范
 
-首期 Compose 用于本地开发、集成测试和端到端联调。当前采用两个 Compose 文件组合：compose.infrastructure.yaml 提供 MySQL 8.0.46 与 Kafka 4.1.2；compose.yaml 提供九个应用服务与 Nacos Server 2.5.1。CI 通过 COMPOSE_FILE 合并两份配置，先校验组合配置并启动 MySQL，检查数据库和独立应用账号，再构建启动全部应用。Redis、Doris 和完整可观测性栈尚未加入开发 Compose。后续扩展按以下边界组织：
+首期 Compose 用于本地开发、集成测试和端到端联调。当前采用两个 Compose 文件组合：compose.infrastructure.yaml 提供 MySQL 8.0.46 与 Kafka 4.1.2；compose.yaml 提供九个应用服务与 Nacos Server 2.5.1。CI 通过 COMPOSE_FILE 合并两份配置，先校验组合配置并启动 MySQL，检查四个数据库和独立应用账号，再执行 U03 显式 upgrade 脚本验证幂等性，随后构建启动全部应用。Redis、Doris 和完整可观测性栈尚未加入开发 Compose。后续扩展按以下边界组织：
 - 应用服务：每个部署单元一个独立 service 定义。
 - 基础设施：Nacos、MySQL、Redis、Kafka、Doris 独立 service。
 - 可观测性：按开发机资源情况选择轻量组件或先使用结构化 stdout 日志。
