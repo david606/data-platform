@@ -15,6 +15,10 @@ spring:
         namespace: ${NACOS_NAMESPACE:}
         username: ${NACOS_USERNAME:}
         password: ${NACOS_PASSWORD:}
+platform:
+  integrations:
+    task-control:
+      base-url: ${TASK_CONTROL_BASE_URL:http://127.0.0.1:8087}
 server:
   port: ${SERVER_PORT:8083}
 management:
