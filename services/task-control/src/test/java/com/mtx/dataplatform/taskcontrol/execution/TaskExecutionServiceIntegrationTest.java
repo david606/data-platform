@@ -1,0 +1,117 @@
+package com.mtx.dataplatform.taskcontrol.execution;
+
+import com.mtx.dataplatform.contracts.TaskExecutionResultPayload;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@SpringBootTest(properties = "spring.cloud.nacos.discovery.enabled=false")
+class TaskExecutionServiceIntegrationTest {
+
+    @Autowired
+    private TaskExecutionService taskExecutionService;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    private final List<String> taskIds = new ArrayList<>();
+
+    @AfterEach
+    void cleanFixtures() {
+        for (String taskId : taskIds) {
+            jdbcTemplate.update("DELETE FROM task_execution_result_report WHERE task_id = ?", taskId);
+            jdbcTemplate.update("DELETE FROM task_accepted_execution_result WHERE task_id = ?", taskId);
+            jdbcTemplate.update("DELETE FROM task_attempt WHERE task_id = ?", taskId);
+            jdbcTemplate.update("DELETE FROM task_instance WHERE task_id = ?", taskId);
+        }
+    }
+
+    @Test
+    void shouldFenceOldAttemptAndAcceptOnlyCurrentAttemptResult() {
+        TaskExecutionService.TaskAssignment first = createTask();
+        TaskExecutionService.TaskAssignment second =
+                taskExecutionService.allocateNextAttempt(first.taskId());
+
+        assertThat(first.fencingToken()).isEqualTo(1L);
+        assertThat(second.fencingToken()).isEqualTo(2L);
+        assertThat(second.attemptId()).isNotEqualTo(first.attemptId());
+
+        TaskExecutionService.ResultDecision stale = taskExecutionService.acceptResult(
+                "event-stale-" + first.taskId(),
+                "task.execution.succeeded",
+                success(first, "a".repeat(64), "manifest-old"));
+        assertThat(stale.disposition()).isEqualTo("STALE_ATTEMPT");
+
+        TaskExecutionService.ResultDecision accepted = taskExecutionService.acceptResult(
+                "event-current-" + first.taskId(),
+                "task.execution.succeeded",
+                success(second, "b".repeat(64), "manifest-current"));
+        assertThat(accepted.disposition()).isEqualTo("ACCEPTED");
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM task_instance WHERE task_id = ?",
+                String.class, first.taskId())).isEqualTo("SUCCEEDED");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT result_digest FROM task_accepted_execution_result WHERE task_id = ?",
+                String.class, first.taskId())).isEqualTo("b".repeat(64));
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT disposition FROM task_execution_result_report WHERE event_id = ?",
+                String.class, "event-stale-" + first.taskId())).isEqualTo("STALE_ATTEMPT");
+    }
+
+    @Test
+    void shouldTreatSameEventAsDuplicateAndRejectConflictingResultForAcceptedAttempt() {
+        TaskExecutionService.TaskAssignment assignment = createTask();
+        String eventId = "event-accepted-" + assignment.taskId();
+        TaskExecutionResultPayload original = success(assignment, "c".repeat(64), "manifest-original");
+
+        assertThat(taskExecutionService.acceptResult(
+                eventId, "task.execution.succeeded", original).disposition()).isEqualTo("ACCEPTED");
+        assertThat(taskExecutionService.acceptResult(
+                eventId, "task.execution.succeeded", original).disposition()).isEqualTo("DUPLICATE");
+
+        TaskExecutionService.ResultDecision conflict = taskExecutionService.acceptResult(
+                "event-conflict-" + assignment.taskId(),
+                "task.execution.succeeded",
+                success(assignment, "d".repeat(64), "manifest-different"));
+        assertThat(conflict.disposition()).isEqualTo("CONFLICT");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT result_digest FROM task_accepted_execution_result WHERE task_id = ?",
+                String.class, assignment.taskId())).isEqualTo("c".repeat(64));
+    }
+
+    @Test
+    void shouldAllocateMonotonicallyIncreasingFencingTokens() {
+        TaskExecutionService.TaskAssignment first = createTask();
+        TaskExecutionService.TaskAssignment second =
+                taskExecutionService.allocateNextAttempt(first.taskId());
+        TaskExecutionService.TaskAssignment third =
+                taskExecutionService.allocateNextAttempt(first.taskId());
+
+        assertThat(List.of(first.fencingToken(), second.fencingToken(), third.fencingToken()))
+                .containsExactly(1L, 2L, 3L);
+    }
+
+    private TaskExecutionService.TaskAssignment createTask() {
+        TaskExecutionService.TaskAssignment assignment = taskExecutionService.createTask("PIPELINE_EXECUTION");
+        taskIds.add(assignment.taskId());
+        return assignment;
+    }
+
+    private static TaskExecutionResultPayload success(
+            TaskExecutionService.TaskAssignment assignment,
+            String digest,
+            String manifestRef
+    ) {
+        return new TaskExecutionResultPayload(
+                assignment.taskId(), assignment.attemptId(), assignment.fencingToken(),
+                manifestRef, digest, null, null);
+    }
+}
