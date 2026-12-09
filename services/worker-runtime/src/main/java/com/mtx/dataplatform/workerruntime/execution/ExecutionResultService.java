@@ -201,6 +201,12 @@ public class ExecutionResultService {
         if (value == null || value.isBlank()) throw new IllegalArgumentException("INVALID_" + field.toUpperCase());
     }
 
+    /**
+     * <pre>
+     * 已存在执行结果快照
+     * 用途：承载幂等查询命中的请求摘要和原始 Event ID。
+     * </pre>
+     */
     private record Existing(String requestHash, String eventId) {}
     /**
      * <pre>
