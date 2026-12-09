@@ -24,10 +24,20 @@ public class TaskControlAcceptedExecutionResultClient {
     private final RestClient restClient;
 
     public TaskControlAcceptedExecutionResultClient(
-            RestClient.Builder restClientBuilder,
             @Value("${platform.integrations.task-control.base-url:http://127.0.0.1:8087}") String baseUrl
     ) {
-        this.restClient = restClientBuilder.baseUrl(baseUrl).build();
+        this(RestClient.builder().baseUrl(baseUrl).build());
+    }
+
+    /**
+     * <pre>
+     * 主题：注入已配置的 HTTP 客户端
+     * 1. 生产环境通过上方构造器创建客户端。
+     * 2. 包级构造器仅供同包测试注入 MockRestServiceServer 绑定的客户端。
+     * </pre>
+     */
+    TaskControlAcceptedExecutionResultClient(RestClient restClient) {
+        this.restClient = restClient;
     }
 
     /**
