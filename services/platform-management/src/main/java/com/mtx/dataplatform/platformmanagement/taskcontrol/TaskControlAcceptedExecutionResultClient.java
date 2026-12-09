@@ -1,0 +1,83 @@
+package com.mtx.dataplatform.platformmanagement.taskcontrol;
+
+import com.mtx.dataplatform.contracts.AcceptedExecutionResult;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.RestClient;
+
+import java.util.Optional;
+
+/**
+ * <pre>
+ * 主题：Task Control 已接受执行结果客户端
+ * 用途：通过 Task Control 内部只读接口核验指定执行身份是否已被正式接受。
+ * 1. 查询必须同时携带 Task、Attempt、Fencing Token 和 Event ID。
+ * 2. 404 表示该身份尚无可确认的 Accepted Result，返回空值；其他 HTTP/网络错误向上抛出，调用方必须失败关闭。
+ * 3. 对响应身份再次进行本地核对，防止错误路由或异常响应被当作目标执行凭证。
+ * 4. 本客户端不创建 Manifest、不执行 Validation，也不直接触发 Publication。
+ * </pre>
+ */
+@Component
+public class TaskControlAcceptedExecutionResultClient {
+
+    private final RestClient restClient;
+
+    public TaskControlAcceptedExecutionResultClient(
+            RestClient.Builder restClientBuilder,
+            @Value("${platform.integrations.task-control.base-url:http://127.0.0.1:8087}") String baseUrl
+    ) {
+        this.restClient = restClientBuilder.baseUrl(baseUrl).build();
+    }
+
+    /**
+     * <pre>
+     * 主题：按完整执行身份查询 Accepted Result
+     * 1. 输入身份缺失或 Fencing Token 非法时直接拒绝。
+     * 2. 仅将 HTTP 404 转换为空结果；超时、连接失败和 5xx 不得降级成“未找到”。
+     * 3. 返回记录的四项身份必须与请求完全一致。
+     * </pre>
+     */
+    public Optional<AcceptedExecutionResult> findAccepted(
+            String taskId,
+            String attemptId,
+            long fencingToken,
+            String eventId
+    ) {
+        requireText(taskId, "taskId");
+        requireText(attemptId, "attemptId");
+        requireText(eventId, "eventId");
+        if (fencingToken < 1) {
+            throw new IllegalArgumentException("fencingToken must be positive");
+        }
+
+        final AcceptedExecutionResult result;
+        try {
+            result = restClient.get()
+                    .uri("/internal/tasks/{taskId}/attempts/{attemptId}/accepted-result"
+                                    + "?fencingToken={fencingToken}&eventId={eventId}",
+                            taskId, attemptId, fencingToken, eventId)
+                    .retrieve()
+                    .body(AcceptedExecutionResult.class);
+        } catch (HttpClientErrorException.NotFound notFound) {
+            return Optional.empty();
+        }
+
+        if (result == null) {
+            throw new IllegalStateException("Task Control returned an empty Accepted Result body");
+        }
+        if (!taskId.equals(result.taskId())
+                || !attemptId.equals(result.attemptId())
+                || fencingToken != result.fencingToken()
+                || !eventId.equals(result.eventId())) {
+            throw new IllegalStateException("Task Control Accepted Result identity does not match the request");
+        }
+        return Optional.of(result);
+    }
+
+    private static void requireText(String value, String name) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException(name + " must not be blank");
+        }
+    }
+}
