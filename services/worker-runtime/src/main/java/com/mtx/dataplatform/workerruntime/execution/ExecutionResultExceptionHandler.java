@@ -20,6 +20,7 @@ public class ExecutionResultExceptionHandler {
     /**
      * <pre>
      * 将执行结果身份冲突映射为 HTTP 409。
+ * 用途：说明该功能的职责及其关键约束。
      * </pre>
      */
     ProblemDetail conflict(RuntimeException exception) {
