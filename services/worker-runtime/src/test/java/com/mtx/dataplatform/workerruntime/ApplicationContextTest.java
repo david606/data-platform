@@ -4,8 +4,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 
-@SpringBootTest
-@ActiveProfiles("test")
 /**
  * <pre>
  * Worker Runtime Spring 上下文测试
@@ -13,6 +11,8 @@ import org.springframework.test.context.ActiveProfiles;
  * 1. 不替代 Outbox 发布及执行结果持久化测试。
  * </pre>
  */
+@SpringBootTest
+@ActiveProfiles("test")
 class ApplicationContextTest {
     /**
 
