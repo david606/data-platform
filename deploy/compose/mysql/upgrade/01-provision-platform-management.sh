@@ -28,13 +28,23 @@ mysql --protocol=socket -uroot --password="$MYSQL_ROOT_PASSWORD" <<-SQL
 CREATE DATABASE IF NOT EXISTS platform_management_db
   CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
+CREATE DATABASE IF NOT EXISTS platform_management_test_db
+  CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
 CREATE USER IF NOT EXISTS 'platform_management_app'@'%'
   IDENTIFIED BY '${PLATFORM_MANAGEMENT_DB_PASSWORD}';
 
 ALTER USER 'platform_management_app'@'%'
   IDENTIFIED BY '${PLATFORM_MANAGEMENT_DB_PASSWORD}';
 
+CREATE USER IF NOT EXISTS 'platform_management_test_app'@'%'
+  IDENTIFIED BY '${PLATFORM_MANAGEMENT_DB_PASSWORD}';
+
+ALTER USER 'platform_management_test_app'@'%'
+  IDENTIFIED BY '${PLATFORM_MANAGEMENT_DB_PASSWORD}';
+
 GRANT ALL PRIVILEGES ON platform_management_db.* TO 'platform_management_app'@'%';
+GRANT ALL PRIVILEGES ON platform_management_test_db.* TO 'platform_management_test_app'@'%';
 SQL
 
 echo "Platform Management database and account are provisioned."

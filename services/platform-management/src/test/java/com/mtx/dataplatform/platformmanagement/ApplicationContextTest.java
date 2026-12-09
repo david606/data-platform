@@ -2,6 +2,7 @@ package com.mtx.dataplatform.platformmanagement;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.ActiveProfiles;
 
 /**
  * <pre>
@@ -11,6 +12,7 @@ import org.springframework.boot.test.context.SpringBootTest;
  * 2. 不替代 Publication Control 的数据库集成测试和 HTTP 验收。
  * </pre>
  */
+@ActiveProfiles("test")
 @SpringBootTest(properties = "spring.cloud.nacos.discovery.enabled=false")
 class ApplicationContextTest {
     /**
