@@ -70,7 +70,7 @@ class DatasetPublicationServiceIntegrationTest {
                 )
                 """,
                 intentId, datasetId, datasetId + "-task", datasetId + "-attempt",
-                intentId, HASH, HASH, HASH
+                intentId, HASH, HASH
         );
 
         jdbcTemplate.update("""
