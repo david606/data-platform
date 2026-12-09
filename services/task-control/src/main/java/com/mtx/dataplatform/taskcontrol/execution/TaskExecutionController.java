@@ -1,5 +1,6 @@
 package com.mtx.dataplatform.taskcontrol.execution;
 
+import com.mtx.dataplatform.contracts.AcceptedExecutionResult;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -69,7 +70,7 @@ public class TaskExecutionController {
      * </pre>
      */
     @GetMapping("/{taskId}/attempts/{attemptId}/accepted-result")
-    public ResponseEntity<TaskAcceptedExecutionResultQueryService.AcceptedExecutionResult> findAcceptedResult(
+    public ResponseEntity<AcceptedExecutionResult> findAcceptedResult(
             @PathVariable String taskId,
             @PathVariable String attemptId,
             @RequestParam long fencingToken,
