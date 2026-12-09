@@ -23,6 +23,12 @@ public class TaskExecutionService {
     private final JdbcTemplate jdbcTemplate;
     private final TransactionTemplate transactionTemplate;
 
+    /**
+     * <pre>
+     * 构造 Task Execution 状态服务
+     * 用途：注入 Task Control 数据库访问和本地事务模板，维护任务执行权威状态。
+     * </pre>
+     */
     public TaskExecutionService(JdbcTemplate jdbcTemplate, TransactionTemplate transactionTemplate) {
         this.jdbcTemplate = jdbcTemplate;
         this.transactionTemplate = transactionTemplate;
@@ -236,10 +242,22 @@ public class TaskExecutionService {
                 : null, taskId);
     }
 
+    /**
+     * <pre>
+     * 生成 Task Control 内部标识
+     * 用途：为 Task 和 Attempt 创建无分隔符 UUID 标识，满足当前数据库字段约束。
+     * </pre>
+     */
     private static String id() {
         return UUID.randomUUID().toString().replace("-", "");
     }
 
+    /**
+     * <pre>
+     * 校验任务必填文本
+     * 用途：拒绝空白 Task 类型或身份字段，避免创建不完整的执行控制记录。
+     * </pre>
+     */
     private static void requireText(String value, String field) {
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException(field + " is required");
