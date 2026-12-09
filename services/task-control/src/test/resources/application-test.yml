@@ -1,0 +1,10 @@
+spring:
+  datasource:
+    # Tests must never fall back to the development Task Control database.
+    url: ${TASK_CONTROL_TEST_DB_URL:jdbc:mysql://127.0.0.1:3306/task_control_test_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8}
+    username: ${TASK_CONTROL_TEST_DB_USERNAME:task_control_app}
+    password: ${TASK_CONTROL_DB_PASSWORD}
+  cloud:
+    nacos:
+      discovery:
+        enabled: false
