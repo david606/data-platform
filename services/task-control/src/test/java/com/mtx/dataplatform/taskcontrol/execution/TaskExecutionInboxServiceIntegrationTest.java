@@ -16,6 +16,15 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @ActiveProfiles("test")
 @SpringBootTest
+/**
+ * <pre>
+ * Task Execution Inbox 集成测试
+ * 用途：验证事件幂等登记与 Task 状态判定在同一数据库事务中的行为。
+ * 1. 相同 Event ID 和消息摘要按重复事件处理。
+ * 2. 相同 Event ID 不同摘要按冲突处理。
+ * 3. Kafka Claim 完成与业务判定失败时验证事务回滚边界。
+ * </pre>
+ */
 class TaskExecutionInboxServiceIntegrationTest {
 
     @Autowired
