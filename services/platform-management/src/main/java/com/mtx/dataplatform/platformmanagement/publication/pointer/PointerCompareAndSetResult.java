@@ -3,8 +3,13 @@ package com.mtx.dataplatform.platformmanagement.publication.pointer;
 import java.util.Optional;
 
 /**
- * Revision 条件更新的结果。冲突时的 {@code diagnostic} 只说明失败后看到的行，
- * 调用方不得用它自动覆盖。
+ * <pre>
+ * Published Pointer 条件更新结果
+ * 用途：表达 Revision CAS 的成功、冲突或 Pointer 不存在三种结果。
+ * 1. 只有 APPLIED 表示本次条件更新成功。
+ * 2. REVISION_CONFLICT 的 diagnostic 仅用于说明冲突时观察到的行，不能用于自动覆盖。
+ * 3. POINTER_NOT_FOUND 表示没有可更新的 Pointer 行。
+ * </pre>
  */
 public record PointerCompareAndSetResult(
         Outcome outcome,
