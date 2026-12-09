@@ -5,7 +5,6 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 
 @ActiveProfiles("test")
-@SpringBootTest
 /**
  * <pre>
  * Task Control Spring 上下文测试
@@ -14,6 +13,7 @@ import org.springframework.test.context.ActiveProfiles;
  * 2. 不替代 Kafka 消费、数据库事务和 HTTP 接口的集成验收。
  * </pre>
  */
+@SpringBootTest
 class ApplicationContextTest {
     /**
 
