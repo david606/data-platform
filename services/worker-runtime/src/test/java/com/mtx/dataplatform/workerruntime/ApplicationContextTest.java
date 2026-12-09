@@ -14,6 +14,18 @@ import org.springframework.test.context.ActiveProfiles;
  * </pre>
  */
 class ApplicationContextTest {
+    /**
+
+     * <pre>
+
+     * 验证 Worker Runtime 应用上下文启动
+
+     * 用途：确认 Worker Runtime Spring ApplicationContext 能够完成加载。
+
+     * </pre>
+
+     */
+
     @Test
     void applicationContextLoads() {
     }
