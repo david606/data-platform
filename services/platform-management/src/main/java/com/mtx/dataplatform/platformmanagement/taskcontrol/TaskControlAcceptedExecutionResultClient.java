@@ -24,6 +24,12 @@ public class TaskControlAcceptedExecutionResultClient {
 
     private final RestClient restClient;
 
+    /**
+     * <pre>
+     * 构造 Task Control Accepted Result 客户端
+     * 用途：根据配置的 Task Control 内部地址创建生产 RestClient。
+     * </pre>
+     */
     @Autowired
     public TaskControlAcceptedExecutionResultClient(
             @Value("${platform.integrations.task-control.base-url:http://127.0.0.1:8087}") String baseUrl
@@ -89,6 +95,12 @@ public class TaskControlAcceptedExecutionResultClient {
         return Optional.of(result);
     }
 
+    /**
+     * <pre>
+     * 校验查询身份字段
+     * 用途：拒绝空白 Task、Attempt 或 Event 标识，避免发起无效远程请求。
+     * </pre>
+     */
     private static void requireText(String value, String name) {
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException(name + " must not be blank");
