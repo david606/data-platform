@@ -1,6 +1,7 @@
 package com.mtx.dataplatform.platformmanagement.taskcontrol;
 
 import com.mtx.dataplatform.contracts.AcceptedExecutionResult;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;
@@ -23,6 +24,7 @@ public class TaskControlAcceptedExecutionResultClient {
 
     private final RestClient restClient;
 
+    @Autowired
     public TaskControlAcceptedExecutionResultClient(
             @Value("${platform.integrations.task-control.base-url:http://127.0.0.1:8087}") String baseUrl
     ) {
