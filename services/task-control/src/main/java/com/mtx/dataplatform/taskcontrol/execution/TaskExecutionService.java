@@ -56,8 +56,12 @@ public class TaskExecutionService {
     }
 
     /**
-     * Supersedes the current attempt and grants the next monotonically increasing
-     * fencing token. The task row lock serializes this with result acceptance.
+     * <pre>
+     * 分配下一次 Attempt
+     * 用途：使当前 Attempt 失效并分配递增的 Fencing Token。
+     * 1. Task 行锁将 Attempt 重新分配与结果接受串行化。
+     * 2. 旧 Attempt 的迟到结果不能覆盖新 Attempt 的执行状态。
+     * </pre>
      */
     public TaskAssignment allocateNextAttempt(String taskId) {
         requireText(taskId, "taskId");
@@ -88,8 +92,12 @@ public class TaskExecutionService {
     }
 
     /**
-     * Applies one Kafka execution-result fact. The event ID is the transport
-     * idempotency key; the task row lock fences this decision against reallocation.
+     * <pre>
+     * 接受一条执行结果事实
+     * 用途：按 Kafka Event ID 幂等键和当前 Attempt 身份判定是否接受结果。
+     * 1. Task 行锁使结果判定与 Attempt 重新分配互斥。
+     * 2. 只有当前 Fencing Token 对应的 Attempt 可以推进 Task 终态。
+     * </pre>
      */
     public ResultDecision acceptResult(
             String eventId,
