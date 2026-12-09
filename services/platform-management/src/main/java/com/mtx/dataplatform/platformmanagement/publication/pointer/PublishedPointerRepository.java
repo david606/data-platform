@@ -73,6 +73,12 @@ public class PublishedPointerRepository {
     private final JdbcTemplate jdbcTemplate;
     private final TransactionTemplate transactionTemplate;
 
+    /**
+     * <pre>
+     * 构造 Published Pointer 仓库
+     * 用途：注入 JDBC 和事务管理器，提供独立的 Pointer 单表持久化边界。
+     * </pre>
+     */
     public PublishedPointerRepository(
             JdbcTemplate jdbcTemplate,
             PlatformTransactionManager transactionManager
@@ -193,10 +199,22 @@ public class PublishedPointerRepository {
         }, datasetId);
     }
 
+    /**
+     * <pre>
+     * 校验 Dataset ID
+     * 用途：复用统一文本校验，拒绝空白 Dataset 标识。
+     * </pre>
+     */
     private static void requireDatasetId(String datasetId) {
         requireText(datasetId, "datasetId");
     }
 
+    /**
+     * <pre>
+     * 校验必填文本
+     * 用途：拒绝空白字段，避免无效标识进入 Pointer 查询或更新。
+     * </pre>
+     */
     private static void requireText(String value, String name) {
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException(name + " must not be blank");
