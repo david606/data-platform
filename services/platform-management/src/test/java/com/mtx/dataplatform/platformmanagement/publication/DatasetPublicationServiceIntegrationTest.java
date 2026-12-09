@@ -25,15 +25,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * </pre>
  */
 @SpringBootTest(properties = "spring.cloud.nacos.discovery.enabled=false")
-/**
- * <pre>
- * Dataset Publication 最终提交集成测试
- * 用途：验证 Pointer、Dataset Version、Publication、Intent 和审计状态的本地事务一致性。
- * 1. 通过真实测试数据库验证提交成功、重复提交和 Revision 冲突。
- * 2. 审计写入失败时验证整个最终提交事务回滚。
- * 3. 测试夹具预先构造 PREPARED 数据，不代表 Worker 到 Doris 的完整链路。
- * </pre>
- */
 class DatasetPublicationServiceIntegrationTest {
 
     private static final byte[] HASH = new byte[32];
@@ -53,6 +44,24 @@ class DatasetPublicationServiceIntegrationTest {
     private String validationRunId;
     private String versionId;
     private String publicationId;
+
+    /**
+
+
+     * <pre>
+
+
+     * 构造 PREPARED Publication 测试夹具
+
+
+     * 用途：在真实测试库中创建 Pointer、Intent、Manifest、Validation、Dataset Version 和 PREPARED Publication，供最终提交事务测试使用。
+
+
+     * </pre>
+
+
+     */
+
 
     @BeforeEach
     void createPreparedPublication() {
@@ -154,6 +163,24 @@ class DatasetPublicationServiceIntegrationTest {
                 """, datasetId + "-intent-audit", intentId);
     }
 
+    /**
+
+
+     * <pre>
+
+
+     * 清理当前测试创建的数据
+
+
+     * 用途：按外键依赖顺序删除本测试使用的记录，不触碰其他 Dataset 的测试数据。
+
+
+     * </pre>
+
+
+     */
+
+
     @AfterEach
     void deleteFixtures() {
         if (datasetId == null) {
@@ -180,6 +207,24 @@ class DatasetPublicationServiceIntegrationTest {
         jdbcTemplate.update("DELETE FROM dataset_write_intent WHERE write_intent_id = ?", intentId);
     }
 
+    /**
+
+
+     * <pre>
+
+
+     * 验证发布原子提交和重复请求幂等
+
+
+     * 用途：确认 Pointer、Version、Publication、Intent 与审计一起提交，重复提交返回同一结果且不再次推进 Revision。
+
+
+     * </pre>
+
+
+     */
+
+
     @Test
     void shouldPublishAtomicallyAndReturnSameResultForRetry() {
         DatasetPublicationService.PublishResult first = publicationService.publish(publicationId);
@@ -202,6 +247,24 @@ class DatasetPublicationServiceIntegrationTest {
                    OR (aggregate_type = 'WRITE_INTENT' AND aggregate_id = ? AND transition_no = 2)
                 """, Integer.class, datasetId, publicationId, intentId)).isEqualTo(3);
     }
+
+    /**
+
+
+     * <pre>
+
+
+     * 验证审计写入失败时整体回滚
+
+
+     * 用途：通过制造审计唯一键冲突，确认 Pointer 和所有发布状态均保持提交前状态。
+
+
+     * </pre>
+
+
+     */
+
 
     @Test
     void shouldRollbackPointerAndAllStateChangesWhenAuditInsertFails() {
@@ -229,6 +292,24 @@ class DatasetPublicationServiceIntegrationTest {
         assertThat(status("dataset_write_intent", "write_intent_id", intentId)).isEqualTo("PUBLISHING");
     }
 
+    /**
+
+
+     * <pre>
+
+
+     * 验证未通过的 Validation 阻止发布
+
+
+     * 用途：确认选定 Validation Run 非 PASSED 时不推进 Pointer，也不改变 Publication、Version 和 Intent。
+
+
+     * </pre>
+
+
+     */
+
+
     @Test
     void shouldNotPublishWhenSelectedValidationDidNotPass() {
         jdbcTemplate.update("""
@@ -249,6 +330,12 @@ class DatasetPublicationServiceIntegrationTest {
         assertThat(status("dataset_write_intent", "write_intent_id", intentId)).isEqualTo("PUBLISHING");
     }
 
+    /**
+     * <pre>
+     * 读取测试 Dataset Version 内容状态
+     * 用途：查询当前测试版本的 content_state，用于断言发布前后状态。
+     * </pre>
+     */
     private String contentState() {
         return jdbcTemplate.queryForObject(
                 "SELECT content_state FROM dataset_version WHERE dataset_version_id = ?",
@@ -257,6 +344,12 @@ class DatasetPublicationServiceIntegrationTest {
         );
     }
 
+    /**
+     * <pre>
+     * 读取测试聚合状态
+     * 用途：按受控表名和主键查询状态字段，供集成测试断言状态转换结果。
+     * </pre>
+     */
     private String status(String table, String keyColumn, String key) {
         return jdbcTemplate.queryForObject(
                 "SELECT status FROM " + table + " WHERE " + keyColumn + " = ?",
