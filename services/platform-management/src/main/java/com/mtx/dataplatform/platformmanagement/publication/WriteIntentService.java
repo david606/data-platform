@@ -1,0 +1,447 @@
+package com.mtx.dataplatform.platformmanagement.publication;
+
+import com.mtx.dataplatform.contracts.AcceptedExecutionResult;
+import com.mtx.dataplatform.platformmanagement.publication.pointer.PublishedPointer;
+import com.mtx.dataplatform.platformmanagement.publication.pointer.PublishedPointerRepository;
+import com.mtx.dataplatform.platformmanagement.taskcontrol.TaskControlAcceptedExecutionResultClient;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.sql.Timestamp;
+import java.time.LocalDateTime;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * <pre>
+ * Write Intent 创建服务
+ * 用途：以 Task Control 已接受的成功执行结果为依据，建立不可替换执行身份的发布意图。
+ * 1. 远程 Accepted Result 查询在本地事务外执行；Task Control 故障时创建操作失败关闭。
+ * 2. 只接受 SUCCEEDED 结果，并把 Event ID、Worker 输出引用和摘要固定写入 Intent。
+ * 3. 在本地事务中初始化并锁定 Published Pointer，记录创建时的 Revision 和当前版本。
+ * 4. 相同幂等键及相同请求返回原 Intent；幂等键复用或执行身份复用但请求不同均拒绝。
+ * 5. 本服务只创建 READY_TO_PUBLISH Intent，不注册 Manifest、不执行 Validation、不创建 Publication。
+ * </pre>
+ */
+@Service
+public class WriteIntentService {
+
+    private final JdbcTemplate jdbcTemplate;
+    private final TransactionTemplate transactionTemplate;
+    private final PublishedPointerRepository pointerRepository;
+    private final TaskControlAcceptedExecutionResultClient taskControlClient;
+
+    public WriteIntentService(
+            JdbcTemplate jdbcTemplate,
+            PlatformTransactionManager transactionManager,
+            PublishedPointerRepository pointerRepository,
+            TaskControlAcceptedExecutionResultClient taskControlClient
+    ) {
+        this.jdbcTemplate = jdbcTemplate;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
+        this.pointerRepository = pointerRepository;
+        this.taskControlClient = taskControlClient;
+    }
+
+    /**
+     * <pre>
+     * 创建或幂等返回 Write Intent。
+     * 1. 先检查已存在的幂等记录，避免重试时依赖远程服务可用性。
+     * 2. 首次创建前核验 Task Control 的 Accepted Result。
+     * 3. 数据库唯一约束处理并发重复请求，冲突后重新读取并判定是否为同一请求。
+     * </pre>
+     */
+    public WriteIntentResult create(CreateWriteIntentCommand command) {
+        validate(command);
+        byte[] requestHash = calculateRequestHash(command);
+
+        Optional<WriteIntentResult> existing = findByIdempotencyKey(
+                command.callerScope(), command.idempotencyKey()
+        );
+        if (existing.isPresent()) {
+            return returnIfSameRequest(existing.get(), requestHash);
+        }
+
+        AcceptedExecutionResult accepted = taskControlClient.findAccepted(
+                command.taskId(), command.attemptId(), command.fencingToken(), command.eventId()
+        ).orElseThrow(() -> new AcceptedExecutionResultNotFoundException(command.eventId()));
+
+        byte[] workerDigest = validateAcceptedResult(accepted, command);
+
+        try {
+            WriteIntentResult created = transactionTemplate.execute(status ->
+                    createInTransaction(command, requestHash, workerDigest)
+            );
+            if (created == null) {
+                throw new IllegalStateException("Write Intent transaction produced no result");
+            }
+            return created;
+        } catch (DuplicateKeyException duplicate) {
+            Optional<WriteIntentResult> byKey = findByIdempotencyKey(
+                    command.callerScope(), command.idempotencyKey()
+            );
+            if (byKey.isPresent()) {
+                return returnIfSameRequest(byKey.get(), requestHash);
+            }
+            if (findByExecution(command.datasetId(), command.taskId(), command.attemptId()).isPresent()) {
+                throw new ExecutionIdentityConflictException(command.taskId(), command.attemptId());
+            }
+            throw duplicate;
+        }
+    }
+
+    /**
+     * <pre>
+     * 在 Publication Control 本地事务中创建 Intent。
+     * 1. Pointer 初始化与行锁保证 expected revision/current version 来自同一控制面快照。
+     * 2. Intent、初始状态审计在同一事务提交，避免只有业务记录而没有审计事实。
+     * 3. 不在事务内调用 Task Control 或其他远程服务。
+     * </pre>
+     */
+    private WriteIntentResult createInTransaction(
+            CreateWriteIntentCommand command,
+            byte[] requestHash,
+            byte[] workerDigest
+    ) {
+        pointerRepository.initialize(command.datasetId());
+        PublishedPointer pointer = lockPointer(command.datasetId());
+
+        String writeIntentId = UUID.randomUUID().toString().replace("-", "");
+        jdbcTemplate.update("""
+                INSERT INTO dataset_write_intent (
+                    write_intent_id, dataset_id, task_id, attempt_id, fencing_token,
+                    accepted_event_id, worker_output_manifest_ref, worker_result_digest,
+                    caller_scope, idempotency_key, request_hash,
+                    pipeline_id, pipeline_version, input_manifest_ref, input_manifest_digest,
+                    contract_id, contract_version, output_schema_version,
+                    expected_pointer_revision, expected_dataset_version_id,
+                    selected_validation_run_id, status, state_revision, created_at, updated_at
+                ) VALUES (
+                    ?, ?, ?, ?, ?,
+                    ?, ?, ?,
+                    ?, ?, ?,
+                    ?, ?, ?, ?,
+                    ?, ?, ?,
+                    ?, ?, NULL, 'READY_TO_PUBLISH', 0, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6)
+                )
+                """,
+                writeIntentId,
+                command.datasetId(),
+                command.taskId(),
+                command.attemptId(),
+                command.fencingToken(),
+                command.eventId(),
+                command.workerOutputManifestRef(),
+                workerDigest,
+                command.callerScope(),
+                command.idempotencyKey(),
+                requestHash,
+                command.pipelineId(),
+                command.pipelineVersion(),
+                command.inputManifestRef(),
+                HexFormat.of().parseHex(command.inputManifestDigest()),
+                command.contractId(),
+                command.contractVersion(),
+                command.outputSchemaVersion(),
+                pointer.pointerRevision(),
+                pointer.currentDatasetVersionId()
+        );
+
+        jdbcTemplate.update("""
+                INSERT INTO dataset_publication_state_transition (
+                    transition_id, aggregate_type, aggregate_id, transition_no,
+                    from_state, to_state, reason_code, actor_id, correlation_id,
+                    command_id, occurred_at
+                ) VALUES (?, 'WRITE_INTENT', ?, 0, NULL, 'READY_TO_PUBLISH',
+                          'WRITE_INTENT_CREATED', ?, ?, ?, UTC_TIMESTAMP(6))
+                """,
+                UUID.randomUUID().toString().replace("-", ""),
+                writeIntentId,
+                command.actorId(),
+                command.taskId(),
+                command.idempotencyKey()
+        );
+
+        Timestamp createdAt = jdbcTemplate.queryForObject(
+                "SELECT created_at FROM dataset_write_intent WHERE write_intent_id = ?",
+                Timestamp.class,
+                writeIntentId
+        );
+        if (createdAt == null) {
+            throw new IllegalStateException("created Write Intent has no created_at timestamp");
+        }
+        return new WriteIntentResult(
+                writeIntentId,
+                command.datasetId(),
+                command.taskId(),
+                command.attemptId(),
+                command.fencingToken(),
+                command.eventId(),
+                pointer.pointerRevision(),
+                pointer.currentDatasetVersionId(),
+                "READY_TO_PUBLISH",
+                createdAt.toLocalDateTime()
+        );
+    }
+
+    /**
+     * <pre>
+     * 读取并锁定 Dataset 的 Published Pointer。
+     * Pointer 的 Revision 与当前版本必须作为一个不可分割的预期快照写入 Intent。
+     * </pre>
+     */
+    private PublishedPointer lockPointer(String datasetId) {
+        List<PublishedPointer> rows = jdbcTemplate.query("""
+                SELECT dataset_id, current_dataset_version_id, current_publication_id,
+                       pointer_revision, updated_at
+                FROM dataset_published_pointer
+                WHERE dataset_id = ?
+                FOR UPDATE
+                """,
+                (rs, rowNum) -> new PublishedPointer(
+                        rs.getString("dataset_id"),
+                        rs.getString("current_dataset_version_id"),
+                        rs.getString("current_publication_id"),
+                        rs.getLong("pointer_revision"),
+                        rs.getTimestamp("updated_at").toLocalDateTime()
+                ),
+                datasetId
+        );
+        return rows.stream().findFirst()
+                .orElseThrow(() -> new IllegalStateException("Published Pointer initialization failed"));
+    }
+
+    /**
+     * <pre>
+     * 校验远端 Accepted Result 的业务资格。
+     * 1. 仅 SUCCEEDED 可以创建发布意图。
+     * 2. Worker 输出引用和 64 位十六进制摘要必须存在且可解析。
+     * 3. 结果身份由客户端按四元组精确核对，本方法再次确认 outcome 和输出字段。
+     * </pre>
+     */
+    private byte[] validateAcceptedResult(
+            AcceptedExecutionResult accepted,
+            CreateWriteIntentCommand command
+    ) {
+        if (!Objects.equals(accepted.taskId(), command.taskId())
+                || !Objects.equals(accepted.attemptId(), command.attemptId())
+                || accepted.fencingToken() != command.fencingToken()
+                || !Objects.equals(accepted.eventId(), command.eventId())) {
+            throw new IllegalStateException("Accepted Result identity does not match the Write Intent request");
+        }
+        if (!"SUCCEEDED".equals(accepted.outcome())) {
+            throw new ExecutionResultNotSucceededException(accepted.outcome());
+        }
+        if (accepted.outputManifestRef() == null || accepted.outputManifestRef().isBlank()) {
+            throw new IllegalStateException("Accepted Result has no Worker output Manifest reference");
+        }
+        if (accepted.resultDigest() == null || !accepted.resultDigest().matches("[0-9a-fA-F]{64}")) {
+            throw new IllegalStateException("Accepted Result has an invalid Worker result digest");
+        }
+        return HexFormat.of().parseHex(accepted.resultDigest());
+    }
+
+    /**
+     * <pre>
+     * 根据调用方作用域和幂等键读取已创建的 Intent。
+     * 该查询在远程凭证核验之前执行，使已成功请求的重试不依赖 Task Control 在线。
+     * </pre>
+     */
+    private Optional<WriteIntentResult> findByIdempotencyKey(String callerScope, String idempotencyKey) {
+        return queryIntent("""
+                SELECT write_intent_id, dataset_id, task_id, attempt_id, fencing_token,
+                       accepted_event_id, expected_pointer_revision, expected_dataset_version_id,
+                       status, created_at, request_hash
+                FROM dataset_write_intent
+                WHERE caller_scope = ? AND idempotency_key = ?
+                """, callerScope, idempotencyKey);
+    }
+
+    /**
+     * <pre>
+     * 按 Dataset/Task/Attempt 检查执行身份是否已绑定其他 Intent。
+     * 同一执行身份不能通过更换幂等键重复开启第二个发布意图。
+     * </pre>
+     */
+    private Optional<WriteIntentResult> findByExecution(String datasetId, String taskId, String attemptId) {
+        return queryIntent("""
+                SELECT write_intent_id, dataset_id, task_id, attempt_id, fencing_token,
+                       accepted_event_id, expected_pointer_revision, expected_dataset_version_id,
+                       status, created_at, request_hash
+                FROM dataset_write_intent
+                WHERE dataset_id = ? AND task_id = ? AND attempt_id = ?
+                """, datasetId, taskId, attemptId);
+    }
+
+    private Optional<WriteIntentResult> queryIntent(String sql, Object... args) {
+        return jdbcTemplate.query(sql, (rs, rowNum) -> new StoredIntent(
+                new WriteIntentResult(
+                        rs.getString("write_intent_id"),
+                        rs.getString("dataset_id"),
+                        rs.getString("task_id"),
+                        rs.getString("attempt_id"),
+                        rs.getLong("fencing_token"),
+                        rs.getString("accepted_event_id"),
+                        rs.getLong("expected_pointer_revision"),
+                        rs.getString("expected_dataset_version_id"),
+                        rs.getString("status"),
+                        rs.getTimestamp("created_at").toLocalDateTime()
+                ),
+                rs.getBytes("request_hash")
+        ), args).stream().findFirst().map(StoredIntent::result);
+    }
+
+    /**
+     * <pre>
+     * 校验重复请求的内容哈希。
+     * 只有请求内容完全一致才返回原 Intent；相同幂等键不能被用于替换参数。
+     * </pre>
+     */
+    private WriteIntentResult returnIfSameRequest(WriteIntentResult existing, byte[] requestHash) {
+        byte[] storedHash = jdbcTemplate.queryForObject(
+                "SELECT request_hash FROM dataset_write_intent WHERE write_intent_id = ?",
+                byte[].class,
+                existing.writeIntentId()
+        );
+        if (!MessageDigest.isEqual(storedHash, requestHash)) {
+            throw new IdempotencyConflictException(existing.writeIntentId());
+        }
+        return existing;
+    }
+
+    /**
+     * <pre>
+     * 生成稳定的请求摘要。
+     * 字段顺序固定，并使用 NUL 分隔，避免不同字段组合产生相同拼接文本。
+     * </pre>
+     */
+    private byte[] calculateRequestHash(CreateWriteIntentCommand command) {
+        String canonical = String.join("\u0000",
+                command.datasetId(),
+                command.taskId(),
+                command.attemptId(),
+                Long.toString(command.fencingToken()),
+                command.eventId(),
+                command.callerScope(),
+                command.idempotencyKey(),
+                command.pipelineId(),
+                command.pipelineVersion(),
+                command.inputManifestRef(),
+                command.inputManifestDigest().toLowerCase(),
+                command.contractId(),
+                command.contractVersion(),
+                command.outputSchemaVersion(),
+                command.actorId()
+        );
+        try {
+            return MessageDigest.getInstance("SHA-256").digest(canonical.getBytes(StandardCharsets.UTF_8));
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("SHA-256 is unavailable", exception);
+        }
+    }
+
+    /**
+     * <pre>
+     * 校验创建命令的必填字段和格式。
+     * 数据库长度约束仍是最终边界；这里先给出稳定、可读的输入错误。
+     * </pre>
+     */
+    private void validate(CreateWriteIntentCommand command) {
+        Objects.requireNonNull(command, "command");
+        requireText(command.datasetId(), "datasetId");
+        requireText(command.taskId(), "taskId");
+        requireText(command.attemptId(), "attemptId");
+        requireText(command.eventId(), "eventId");
+        requireText(command.callerScope(), "callerScope");
+        requireText(command.idempotencyKey(), "idempotencyKey");
+        requireText(command.pipelineId(), "pipelineId");
+        requireText(command.pipelineVersion(), "pipelineVersion");
+        requireText(command.inputManifestRef(), "inputManifestRef");
+        requireText(command.contractId(), "contractId");
+        requireText(command.contractVersion(), "contractVersion");
+        requireText(command.outputSchemaVersion(), "outputSchemaVersion");
+        requireText(command.actorId(), "actorId");
+        if (command.fencingToken() < 1) {
+            throw new IllegalArgumentException("fencingToken must be positive");
+        }
+        if (command.inputManifestDigest() == null
+                || !command.inputManifestDigest().matches("[0-9a-fA-F]{64}")) {
+            throw new IllegalArgumentException("inputManifestDigest must be a 64-character SHA-256 hex value");
+        }
+    }
+
+    private static void requireText(String value, String name) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException(name + " must not be blank");
+        }
+    }
+
+    public record CreateWriteIntentCommand(
+            String datasetId,
+            String taskId,
+            String attemptId,
+            long fencingToken,
+            String eventId,
+            String callerScope,
+            String idempotencyKey,
+            String pipelineId,
+            String pipelineVersion,
+            String inputManifestRef,
+            String inputManifestDigest,
+            String contractId,
+            String contractVersion,
+            String outputSchemaVersion,
+            String actorId
+    ) {
+    }
+
+    public record WriteIntentResult(
+            String writeIntentId,
+            String datasetId,
+            String taskId,
+            String attemptId,
+            long fencingToken,
+            String acceptedEventId,
+            long expectedPointerRevision,
+            String expectedDatasetVersionId,
+            String status,
+            LocalDateTime createdAt
+    ) {
+    }
+
+    private record StoredIntent(WriteIntentResult result, byte[] requestHash) {
+    }
+
+    public static class AcceptedExecutionResultNotFoundException extends RuntimeException {
+        public AcceptedExecutionResultNotFoundException(String eventId) {
+            super("Accepted Execution Result not found: " + eventId);
+        }
+    }
+
+    public static class ExecutionResultNotSucceededException extends RuntimeException {
+        public ExecutionResultNotSucceededException(String outcome) {
+            super("Only SUCCEEDED execution results can create a Write Intent; outcome=" + outcome);
+        }
+    }
+
+    public static class IdempotencyConflictException extends RuntimeException {
+        public IdempotencyConflictException(String writeIntentId) {
+            super("Idempotency key is already bound to a different request: " + writeIntentId);
+        }
+    }
+
+    public static class ExecutionIdentityConflictException extends RuntimeException {
+        public ExecutionIdentityConflictException(String taskId, String attemptId) {
+            super("Execution identity is already bound to another Write Intent: " + taskId + "/" + attemptId);
+        }
+    }
+}
