@@ -3,13 +3,13 @@ package com.mtx.dataplatform.gateway;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
-@SpringBootApplication
 /**
  * <pre>
  * Gateway 启动入口
  * 用途：启动平台统一 HTTP Gateway；仅暴露明确配置的公共路由，不转发内部控制接口。
  * </pre>
  */
+@SpringBootApplication
 public class Application {
     /**
      * <pre>
