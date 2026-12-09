@@ -105,6 +105,12 @@ public class TaskExecutionController {
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }
 
+    /**
+     * <pre>
+     * Task 创建请求
+     * 用途：承载创建 Task 所需的任务类型。
+     * </pre>
+     */
     public record CreateTaskRequest(String taskType) {
     }
 }
