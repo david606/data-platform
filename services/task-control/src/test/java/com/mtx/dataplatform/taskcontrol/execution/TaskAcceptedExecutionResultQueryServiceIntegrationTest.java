@@ -14,7 +14,6 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @ActiveProfiles("test")
-@SpringBootTest
 /**
  * <pre>
  * Accepted Execution Result 查询集成测试
@@ -23,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 2. FAILED 是已接受事实，不代表下游具备发布资格。
  * </pre>
  */
+@SpringBootTest
 class TaskAcceptedExecutionResultQueryServiceIntegrationTest {
 
     @Autowired
