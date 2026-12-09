@@ -9,16 +9,37 @@ import org.springframework.kafka.listener.CommonErrorHandler;
 import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.util.backoff.FixedBackOff;
 
-/** Keeps failed source records retryable and isolates the current six-partition local topology. */
+/**
+ * <pre>
+ * Task Execution Kafka 消费配置
+ * 用途：配置 Task Control 消费者并确保失败记录不会被自动跳过。
+ * 1. 使用手动确认，业务事务提交或 DLT Ledger 确认后才允许确认 Offset。
+ * 2. 并发数由配置控制，且必须为正数。
+ * 3. Error Handler 不负责业务重试决策，重试与死信状态由持久化账本决定。
+ * </pre>
+ */
 @Configuration
 public class TaskExecutionKafkaConsumerConfiguration {
 
+    /**
+     * <pre>
+     * 创建 Kafka 消费错误处理器。
+     * 失败时保持记录可重试，不允许因有限重试次数耗尽而跳过源 Offset。
+     * </pre>
+     */
     @Bean
     CommonErrorHandler taskExecutionKafkaErrorHandler() {
         // The durable retry/DLT ledgers decide when a record may advance; never skip a failed offset.
         return new DefaultErrorHandler(new FixedBackOff(1_000L, Long.MAX_VALUE));
     }
 
+    /**
+     * <pre>
+     * 创建手动确认的 Kafka Listener 容器工厂。
+     * 1. 注入统一 Error Handler 和 ConsumerFactory。
+     * 2. 并发数必须为正数，AckMode 固定为 MANUAL。
+     * </pre>
+     */
     @Bean
     ConcurrentKafkaListenerContainerFactory<String, byte[]> kafkaListenerContainerFactory(
             ConsumerFactory<String, byte[]> consumerFactory,
