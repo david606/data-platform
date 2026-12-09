@@ -12,7 +12,15 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
-/** Resolves Kafka's physical record identity; topic name alone is not stable across recreation. */
+/**
+ * <pre>
+ * Kafka 物理记录身份解析器
+ * 用途：为 Kafka 消费记录生成稳定的物理身份，供重试账本和死信转发使用。
+ * 1. 身份由 Kafka Cluster ID 与 Topic ID 组成，避免仅使用可重建的 Topic 名称。
+ * 2. 元数据查询设置超时；不可取得物理身份时失败关闭，不退化为名称身份。
+ * 3. 本组件只解析元数据，不负责消费、重试或业务状态变更。
+ * </pre>
+ */
 @Component
 public class KafkaRecordIdentityResolver {
 
@@ -25,6 +33,13 @@ public class KafkaRecordIdentityResolver {
         this.timeout = timeout;
     }
 
+    /**
+     * <pre>
+     * 解析 Topic 对应的 Kafka 物理身份。
+     * 1. 同时读取 Cluster ID 和 Topic ID，任一缺失均视为身份不可用。
+     * 2. 元数据请求超时或失败向上抛出，调用方不得使用不稳定身份继续处理。
+     * </pre>
+     */
     public KafkaPhysicalIdentity resolve(String topic) {
         try {
             String clusterId = adminClient.describeCluster().clusterId()
@@ -40,6 +55,12 @@ public class KafkaRecordIdentityResolver {
         }
     }
 
+    /**
+     * <pre>
+     * Kafka 物理记录身份
+     * 用途：标识特定 Kafka 集群中的特定 Topic 实例。
+     * </pre>
+     */
     public record KafkaPhysicalIdentity(String clusterId, String topicId) {
     }
 
