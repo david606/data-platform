@@ -15,8 +15,14 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Records a simulated execution result and its immutable event in one local transaction.
- * Task Control remains responsible for checking attempt identity and accepting/rejecting it.
+ * <pre>
+ * Worker 执行结果持久化服务
+ * 用途：在 Worker Runtime 本地事务中保存执行结果事实和不可变 Outbox 事件。
+ * 1. 相同 Task/Attempt/Fencing Token 的相同请求返回原 Event ID，保证提交幂等。
+ * 2. 相同执行身份但结果内容不同视为冲突，不覆盖原始执行事实。
+ * 3. 事务提交只保证本地结果与 Outbox 同时持久化，不代表 Kafka 已发送或 Task Control 已接受。
+ * 4. Task/Attempt 状态权威性由 Task Control 决定。
+ * </pre>
  */
 @Service
 public class ExecutionResultService {
@@ -30,6 +36,14 @@ public class ExecutionResultService {
         this.mapper = mapper;
     }
 
+    /**
+     * <pre>
+     * 持久化一次执行结果及其事件。
+     * 1. 校验任务身份、Fencing Token 和结果字段组合。
+     * 2. 对相同执行身份执行幂等判定，冲突请求不得覆盖原结果。
+     * 3. 结果记录和 Outbox 事件在同一事务中提交。
+     * </pre>
+     */
     public Submission submit(String taskId, String attemptId, ExecutionResultRequest request) {
         validate(taskId, attemptId, request);
         String outcome = request.outcome().toUpperCase();
