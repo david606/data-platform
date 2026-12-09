@@ -1,0 +1,7 @@
+{
+  "taskId": "task-002",
+  "attemptId": "attempt-002",
+  "fencingToken": 0,
+  "failureCategory": "execution error",
+  "safeErrorCode": ""
+}
