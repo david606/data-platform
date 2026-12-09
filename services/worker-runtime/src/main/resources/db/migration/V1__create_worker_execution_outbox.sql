@@ -1,3 +1,5 @@
+-- Worker Runtime 执行结果与 Outbox 表结构。
+-- 执行结果事实和待发送事件由同一数据库事务写入；Kafka 发布状态由 Outbox 表维护。
 CREATE TABLE worker_execution_result (
     execution_result_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     task_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
