@@ -19,9 +19,13 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Forwards exhausted source records without rewriting their key or value.
- * The source offset remains unacknowledged until the broker confirms the DLT
- * record and this service durably records that confirmation.
+ * <pre>
+ * Task Execution Dead Letter 转发服务
+ * 用途：将超过重试上限的 Kafka 原始记录可靠转发到 DLT，并持久化 Broker 确认事实。
+ * 1. 保留原始 Key、Value 和必要 Headers，不重新构造业务事件。
+ * 2. 只有 Broker 确认写入且本地 DLT Ledger 记录成功后，消费者才可确认源 Offset。
+ * 3. 使用转发租约避免多个实例重复并发发送；崩溃恢复依赖持久化 Ledger。
+ * </pre>
  */
 @Service
 public class TaskExecutionDeadLetterService {
