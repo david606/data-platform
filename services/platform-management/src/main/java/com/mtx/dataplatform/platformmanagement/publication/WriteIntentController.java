@@ -23,14 +23,20 @@ public class WriteIntentController {
 
     private final WriteIntentService writeIntentService;
 
+    /**
+     * <pre>
+     * 构造 Write Intent 控制器
+     * 用途：注入创建服务，控制器只负责请求转换和 HTTP 错误映射。
+     * </pre>
+     */
     public WriteIntentController(WriteIntentService writeIntentService) {
         this.writeIntentService = writeIntentService;
     }
 
     /**
      * <pre>
-     * 创建或幂等返回 Write Intent。
- * 用途：将 HTTP 请求映射为创建命令，调用服务层完成 Accepted Result 核验和幂等创建。
+     * 创建或幂等返回 Write Intent
+     * 用途：将 HTTP 请求映射为创建命令，调用服务层完成 Accepted Result 核验和幂等创建。
      * 相同幂等键但请求内容不同，或同一 Task Attempt 已绑定其他 Intent 时返回冲突。
      * </pre>
      */
@@ -69,24 +75,24 @@ public class WriteIntentController {
         );
     }
 
-    @ExceptionHandler(IllegalArgumentException.class)
     /**
      * <pre>
      * 处理 Write Intent 请求参数错误
      * 用途：将字段缺失或格式错误映射为 HTTP 400。
      * </pre>
      */
+    @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<ApiError> handleInvalidRequest(IllegalArgumentException exception) {
         return ResponseEntity.badRequest().body(new ApiError("INVALID_WRITE_INTENT", exception.getMessage()));
     }
 
-    @ExceptionHandler(WriteIntentService.AcceptedExecutionResultNotFoundException.class)
     /**
      * <pre>
      * 处理 Accepted Result 不存在
      * 用途：将 Task Control 未找到精确执行凭证映射为 HTTP 409，阻止创建发布意图。
      * </pre>
      */
+    @ExceptionHandler(WriteIntentService.AcceptedExecutionResultNotFoundException.class)
     public ResponseEntity<ApiError> handleAcceptedResultNotFound(
             WriteIntentService.AcceptedExecutionResultNotFoundException exception
     ) {
@@ -94,17 +100,17 @@ public class WriteIntentController {
                 .body(new ApiError("EXECUTION_RESULT_NOT_ACCEPTED", exception.getMessage()));
     }
 
-    @ExceptionHandler({
-            WriteIntentService.ExecutionResultNotSucceededException.class,
-            WriteIntentService.IdempotencyConflictException.class,
-            WriteIntentService.ExecutionIdentityConflictException.class
-    })
     /**
      * <pre>
      * 处理 Write Intent 业务冲突
      * 用途：将执行结果状态不符、幂等键冲突和执行身份冲突统一映射为 HTTP 409。
      * </pre>
      */
+    @ExceptionHandler({
+            WriteIntentService.ExecutionResultNotSucceededException.class,
+            WriteIntentService.IdempotencyConflictException.class,
+            WriteIntentService.ExecutionIdentityConflictException.class
+    })
     public ResponseEntity<ApiError> handleConflict(RuntimeException exception) {
         return ResponseEntity.status(HttpStatus.CONFLICT)
                 .body(new ApiError("WRITE_INTENT_CONFLICT", exception.getMessage()));
