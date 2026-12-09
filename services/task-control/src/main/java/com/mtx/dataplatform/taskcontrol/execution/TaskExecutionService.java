@@ -1,0 +1,218 @@
+package com.mtx.dataplatform.taskcontrol.execution;
+
+import com.mtx.dataplatform.contracts.TaskExecutionResultPayload;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.util.UUID;
+
+/**
+ * Owns task execution authority and accepted-result decisions.
+ * Result events are expected to enter through the Kafka adapter; this service
+ * deliberately contains no transport or publication-control behavior.
+ */
+@Service
+public class TaskExecutionService {
+
+    private final JdbcTemplate jdbcTemplate;
+    private final TransactionTemplate transactionTemplate;
+
+    public TaskExecutionService(JdbcTemplate jdbcTemplate, TransactionTemplate transactionTemplate) {
+        this.jdbcTemplate = jdbcTemplate;
+        this.transactionTemplate = transactionTemplate;
+    }
+
+    public TaskAssignment createTask(String taskType) {
+        requireText(taskType, "taskType");
+        return transactionTemplate.execute(status -> {
+            String taskId = id();
+            String attemptId = id();
+            jdbcTemplate.update("""
+                    INSERT INTO task_instance (
+                        task_id, task_type, status, current_attempt_id,
+                        current_fencing_token, created_at, updated_at
+                    ) VALUES (?, ?, 'RUNNING', ?, 1, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
+                    """, taskId, taskType, attemptId);
+            jdbcTemplate.update("""
+                    INSERT INTO task_attempt (
+                        attempt_id, task_id, fencing_token, status, created_at
+                    ) VALUES (?, ?, 1, 'RUNNING', UTC_TIMESTAMP(6))
+                    """, attemptId, taskId);
+            return new TaskAssignment(taskId, attemptId, 1L, "RUNNING");
+        });
+    }
+
+    /**
+     * Supersedes the current attempt and grants the next monotonically increasing
+     * fencing token. The task row lock serializes this with result acceptance.
+     */
+    public TaskAssignment allocateNextAttempt(String taskId) {
+        requireText(taskId, "taskId");
+        return transactionTemplate.execute(status -> {
+            TaskRow task = lockTask(taskId);
+            if (!"RUNNING".equals(task.status())) {
+                throw new IllegalStateException("Task is not eligible for another attempt");
+            }
+            long nextToken = Math.addExact(task.fencingToken(), 1L);
+            String nextAttemptId = id();
+            jdbcTemplate.update("""
+                    UPDATE task_attempt
+                    SET status = 'SUPERSEDED'
+                    WHERE task_id = ? AND attempt_id = ? AND status = 'RUNNING'
+                    """, taskId, task.attemptId());
+            jdbcTemplate.update("""
+                    INSERT INTO task_attempt (
+                        attempt_id, task_id, fencing_token, status, created_at
+                    ) VALUES (?, ?, ?, 'RUNNING', UTC_TIMESTAMP(6))
+                    """, nextAttemptId, taskId, nextToken);
+            jdbcTemplate.update("""
+                    UPDATE task_instance
+                    SET current_attempt_id = ?, current_fencing_token = ?, updated_at = UTC_TIMESTAMP(6)
+                    WHERE task_id = ?
+                    """, nextAttemptId, nextToken, taskId);
+            return new TaskAssignment(taskId, nextAttemptId, nextToken, "RUNNING");
+        });
+    }
+
+    /**
+     * Applies one Kafka execution-result fact. The event ID is the transport
+     * idempotency key; the task row lock fences this decision against reallocation.
+     */
+    public ResultDecision acceptResult(
+            String eventId,
+            String eventType,
+            TaskExecutionResultPayload payload
+    ) {
+        requireText(eventId, "eventId");
+        requireText(eventType, "eventType");
+        if (payload == null) {
+            throw new IllegalArgumentException("payload is required");
+        }
+        requireText(payload.taskId(), "taskId");
+        requireText(payload.attemptId(), "attemptId");
+        if (payload.fencingToken() < 1) {
+            throw new IllegalArgumentException("fencingToken must be positive");
+        }
+
+        String outcome = switch (eventType) {
+            case "task.execution.succeeded" -> "SUCCEEDED";
+            case "task.execution.failed" -> "FAILED";
+            default -> throw new IllegalArgumentException("Unsupported execution result event type");
+        };
+        if ("SUCCEEDED".equals(outcome)) {
+            requireText(payload.outputManifestRef(), "outputManifestRef");
+            requireText(payload.resultDigest(), "resultDigest");
+            if (!payload.resultDigest().matches("[0-9a-fA-F]{64}")) {
+                throw new IllegalArgumentException("resultDigest must be a SHA-256 hex digest");
+            }
+        } else {
+            requireText(payload.failureCategory(), "failureCategory");
+            requireText(payload.safeErrorCode(), "safeErrorCode");
+        }
+
+        return transactionTemplate.execute(status -> {
+            Integer alreadySeen = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM task_execution_result_report WHERE event_id = ?",
+                    Integer.class, eventId);
+            if (alreadySeen != null && alreadySeen > 0) {
+                return new ResultDecision("DUPLICATE", "EVENT_ALREADY_PROCESSED");
+            }
+
+            TaskRow task = lockTask(payload.taskId());
+            String disposition;
+            String reason = null;
+            if (!task.attemptId().equals(payload.attemptId())
+                    || task.fencingToken() != payload.fencingToken()) {
+                disposition = "STALE_ATTEMPT";
+                reason = "FENCING_TOKEN_MISMATCH";
+            } else if (!"RUNNING".equals(task.status())) {
+                AcceptedRow accepted = findAccepted(payload.taskId());
+                if (accepted != null
+                        && accepted.attemptId().equals(payload.attemptId())
+                        && accepted.outcome().equals(outcome)) {
+                    disposition = "DUPLICATE";
+                    reason = "SAME_ATTEMPT_RESULT_ALREADY_ACCEPTED";
+                } else {
+                    disposition = "TASK_TERMINAL";
+                    reason = "TASK_ALREADY_TERMINAL";
+                }
+            } else {
+                jdbcTemplate.update("""
+                        INSERT INTO task_accepted_execution_result (
+                            task_id, attempt_id, fencing_token, event_id, outcome,
+                            output_manifest_ref, result_digest, failure_category,
+                            safe_error_code, accepted_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6))
+                        """,
+                        payload.taskId(), payload.attemptId(), payload.fencingToken(), eventId, outcome,
+                        payload.outputManifestRef(), payload.resultDigest(),
+                        payload.failureCategory(), payload.safeErrorCode());
+                jdbcTemplate.update("""
+                        UPDATE task_instance
+                        SET status = ?, updated_at = UTC_TIMESTAMP(6)
+                        WHERE task_id = ?
+                        """, outcome, payload.taskId());
+                jdbcTemplate.update("""
+                        UPDATE task_attempt
+                        SET status = ?, completed_at = UTC_TIMESTAMP(6)
+                        WHERE task_id = ? AND attempt_id = ?
+                        """, outcome, payload.taskId(), payload.attemptId());
+                disposition = "ACCEPTED";
+            }
+
+            jdbcTemplate.update("""
+                    INSERT INTO task_execution_result_report (
+                        event_id, task_id, attempt_id, fencing_token, reported_outcome,
+                        disposition, reason_code, received_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6))
+                    """,
+                    eventId, payload.taskId(), payload.attemptId(), payload.fencingToken(),
+                    outcome, disposition, reason);
+            return new ResultDecision(disposition, reason);
+        });
+    }
+
+    private TaskRow lockTask(String taskId) {
+        return jdbcTemplate.query("""
+                SELECT current_attempt_id, current_fencing_token, status
+                FROM task_instance WHERE task_id = ? FOR UPDATE
+                """, rs -> {
+            if (!rs.next()) {
+                throw new IllegalArgumentException("Task not found");
+            }
+            return new TaskRow(rs.getString("current_attempt_id"),
+                    rs.getLong("current_fencing_token"), rs.getString("status"));
+        }, taskId);
+    }
+
+    private AcceptedRow findAccepted(String taskId) {
+        return jdbcTemplate.query("""
+                SELECT attempt_id, outcome FROM task_accepted_execution_result WHERE task_id = ?
+                """, rs -> rs.next()
+                ? new AcceptedRow(rs.getString("attempt_id"), rs.getString("outcome"))
+                : null, taskId);
+    }
+
+    private static String id() {
+        return UUID.randomUUID().toString().replace("-", "");
+    }
+
+    private static void requireText(String value, String field) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException(field + " is required");
+        }
+    }
+
+    private record TaskRow(String attemptId, long fencingToken, String status) {
+    }
+
+    private record AcceptedRow(String attemptId, String outcome) {
+    }
+
+    public record TaskAssignment(String taskId, String attemptId, long fencingToken, String status) {
+    }
+
+    public record ResultDecision(String disposition, String reasonCode) {
+    }
+}
