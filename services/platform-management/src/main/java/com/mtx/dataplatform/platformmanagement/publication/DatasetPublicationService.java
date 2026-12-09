@@ -69,6 +69,16 @@ public class DatasetPublicationService {
         }
     }
 
+    /**
+     * <pre>
+     * 执行 Publication 最终提交事务
+     * 用途：验证 PREPARED Publication 的控制面前置条件并原子推进发布状态。
+     * 1. 按 Pointer、Intent、Publication、Dataset Version 的固定顺序加锁。
+     * 2. 校验 Pointer 预期快照、Intent 身份、目标 Version 和已选 Validation Run。
+     * 3. CAS 推进 Pointer，并在同一事务中更新 Version、Publication、Intent 和状态审计。
+     * 4. 任一检查或写入失败时整体回滚，不产生部分发布状态。
+     * </pre>
+     */
     private PublishResult publishInTransaction(String publicationId) {
         PublicationIdentity identity = findPublicationIdentity(publicationId);
         if (identity.writeIntentId() == null) {
@@ -203,6 +213,15 @@ public class DatasetPublicationService {
         );
     }
 
+    /**
+     * <pre>
+     * 持久化 Publication Pointer 冲突状态
+     * 用途：在最终提交事务回滚后，使用独立事务记录可确认的 Revision 冲突。
+     * 1. 使用与最终提交一致的锁顺序，避免与并发发布形成锁顺序反转。
+     * 2. 只允许 PREPARED Publication 和 PUBLISHING Intent 转为 CONFLICTED。
+     * 3. Publication、Intent 和对应状态审计在同一事务提交。
+     * </pre>
+     */
     private void markConflicted(String publicationId) {
         transactionTemplate.executeWithoutResult(status -> {
             PublicationIdentity identity = findPublicationIdentity(publicationId);
@@ -257,6 +276,12 @@ public class DatasetPublicationService {
         });
     }
 
+    /**
+     * <pre>
+     * 查询 Publication 关联身份
+     * 用途：在获取多行锁前读取 Dataset ID 与 Write Intent ID，确定后续固定锁顺序。
+     * </pre>
+     */
     private PublicationIdentity findPublicationIdentity(String publicationId) {
         List<PublicationIdentity> rows = jdbcTemplate.query("""
                 SELECT dataset_id, write_intent_id
@@ -273,6 +298,12 @@ public class DatasetPublicationService {
                 .orElseThrow(() -> new IllegalArgumentException("Publication not found"));
     }
 
+    /**
+     * <pre>
+     * 锁定 Dataset Published Pointer
+     * 用途：读取最终提交时的当前 Pointer 快照，并串行化同 Dataset 的发布命令。
+     * </pre>
+     */
     private PublishedPointer lockPointer(String datasetId) {
         List<PublishedPointer> rows = jdbcTemplate.query("""
                 SELECT dataset_id, current_dataset_version_id, current_publication_id,
@@ -294,6 +325,12 @@ public class DatasetPublicationService {
                 .orElseThrow(() -> new IllegalStateException("Published Pointer must be initialized first"));
     }
 
+    /**
+     * <pre>
+     * 锁定 Write Intent
+     * 用途：读取并保护 Intent 状态、预期 Pointer 快照和已选 Validation Run。
+     * </pre>
+     */
     private Intent lockIntent(String writeIntentId) {
         return jdbcTemplate.query("""
                 SELECT write_intent_id, status, state_revision,
@@ -319,6 +356,12 @@ public class DatasetPublicationService {
         );
     }
 
+    /**
+     * <pre>
+     * 锁定 Publication
+     * 用途：读取 Publication 类型、目标版本、预期 Revision 和状态修订号。
+     * </pre>
+     */
     private Publication lockPublication(String publicationId) {
         return jdbcTemplate.query("""
                 SELECT publication_id, dataset_id, publication_type, write_intent_id,
@@ -346,6 +389,12 @@ public class DatasetPublicationService {
         );
     }
 
+    /**
+     * <pre>
+     * 锁定目标 Dataset Version
+     * 用途：确认目标版本属于当前 Dataset 和 Intent，且仍处于 PREPARED。
+     * </pre>
+     */
     private DatasetVersion lockDatasetVersion(String datasetVersionId) {
         return jdbcTemplate.query("""
                 SELECT dataset_version_id, dataset_id, write_intent_id, manifest_id,
@@ -370,6 +419,15 @@ public class DatasetPublicationService {
         );
     }
 
+    /**
+     * <pre>
+     * 锁定并核验已选 Validation Run
+     * 用途：确保最终提交使用的 Validation 结果对应当前 Intent 和目标 Manifest。
+     * 1. Validation 必须 PASSED，Manifest ID 和 Contract Version 必须匹配。
+     * 2. Validation 摘要、已注册 Manifest 摘要和 Dataset Version 摘要必须一致。
+     * 3. Manifest 声明成员数必须大于零且与实际成员数一致。
+     * </pre>
+     */
     private Validation lockSelectedValidation(Intent intent) {
         if (intent.selectedValidationRunId() == null) {
             throw new IllegalStateException("Write Intent has no selected Validation Run");
@@ -406,6 +464,12 @@ public class DatasetPublicationService {
         );
     }
 
+    /**
+     * <pre>
+     * 写入控制面状态迁移审计
+     * 用途：记录聚合对象的状态迁移编号、前后状态、原因、操作者和命令关联。
+     * </pre>
+     */
     private void insertTransition(
             String aggregateType,
             String aggregateId,
@@ -436,6 +500,12 @@ public class DatasetPublicationService {
         );
     }
 
+    /**
+     * <pre>
+     * 构造已提交 Publication 的幂等响应
+     * 用途：从已提交记录读取原始 committed_at，返回首次提交时的结果。
+     * </pre>
+     */
     private PublishResult committedResult(Publication publication) {
         Timestamp committedAt = jdbcTemplate.queryForObject(
                 "SELECT committed_at FROM dataset_publication WHERE publication_id = ?",
@@ -494,9 +564,21 @@ public class DatasetPublicationService {
         }
     }
 
+    /**
+     * <pre>
+     * Publication 关联身份快照
+     * 用途：保存加锁前读取的 Dataset 与 Write Intent 关联键。
+     * </pre>
+     */
     private record PublicationIdentity(String datasetId, String writeIntentId) {
     }
 
+    /**
+     * <pre>
+     * Write Intent 提交校验快照
+     * 用途：承载最终发布事务需要核对的 Intent 状态、Pointer 预期和契约版本。
+     * </pre>
+     */
     private record Intent(
             String writeIntentId,
             String status,
@@ -509,6 +591,12 @@ public class DatasetPublicationService {
     ) {
     }
 
+    /**
+     * <pre>
+     * Publication 提交校验快照
+     * 用途：承载发布类型、目标 Dataset Version、预期 Pointer Revision 和状态修订号。
+     * </pre>
+     */
     private record Publication(
             String publicationId,
             String datasetId,
@@ -523,6 +611,12 @@ public class DatasetPublicationService {
     ) {
     }
 
+    /**
+     * <pre>
+     * Dataset Version 提交校验快照
+     * 用途：承载目标版本与 Manifest、Intent、Schema 和 Contract 的关联信息。
+     * </pre>
+     */
     private record DatasetVersion(
             String datasetVersionId,
             String datasetId,
@@ -535,6 +629,12 @@ public class DatasetPublicationService {
     ) {
     }
 
+    /**
+     * <pre>
+     * Validation Run 提交校验快照
+     * 用途：承载 Validation 结果、Manifest 摘要和成员数量核验数据。
+     * </pre>
+     */
     private record Validation(
             String validationRunId,
             String result,
