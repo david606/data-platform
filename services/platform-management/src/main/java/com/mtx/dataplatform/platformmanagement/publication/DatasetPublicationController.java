@@ -9,8 +9,13 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Internal command endpoint for committing a prepared Publication.
- * This controller is intentionally not registered in the public Gateway routes.
+ * <pre>
+ * Dataset Publication 内部提交接口
+ * 用途：接收已准备完成的 Publication 提交命令，并返回原子发布结果。
+ * 1. 该接口只负责触发控制面最终提交，不创建 Intent、Manifest 或 Validation。
+ * 2. Pointer Revision 冲突映射为 HTTP 409；无效或不存在的 Publication 按请求错误映射。
+ * 3. 本接口仅供内部服务调用，不应暴露到公网或公共 Gateway 路由。
+ * </pre>
  */
 @RestController
 @RequestMapping("/internal/publications")
