@@ -51,6 +51,24 @@ class TaskExecutionResultKafkaConsumerTest {
                 "test-consumer", 5, Duration.ofMinutes(2));
     }
 
+    /**
+
+
+     * <pre>
+
+
+     * 验证有效成功事件经过 Inbox 后确认 Offset
+
+
+     * 用途：确认消费者先完成 Inbox 业务处理，再执行手动 Offset 确认。
+
+
+     * </pre>
+
+
+     */
+
+
     @Test
     void shouldRouteValidSuccessEventAndAcknowledgeOnlyAfterInboxReturns() {
         var physical = new KafkaRecordIdentityResolver.KafkaPhysicalIdentity("cluster-test", "topic-test-id");
@@ -75,6 +93,24 @@ class TaskExecutionResultKafkaConsumerTest {
         verifyNoInteractions(deadLetterService);
     }
 
+    /**
+
+
+     * <pre>
+
+
+     * 验证 Kafka Key 不匹配时持久化失败且不确认 Offset
+
+
+     * 用途：确认消息 Key 与 Payload Task ID 不一致时进入错误处理，不提前确认源记录。
+
+
+     * </pre>
+
+
+     */
+
+
     @Test
     void shouldPersistInvalidKeyFailureAndNeverAcknowledgeTheOffset() {
         var physical = new KafkaRecordIdentityResolver.KafkaPhysicalIdentity("cluster-test", "topic-test-id");
@@ -94,6 +130,24 @@ class TaskExecutionResultKafkaConsumerTest {
         verifyNoInteractions(inboxService, deadLetterService);
         verify(acknowledgment, never()).acknowledge();
     }
+
+    /**
+
+
+     * <pre>
+
+
+     * 验证格式错误记录必须先完成 DLT 确认
+
+
+     * 用途：确认重试耗尽的无效消息只有完成死信 Broker 确认后才确认源 Offset。
+
+
+     * </pre>
+
+
+     */
+
 
     @Test
     void shouldForwardExhaustedMalformedRecordBeforeAcknowledgingSourceOffset() {
