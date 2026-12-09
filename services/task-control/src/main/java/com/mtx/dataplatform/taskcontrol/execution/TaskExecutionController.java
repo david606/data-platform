@@ -9,8 +9,8 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
 
 /**
  * <pre>
@@ -28,6 +28,12 @@ public class TaskExecutionController {
     private final TaskExecutionService taskExecutionService;
     private final TaskAcceptedExecutionResultQueryService acceptedResultQueryService;
 
+    /**
+     * <pre>
+     * 构造 Task Control 内部控制器
+     * 用途：注入任务状态服务和只读 Accepted Result 查询服务，保持 HTTP 适配层不持有业务状态规则。
+     * </pre>
+     */
     public TaskExecutionController(
             TaskExecutionService taskExecutionService,
             TaskAcceptedExecutionResultQueryService acceptedResultQueryService
@@ -39,20 +45,13 @@ public class TaskExecutionController {
     /**
      * <pre>
      * 创建任务及首个 Attempt
- * 用途：说明该功能的职责及其关键约束。
-     * 1. 委托 Task Control 服务在同一事务中创建任务和首个执行尝试。
-     * 2. 初始 Fencing Token 从 1 开始。
+     * 用途：委托 Task Control 服务在同一事务中创建任务和首个执行尝试。
+     * 1. 初始 Fencing Token 从 1 开始。
+     * 2. 创建执行控制记录不代表 Worker 已开始实际执行。
      * </pre>
      */
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    /**
-     * <pre>
-     * 创建 Task 并分配首个 Attempt。
- * 用途：说明该功能的职责及其关键约束。
-     * 该接口仅创建执行控制记录，不代表 Worker 已开始实际执行。
-     * </pre>
-     */
     public TaskExecutionService.TaskAssignment create(@RequestBody CreateTaskRequest request) {
         return taskExecutionService.createTask(request.taskType());
     }
@@ -60,19 +59,12 @@ public class TaskExecutionController {
     /**
      * <pre>
      * 分配新的 Attempt
- * 用途：说明该功能的职责及其关键约束。
-     * 1. 委托 Task Control 服务递增 Fencing Token 并使旧 Attempt 失效。
-     * 2. 只有 RUNNING 状态的 Task 才允许分配新 Attempt。
+     * 用途：为指定 Task 分配下一次执行尝试，并返回新的执行身份。
+     * 1. 只有 RUNNING 状态的 Task 才允许分配。
+     * 2. 新 Attempt 取得递增后的 Fencing Token，旧 Attempt 的迟到结果不能推进 Task 状态。
      * </pre>
      */
     @PostMapping("/{taskId}/attempts")
-    /**
-     * <pre>
-     * 为指定 Task 分配下一次 Attempt。
- * 用途：说明该功能的职责及其关键约束。
-     * 新 Attempt 会取得递增后的 Fencing Token，旧 Attempt 的结果不能再推进 Task 状态。
-     * </pre>
-     */
     public TaskExecutionService.TaskAssignment allocateNext(@PathVariable String taskId) {
         return taskExecutionService.allocateNextAttempt(taskId);
     }
@@ -80,20 +72,12 @@ public class TaskExecutionController {
     /**
      * <pre>
      * 查询已接受的执行结果凭证
- * 用途：说明该功能的职责及其关键约束。
-     * 1. 使用 Task、Attempt、Fencing Token 和 Event ID 四项身份进行精确匹配。
-     * 2. 不存在完全匹配的权威记录时返回 404，调用方必须按凭证未确认处理。
-     * 3. FAILED 是有效的执行结果事实，但不代表满足数据发布条件。
+     * 用途：按 Task、Attempt、Fencing Token 和 Event ID 四项身份查询 Task Control 的权威结果。
+     * 1. 任一身份不匹配或没有已接受记录时返回 404。
+     * 2. FAILED 仍是有效执行事实，但不代表满足数据发布条件。
      * </pre>
      */
     @GetMapping("/{taskId}/attempts/{attemptId}/accepted-result")
-    /**
-     * <pre>
-     * 按完整执行身份查询 Accepted Result。
- * 用途：说明该功能的职责及其关键约束。
-     * Task、Attempt、Fencing Token、Event ID 任一不匹配均返回 404。
-     * </pre>
-     */
     public ResponseEntity<AcceptedExecutionResult> findAcceptedResult(
             @PathVariable String taskId,
             @PathVariable String attemptId,
