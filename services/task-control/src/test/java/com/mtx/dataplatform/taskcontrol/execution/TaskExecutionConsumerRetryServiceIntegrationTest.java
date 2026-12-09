@@ -1,0 +1,132 @@
+package com.mtx.dataplatform.taskcontrol.execution;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+@ActiveProfiles("test")
+@SpringBootTest
+class TaskExecutionConsumerRetryServiceIntegrationTest {
+
+    @Autowired
+    private TaskExecutionConsumerRetryService retryService;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private TransactionTemplate transactionTemplate;
+
+    private final List<TaskExecutionConsumerRetryService.RecordIdentity> identities = new ArrayList<>();
+
+    @AfterEach
+    void cleanFixtures() {
+        for (var identity : identities) {
+            jdbcTemplate.update("""
+                    DELETE FROM task_execution_consumer_retry
+                    WHERE consumer_group_id = ? AND source_cluster_id = ? AND source_topic_id = ?
+                      AND source_partition = ? AND source_offset = ?
+                    """, identity.consumerGroupId(), identity.sourceClusterId(), identity.sourceTopicId(),
+                    identity.sourcePartition(), identity.sourceOffset());
+        }
+    }
+
+    @Test
+    void shouldPersistAttemptCountAndIncrementClaimTokenOnRetry() {
+        var identity = identity();
+        var first = retryService.claim(identity, "consumer-a", Duration.ofMinutes(1), 5);
+        assertThat(first.status()).isEqualTo("CLAIMED");
+        assertThat(first.claimToken()).isEqualTo(1L);
+        assertThat(first.attemptCount()).isEqualTo(1);
+
+        var concurrent = retryService.claim(identity, "consumer-b", Duration.ofMinutes(1), 5);
+        assertThat(concurrent.status()).isEqualTo("BUSY");
+        assertThat(concurrent.claimToken()).isEqualTo(1L);
+
+        retryService.markRetry(identity, first.claimToken(), "DEPENDENCY", "UPSTREAM_TIMEOUT",
+                Duration.ZERO, 5);
+        var second = retryService.claim(identity, "consumer-b", Duration.ofMinutes(1), 5);
+        assertThat(second.status()).isEqualTo("CLAIMED");
+        assertThat(second.claimToken()).isEqualTo(2L);
+        assertThat(second.attemptCount()).isEqualTo(2);
+    }
+
+    @Test
+    void shouldFenceAnExpiredConsumerAfterLeaseTakeover() {
+        var identity = identity();
+        var first = retryService.claim(identity, "consumer-a", Duration.ofMinutes(1), 5);
+        jdbcTemplate.update("""
+                UPDATE task_execution_consumer_retry
+                SET lease_expires_at = DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 1 SECOND)
+                WHERE consumer_group_id = ? AND source_cluster_id = ? AND source_topic_id = ?
+                  AND source_partition = ? AND source_offset = ?
+                """, identity.consumerGroupId(), identity.sourceClusterId(), identity.sourceTopicId(),
+                identity.sourcePartition(), identity.sourceOffset());
+
+        var takeover = retryService.claim(identity, "consumer-b", Duration.ofMinutes(1), 5);
+        assertThat(takeover.status()).isEqualTo("CLAIMED");
+        assertThat(takeover.claimToken()).isEqualTo(2L);
+
+        assertThatThrownBy(() -> retryService.markRetry(
+                identity, first.claimToken(), "DEPENDENCY", "UPSTREAM_TIMEOUT", Duration.ZERO, 5))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("RETRY_CLAIM_TOKEN_STALE");
+    }
+
+    @Test
+    void shouldMoveFinalFailedAttemptToDltWithoutStartingAnotherAttempt() {
+        var identity = identity();
+        var first = retryService.claim(identity, "consumer-a", Duration.ofMinutes(1), 1);
+        retryService.markRetry(identity, first.claimToken(), "PERMANENT", "INVALID_RECORD",
+                Duration.ZERO, 1);
+
+        var next = retryService.claim(identity, "consumer-b", Duration.ofMinutes(1), 1);
+        assertThat(next.status()).isEqualTo("DLT_PENDING");
+        assertThat(next.attemptCount()).isEqualTo(1);
+        assertThat(next.claimToken()).isEqualTo(first.claimToken());
+    }
+
+    @Test
+    void shouldCompleteOnlyInsideTheBusinessTransaction() {
+        var identity = identity();
+        var claim = retryService.claim(identity, "consumer-a", Duration.ofMinutes(1), 5);
+
+        assertThatThrownBy(() -> retryService.markProcessedInTransaction(identity, claim.claimToken()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Retry ledger completion must join the business transaction");
+
+        transactionTemplate.executeWithoutResult(status -> {
+            retryService.assertClaimCurrentInTransaction(identity, claim.claimToken());
+            retryService.markProcessedInTransaction(identity, claim.claimToken());
+        });
+
+        var redelivery = retryService.claim(identity, "consumer-b", Duration.ofMinutes(1), 5);
+        assertThat(redelivery.status()).isEqualTo("ALREADY_PROCESSED");
+    }
+
+    private TaskExecutionConsumerRetryService.RecordIdentity identity() {
+        String suffix = UUID.randomUUID().toString();
+        var identity = new TaskExecutionConsumerRetryService.RecordIdentity(
+                "task-control.task-execution-succeeded",
+                "cluster-" + suffix,
+                "topic-" + suffix,
+                "dp.task.execution-succeeded.v1",
+                0,
+                Math.abs(UUID.randomUUID().getMostSignificantBits()),
+                "event-" + suffix);
+        identities.add(identity);
+        return identity;
+    }
+}
