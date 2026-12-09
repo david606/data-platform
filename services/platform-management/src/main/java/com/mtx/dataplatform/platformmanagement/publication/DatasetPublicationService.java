@@ -34,6 +34,12 @@ public class DatasetPublicationService {
     private final TransactionTemplate transactionTemplate;
     private final PublishedPointerRepository pointerRepository;
 
+    /**
+     * <pre>
+     * 构造 Dataset Publication 提交服务
+     * 用途：注入控制库访问、事务管理器和 Published Pointer 仓库，确保最终发布使用同一控制库事务。
+     * </pre>
+     */
     public DatasetPublicationService(
             JdbcTemplate jdbcTemplate,
             PlatformTransactionManager transactionManager,
@@ -524,12 +530,24 @@ public class DatasetPublicationService {
         );
     }
 
+    /**
+     * <pre>
+     * 校验条件状态更新影响行数
+     * 用途：要求状态转换恰好更新一行，避免并发条件不满足时继续写入后续审计。
+     * </pre>
+     */
     private static void requireOneRow(int updated, String operation) {
         if (updated != 1) {
             throw new IllegalStateException(operation + " affected " + updated + " rows");
         }
     }
 
+    /**
+     * <pre>
+     * 校验必填文本
+     * 用途：拒绝空白标识，避免无效主键或状态命令进入持久化流程。
+     * </pre>
+     */
     private static void requireText(String value, String name) {
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException(name + " must not be blank");
@@ -559,6 +577,12 @@ public class DatasetPublicationService {
      * </pre>
      */
     public static final class PointerRevisionConflictException extends RuntimeException {
+        /**
+         * <pre>
+         * 构造 Pointer Revision 冲突异常
+         * 用途：携带发生并发条件冲突的 Publication ID，供接口层映射为 HTTP 409。
+         * </pre>
+         */
         public PointerRevisionConflictException(String publicationId) {
             super("Published Pointer revision conflict for Publication " + publicationId);
         }
