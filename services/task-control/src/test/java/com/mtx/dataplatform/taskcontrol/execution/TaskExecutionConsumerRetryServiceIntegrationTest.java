@@ -51,6 +51,24 @@ class TaskExecutionConsumerRetryServiceIntegrationTest {
         }
     }
 
+    /**
+
+
+     * <pre>
+
+
+     * 验证重试次数和 Claim Token 持久化递增
+
+
+     * 用途：确认失败重试增加 attempt_count，并为下一次领取分配新的 Claim Token。
+
+
+     * </pre>
+
+
+     */
+
+
     @Test
     void shouldPersistAttemptCountAndIncrementClaimTokenOnRetry() {
         var identity = identity();
@@ -70,6 +88,24 @@ class TaskExecutionConsumerRetryServiceIntegrationTest {
         assertThat(second.claimToken()).isEqualTo(2L);
         assertThat(second.attemptCount()).isEqualTo(2);
     }
+
+    /**
+
+
+     * <pre>
+
+
+     * 验证租约接管后旧消费者被 fencing
+
+
+     * 用途：确认新消费者接管过期租约后，旧 Claim Token 无法再完成处理。
+
+
+     * </pre>
+
+
+     */
+
 
     @Test
     void shouldFenceAnExpiredConsumerAfterLeaseTakeover() {
@@ -93,6 +129,24 @@ class TaskExecutionConsumerRetryServiceIntegrationTest {
                 .hasMessage("RETRY_CLAIM_TOKEN_STALE");
     }
 
+    /**
+
+
+     * <pre>
+
+
+     * 验证达到最大尝试次数后进入 DLT_PENDING
+
+
+     * 用途：确认最后一次失败不再发放新尝试，并将物理记录转入待死信状态。
+
+
+     * </pre>
+
+
+     */
+
+
     @Test
     void shouldMoveFinalFailedAttemptToDltWithoutStartingAnotherAttempt() {
         var identity = identity();
@@ -105,6 +159,24 @@ class TaskExecutionConsumerRetryServiceIntegrationTest {
         assertThat(next.attemptCount()).isEqualTo(1);
         assertThat(next.claimToken()).isEqualTo(first.claimToken());
     }
+
+    /**
+
+
+     * <pre>
+
+
+     * 验证 Claim 完成必须处于业务事务内
+
+
+     * 用途：确认重试账本完成操作与 Inbox/Task 业务处理共享事务边界。
+
+
+     * </pre>
+
+
+     */
+
 
     @Test
     void shouldCompleteOnlyInsideTheBusinessTransaction() {
