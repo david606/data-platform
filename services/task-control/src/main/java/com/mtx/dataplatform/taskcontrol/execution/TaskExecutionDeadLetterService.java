@@ -39,6 +39,12 @@ public class TaskExecutionDeadLetterService {
     private final String topic;
     private final String leaseOwner;
 
+    /**
+     * <pre>
+     * 构造 DLT 转发服务
+     * 用途：注入 DLT Ledger、Kafka Producer 和转发目标配置。
+     * </pre>
+     */
     public TaskExecutionDeadLetterService(
             JdbcTemplate jdbcTemplate,
             TransactionTemplate transactionTemplate,
@@ -214,6 +220,12 @@ public class TaskExecutionDeadLetterService {
         return headers;
     }
 
+    /**
+     * <pre>
+     * 添加 DLT 诊断 Header
+     * 用途：将 UTF-8 编码的来源身份或失败诊断附加到待发送的 DLT 记录。
+     * </pre>
+     */
     private static void addHeader(RecordHeaders headers, String name, String value) {
         headers.add(new RecordHeader(name, value.getBytes(StandardCharsets.UTF_8)));
     }
