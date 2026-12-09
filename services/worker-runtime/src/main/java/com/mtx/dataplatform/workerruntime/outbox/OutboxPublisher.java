@@ -8,8 +8,6 @@ import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.List;
-import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -34,6 +32,12 @@ public class OutboxPublisher {
     private final Duration sendTimeout;
     private final int batchSize;
 
+    /**
+     * <pre>
+     * 构造 Outbox 发布器
+     * 用途：注入本地 Outbox 仓库、Kafka Producer 和轮询/租约参数。
+     * </pre>
+     */
     public OutboxPublisher(OutboxStore store, KafkaTemplate<String, byte[]> kafka,
             @Value("${worker-runtime.outbox.publisher.enabled:true}") boolean enabled,
             @Value("${worker-runtime.outbox.publisher.lease-duration:30s}") Duration leaseDuration,
@@ -47,14 +51,14 @@ public class OutboxPublisher {
         this.batchSize = batchSize;
     }
 
-    @Scheduled(fixedDelayString = "${worker-runtime.outbox.publisher.poll-delay:1000}")
     /**
      * <pre>
-     * 扫描并发布当前可领取的 Outbox 记录。
- * 用途：按配置批量领取到期 Outbox 记录，逐条发送 Kafka，并仅在收到 Broker 确认后标记 SENT。
+     * 扫描并发布当前可领取的 Outbox 记录
+     * 用途：按配置批量领取到期 Outbox 记录，逐条发送 Kafka，并仅在收到 Broker 确认后标记 SENT。
      * 单次最多处理配置的批量数量；每条记录独立领取、发送和确认。
      * </pre>
      */
+    @Scheduled(fixedDelayString = "${worker-runtime.outbox.publisher.poll-delay:1000}")
     public void publishPending() {
         if (!enabled) return;
         for (int i = 0; i < batchSize; i++) {
@@ -76,6 +80,12 @@ public class OutboxPublisher {
         }
     }
 
+    /**
+     * <pre>
+     * 提取安全发布错误码
+     * 用途：从异常根因提取稳定类型标识，避免将不受控异常消息写入 Outbox 错误字段。
+     * </pre>
+     */
     private static String safeErrorCode(Exception exception) {
         Throwable cause = exception;
         while (cause.getCause() != null) cause = cause.getCause();
