@@ -17,11 +17,15 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * 提交已经准备好的 PUBLISH Publication。
- *
- * <p>本服务只负责控制面最终提交；Manifest/物理对象准备、Validation 执行和
- * Task Control accepted-execution 凭证核验必须在创建 PREPARED Publication 前完成。
- * 最终事务只使用本地已登记的数据，不调用远程服务。
+ * <pre>
+ * Dataset Publication 最终提交服务
+ * 用途：在 Publication Control 本地事务中完成 Publication 提交和 Published Pointer 原子推进。
+ * 1. 本服务只处理已进入 PREPARED 的 Publication；Manifest、物理对象和 Validation 必须预先完成。
+ * 2. Task Control Accepted Result 凭证必须在创建 PREPARED Publication 前核验并本地登记。
+ * 3. 最终提交事务只读取本地控制面记录，不在事务内调用远程服务。
+ * 4. Pointer、Dataset Version、Publication、Write Intent 和状态审计必须原子提交。
+ * 5. 本服务不负责跨 Dataset 全局原子发布。
+ * </pre>
  */
 @Service
 public class DatasetPublicationService {
@@ -41,8 +45,12 @@ public class DatasetPublicationService {
     }
 
     /**
-     * 同一个 publicationId 重复提交时返回原 COMMITTED 事实。
-     * Pointer 冲突先回滚发布事务，再用独立短事务记录 CONFLICTED。
+     * <pre>
+     * 提交已准备好的 Publication。
+     * 1. 同一个 publicationId 重复提交时返回原 COMMITTED 事实。
+     * 2. Pointer Revision 冲突先回滚发布事务，再用独立短事务记录 CONFLICTED。
+     * 3. Pointer 与 Publication 等控制面状态在同一事务提交，失败时整体回滚。
+     * </pre>
      */
     public PublishResult publish(String publicationId) {
         requireText(publicationId, "publicationId");
