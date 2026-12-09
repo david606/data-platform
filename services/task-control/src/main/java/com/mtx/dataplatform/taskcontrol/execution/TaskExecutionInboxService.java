@@ -62,14 +62,16 @@ public class TaskExecutionInboxService {
         }
 
         return transactionTemplate.execute(status -> {
+            // INSERT IGNORE reports 1 for a new row and 0 for a duplicate key.
+            // Unlike a no-op ON DUPLICATE KEY UPDATE, this does not depend on
+            // Connector/J's CLIENT_FOUND_ROWS handling for unchanged updates.
             int inserted = jdbcTemplate.update("""
-                    INSERT INTO task_execution_inbox (
+                    INSERT IGNORE INTO task_execution_inbox (
                         event_id, event_type, schema_version, source_topic,
                         source_partition, source_offset, message_sha256, task_id,
                         disposition, received_at, processed_at
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACCEPTED',
                               UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
-                    ON DUPLICATE KEY UPDATE event_id = event_id
                     """,
                     eventId, eventType, schemaVersion, sourceTopic,
                     sourcePartition, sourceOffset, messageSha256, taskId);
