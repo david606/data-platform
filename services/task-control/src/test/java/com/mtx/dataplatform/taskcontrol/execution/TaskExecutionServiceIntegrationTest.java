@@ -164,12 +164,24 @@ class TaskExecutionServiceIntegrationTest {
                 .containsExactly(1L, 2L, 3L);
     }
 
+    /**
+     * <pre>
+     * 创建 Task 状态测试数据
+     * 用途：通过 Task Control 服务创建 Task 和首个 Attempt，供执行状态转换用例复用。
+     * </pre>
+     */
     private TaskExecutionService.TaskAssignment createTask() {
         TaskExecutionService.TaskAssignment assignment = taskExecutionService.createTask("PIPELINE_EXECUTION");
         taskIds.add(assignment.taskId());
         return assignment;
     }
 
+    /**
+     * <pre>
+     * 构造成功执行结果 Payload
+     * 用途：根据指定 Attempt 身份构造包含输出 Manifest 引用和摘要的成功结果。
+     * </pre>
+     */
     private static TaskExecutionResultPayload success(
             TaskExecutionService.TaskAssignment assignment,
             String digest,
