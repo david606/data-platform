@@ -9,9 +9,9 @@ import java.util.Optional;
 
 /**
  * <pre>
- * 主题：已接受执行结果查询
+ * 已接受执行结果查询服务
  * 用途：为内部调用方提供 Task Control 已正式接受的执行结果事实。
- * 1. 仅查询 accepted result，不读取 Kafka、Inbox 或 Worker Runtime 数据库。
+ * 1. 只查询 Accepted Result，不读取 Kafka、Inbox 或 Worker Runtime 数据库。
  * 2. 同时核对 Task、Attempt、Fencing Token、Event ID 和终态，避免凭单个标识认定结果有效。
  * 3. 查询接口只读；未找到完全匹配的已接受结果时返回空值，由调用方按失败关闭处理。
  * </pre>
@@ -27,7 +27,7 @@ public class TaskAcceptedExecutionResultQueryService {
 
     /**
      * <pre>
-     * 主题：按完整执行身份查询已接受结果
+     * 按完整执行身份查询已接受结果
      * 1. Task、Attempt、Fencing Token 和 Event ID 必须全部匹配。
      * 2. Task 与 Attempt 的状态必须和已接受结果 outcome 一致。
      * 3. FAILED 结果也作为真实接受事实返回；是否允许进入发布流程由 Publication Control 决定。
