@@ -29,7 +29,7 @@ public class OutboxStore {
     /**
      * <pre>
      * 领取下一条可发送 Outbox 记录。
- * 用途：说明该功能的职责及其关键约束。
+ * 用途：在事务中选择到期 PENDING 或租约过期 IN_FLIGHT 记录，使用行锁和新 Claim Token 完成领取；无记录时返回 null。
      * 1. 选择到期 PENDING 或租约过期 IN_FLIGHT 记录。
      * 2. 使用行锁领取并生成新的 Claim Token。
      * 3. 无可领取记录时返回 null。
@@ -66,7 +66,7 @@ public class OutboxStore {
     /**
      * <pre>
      * 将 Outbox 记录标记为 SENT。
- * 用途：说明该功能的职责及其关键约束。
+ * 用途：仅当 Outbox 仍处于 IN_FLIGHT 且 Claim Token 匹配时标记 SENT，并保存 Broker Partition/Offset。
      * 仅允许匹配当前 Claim Token 的领取者完成状态更新，并保存 Kafka 分区与 Offset。
      * </pre>
      */
@@ -84,7 +84,7 @@ public class OutboxStore {
     /**
      * <pre>
      * 记录 Kafka 发送失败并安排下一次重试。
- * 用途：说明该功能的职责及其关键约束。
+ * 用途：仅允许当前 Claim Token 对应的发送者安排重试，避免过期发送者覆盖新领取者的状态。
      * 仅允许当前 Claim Token 对应的领取者更新，防止过期发布者覆盖新状态。
      * </pre>
      */
