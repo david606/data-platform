@@ -7,6 +7,14 @@ spring:
       connection-timeout: 5000
   application:
     name: worker-runtime
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:127.0.0.1:19092}
+    producer:
+      acks: all
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.ByteArraySerializer
+      properties:
+        enable.idempotence: true
   cloud:
     nacos:
       discovery:
@@ -33,3 +41,11 @@ info:
   service:
     name: Worker Runtime
     version: 1.0.0-SNAPSHOT
+worker-runtime:
+  outbox:
+    publisher:
+      enabled: ${WORKER_OUTBOX_PUBLISHER_ENABLED:true}
+      poll-delay: ${WORKER_OUTBOX_POLL_DELAY:1000}
+      lease-duration: ${WORKER_OUTBOX_LEASE_DURATION:30s}
+      send-timeout: ${WORKER_OUTBOX_SEND_TIMEOUT:10s}
+      batch-size: ${WORKER_OUTBOX_BATCH_SIZE:20}

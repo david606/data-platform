@@ -130,11 +130,14 @@ services:
         condition: service_started
       mysql:
         condition: service_healthy
+      kafka:
+        condition: service_healthy
     environment:
       <<: *app-environment
       WORKER_RUNTIME_DB_URL: "jdbc:mysql://mysql:3306/worker_runtime_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8"
       WORKER_RUNTIME_DB_USERNAME: worker_runtime_app
       WORKER_RUNTIME_DB_PASSWORD: ${WORKER_RUNTIME_DB_PASSWORD:?WORKER_RUNTIME_DB_PASSWORD is required}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
     ports: ["127.0.0.1:8088:8088"]
   data-service:
     <<: *app-defaults

@@ -1,0 +1,15 @@
+spring:
+  datasource:
+    url: ${WORKER_RUNTIME_TEST_DB_URL:jdbc:mysql://127.0.0.1:3306/worker_runtime_test_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8}
+    username: ${WORKER_RUNTIME_TEST_DB_USERNAME:worker_runtime_app}
+    password: ${WORKER_RUNTIME_DB_PASSWORD}
+  flyway:
+    enabled: false
+  cloud:
+    nacos:
+      discovery:
+        enabled: false
+worker-runtime:
+  outbox:
+    publisher:
+      enabled: false
