@@ -38,7 +38,7 @@ class TaskControlAcceptedExecutionResultClientTest {
     void setUp() {
         RestClient.Builder builder = RestClient.builder();
         server = MockRestServiceServer.bindTo(builder).build();
-        client = new TaskControlAcceptedExecutionResultClient(builder, BASE_URL);
+        client = new TaskControlAcceptedExecutionResultClient(builder.baseUrl(BASE_URL).build());
     }
 
     /**
