@@ -34,7 +34,7 @@ public class TaskExecutionConsumerRetryService {
     /**
      * <pre>
      * 领取 Kafka 记录的处理权。
- * 用途：说明该功能的职责及其关键约束。
+ * 用途：在同一事务内锁定 Retry Ledger 行，校验 Claim Token 与租约状态，阻止已被接管的消费者继续写入。
      * 1. 新领取或租约过期接管时生成新的 Claim Token。
      * 2. 租约仍有效时不允许其他消费者抢占。
      * 3. 达到最大尝试次数后进入死信待转发状态，不直接丢弃源记录。
