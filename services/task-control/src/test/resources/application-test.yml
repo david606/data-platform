@@ -8,3 +8,6 @@ spring:
     nacos:
       discovery:
         enabled: false
+  kafka:
+    listener:
+      auto-startup: false
