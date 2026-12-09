@@ -116,6 +116,12 @@ public class ExecutionResultService {
         });
     }
 
+    /**
+     * <pre>
+     * 校验执行结果请求
+     * 用途：检查执行身份、Fencing Token 和成功/失败结果字段组合。
+     * </pre>
+     */
     private static void validate(String taskId, String attemptId, ExecutionResultRequest request) {
         require(taskId, "taskId");
         require(attemptId, "attemptId");
@@ -150,6 +156,12 @@ public class ExecutionResultService {
         }
     }
 
+    /**
+     * <pre>
+     * 生成执行结果规范化内容
+     * 用途：以稳定字段顺序构造请求摘要输入，支持同一执行身份的内容幂等判定。
+     * </pre>
+     */
     private static String canonicalRequest(ExecutionResultRequest r, String outcome) {
         return String.join("\n", String.valueOf(r.fencingToken()), outcome,
                 nullToEmpty(r.outputManifestRef()), nullToEmpty(r.resultDigest()),
@@ -172,8 +184,20 @@ public class ExecutionResultService {
     }
 
     private record Existing(String requestHash, String eventId) {}
+    /**
+     * <pre>
+     * 执行结果提交响应
+     * 用途：返回 Event ID、提交判定和执行结果类型，不表示 Kafka 或 Task Control 已确认。
+     * </pre>
+     */
     public record Submission(String eventId, String disposition, String outcome) {}
 
+    /**
+     * <pre>
+     * 执行结果内容冲突异常
+     * 用途：表示相同执行身份已绑定不同结果内容，拒绝覆盖原始执行事实。
+     * </pre>
+     */
     public static class ExecutionConflictException extends RuntimeException {
         public ExecutionConflictException(String message) { super(message); }
     }
