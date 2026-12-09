@@ -120,8 +120,12 @@ public class TaskExecutionConsumerRetryService {
     }
 
     /**
-     * Records a retryable failure after the business transaction has rolled back.
-     * The fifth failed attempt moves directly to DLT_PENDING; no sixth claim is issued.
+     * <pre>
+     * 记录一次可重试的消费失败
+     * 用途：在业务事务回滚后更新重试账本并安排下一次领取。
+     * 1. 达到最大尝试次数时直接进入 DLT_PENDING，不再发放下一次 Claim。
+     * 2. 本方法独立记录失败，不能与已回滚的业务事务混为同一次提交。
+     * </pre>
      */
     public void markRetry(
             RecordIdentity identity,
@@ -171,15 +175,24 @@ public class TaskExecutionConsumerRetryService {
     }
 
     /**
-     * Must be called inside the same database transaction as Inbox and task changes.
-     * The row lock keeps lease takeover from racing the business commit.
+     * <pre>
+     * 校验当前 Claim 是否仍然有效
+     * 用途：在 Inbox 和 Task 状态事务中确认当前消费者仍持有处理权。
+     * 1. 必须在业务事务内调用，并锁定重试账本行。
+     * 2. 租约接管后旧 Claim Token 失效，旧消费者不得提交业务副作用。
+     * </pre>
      */
     void assertClaimCurrentInTransaction(RecordIdentity identity, long claimToken) {
         requireActiveTransaction();
         requireCurrentClaim(lock(identity), claimToken);
     }
 
-    /** Completes the retry ledger in the caller's Inbox/business transaction. */
+    /**
+     * <pre>
+     * 在业务事务内完成重试账本
+     * 用途：将当前领取标记为已处理，并与 Inbox、Task 状态变更原子提交。
+     * </pre>
+     */
     void markProcessedInTransaction(RecordIdentity identity, long claimToken) {
         requireActiveTransaction();
         RetryRow row = lock(identity);
