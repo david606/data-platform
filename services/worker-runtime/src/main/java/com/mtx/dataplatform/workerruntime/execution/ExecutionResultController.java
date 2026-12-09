@@ -29,7 +29,7 @@ public class ExecutionResultController {
     /**
      * <pre>
      * 提交模拟执行结果。
- * 用途：说明该功能的职责及其关键约束。
+ * 用途：将内部 HTTP 请求交给执行结果服务，在本地事务中保存结果事实和 Outbox 事件；202 不代表 Kafka 或 Task Control 已确认。
      * 结果记录与 Outbox 事件在 Worker Runtime 本地事务中持久化，Kafka 发送由后台发布器负责。
      * </pre>
      */
