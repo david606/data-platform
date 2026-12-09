@@ -11,7 +11,7 @@ import java.util.Optional;
 
 /**
  * <pre>
- * 主题：Task Control 已接受执行结果客户端
+ * Task Control 已接受执行结果客户端
  * 用途：通过 Task Control 内部只读接口核验指定执行身份是否已被正式接受。
  * 1. 查询必须同时携带 Task、Attempt、Fencing Token 和 Event ID。
  * 2. 404 表示该身份尚无可确认的 Accepted Result，返回空值；其他 HTTP/网络错误向上抛出，调用方必须失败关闭。
@@ -33,7 +33,7 @@ public class TaskControlAcceptedExecutionResultClient {
 
     /**
      * <pre>
-     * 主题：注入已配置的 HTTP 客户端
+     * 注入已配置的 HTTP 客户端
      * 1. 生产环境通过上方构造器创建客户端。
      * 2. 包级构造器仅供同包测试注入 MockRestServiceServer 绑定的客户端。
      * </pre>
@@ -44,7 +44,7 @@ public class TaskControlAcceptedExecutionResultClient {
 
     /**
      * <pre>
-     * 主题：按完整执行身份查询 Accepted Result
+     * 按完整执行身份查询 Accepted Result
      * 1. 输入身份缺失或 Fencing Token 非法时直接拒绝。
      * 2. 仅将 HTTP 404 转换为空结果；超时、连接失败和 5xx 不得降级成“未找到”。
      * 3. 返回记录的四项身份必须与请求完全一致。
