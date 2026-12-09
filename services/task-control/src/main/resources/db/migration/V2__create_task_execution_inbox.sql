@@ -1,4 +1,3 @@
--- Task Execution Inbox：按 Event ID 和消息摘要实现业务事件幂等登记；不替代 Kafka 物理记录重试账本。
 CREATE TABLE task_execution_inbox (
     event_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     event_type VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
