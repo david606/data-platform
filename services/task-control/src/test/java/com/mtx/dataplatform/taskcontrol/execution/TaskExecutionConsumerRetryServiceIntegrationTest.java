@@ -124,7 +124,7 @@ class TaskExecutionConsumerRetryServiceIntegrationTest {
                 "topic-" + suffix,
                 "dp.task.execution-succeeded.v1",
                 0,
-                Math.abs(UUID.randomUUID().getMostSignificantBits()),
+                (UUID.randomUUID().getLeastSignificantBits() & Long.MAX_VALUE),
                 "event-" + suffix);
         identities.add(identity);
         return identity;
