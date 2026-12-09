@@ -18,6 +18,18 @@ import static org.mockito.Mockito.*;
  * </pre>
  */
 class ExecutionResultServiceTest {
+    /**
+
+     * <pre>
+
+     * 验证执行结果与 Outbox 在同一事务持久化
+
+     * 用途：确认 Worker 执行结果事实和待发送事件同时提交，避免出现只有结果或只有事件的部分状态。
+
+     * </pre>
+
+     */
+
     @Test
     void persistsExecutionAndOutboxWithinOneTransaction() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
@@ -41,6 +53,24 @@ class ExecutionResultServiceTest {
         verify(jdbc).update(contains("INSERT INTO worker_execution_result"), any(Object[].class));
         verify(jdbc).update(contains("INSERT INTO worker_event_outbox"), any(Object[].class));
     }
+
+    /**
+
+
+     * <pre>
+
+
+     * 验证不支持的执行结果在开启事务前被拒绝
+
+
+     * 用途：确认非法 outcome 不会触发数据库事务或持久化副作用。
+
+
+     * </pre>
+
+
+     */
+
 
     @Test
     void rejectsUnsupportedOutcomeBeforeOpeningTransaction() {
