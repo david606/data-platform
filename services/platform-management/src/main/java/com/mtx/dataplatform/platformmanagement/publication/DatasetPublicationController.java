@@ -19,19 +19,16 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequestMapping("/internal/publications")
-/**
- * <pre>
- * Dataset Publication 内部提交接口
- * 用途：接收已准备完成的 Publication 提交命令，并返回原子发布结果。
- * 1. 该接口只负责触发控制面最终提交，不创建 Intent、Manifest 或 Validation。
- * 2. Pointer Revision 冲突映射为 HTTP 409；无效或不存在的 Publication 按请求错误映射。
- * 3. 本接口仅供内部服务调用，不应暴露到公网或公共 Gateway 路由。
- * </pre>
- */
 public class DatasetPublicationController {
 
     private final DatasetPublicationService publicationService;
 
+    /**
+     * <pre>
+     * 构造 Publication 控制器
+     * 用途：注入最终提交服务，由控制器负责 HTTP 请求适配而非发布事务编排。
+     * </pre>
+     */
     public DatasetPublicationController(DatasetPublicationService publicationService) {
         this.publicationService = publicationService;
     }
@@ -40,7 +37,7 @@ public class DatasetPublicationController {
     /**
      * <pre>
      * 提交指定 Publication。
- * 用途：说明该功能的职责及其关键约束。
+ * 用途：调用发布服务提交指定 Publication，并返回控制面原子提交结果；控制器本身不执行状态变更。
      * 只有预先完成校验并进入 PREPARED 的 Publication 才能进入最终提交事务。
      * </pre>
      */
@@ -59,7 +56,7 @@ public class DatasetPublicationController {
     /**
      * <pre>
      * 将 Publication 不存在或状态非法映射为 HTTP 错误响应。
- * 用途：说明该功能的职责及其关键约束。
+ * 用途：将 Publication 不存在或状态非法转换为明确的 HTTP 状态和稳定错误码。
      * </pre>
      */
     public ResponseEntity<ApiError> handleNotFoundOrInvalid(IllegalArgumentException exception) {
