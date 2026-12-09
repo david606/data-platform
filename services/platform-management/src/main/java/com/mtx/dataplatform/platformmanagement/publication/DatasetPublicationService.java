@@ -47,6 +47,7 @@ public class DatasetPublicationService {
     /**
      * <pre>
      * 提交已准备好的 Publication。
+ * 用途：说明该功能的职责及其关键约束。
      * 1. 同一个 publicationId 重复提交时返回原 COMMITTED 事实。
      * 2. Pointer Revision 冲突先回滚发布事务，再用独立短事务记录 CONFLICTED。
      * 3. Pointer 与 Publication 等控制面状态在同一事务提交，失败时整体回滚。
