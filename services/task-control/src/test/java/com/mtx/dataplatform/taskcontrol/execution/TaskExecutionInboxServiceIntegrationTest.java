@@ -64,6 +64,24 @@ class TaskExecutionInboxServiceIntegrationTest {
         }
     }
 
+    /**
+
+
+     * <pre>
+
+
+     * 验证 Inbox 与 Task 判定原子提交并支持重复投递
+
+
+     * 用途：确认同一事件重投不会重复应用 Task 状态变更。
+
+
+     * </pre>
+
+
+     */
+
+
     @Test
     void shouldCommitInboxAndTaskDecisionTogetherAndDeduplicateRedelivery() {
         TaskExecutionService.TaskAssignment assignment = createTask();
@@ -89,6 +107,24 @@ class TaskExecutionInboxServiceIntegrationTest {
                 "SELECT COUNT(*) FROM task_accepted_execution_result WHERE task_id = ?",
                 Integer.class, assignment.taskId())).isEqualTo(1);
     }
+
+    /**
+
+
+     * <pre>
+
+
+     * 验证 Retry Claim 与 Inbox 原子完成并隔离旧消费者
+
+
+     * 用途：确认业务事务内校验 Claim Token，接管后的旧消费者不能提交副作用。
+
+
+     * </pre>
+
+
+     */
+
 
     @Test
     void shouldCommitRetryClaimWithInboxAndFenceStaleConsumer() {
@@ -130,6 +166,24 @@ class TaskExecutionInboxServiceIntegrationTest {
                 Integer.class, assignment.taskId())).isEqualTo(1);
     }
 
+    /**
+
+
+     * <pre>
+
+
+     * 验证相同 Event ID 不同消息内容产生冲突
+
+
+     * 用途：确认消息摘要不同不能被当作正常重复事件。
+
+
+     * </pre>
+
+
+     */
+
+
     @Test
     void shouldRejectSameEventIdWithDifferentMessageBytes() {
         TaskExecutionService.TaskAssignment assignment = createTask();
@@ -151,6 +205,24 @@ class TaskExecutionInboxServiceIntegrationTest {
                 "SELECT source_offset FROM task_execution_inbox WHERE event_id = ?",
                 Long.class, eventId)).isEqualTo(20L);
     }
+
+    /**
+
+
+     * <pre>
+
+
+     * 验证 Task 结果校验失败时 Inbox 一并回滚
+
+
+     * 用途：确认业务判定异常不会留下已接受的 Inbox 记录。
+
+
+     * </pre>
+
+
+     */
+
 
     @Test
     void shouldRollbackInboxWhenTaskResultValidationFails() {
