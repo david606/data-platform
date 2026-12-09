@@ -40,6 +40,12 @@ public class WriteIntentService {
     private final PublishedPointerRepository pointerRepository;
     private final TaskControlAcceptedExecutionResultClient taskControlClient;
 
+    /**
+     * <pre>
+     * 构造 Write Intent 创建服务
+     * 用途：注入 Publication Control 本地事务资源、Pointer 仓库和 Task Control 只读凭证客户端。
+     * </pre>
+     */
     public WriteIntentService(
             JdbcTemplate jdbcTemplate,
             PlatformTransactionManager transactionManager,
@@ -289,6 +295,12 @@ public class WriteIntentService {
                 """, datasetId, taskId, attemptId);
     }
 
+    /**
+     * <pre>
+     * 查询并映射 Write Intent
+     * 用途：执行调用方提供的受参数化 SQL，并将命中记录映射为服务层结果。
+     * </pre>
+     */
     private Optional<WriteIntentResult> queryIntent(String sql, Object... args) {
         return jdbcTemplate.query(sql, (rs, rowNum) -> new WriteIntentResult(
                         rs.getString("write_intent_id"),
@@ -386,6 +398,12 @@ public class WriteIntentService {
         }
     }
 
+    /**
+     * <pre>
+     * 校验必填文本
+     * 用途：拒绝空白字段，避免无效标识进入请求摘要或控制面持久化。
+     * </pre>
+     */
     private static void requireText(String value, String name) {
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException(name + " must not be blank");
@@ -447,6 +465,12 @@ public class WriteIntentService {
      * </pre>
      */
     public static class AcceptedExecutionResultNotFoundException extends RuntimeException {
+        /**
+         * <pre>
+         * 构造 Accepted Result 未找到异常
+         * 用途：保留未找到的 Event ID，便于定位缺少的权威执行凭证。
+         * </pre>
+         */
         public AcceptedExecutionResultNotFoundException(String eventId) {
             super("Accepted Execution Result not found: " + eventId);
         }
@@ -459,6 +483,12 @@ public class WriteIntentService {
      * </pre>
      */
     public static class ExecutionResultNotSucceededException extends RuntimeException {
+        /**
+         * <pre>
+         * 构造执行结果不具备发布资格异常
+         * 用途：记录被拒绝的执行结果状态，说明创建 Intent 失败的业务原因。
+         * </pre>
+         */
         public ExecutionResultNotSucceededException(String outcome) {
             super("Only SUCCEEDED execution results can create a Write Intent; outcome=" + outcome);
         }
@@ -471,6 +501,12 @@ public class WriteIntentService {
      * </pre>
      */
     public static class IdempotencyConflictException extends RuntimeException {
+        /**
+         * <pre>
+         * 构造幂等键内容冲突异常
+         * 用途：标识已经绑定其他请求内容的 Write Intent，阻止幂等键被覆盖复用。
+         * </pre>
+         */
         public IdempotencyConflictException(String writeIntentId) {
             super("Idempotency key is already bound to a different request: " + writeIntentId);
         }
@@ -483,6 +519,12 @@ public class WriteIntentService {
      * </pre>
      */
     public static class ExecutionIdentityConflictException extends RuntimeException {
+        /**
+         * <pre>
+         * 构造执行身份重复绑定异常
+         * 用途：标识已经绑定其他 Intent 的 Task/Attempt 身份。
+         * </pre>
+         */
         public ExecutionIdentityConflictException(String taskId, String attemptId) {
             super("Execution identity is already bound to another Write Intent: " + taskId + "/" + attemptId);
         }
