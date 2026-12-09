@@ -284,8 +284,7 @@ public class WriteIntentService {
     }
 
     private Optional<WriteIntentResult> queryIntent(String sql, Object... args) {
-        return jdbcTemplate.query(sql, (rs, rowNum) -> new StoredIntent(
-                new WriteIntentResult(
+        return jdbcTemplate.query(sql, (rs, rowNum) -> new WriteIntentResult(
                         rs.getString("write_intent_id"),
                         rs.getString("dataset_id"),
                         rs.getString("task_id"),
@@ -296,9 +295,7 @@ public class WriteIntentService {
                         rs.getString("expected_dataset_version_id"),
                         rs.getString("status"),
                         rs.getTimestamp("created_at").toLocalDateTime()
-                ),
-                rs.getBytes("request_hash")
-        ), args).stream().findFirst().map(StoredIntent::result);
+                ), args).stream().findFirst();
     }
 
     /**
@@ -419,8 +416,6 @@ public class WriteIntentService {
     ) {
     }
 
-    private record StoredIntent(WriteIntentResult result, byte[] requestHash) {
-    }
 
     public static class AcceptedExecutionResultNotFoundException extends RuntimeException {
         public AcceptedExecutionResultNotFoundException(String eventId) {
