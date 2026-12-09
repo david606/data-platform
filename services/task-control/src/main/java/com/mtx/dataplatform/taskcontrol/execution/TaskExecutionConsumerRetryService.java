@@ -23,6 +23,12 @@ public class TaskExecutionConsumerRetryService {
     private final JdbcTemplate jdbcTemplate;
     private final TransactionTemplate transactionTemplate;
 
+    /**
+     * <pre>
+     * 构造 Kafka 消费重试账本服务
+     * 用途：注入 JDBC 和事务模板，保证 Claim、租约与重试状态通过数据库事务协调。
+     * </pre>
+     */
     public TaskExecutionConsumerRetryService(
             JdbcTemplate jdbcTemplate,
             TransactionTemplate transactionTemplate
@@ -277,6 +283,12 @@ public class TaskExecutionConsumerRetryService {
         }
     }
 
+    /**
+     * <pre>
+     * 校验重试账本必填文本
+     * 用途：拒绝空白物理身份或诊断字段，避免不完整键值写入重试账本。
+     * </pre>
+     */
     private static void requireText(String value, String field) {
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException(field + " is required");
