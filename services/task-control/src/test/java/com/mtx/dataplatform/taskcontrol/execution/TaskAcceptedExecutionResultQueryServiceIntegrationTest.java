@@ -117,6 +117,12 @@ class TaskAcceptedExecutionResultQueryServiceIntegrationTest {
         assertThat(result.orElseThrow().safeErrorCode()).isEqualTo("SMOKE_TEST_FAILURE");
     }
 
+    /**
+     * <pre>
+     * 创建查询测试用 Task 与 Attempt
+     * 用途：通过 Task Control 服务创建可供 Accepted Result 查询测试使用的执行身份。
+     * </pre>
+     */
     private TaskExecutionService.TaskAssignment createTask() {
         TaskExecutionService.TaskAssignment assignment = taskExecutionService.createTask("PIPELINE_EXECUTION");
         taskIds.add(assignment.taskId());
