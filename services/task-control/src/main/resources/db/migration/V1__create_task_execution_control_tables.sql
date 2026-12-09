@@ -1,3 +1,4 @@
+-- Task Instance：保存任务当前终态、当前 Attempt 和当前 Fencing Token，是任务状态的权威记录。
 CREATE TABLE task_instance (
     task_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     task_type VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -10,6 +11,7 @@ CREATE TABLE task_instance (
     CONSTRAINT chk_task_instance_status CHECK (status IN ('RUNNING', 'SUCCEEDED', 'FAILED'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Task Attempt：保存每次执行尝试及其递增 Fencing Token；旧尝试可标记为 SUPERSEDED。
 CREATE TABLE task_attempt (
     attempt_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     task_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -25,6 +27,7 @@ CREATE TABLE task_attempt (
     CONSTRAINT chk_task_attempt_status CHECK (status IN ('RUNNING', 'SUPERSEDED', 'SUCCEEDED', 'FAILED'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Accepted Execution Result：每个 Task 只保存一条最终被接受的执行结果事实。
 CREATE TABLE task_accepted_execution_result (
     task_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     attempt_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -44,6 +47,7 @@ CREATE TABLE task_accepted_execution_result (
     CONSTRAINT chk_accepted_result_outcome CHECK (outcome IN ('SUCCEEDED', 'FAILED'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Execution Result Report：记录所有结果事件的处理判定，包括过期、冲突和重复报告。
 CREATE TABLE task_execution_result_report (
     event_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     task_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
