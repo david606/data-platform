@@ -72,6 +72,9 @@ public class TaskExecutionResultKafkaConsumer {
         String eventId = null;
         try {
             JsonNode root = objectMapper.readTree(record.value());
+            if (root != null && root.isObject() && root.path("eventId").isTextual()) {
+                eventId = root.path("eventId").asText();
+            }
             envelope = validateEnvelope(root, expectedType);
             eventId = envelope.eventId();
         } catch (Exception exception) {
@@ -230,10 +233,16 @@ public class TaskExecutionResultKafkaConsumer {
     }
 
     private static String safeErrorCode(Throwable throwable) {
+        if (throwable instanceof com.fasterxml.jackson.core.JsonProcessingException) {
+            return "MALFORMED_EVENT_JSON";
+        }
         String message = throwable.getMessage();
-        if (message == null || message.isBlank()) return "UNCLASSIFIED_CONSUMER_ERROR";
-        String safe = message.replaceAll("[^A-Za-z0-9_.-]", "_");
-        return safe.length() > 128 ? safe.substring(0, 128) : safe;
+        if (message != null && message.matches("[A-Z][A-Z0-9_.-]{0,127}")) {
+            return message;
+        }
+        return throwable instanceof IllegalArgumentException
+                ? "INVALID_EVENT"
+                : "CONSUMER_PROCESSING_ERROR";
     }
 
     private static Duration retryDelay(int attempt) {
