@@ -130,9 +130,16 @@ public class TaskExecutionService {
                 AcceptedRow accepted = findAccepted(payload.taskId());
                 if (accepted != null
                         && accepted.attemptId().equals(payload.attemptId())
-                        && accepted.outcome().equals(outcome)) {
+                        && accepted.outcome().equals(outcome)
+                        && java.util.Objects.equals(accepted.outputManifestRef(), payload.outputManifestRef())
+                        && java.util.Objects.equals(accepted.resultDigest(), payload.resultDigest())
+                        && java.util.Objects.equals(accepted.failureCategory(), payload.failureCategory())
+                        && java.util.Objects.equals(accepted.safeErrorCode(), payload.safeErrorCode())) {
                     disposition = "DUPLICATE";
                     reason = "SAME_ATTEMPT_RESULT_ALREADY_ACCEPTED";
+                } else if (accepted != null && accepted.attemptId().equals(payload.attemptId())) {
+                    disposition = "CONFLICT";
+                    reason = "ATTEMPT_RESULT_CONFLICT";
                 } else {
                     disposition = "TASK_TERMINAL";
                     reason = "TASK_ALREADY_TERMINAL";
@@ -188,9 +195,12 @@ public class TaskExecutionService {
 
     private AcceptedRow findAccepted(String taskId) {
         return jdbcTemplate.query("""
-                SELECT attempt_id, outcome FROM task_accepted_execution_result WHERE task_id = ?
+                SELECT attempt_id, outcome, output_manifest_ref, result_digest, failure_category, safe_error_code
+                FROM task_accepted_execution_result WHERE task_id = ?
                 """, rs -> rs.next()
-                ? new AcceptedRow(rs.getString("attempt_id"), rs.getString("outcome"))
+                ? new AcceptedRow(rs.getString("attempt_id"), rs.getString("outcome"),
+                        rs.getString("output_manifest_ref"), rs.getString("result_digest"),
+                        rs.getString("failure_category"), rs.getString("safe_error_code"))
                 : null, taskId);
     }
 
@@ -207,7 +217,10 @@ public class TaskExecutionService {
     private record TaskRow(String attemptId, long fencingToken, String status) {
     }
 
-    private record AcceptedRow(String attemptId, String outcome) {
+    private record AcceptedRow(
+            String attemptId, String outcome, String outputManifestRef, String resultDigest,
+            String failureCategory, String safeErrorCode
+    ) {
     }
 
     public record TaskAssignment(String taskId, String attemptId, long fencingToken, String status) {
