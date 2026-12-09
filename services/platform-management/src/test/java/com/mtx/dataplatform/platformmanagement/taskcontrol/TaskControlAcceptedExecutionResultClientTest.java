@@ -17,11 +17,10 @@ import static org.springframework.http.HttpMethod.GET;
 
 /**
  * <pre>
- * 主题：Task Control Accepted Result 客户端测试
- * 用途：验证 Publication Control 对远端执行凭证采用精确身份匹配和失败关闭策略。
- * 1. 200 响应必须返回原始 Accepted Result。
- * 2. 404 只表示凭证未找到，转换为空结果。
- * 3. 5xx 和响应身份不匹配必须显式失败，不能伪装成凭证不存在。
+ * Task Control Accepted Result 客户端测试
+ * 用途：验证 Publication Control 对 Task Control 查询结果的身份核验和失败关闭行为。
+ * 1. 仅 404 转换为空结果；5xx 等基础设施错误向上抛出。
+ * 2. 响应身份与请求不一致时拒绝使用该凭证。
  * </pre>
  */
 class TaskControlAcceptedExecutionResultClientTest {
