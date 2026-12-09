@@ -200,6 +200,12 @@ public class TaskExecutionService {
         });
     }
 
+    /**
+     * <pre>
+     * 锁定并读取 Task 当前状态
+     * 用途：串行化 Attempt 重新分配和执行结果接受操作。
+     * </pre>
+     */
     private TaskRow lockTask(String taskId) {
         return jdbcTemplate.query("""
                 SELECT current_attempt_id, current_fencing_token, status
@@ -213,6 +219,12 @@ public class TaskExecutionService {
         }, taskId);
     }
 
+    /**
+     * <pre>
+     * 查询 Task 已接受的终态结果
+     * 用途：判定重复 Event ID 是否与已保存的执行结果完全一致。
+     * </pre>
+     */
     private AcceptedRow findAccepted(String taskId) {
         return jdbcTemplate.query("""
                 SELECT attempt_id, outcome, output_manifest_ref, result_digest, failure_category, safe_error_code
@@ -243,9 +255,21 @@ public class TaskExecutionService {
     ) {
     }
 
+    /**
+     * <pre>
+     * Task Attempt 分配结果
+     * 用途：返回 Task、Attempt、Fencing Token 和当前执行状态。
+     * </pre>
+     */
     public record TaskAssignment(String taskId, String attemptId, long fencingToken, String status) {
     }
 
+    /**
+     * <pre>
+     * 执行结果处理判定
+     * 用途：向 Inbox 层返回接受、重复、冲突或过期等处理结论。
+     * </pre>
+     */
     public record ResultDecision(String disposition, String reasonCode) {
     }
 }
