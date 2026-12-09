@@ -67,6 +67,7 @@ services:
       PLATFORM_MANAGEMENT_DB_URL: "jdbc:mysql://mysql:3306/platform_management_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8"
       PLATFORM_MANAGEMENT_DB_USERNAME: platform_management_app
       PLATFORM_MANAGEMENT_DB_PASSWORD: ${PLATFORM_MANAGEMENT_DB_PASSWORD:?PLATFORM_MANAGEMENT_DB_PASSWORD is required}
+      TASK_CONTROL_BASE_URL: http://task-control:8087
     ports: ["127.0.0.1:8083:8083"]
   ingestion:
     <<: *app-defaults
