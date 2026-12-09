@@ -139,6 +139,9 @@ public class TaskExecutionResultKafkaConsumer {
             throw new IllegalArgumentException("EVENT_ENVELOPE_MUST_BE_OBJECT");
         }
         String eventId = requiredText(root, "eventId", 64);
+        if (!eventId.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) {
+            throw new IllegalArgumentException("INVALID_EVENT_ID");
+        }
         String eventType = requiredText(root, "eventType", 96);
         if (!expectedType.equals(eventType)) {
             throw new IllegalArgumentException("EVENT_TYPE_TOPIC_MISMATCH");
@@ -149,7 +152,10 @@ public class TaskExecutionResultKafkaConsumer {
         }
         requiredText(root, "producer", 128);
         requiredText(root, "subject", 256);
-        requiredText(root, "correlationId", 128);
+        String correlationId = requiredText(root, "correlationId", 128);
+        if (!correlationId.matches("[A-Za-z0-9._:-]{1,128}")) {
+            throw new IllegalArgumentException("INVALID_CORRELATION_ID");
+        }
         parseInstant(root, "occurredAt");
         parseInstant(root, "createdAt");
         if (root.has("causationId") && !root.get("causationId").isNull()
