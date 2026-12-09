@@ -34,7 +34,7 @@ public class TaskControlAcceptedExecutionResultClient {
     /**
      * <pre>
      * 注入已配置的 HTTP 客户端
- * 用途：说明该功能的职责及其关键约束。
+ * 用途：注入由生产构造器创建的 RestClient；该构造器仅用于测试绑定 MockRestServiceServer。
      * 1. 生产环境通过上方构造器创建客户端。
      * 2. 包级构造器仅供同包测试注入 MockRestServiceServer 绑定的客户端。
      * </pre>
@@ -46,7 +46,7 @@ public class TaskControlAcceptedExecutionResultClient {
     /**
      * <pre>
      * 按完整执行身份查询 Accepted Result
- * 用途：说明该功能的职责及其关键约束。
+ * 用途：通过 Task Control 查询指定执行四元组的 Accepted Result，并对响应身份做二次核验。
      * 1. 输入身份缺失或 Fencing Token 非法时直接拒绝。
      * 2. 仅将 HTTP 404 转换为空结果；超时、连接失败和 5xx 不得降级成“未找到”。
      * 3. 返回记录的四项身份必须与请求完全一致。
