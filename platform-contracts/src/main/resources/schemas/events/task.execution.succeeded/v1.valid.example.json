@@ -1,0 +1,7 @@
+{
+  "taskId": "task-001",
+  "attemptId": "attempt-001",
+  "fencingToken": 1,
+  "outputManifestRef": "manifest://task-001/attempt-001",
+  "resultDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+}
