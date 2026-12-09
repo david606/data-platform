@@ -1,6 +1,14 @@
 #!/bin/bash
 set -euo pipefail
 
+# MySQL 首次初始化脚本
+# 用途：在全新 MySQL 数据目录初始化时创建平台服务数据库、应用账号和库级授权。
+# 1. 该脚本由 MySQL 容器初始化机制执行，不用于升级已有数据卷。
+# 2. 密码通过环境变量注入，并在 SQL 插值前限制字符集。
+# 3. 数据库和账号使用 IF NOT EXISTS，允许初始化语句安全重入。
+
+
+# 校验密码字符集，避免密码插入 SQL 脚本时破坏语句结构。
 validate_password() {
   local name="$1"
   local value="$2"
@@ -22,6 +30,7 @@ validate_password TASK_CONTROL_DB_PASSWORD "$TASK_CONTROL_DB_PASSWORD"
 validate_password WORKER_RUNTIME_DB_PASSWORD "$WORKER_RUNTIME_DB_PASSWORD"
 validate_password PLATFORM_MANAGEMENT_DB_PASSWORD "$PLATFORM_MANAGEMENT_DB_PASSWORD"
 
+# 创建各服务独立数据库和应用账号；授权范围限定在各自数据库内。
 mysql --protocol=socket -uroot --password="$MYSQL_ROOT_PASSWORD" <<-SQL
 CREATE DATABASE IF NOT EXISTS ingestion_db
   CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
