@@ -35,12 +35,26 @@ public class TaskExecutionController {
         this.acceptedResultQueryService = acceptedResultQueryService;
     }
 
+    /**
+     * <pre>
+     * 主题：创建任务及首个 Attempt
+     * 1. 委托 Task Control 服务在同一事务中创建任务和首个执行尝试。
+     * 2. 初始 Fencing Token 从 1 开始。
+     * </pre>
+     */
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public TaskExecutionService.TaskAssignment create(@RequestBody CreateTaskRequest request) {
         return taskExecutionService.createTask(request.taskType());
     }
 
+    /**
+     * <pre>
+     * 主题：分配新的 Attempt
+     * 1. 委托 Task Control 服务递增 Fencing Token 并使旧 Attempt 失效。
+     * 2. 只有 RUNNING 状态的 Task 才允许分配新 Attempt。
+     * </pre>
+     */
     @PostMapping("/{taskId}/attempts")
     public TaskExecutionService.TaskAssignment allocateNext(@PathVariable String taskId) {
         return taskExecutionService.allocateNextAttempt(taskId);
