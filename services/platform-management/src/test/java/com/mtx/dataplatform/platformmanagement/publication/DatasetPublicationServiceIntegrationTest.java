@@ -179,7 +179,7 @@ class DatasetPublicationServiceIntegrationTest {
                   AND current_publication_id = ? AND pointer_revision = 1
                 """, Integer.class, datasetId, versionId, publicationId)).isEqualTo(1);
         assertThat(status("dataset_publication", "publication_id", publicationId)).isEqualTo("COMMITTED");
-        assertThat(status("dataset_version", "dataset_version_id", versionId)).isEqualTo("AVAILABLE");
+        assertThat(contentState()).isEqualTo("AVAILABLE");
         assertThat(status("dataset_write_intent", "write_intent_id", intentId)).isEqualTo("PUBLISHED");
         assertThat(jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM dataset_publication_state_transition
@@ -211,7 +211,7 @@ class DatasetPublicationServiceIntegrationTest {
                 FROM dataset_published_pointer WHERE dataset_id = ?
                 """, Boolean.class, datasetId)).isTrue();
         assertThat(status("dataset_publication", "publication_id", publicationId)).isEqualTo("PREPARED");
-        assertThat(status("dataset_version", "dataset_version_id", versionId)).isEqualTo("PREPARED");
+        assertThat(contentState()).isEqualTo("PREPARED");
         assertThat(status("dataset_write_intent", "write_intent_id", intentId)).isEqualTo("PUBLISHING");
     }
 
@@ -231,8 +231,16 @@ class DatasetPublicationServiceIntegrationTest {
                 SELECT pointer_revision FROM dataset_published_pointer WHERE dataset_id = ?
                 """, Long.class, datasetId)).isZero();
         assertThat(status("dataset_publication", "publication_id", publicationId)).isEqualTo("PREPARED");
-        assertThat(status("dataset_version", "dataset_version_id", versionId)).isEqualTo("PREPARED");
+        assertThat(contentState()).isEqualTo("PREPARED");
         assertThat(status("dataset_write_intent", "write_intent_id", intentId)).isEqualTo("PUBLISHING");
+    }
+
+    private String contentState() {
+        return jdbcTemplate.queryForObject(
+                "SELECT content_state FROM dataset_version WHERE dataset_version_id = ?",
+                String.class,
+                versionId
+        );
     }
 
     private String status(String table, String keyColumn, String key) {

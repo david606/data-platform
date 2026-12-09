@@ -173,8 +173,8 @@ public class DatasetPublicationService {
         );
         insertTransition(
                 "POINTER", publication.datasetId(), publication.expectedPointerRevision() + 1,
-                pointer.currentDatasetVersionId(), version.datasetVersionId(), "PUBLISH_COMMITTED",
-                publication.actorId(), publicationId
+                pointer.currentDatasetVersionId() == null ? "UNPUBLISHED" : "PUBLISHED",
+                "PUBLISHED", "PUBLISH_COMMITTED", publication.actorId(), publicationId
         );
 
         Timestamp committedAt = jdbcTemplate.queryForObject(
