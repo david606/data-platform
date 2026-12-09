@@ -9,6 +9,14 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+/**
+ * <pre>
+ * Worker 执行结果持久化测试
+ * 用途：验证执行结果与 Outbox 事件的原子写入、重复提交幂等和冲突拒绝。
+ * 1. 相同执行身份和相同结果返回原 Event ID。
+ * 2. 相同执行身份但不同结果不得覆盖已持久化事实。
+ * </pre>
+ */
 class ExecutionResultServiceTest {
     @Test
     void persistsExecutionAndOutboxWithinOneTransaction() {
