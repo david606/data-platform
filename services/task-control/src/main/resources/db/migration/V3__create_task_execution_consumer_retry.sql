@@ -1,3 +1,5 @@
+-- Consumer Retry Ledger：按 Kafka 集群/Topic/Partition/Offset 记录重试、租约和 Claim Token。
+-- Claim Token 用于接管 fencing；与 Task Attempt 的 Fencing Token 属于不同层级。
 CREATE TABLE task_execution_consumer_retry (
     consumer_group_id VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     source_cluster_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
