@@ -31,6 +31,15 @@ import static org.mockito.Mockito.when;
  * </pre>
  */
 @SpringBootTest(properties = "spring.cloud.nacos.discovery.enabled=false")
+/**
+ * <pre>
+ * Write Intent 创建集成测试
+ * 用途：验证 Task Control Accepted Result 核验、Intent 幂等创建和 Pointer 快照持久化。
+ * 1. 仅 SUCCEEDED Accepted Result 可以创建 Intent。
+ * 2. 未接受结果、FAILED 结果和幂等键内容冲突必须被拒绝。
+ * 3. 使用测试数据库验证 Intent 与初始状态审计的持久化结果。
+ * </pre>
+ */
 class WriteIntentServiceIntegrationTest {
 
     private static final String RESULT_DIGEST =
