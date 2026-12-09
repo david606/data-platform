@@ -16,8 +16,6 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-@ActiveProfiles("test")
-@SpringBootTest
 /**
  * <pre>
  * Kafka 消费重试账本集成测试
@@ -26,6 +24,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * 2. 超过重试上限进入 DLT_PENDING，不允许静默丢弃源记录。
  * </pre>
  */
+@ActiveProfiles("test")
+@SpringBootTest
 class TaskExecutionConsumerRetryServiceIntegrationTest {
 
     @Autowired
