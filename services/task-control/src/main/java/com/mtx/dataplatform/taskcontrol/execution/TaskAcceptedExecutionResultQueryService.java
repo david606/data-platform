@@ -1,9 +1,9 @@
 package com.mtx.dataplatform.taskcontrol.execution;
 
+import com.mtx.dataplatform.contracts.AcceptedExecutionResult;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
-import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -83,24 +83,4 @@ public class TaskAcceptedExecutionResultQueryService {
         return rows.stream().findFirst();
     }
 
-    /**
-     * <pre>
-     * 主题：已接受执行结果查询响应
-     * 1. 字段直接来自 Task Control 的 accepted-result 权威记录。
-     * 2. acceptedAt 用于审计和排查，不作为跨服务排序或一致性依据。
-     * </pre>
-     */
-    public record AcceptedExecutionResult(
-            String taskId,
-            String attemptId,
-            long fencingToken,
-            String eventId,
-            String outcome,
-            String outputManifestRef,
-            String resultDigest,
-            String failureCategory,
-            String safeErrorCode,
-            LocalDateTime acceptedAt
-    ) {
-    }
 }
