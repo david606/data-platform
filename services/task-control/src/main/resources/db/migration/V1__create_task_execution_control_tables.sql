@@ -1,3 +1,6 @@
+-- Task Control 核心执行状态表。
+-- task_instance 保存 Task 当前状态与当前 Attempt 指针；task_attempt 保存每次执行及 Fencing Token。
+-- Accepted Result 与处理报告分别保存被接受的终态事实和未接受/冲突等判定结果。
 CREATE TABLE task_instance (
     task_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     task_type VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
