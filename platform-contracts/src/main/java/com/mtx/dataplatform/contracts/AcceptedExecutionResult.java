@@ -4,7 +4,7 @@ import java.time.LocalDateTime;
 
 /**
  * <pre>
- * 主题：Task Control 已接受执行结果契约
+ * Task Control 已接受执行结果契约
  * 用途：在 Task Control 与 Publication Control 之间传递权威执行结果事实。
  * 1. 身份由 Task、Attempt、Fencing Token 和 Event ID 共同确定。
  * 2. outcome 保留 SUCCEEDED/FAILED 原始语义，调用方不得把 FAILED 当作发布成功。
