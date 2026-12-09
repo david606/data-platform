@@ -145,6 +145,12 @@ public class TaskExecutionResultKafkaConsumer {
         }
     }
 
+    /**
+     * <pre>
+     * 处理无法通过 Envelope 校验的源记录
+     * 用途：将格式错误或身份不完整的 Kafka 记录纳入持久化重试与 DLT 流程。
+     * </pre>
+     */
     private void processInvalidRecord(ConsumerRecord<String, byte[]> record,
                                       String eventId, Exception cause,
                                       Acknowledgment acknowledgment) {
@@ -175,6 +181,12 @@ public class TaskExecutionResultKafkaConsumer {
         throw new IllegalStateException("INVALID_TASK_RESULT_RECORD", cause);
     }
 
+    /**
+     * <pre>
+     * 转发已达到重试上限的源记录
+     * 用途：只有 DLT Ledger 确认 Broker 已持久化后才确认源 Offset。
+     * </pre>
+     */
     private void forwardToDeadLetter(
             ConsumerRecord<String, byte[]> record,
             TaskExecutionConsumerRetryService.RecordIdentity identity,
@@ -185,6 +197,14 @@ public class TaskExecutionResultKafkaConsumer {
         }
     }
 
+    /**
+     * <pre>
+     * 校验平台事件统一封套
+     * 用途：校验事件 ID、类型、版本、时间戳、生产者、主题主体和关联字段。
+     * 1. eventType 必须与当前 Kafka Topic 对应。
+     * 2. 必填字段缺失、格式错误或长度超限时拒绝进入业务处理。
+     * </pre>
+     */
     private Envelope validateEnvelope(JsonNode root, String expectedType) {
         if (root == null || !root.isObject()) {
             throw new IllegalArgumentException("EVENT_ENVELOPE_MUST_BE_OBJECT");
@@ -227,6 +247,14 @@ public class TaskExecutionResultKafkaConsumer {
         return new Envelope(eventId, eventType, 1, payload);
     }
 
+    /**
+     * <pre>
+     * 解析执行结果 Payload
+     * 用途：按事件类型校验成功或失败结果所需的字段组合。
+     * 1. SUCCEEDED 必须包含输出 Manifest 引用和 SHA-256 摘要。
+     * 2. FAILED 必须包含失败分类和安全错误码。
+     * </pre>
+     */
     private TaskExecutionResultPayload parsePayload(JsonNode node, String eventType) {
         Set<String> allowed = eventType.equals(SUCCEEDED_TYPE)
                 ? Set.of("taskId", "attemptId", "fencingToken", "outputManifestRef", "resultDigest")
@@ -262,6 +290,12 @@ public class TaskExecutionResultKafkaConsumer {
                 null, null, category, errorCode);
     }
 
+    /**
+     * <pre>
+     * 解析事件时间字段
+     * 用途：将必填时间文本转换为 Instant，格式不合法时拒绝消息。
+     * </pre>
+     */
     private static Instant parseInstant(JsonNode object, String field) {
         String value = requiredText(object, field, 64);
         try {
@@ -271,6 +305,12 @@ public class TaskExecutionResultKafkaConsumer {
         }
     }
 
+    /**
+     * <pre>
+     * 读取必填文本字段
+     * 用途：统一校验字段存在、非空且长度不超过契约上限。
+     * </pre>
+     */
     private static String requiredText(JsonNode object, String field, int maxLength) {
         JsonNode value = object.get(field);
         if (value == null || !value.isTextual() || value.asText().isBlank()
@@ -293,11 +333,23 @@ public class TaskExecutionResultKafkaConsumer {
                 : "CONSUMER_PROCESSING_ERROR";
     }
 
+    /**
+     * <pre>
+     * 计算消费重试间隔
+     * 用途：根据当前尝试次数计算下一次重试等待时间。
+     * </pre>
+     */
     private static Duration retryDelay(int attempt) {
         long seconds = Math.min(30L, 1L << Math.min(5, Math.max(0, attempt - 1)));
         return Duration.ofSeconds(seconds);
     }
 
+    /**
+     * <pre>
+     * 计算原始 Kafka 消息摘要
+     * 用途：对原始消息字节计算 SHA-256，供 Inbox 重复/冲突判定使用。
+     * </pre>
+     */
     private static String sha256(byte[] bytes) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
