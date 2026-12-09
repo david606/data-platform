@@ -326,7 +326,7 @@ public class WriteIntentService {
      * </pre>
      */
     private byte[] calculateRequestHash(CreateWriteIntentCommand command) {
-        String canonical = String.join("\u0000",
+        String canonical = String.join(Character.toString(0),
                 command.datasetId(),
                 command.taskId(),
                 command.attemptId(),
