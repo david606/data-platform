@@ -55,7 +55,7 @@ public class WriteIntentService {
     /**
      * <pre>
      * 创建或幂等返回 Write Intent。
- * 用途：说明该功能的职责及其关键约束。
+ * 用途：按幂等键读取或创建 Intent；首次创建前核验 Task Control 凭证，重试时优先返回已存在记录。
      * 1. 先检查已存在的幂等记录，避免重试时依赖远程服务可用性。
      * 2. 首次创建前核验 Task Control 的 Accepted Result。
      * 3. 数据库唯一约束处理并发重复请求，冲突后重新读取并判定是否为同一请求。
@@ -103,7 +103,7 @@ public class WriteIntentService {
     /**
      * <pre>
      * 在 Publication Control 本地事务中创建 Intent。
- * 用途：说明该功能的职责及其关键约束。
+ * 用途：在单个本地事务中固定 Pointer 快照、插入 Intent 并写入初始状态审计，不调用远程服务。
      * 1. Pointer 初始化与行锁保证 expected revision/current version 来自同一控制面快照。
      * 2. Intent、初始状态审计在同一事务提交，避免只有业务记录而没有审计事实。
      * 3. 不在事务内调用 Task Control 或其他远程服务。
@@ -199,7 +199,7 @@ public class WriteIntentService {
     /**
      * <pre>
      * 读取并锁定 Dataset 的 Published Pointer。
- * 用途：说明该功能的职责及其关键约束。
+ * 用途：锁定 Dataset 当前 Pointer，确保记录的预期 Revision 与当前版本来自同一事务快照。
      * Pointer 的 Revision 与当前版本必须作为一个不可分割的预期快照写入 Intent。
      * </pre>
      */
@@ -227,7 +227,7 @@ public class WriteIntentService {
     /**
      * <pre>
      * 校验远端 Accepted Result 的业务资格。
- * 用途：说明该功能的职责及其关键约束。
+ * 用途：确认远端结果身份与请求一致，只允许 SUCCEEDED 结果及有效输出引用/摘要进入发布意图。
      * 1. 仅 SUCCEEDED 可以创建发布意图。
      * 2. Worker 输出引用和 64 位十六进制摘要必须存在且可解析。
      * 3. 结果身份由客户端按四元组精确核对，本方法再次确认 outcome 和输出字段。
@@ -258,7 +258,7 @@ public class WriteIntentService {
     /**
      * <pre>
      * 根据调用方作用域和幂等键读取已创建的 Intent。
- * 用途：说明该功能的职责及其关键约束。
+ * 用途：按调用方作用域和幂等键查询既有 Intent，支持请求重试和冲突识别。
      * 该查询在远程凭证核验之前执行，使已成功请求的重试不依赖 Task Control 在线。
      * </pre>
      */
@@ -275,7 +275,7 @@ public class WriteIntentService {
     /**
      * <pre>
      * 按 Dataset/Task/Attempt 检查执行身份是否已绑定其他 Intent。
- * 用途：说明该功能的职责及其关键约束。
+ * 用途：检查同一 Dataset/Task/Attempt 是否已经绑定 Intent，阻止通过更换幂等键重复创建。
      * 同一执行身份不能通过更换幂等键重复开启第二个发布意图。
      * </pre>
      */
@@ -307,7 +307,7 @@ public class WriteIntentService {
     /**
      * <pre>
      * 校验重复请求的内容哈希。
- * 用途：说明该功能的职责及其关键约束。
+ * 用途：比较已存请求摘要与本次请求摘要；不一致时拒绝复用幂等键。
      * 只有请求内容完全一致才返回原 Intent；相同幂等键不能被用于替换参数。
      * </pre>
      */
@@ -326,7 +326,7 @@ public class WriteIntentService {
     /**
      * <pre>
      * 生成稳定的请求摘要。
- * 用途：说明该功能的职责及其关键约束。
+ * 用途：按固定字段顺序生成 SHA-256 请求摘要，避免参数变化被误判为幂等重试。
      * 字段顺序固定，并使用 NUL 分隔，避免不同字段组合产生相同拼接文本。
      * </pre>
      */
@@ -358,7 +358,7 @@ public class WriteIntentService {
     /**
      * <pre>
      * 校验创建命令的必填字段和格式。
- * 用途：说明该功能的职责及其关键约束。
+ * 用途：校验创建命令的必填身份、版本字段和摘要格式，在访问数据库前拒绝无效请求。
      * 数据库长度约束仍是最终边界；这里先给出稳定、可读的输入错误。
      * </pre>
      */
