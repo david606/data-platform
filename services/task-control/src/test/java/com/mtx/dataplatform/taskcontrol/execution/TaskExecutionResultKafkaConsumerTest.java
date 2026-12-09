@@ -16,7 +16,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-@ExtendWith(MockitoExtension.class)
 /**
  * <pre>
  * Task Execution Result Kafka 消费器测试
@@ -26,6 +25,7 @@ import static org.mockito.Mockito.*;
  * 3. DLT 转发未确认时不得确认源 Offset。
  * </pre>
  */
+@ExtendWith(MockitoExtension.class)
 class TaskExecutionResultKafkaConsumerTest {
 
     private static final String TOPIC = "dp.task.execution-succeeded.v1";
