@@ -17,9 +17,14 @@ import java.util.Iterator;
 import java.util.Set;
 
 /**
- * Kafka transport adapter for Worker Runtime execution-result facts.
- * A source offset is acknowledged only after the Task Control transaction commits
- * or the original record has been durably forwarded to the dead-letter topic.
+ * <pre>
+ * Task Execution Result Kafka 消费器
+ * 用途：校验 Worker Runtime 发送的执行结果事件，并驱动 Task Control 接收流程。
+ * 1. 校验 Envelope、事件类型、Schema、Kafka Key 与业务 Payload 的一致性。
+ * 2. 使用 Kafka Cluster ID、Topic ID、Partition、Offset 标识物理记录并领取重试租约。
+ * 3. 业务事务提交后确认源 Offset；超过重试上限时，只有 DLT Broker 确认及 Ledger 落库后才确认。
+ * 4. 本组件负责消息适配，不直接拥有 Task 状态规则或 Publication 权限。
+ * </pre>
  */
 @Component
 public class TaskExecutionResultKafkaConsumer {
@@ -65,6 +70,14 @@ public class TaskExecutionResultKafkaConsumer {
             topics = {SUCCEEDED_TOPIC, FAILED_TOPIC},
             groupId = CONSUMER_GROUP,
             containerFactory = "kafkaListenerContainerFactory")
+    /**
+     * <pre>
+     * 消费一条 Worker Execution Result 记录。
+     * 1. 解析并校验事件封套及 Kafka 物理记录身份。
+     * 2. 领取 Retry Ledger Claim，再执行 Inbox 与 Task 状态判定。
+     * 3. 仅在本地事务提交后确认 Offset；失败记录按租约和 DLT 状态恢复。
+     * </pre>
+     */
     public void consume(ConsumerRecord<String, byte[]> record, Acknowledgment acknowledgment) {
         String expectedType = switch (record.topic()) {
             case SUCCEEDED_TOPIC -> SUCCEEDED_TYPE;
