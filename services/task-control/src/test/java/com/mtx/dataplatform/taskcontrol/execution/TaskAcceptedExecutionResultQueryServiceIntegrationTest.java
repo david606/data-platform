@@ -24,6 +24,14 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @ActiveProfiles("test")
 @SpringBootTest
+/**
+ * <pre>
+ * Accepted Execution Result 查询集成测试
+ * 用途：验证 Task Control 仅向调用方返回身份和终态完全匹配的已接受结果。
+ * 1. 覆盖成功、失败和身份字段不匹配场景。
+ * 2. FAILED 是已接受事实，不代表下游具备发布资格。
+ * </pre>
+ */
 class TaskAcceptedExecutionResultQueryServiceIntegrationTest {
 
     @Autowired
