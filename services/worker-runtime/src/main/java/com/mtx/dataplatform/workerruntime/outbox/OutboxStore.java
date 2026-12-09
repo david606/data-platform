@@ -100,7 +100,19 @@ public class OutboxStore {
                 """, errorCode, claim.id(), claim.claimToken());
     }
 
+    /**
+     * <pre>
+     * Outbox 待领取记录
+     * 用途：保存领取前查询到的事件标识、类型、Task 和序列化内容。
+     * </pre>
+     */
     private record Candidate(long id, String eventId, String eventType, String taskId, String eventPayload) {}
+    /**
+     * <pre>
+     * Outbox 领取凭证
+     * 用途：将一次发送任务与 Claim Token 绑定，供 SENT/RETRY 完成操作执行 fencing。
+     * </pre>
+     */
     public record Claim(long id, String eventId, String eventType, String taskId,
                         String eventPayload, String claimToken) {}
 }
