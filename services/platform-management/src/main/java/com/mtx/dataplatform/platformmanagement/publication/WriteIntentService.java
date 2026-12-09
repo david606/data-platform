@@ -383,6 +383,14 @@ public class WriteIntentService {
         }
     }
 
+    /**
+     * <pre>
+     * Write Intent 创建命令
+     * 用途：承载服务层创建意图所需的执行身份、幂等键和数据契约参数。
+     * 1. Worker 输出引用和摘要不由调用方传入，必须从 Task Control Accepted Result 读取。
+     * 2. 请求摘要覆盖会影响 Intent 语义的字段，用于阻止幂等键被替换参数复用。
+     * </pre>
+     */
     public record CreateWriteIntentCommand(
             String datasetId,
             String taskId,
@@ -402,6 +410,12 @@ public class WriteIntentService {
     ) {
     }
 
+    /**
+     * <pre>
+     * Write Intent 创建结果
+     * 用途：返回新建或幂等命中的 Intent 及创建时固定的 Pointer 快照。
+     * </pre>
+     */
     public record WriteIntentResult(
             String writeIntentId,
             String datasetId,
@@ -417,24 +431,48 @@ public class WriteIntentService {
     }
 
 
+    /**
+     * <pre>
+     * Accepted Result 未找到异常
+     * 用途：表示 Task Control 没有返回与请求四元组完全匹配的已接受执行结果。
+     * </pre>
+     */
     public static class AcceptedExecutionResultNotFoundException extends RuntimeException {
         public AcceptedExecutionResultNotFoundException(String eventId) {
             super("Accepted Execution Result not found: " + eventId);
         }
     }
 
+    /**
+     * <pre>
+     * 执行结果不具备发布资格异常
+     * 用途：阻止 FAILED 或其他非 SUCCEEDED 结果创建 Write Intent。
+     * </pre>
+     */
     public static class ExecutionResultNotSucceededException extends RuntimeException {
         public ExecutionResultNotSucceededException(String outcome) {
             super("Only SUCCEEDED execution results can create a Write Intent; outcome=" + outcome);
         }
     }
 
+    /**
+     * <pre>
+     * 幂等键内容冲突异常
+     * 用途：表示同一调用方幂等键已绑定不同请求内容，拒绝覆盖原 Intent。
+     * </pre>
+     */
     public static class IdempotencyConflictException extends RuntimeException {
         public IdempotencyConflictException(String writeIntentId) {
             super("Idempotency key is already bound to a different request: " + writeIntentId);
         }
     }
 
+    /**
+     * <pre>
+     * 执行身份重复绑定异常
+     * 用途：表示同一 Dataset/Task/Attempt 已绑定其他 Write Intent。
+     * </pre>
+     */
     public static class ExecutionIdentityConflictException extends RuntimeException {
         public ExecutionIdentityConflictException(String taskId, String attemptId) {
             super("Execution identity is already bound to another Write Intent: " + taskId + "/" + attemptId);
