@@ -9,11 +9,13 @@ import java.time.Duration;
 import java.util.Objects;
 
 /**
- * Persists retry attempts and fences stale consumers independently from task attempts.
- *
- * <p>The Kafka record identity, not eventId, is the ledger key because malformed
- * records may not contain a usable event envelope. A claim token changes only
- * when a record is newly claimed or taken over after its lease expires.</p>
+ * <pre>
+ * Task Execution Consumer 重试账本服务
+ * 用途：持久化 Kafka 记录的重试次数、租约和 Claim Token，隔离并发消费者。
+ * 1. 账本主键使用 Kafka 物理记录身份，不依赖可能缺失或非法的 eventId。
+ * 2. 只有新领取或租约过期接管才更新 Claim Token，旧消费者不能完成新消费者的领取。
+ * 3. 重试账本与 Task Attempt 的 Fencing Token 是不同层级的并发控制机制。
+ * </pre>
  */
 @Service
 public class TaskExecutionConsumerRetryService {
@@ -29,6 +31,14 @@ public class TaskExecutionConsumerRetryService {
         this.transactionTemplate = transactionTemplate;
     }
 
+    /**
+     * <pre>
+     * 领取 Kafka 记录的处理权。
+     * 1. 新领取或租约过期接管时生成新的 Claim Token。
+     * 2. 租约仍有效时不允许其他消费者抢占。
+     * 3. 达到最大尝试次数后进入死信待转发状态，不直接丢弃源记录。
+     * </pre>
+     */
     public ClaimDecision claim(
             RecordIdentity identity,
             String leaseOwner,
