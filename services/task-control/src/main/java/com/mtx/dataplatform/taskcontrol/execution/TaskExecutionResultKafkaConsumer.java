@@ -119,7 +119,7 @@ public class TaskExecutionResultKafkaConsumer {
                 return;
             }
             case "CLAIMED" -> {
-                // Continue with the current durable claim.
+                // 继续使用当前已持久化的 Claim，不重新领取或更换处理身份。
             }
             case "DLT_PENDING" -> {
                 forwardToDeadLetter(record, identity, "CONSUMER_PROCESSING", "RETRY_EXHAUSTED");
