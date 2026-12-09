@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:mtx:event:task.execution.failed:v1",
+  "title": "task.execution.failed payload v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "taskId",
+    "attemptId",
+    "fencingToken",
+    "failureCategory",
+    "safeErrorCode"
+  ],
+  "properties": {
+    "taskId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "attemptId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "fencingToken": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "failureCategory": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+    },
+    "safeErrorCode": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_.-]{0,127}$"
+    }
+  }
+}
