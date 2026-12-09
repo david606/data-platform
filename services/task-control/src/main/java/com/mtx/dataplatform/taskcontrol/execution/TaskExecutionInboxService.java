@@ -88,8 +88,7 @@ public class TaskExecutionInboxService {
             if (recordIdentity != null) {
                 retryService.assertClaimCurrentInTransaction(recordIdentity, claimToken);
             }
-            // INSERT IGNORE has stable insert-vs-duplicate semantics independent
-            // of Connector/J's CLIENT_FOUND_ROWS setting.
+            // INSERT IGNORE 的插入与重复判定不依赖 Connector/J 的 CLIENT_FOUND_ROWS 配置。
             int inserted = jdbcTemplate.update("""
                     INSERT IGNORE INTO task_execution_inbox (
                         event_id, event_type, schema_version, source_topic,
