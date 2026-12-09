@@ -15,6 +15,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 @ActiveProfiles("test")
 @SpringBootTest
+/**
+ * <pre>
+ * Task Execution 状态服务集成测试
+ * 用途：验证 Task 创建、Attempt 分配、Fencing Token 和执行结果接受规则。
+ * 1. 迟到 Attempt 不得覆盖当前 Attempt 的状态。
+ * 2. 完全相同的终态重复结果幂等处理，不同结果冲突拒绝。
+ * 3. Task、Attempt 和 Accepted Result 的变更在本地事务中保持一致。
+ * </pre>
+ */
 class TaskExecutionServiceIntegrationTest {
 
     @Autowired
