@@ -110,19 +110,14 @@ services:
         condition: service_started
       mysql:
         condition: service_healthy
+      kafka:
+        condition: service_healthy
     environment:
       <<: *app-environment
       TASK_CONTROL_DB_URL: "jdbc:mysql://mysql:3306/task_control_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8"
       TASK_CONTROL_DB_USERNAME: task_control_app
       TASK_CONTROL_DB_PASSWORD: ${TASK_CONTROL_DB_PASSWORD:?TASK_CONTROL_DB_PASSWORD is required}
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
-    depends_on:
-      nacos:
-        condition: service_started
-      mysql:
-        condition: service_healthy
-      kafka:
-        condition: service_healthy
     ports: ["127.0.0.1:8087:8087"]
   worker-runtime:
     <<: *app-defaults
