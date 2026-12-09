@@ -14,6 +14,14 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+/**
+ * <pre>
+ * Dataset Publication HTTP 接口测试
+ * 用途：验证内部发布命令的路由、响应结构和异常到 HTTP 状态码的映射。
+ * 1. 使用 MockMvc 验证 Controller 边界，不代表真实 MySQL 发布事务已通过。
+ * 2. 事务原子性由 DatasetPublicationService 集成测试覆盖。
+ * </pre>
+ */
 class DatasetPublicationControllerTest {
 
     private DatasetPublicationService publicationService;
