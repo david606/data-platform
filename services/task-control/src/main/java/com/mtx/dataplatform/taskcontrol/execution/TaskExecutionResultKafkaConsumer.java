@@ -1,0 +1,235 @@
+package com.mtx.dataplatform.taskcontrol.execution;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mtx.dataplatform.contracts.TaskExecutionResultPayload;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.common.header.Header;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.kafka.support.Acknowledgment;
+import org.springframework.stereotype.Component;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Duration;
+import java.util.HexFormat;
+import java.util.Iterator;
+import java.util.Set;
+
+/**
+ * Kafka transport adapter for Worker Runtime execution-result facts.
+ * It acknowledges a source offset only after the Task Control MySQL transaction commits.
+ */
+@Component
+public class TaskExecutionResultKafkaConsumer {
+
+    private static final String SUCCEEDED_TOPIC = "dp.task.execution-succeeded.v1";
+    private static final String FAILED_TOPIC = "dp.task.execution-failed.v1";
+    private static final String SUCCEEDED_TYPE = "task.execution.succeeded";
+    private static final String FAILED_TYPE = "task.execution.failed";
+    private static final String CONSUMER_GROUP = "task-control.task-execution-results";
+
+    private final ObjectMapper objectMapper;
+    private final KafkaRecordIdentityResolver identityResolver;
+    private final TaskExecutionConsumerRetryService retryService;
+    private final TaskExecutionInboxService inboxService;
+    private final String leaseOwner;
+    private final int maxAttempts;
+    private final Duration leaseDuration;
+
+    public TaskExecutionResultKafkaConsumer(
+            ObjectMapper objectMapper,
+            KafkaRecordIdentityResolver identityResolver,
+            TaskExecutionConsumerRetryService retryService,
+            TaskExecutionInboxService inboxService,
+            @Value("${task-control.kafka.consumer-instance-id:${HOSTNAME:task-control}}") String leaseOwner,
+            @Value("${task-control.kafka.retry.max-attempts:5}") int maxAttempts,
+            @Value("${task-control.kafka.retry.lease-duration:2m}") Duration leaseDuration) {
+        this.objectMapper = objectMapper;
+        this.identityResolver = identityResolver;
+        this.retryService = retryService;
+        this.inboxService = inboxService;
+        this.leaseOwner = leaseOwner;
+        this.maxAttempts = maxAttempts;
+        this.leaseDuration = leaseDuration;
+        if (maxAttempts < 1 || leaseDuration.isNegative() || leaseDuration.isZero()) {
+            throw new IllegalArgumentException("Invalid Task Control Kafka retry configuration");
+        }
+    }
+
+    @KafkaListener(
+            topics = {SUCCEEDED_TOPIC, FAILED_TOPIC},
+            groupId = CONSUMER_GROUP,
+            containerFactory = "kafkaListenerContainerFactory")
+    public void consume(ConsumerRecord<String, byte[]> record, Acknowledgment acknowledgment) {
+        String expectedType = switch (record.topic()) {
+            case SUCCEEDED_TOPIC -> SUCCEEDED_TYPE;
+            case FAILED_TOPIC -> FAILED_TYPE;
+            default -> throw new IllegalArgumentException("UNSUPPORTED_TASK_RESULT_TOPIC");
+        };
+
+        Envelope envelope = null;
+        String eventId = null;
+        try {
+            JsonNode root = objectMapper.readTree(record.value());
+            envelope = validateEnvelope(root, expectedType);
+            eventId = envelope.eventId();
+        } catch (Exception exception) {
+            processInvalidRecord(record, eventId, exception);
+            return;
+        }
+
+        String taskId = envelope.payload().taskId();
+        if (record.key() == null || !record.key().equals(taskId)) {
+            processInvalidRecord(record, eventId, new IllegalArgumentException("KAFKA_KEY_TASK_ID_MISMATCH"));
+            return;
+        }
+
+        KafkaRecordIdentityResolver.KafkaPhysicalIdentity physical =
+                identityResolver.resolve(record.topic());
+        var identity = new TaskExecutionConsumerRetryService.RecordIdentity(
+                CONSUMER_GROUP, physical.clusterId(), physical.topicId(), record.topic(),
+                record.partition(), record.offset(), eventId);
+        var claim = retryService.claim(identity, leaseOwner, leaseDuration, maxAttempts);
+        switch (claim.status()) {
+            case "ALREADY_PROCESSED" -> {
+                acknowledgment.acknowledge();
+                return;
+            }
+            case "CLAIMED" -> {
+                // Continue with the current durable claim.
+            }
+            case "BUSY", "NOT_DUE", "DLT_PENDING" ->
+                    throw new IllegalStateException("TASK_RESULT_RECORD_" + claim.status());
+            default -> throw new IllegalStateException("UNKNOWN_RETRY_CLAIM_STATUS");
+        }
+
+        try {
+            String digest = sha256(record.value());
+            inboxService.processClaimed(eventId, envelope.eventType(), envelope.schemaVersion(),
+                    record.topic(), record.partition(), record.offset(), taskId, digest,
+                    envelope.payload(), identity, claim.claimToken());
+            acknowledgment.acknowledge();
+        } catch (RuntimeException exception) {
+            retryService.markRetry(identity, claim.claimToken(),
+                    "CONSUMER_PROCESSING", safeErrorCode(exception),
+                    retryDelay(claim.attemptCount()), maxAttempts);
+            throw exception;
+        }
+    }
+
+    private void processInvalidRecord(ConsumerRecord<String, byte[]> record,
+                                      String eventId, Exception cause) {
+        KafkaRecordIdentityResolver.KafkaPhysicalIdentity physical =
+                identityResolver.resolve(record.topic());
+        var identity = new TaskExecutionConsumerRetryService.RecordIdentity(
+                CONSUMER_GROUP, physical.clusterId(), physical.topicId(), record.topic(),
+                record.partition(), record.offset(), eventId);
+        var claim = retryService.claim(identity, leaseOwner, leaseDuration, maxAttempts);
+        if (!"CLAIMED".equals(claim.status())) {
+            throw new IllegalStateException("INVALID_TASK_RESULT_RECORD_" + claim.status(), cause);
+        }
+        retryService.markRetry(identity, claim.claimToken(), "INVALID_EVENT",
+                safeErrorCode(cause), retryDelay(claim.attemptCount()), maxAttempts);
+        throw new IllegalStateException("INVALID_TASK_RESULT_RECORD", cause);
+    }
+
+    private Envelope validateEnvelope(JsonNode root, String expectedType) {
+        if (root == null || !root.isObject()) {
+            throw new IllegalArgumentException("EVENT_ENVELOPE_MUST_BE_OBJECT");
+        }
+        String eventId = requiredText(root, "eventId", 64);
+        String eventType = requiredText(root, "eventType", 96);
+        if (!expectedType.equals(eventType)) {
+            throw new IllegalArgumentException("EVENT_TYPE_TOPIC_MISMATCH");
+        }
+        if (!root.has("schemaVersion") || !root.get("schemaVersion").canConvertToInt()
+                || root.get("schemaVersion").intValue() != 1) {
+            throw new IllegalArgumentException("UNSUPPORTED_EVENT_SCHEMA_VERSION");
+        }
+        requiredText(root, "producer", 128);
+        requiredText(root, "subject", 256);
+        requiredText(root, "correlationId", 128);
+        if (!"worker-runtime".equals(root.get("producer").asText())) {
+            throw new IllegalArgumentException("UNEXPECTED_EVENT_PRODUCER");
+        }
+        JsonNode payloadNode = root.get("payload");
+        if (payloadNode == null || !payloadNode.isObject()) {
+            throw new IllegalArgumentException("EVENT_PAYLOAD_MUST_BE_OBJECT");
+        }
+        TaskExecutionResultPayload payload = parsePayload(payloadNode, expectedType);
+        if (!("task/" + payload.taskId()).equals(root.get("subject").asText())) {
+            throw new IllegalArgumentException("EVENT_SUBJECT_TASK_ID_MISMATCH");
+        }
+        return new Envelope(eventId, eventType, 1, payload);
+    }
+
+    private TaskExecutionResultPayload parsePayload(JsonNode node, String eventType) {
+        Set<String> allowed = eventType.equals(SUCCEEDED_TYPE)
+                ? Set.of("taskId", "attemptId", "fencingToken", "outputManifestRef", "resultDigest")
+                : Set.of("taskId", "attemptId", "fencingToken", "failureCategory", "safeErrorCode");
+        Iterator<String> fields = node.fieldNames();
+        while (fields.hasNext()) {
+            if (!allowed.contains(fields.next())) {
+                throw new IllegalArgumentException("UNEXPECTED_EVENT_PAYLOAD_FIELD");
+            }
+        }
+        String taskId = requiredText(node, "taskId", 64);
+        String attemptId = requiredText(node, "attemptId", 64);
+        JsonNode token = node.get("fencingToken");
+        if (token == null || !token.isIntegralNumber() || !token.canConvertToLong() || token.longValue() < 1) {
+            throw new IllegalArgumentException("INVALID_FENCING_TOKEN");
+        }
+        if (eventType.equals(SUCCEEDED_TYPE)) {
+            String manifest = requiredText(node, "outputManifestRef", 512);
+            String digest = requiredText(node, "resultDigest", 64);
+            if (!digest.matches("[0-9a-fA-F]{64}")) {
+                throw new IllegalArgumentException("INVALID_RESULT_DIGEST");
+            }
+            return new TaskExecutionResultPayload(taskId, attemptId, token.longValue(),
+                    manifest, digest, null, null);
+        }
+        String category = requiredText(node, "failureCategory", 64);
+        String errorCode = requiredText(node, "safeErrorCode", 128);
+        if (!category.matches("[A-Z][A-Z0-9_]{0,63}")
+                || !errorCode.matches("[A-Z][A-Z0-9_.-]{0,127}")) {
+            throw new IllegalArgumentException("INVALID_FAILURE_DIAGNOSTIC");
+        }
+        return new TaskExecutionResultPayload(taskId, attemptId, token.longValue(),
+                null, null, category, errorCode);
+    }
+
+    private static String requiredText(JsonNode object, String field, int maxLength) {
+        JsonNode value = object.get(field);
+        if (value == null || !value.isTextual() || value.asText().isBlank()
+                || value.asText().length() > maxLength) {
+            throw new IllegalArgumentException("INVALID_" + field.toUpperCase());
+        }
+        return value.asText();
+    }
+
+    private static String safeErrorCode(Throwable throwable) {
+        String message = throwable.getMessage();
+        if (message == null || message.isBlank()) return "UNCLASSIFIED_CONSUMER_ERROR";
+        String safe = message.replaceAll("[^A-Za-z0-9_.-]", "_");
+        return safe.length() > 128 ? safe.substring(0, 128) : safe;
+    }
+
+    private static Duration retryDelay(int attempt) {
+        long seconds = Math.min(30L, 1L << Math.min(5, Math.max(0, attempt - 1)));
+        return Duration.ofSeconds(seconds);
+    }
+
+    private static String sha256(byte[] bytes) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (Exception exception) {
+            throw new IllegalStateException("SHA256_UNAVAILABLE", exception);
+        }
+    }
+
+    private record Envelope(String eventId, String eventType, int schemaVersion,
+                            TaskExecutionResultPayload payload) {
+    }
+}
