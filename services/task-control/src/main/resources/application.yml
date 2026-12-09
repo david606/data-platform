@@ -16,6 +16,12 @@ spring:
       value-deserializer: org.apache.kafka.common.serialization.ByteArrayDeserializer
       properties:
         isolation.level: read_committed
+    producer:
+      acks: all
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.ByteArraySerializer
+      properties:
+        enable.idempotence: true
   cloud:
     nacos:
       discovery:
@@ -47,6 +53,8 @@ task-control:
   kafka:
     consumer-instance-id: ${TASK_CONTROL_CONSUMER_INSTANCE_ID:${HOSTNAME:task-control}}
     metadata-timeout: 5s
+    dlt:
+      topic: ${TASK_CONTROL_DLT_TOPIC:dp.task.execution-dead-letter.v1}
     retry:
       max-attempts: ${TASK_CONTROL_KAFKA_MAX_ATTEMPTS:5}
       lease-duration: ${TASK_CONTROL_KAFKA_LEASE_DURATION:2m}

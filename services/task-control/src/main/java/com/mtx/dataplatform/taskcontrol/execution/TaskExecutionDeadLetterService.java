@@ -1,0 +1,217 @@
+package com.mtx.dataplatform.taskcontrol.execution;
+
+import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.header.Header;
+import org.apache.kafka.common.header.internals.RecordHeader;
+import org.apache.kafka.common.header.internals.RecordHeaders;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Duration;
+import java.util.HexFormat;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Forwards exhausted source records without rewriting their key or value.
+ * The source offset remains unacknowledged until the broker confirms the DLT
+ * record and this service durably records that confirmation.
+ */
+@Service
+public class TaskExecutionDeadLetterService {
+
+    private static final Duration FORWARDING_LEASE = Duration.ofMinutes(1);
+    private static final long SEND_TIMEOUT_SECONDS = 15;
+
+    private final JdbcTemplate jdbcTemplate;
+    private final TransactionTemplate transactionTemplate;
+    private final KafkaTemplate<String, byte[]> kafkaTemplate;
+    private final String topic;
+    private final String leaseOwner;
+
+    public TaskExecutionDeadLetterService(
+            JdbcTemplate jdbcTemplate,
+            TransactionTemplate transactionTemplate,
+            KafkaTemplate<String, byte[]> kafkaTemplate,
+            @Value("${task-control.kafka.dlt.topic:dp.task.execution-dead-letter.v1}") String topic,
+            @Value("${task-control.kafka.consumer-instance-id:${HOSTNAME:task-control}}") String leaseOwner) {
+        this.jdbcTemplate = jdbcTemplate;
+        this.transactionTemplate = transactionTemplate;
+        this.kafkaTemplate = kafkaTemplate;
+        this.topic = topic;
+        this.leaseOwner = leaseOwner;
+    }
+
+    /**
+     * @return true only when the record is already confirmed or this call confirms it.
+     * A false result means another live forwarding claim owns the record.
+     */
+    public boolean forward(
+            ConsumerRecord<String, byte[]> source,
+            TaskExecutionConsumerRetryService.RecordIdentity identity,
+            String failureCategory,
+            String errorCode) {
+        String dltRecordId = dltRecordId(identity);
+        Claim claim = claim(identity, dltRecordId);
+        if (claim.confirmed()) {
+            return true;
+        }
+        if (!claim.acquired()) {
+            return false;
+        }
+
+        try {
+            RecordHeaders headers = copyHeaders(source);
+            addHeader(headers, "x-dp-dlt-record-id", dltRecordId);
+            addHeader(headers, "x-dp-dlt-consumer-group", identity.consumerGroupId());
+            addHeader(headers, "x-dp-dlt-source-cluster-id", identity.sourceClusterId());
+            addHeader(headers, "x-dp-dlt-source-topic-id", identity.sourceTopicId());
+            addHeader(headers, "x-dp-dlt-source-topic", identity.sourceTopic());
+            addHeader(headers, "x-dp-dlt-source-partition", Integer.toString(identity.sourcePartition()));
+            addHeader(headers, "x-dp-dlt-source-offset", Long.toString(identity.sourceOffset()));
+            addHeader(headers, "x-dp-dlt-failure-category", failureCategory);
+            addHeader(headers, "x-dp-dlt-error-code", errorCode);
+            if (identity.eventId() != null) {
+                addHeader(headers, "x-dp-dlt-event-id", identity.eventId());
+            }
+
+            ProducerRecord<String, byte[]> dltRecord = new ProducerRecord<>(
+                    topic, null, null, source.key(), source.value(), headers);
+            var metadata = kafkaTemplate.send(dltRecord)
+                    .get(SEND_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+
+            int updated = transactionTemplate.execute(status -> jdbcTemplate.update("""
+                    UPDATE task_execution_dead_letter
+                    SET forwarding_status = 'CONFIRMED', lease_owner = NULL,
+                        lease_expires_at = NULL, broker_topic = ?, broker_partition = ?,
+                        broker_offset = ?, last_error_code = NULL,
+                        confirmed_at = UTC_TIMESTAMP(6), updated_at = UTC_TIMESTAMP(6)
+                    WHERE consumer_group_id = ? AND source_cluster_id = ? AND source_topic_id = ?
+                      AND source_partition = ? AND source_offset = ?
+                      AND forwarding_status = 'PROCESSING' AND claim_token = ?
+                    """, metadata.getRecordMetadata().topic(), metadata.getRecordMetadata().partition(),
+                    metadata.getRecordMetadata().offset(), identity.consumerGroupId(),
+                    identity.sourceClusterId(), identity.sourceTopicId(), identity.sourcePartition(),
+                    identity.sourceOffset(), claim.claimToken()));
+            if (updated == null || updated != 1) {
+                throw new IllegalStateException("DLT_FORWARDING_CLAIM_LOST_AFTER_BROKER_CONFIRMATION");
+            }
+            return true;
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            releaseForRetry(identity, claim.claimToken(), "DLT_FORWARDING_INTERRUPTED");
+            throw new IllegalStateException("DLT_FORWARDING_INTERRUPTED", exception);
+        } catch (ExecutionException | java.util.concurrent.TimeoutException exception) {
+            releaseForRetry(identity, claim.claimToken(), "DLT_BROKER_CONFIRMATION_FAILED");
+            throw new IllegalStateException("DLT_BROKER_CONFIRMATION_FAILED", exception);
+        } catch (RuntimeException exception) {
+            releaseForRetry(identity, claim.claimToken(), safeCode(exception));
+            throw exception;
+        }
+    }
+
+    private Claim claim(TaskExecutionConsumerRetryService.RecordIdentity identity, String dltRecordId) {
+        return transactionTemplate.execute(status -> {
+            jdbcTemplate.update("""
+                    INSERT IGNORE INTO task_execution_dead_letter (
+                        consumer_group_id, source_cluster_id, source_topic_id, source_topic,
+                        source_partition, source_offset, event_id, dlt_record_id,
+                        forwarding_status, forwarding_attempt_count, claim_token,
+                        created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', 0, 0,
+                              UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
+                    """, identity.consumerGroupId(), identity.sourceClusterId(), identity.sourceTopicId(),
+                    identity.sourceTopic(), identity.sourcePartition(), identity.sourceOffset(),
+                    identity.eventId(), dltRecordId);
+
+            DltRow row = jdbcTemplate.queryForObject("""
+                    SELECT forwarding_status, forwarding_attempt_count, claim_token,
+                           (lease_expires_at > UTC_TIMESTAMP(6)) AS lease_active
+                    FROM task_execution_dead_letter
+                    WHERE consumer_group_id = ? AND source_cluster_id = ? AND source_topic_id = ?
+                      AND source_partition = ? AND source_offset = ?
+                    FOR UPDATE
+                    """, (rs, rowNum) -> new DltRow(rs.getString("forwarding_status"),
+                    rs.getInt("forwarding_attempt_count"), rs.getLong("claim_token"),
+                    rs.getBoolean("lease_active")), identity.consumerGroupId(),
+                    identity.sourceClusterId(), identity.sourceTopicId(),
+                    identity.sourcePartition(), identity.sourceOffset());
+            if ("CONFIRMED".equals(row.status())) {
+                return new Claim(true, false, row.claimToken());
+            }
+            if ("PROCESSING".equals(row.status()) && row.leaseActive()) {
+                return new Claim(false, false, row.claimToken());
+            }
+
+            long nextToken = Math.addExact(row.claimToken(), 1L);
+            jdbcTemplate.update("""
+                    UPDATE task_execution_dead_letter
+                    SET forwarding_status = 'PROCESSING', forwarding_attempt_count = ?,
+                        claim_token = ?, lease_owner = ?,
+                        lease_expires_at = DATE_ADD(UTC_TIMESTAMP(6), INTERVAL ? MICROSECOND),
+                        updated_at = UTC_TIMESTAMP(6)
+                    WHERE consumer_group_id = ? AND source_cluster_id = ? AND source_topic_id = ?
+                      AND source_partition = ? AND source_offset = ?
+                    """, Math.addExact(row.attemptCount(), 1), nextToken, leaseOwner,
+                    FORWARDING_LEASE.toNanos() / 1_000L, identity.consumerGroupId(),
+                    identity.sourceClusterId(), identity.sourceTopicId(),
+                    identity.sourcePartition(), identity.sourceOffset());
+            return new Claim(false, true, nextToken);
+        });
+    }
+
+    private void releaseForRetry(TaskExecutionConsumerRetryService.RecordIdentity identity,
+                                 long claimToken, String errorCode) {
+        transactionTemplate.executeWithoutResult(status -> jdbcTemplate.update("""
+                UPDATE task_execution_dead_letter
+                SET forwarding_status = 'PENDING', lease_owner = NULL,
+                    lease_expires_at = NULL, last_error_code = ?, updated_at = UTC_TIMESTAMP(6)
+                WHERE consumer_group_id = ? AND source_cluster_id = ? AND source_topic_id = ?
+                  AND source_partition = ? AND source_offset = ?
+                  AND forwarding_status = 'PROCESSING' AND claim_token = ?
+                """, errorCode, identity.consumerGroupId(), identity.sourceClusterId(),
+                identity.sourceTopicId(), identity.sourcePartition(), identity.sourceOffset(), claimToken));
+    }
+
+    private static RecordHeaders copyHeaders(ConsumerRecord<String, byte[]> source) {
+        RecordHeaders headers = new RecordHeaders();
+        for (Header header : source.headers()) {
+            headers.add(new RecordHeader(header.key(),
+                    header.value() == null ? null : header.value().clone()));
+        }
+        return headers;
+    }
+
+    private static void addHeader(RecordHeaders headers, String name, String value) {
+        headers.add(new RecordHeader(name, value.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    private static String dltRecordId(TaskExecutionConsumerRetryService.RecordIdentity identity) {
+        String canonical = identity.consumerGroupId() + "/" + identity.sourceClusterId() + "/"
+                + identity.sourceTopicId() + "/" + identity.sourcePartition() + "/" + identity.sourceOffset();
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(canonical.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception exception) {
+            throw new IllegalStateException("SHA256_UNAVAILABLE", exception);
+        }
+    }
+
+    private static String safeCode(RuntimeException exception) {
+        String message = exception.getMessage();
+        return message != null && message.matches("[A-Z][A-Z0-9_.-]{0,127}")
+                ? message : "DLT_FORWARDING_ERROR";
+    }
+
+    private record DltRow(String status, int attemptCount, long claimToken, boolean leaseActive) {
+    }
+
+    private record Claim(boolean confirmed, boolean acquired, long claimToken) {
+    }
+}
