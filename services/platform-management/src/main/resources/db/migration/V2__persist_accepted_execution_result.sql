@@ -1,5 +1,5 @@
--- Persist the exact Task Control acceptance and Worker output used to open a Write Intent.
--- Existing rows remain readable; new intents populate all three fields.
+-- 将 Task Control 已接受的执行凭证及 Worker 输出事实固定保存到 Write Intent。
+-- 既有 Intent 保持可读；本迁移新增字段允许为空，以兼容迁移前创建的历史记录。
 ALTER TABLE dataset_write_intent
     ADD COLUMN accepted_event_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL
         AFTER fencing_token,
