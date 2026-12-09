@@ -27,11 +27,23 @@ class TaskExecutionInboxServiceIntegrationTest {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    private TaskExecutionConsumerRetryService retryService;
+
     private final List<String> taskIds = new ArrayList<>();
     private final List<String> eventIds = new ArrayList<>();
+    private final List<TaskExecutionConsumerRetryService.RecordIdentity> retryIdentities = new ArrayList<>();
 
     @AfterEach
     void cleanFixtures() {
+        for (var identity : retryIdentities) {
+            jdbcTemplate.update("""
+                    DELETE FROM task_execution_consumer_retry
+                    WHERE consumer_group_id = ? AND source_cluster_id = ? AND source_topic_id = ?
+                      AND source_partition = ? AND source_offset = ?
+                    """, identity.consumerGroupId(), identity.sourceClusterId(), identity.sourceTopicId(),
+                    identity.sourcePartition(), identity.sourceOffset());
+        }
         for (String eventId : eventIds) {
             jdbcTemplate.update("DELETE FROM task_execution_inbox WHERE event_id = ?", eventId);
         }
@@ -64,6 +76,46 @@ class TaskExecutionInboxServiceIntegrationTest {
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM task_execution_inbox WHERE event_id = ?",
                 Integer.class, eventId)).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM task_accepted_execution_result WHERE task_id = ?",
+                Integer.class, assignment.taskId())).isEqualTo(1);
+    }
+
+    @Test
+    void shouldCommitRetryClaimWithInboxAndFenceStaleConsumer() {
+        TaskExecutionService.TaskAssignment assignment = createTask();
+        String eventId = eventId("claimed");
+        String suffix = java.util.UUID.randomUUID().toString();
+        var identity = new TaskExecutionConsumerRetryService.RecordIdentity(
+                "task-control.task-execution-succeeded", "cluster-" + suffix, "topic-" + suffix,
+                "dp.task.execution-succeeded.v1", 0, 44L, eventId);
+        retryIdentities.add(identity);
+
+        var firstClaim = retryService.claim(identity, "consumer-a", java.time.Duration.ofMinutes(1), 5);
+        jdbcTemplate.update("""
+                UPDATE task_execution_consumer_retry
+                SET lease_expires_at = DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 1 SECOND)
+                WHERE consumer_group_id = ? AND source_cluster_id = ? AND source_topic_id = ?
+                  AND source_partition = ? AND source_offset = ?
+                """, identity.consumerGroupId(), identity.sourceClusterId(), identity.sourceTopicId(),
+                identity.sourcePartition(), identity.sourceOffset());
+        var takeover = retryService.claim(identity, "consumer-b", java.time.Duration.ofMinutes(1), 5);
+
+        assertThatThrownBy(() -> inboxService.processClaimed(
+                eventId, "task.execution.succeeded", 1, identity.sourceTopic(), 0, 44L,
+                assignment.taskId(), digest('f'), success(assignment), identity, firstClaim.claimToken()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("RETRY_CLAIM_TOKEN_STALE");
+
+        TaskExecutionService.ResultDecision accepted = inboxService.processClaimed(
+                eventId, "task.execution.succeeded", 1, identity.sourceTopic(), 0, 44L,
+                assignment.taskId(), digest('f'), success(assignment), identity, takeover.claimToken());
+
+        assertThat(accepted.disposition()).isEqualTo("ACCEPTED");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT processing_status FROM task_execution_consumer_retry WHERE consumer_group_id = ? AND source_cluster_id = ? AND source_topic_id = ? AND source_partition = ? AND source_offset = ?",
+                String.class, identity.consumerGroupId(), identity.sourceClusterId(), identity.sourceTopicId(),
+                identity.sourcePartition(), identity.sourceOffset())).isEqualTo("PROCESSED");
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM task_accepted_execution_result WHERE task_id = ?",
                 Integer.class, assignment.taskId())).isEqualTo(1);
