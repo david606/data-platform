@@ -15,6 +15,18 @@ import org.springframework.test.context.ActiveProfiles;
  * </pre>
  */
 class ApplicationContextTest {
+    /**
+
+     * <pre>
+
+     * 验证应用上下文启动
+
+     * 用途：确认当前服务的 Spring ApplicationContext 能够完成加载。
+
+     * </pre>
+
+     */
+
     @Test
     void applicationContextLoads() {
     }
