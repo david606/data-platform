@@ -30,7 +30,7 @@ public class WriteIntentController {
     /**
      * <pre>
      * 创建或幂等返回 Write Intent。
- * 用途：说明该功能的职责及其关键约束。
+ * 用途：将 HTTP 请求映射为创建命令，调用服务层完成 Accepted Result 核验和幂等创建。
      * 相同幂等键但请求内容不同，或同一 Task Attempt 已绑定其他 Intent 时返回冲突。
      * </pre>
      */
