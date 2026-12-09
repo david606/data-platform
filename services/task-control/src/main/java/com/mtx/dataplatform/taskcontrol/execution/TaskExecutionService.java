@@ -246,9 +246,21 @@ public class TaskExecutionService {
         }
     }
 
+    /**
+     * <pre>
+     * Task 当前状态快照
+     * 用途：保存锁定读取的当前 Attempt、Fencing Token 和 Task 状态。
+     * </pre>
+     */
     private record TaskRow(String attemptId, long fencingToken, String status) {
     }
 
+    /**
+     * <pre>
+     * 已接受执行结果快照
+     * 用途：用于判定同一 Task 的重复终态事件是否与原结果一致。
+     * </pre>
+     */
     private record AcceptedRow(
             String attemptId, String outcome, String outputManifestRef, String resultDigest,
             String failureCategory, String safeErrorCode
