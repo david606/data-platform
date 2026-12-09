@@ -14,8 +14,6 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-@ActiveProfiles("test")
-@SpringBootTest
 /**
  * <pre>
  * Task Execution Inbox 集成测试
@@ -25,6 +23,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * 3. Kafka Claim 完成与业务判定失败时验证事务回滚边界。
  * </pre>
  */
+@ActiveProfiles("test")
+@SpringBootTest
 class TaskExecutionInboxServiceIntegrationTest {
 
     @Autowired
