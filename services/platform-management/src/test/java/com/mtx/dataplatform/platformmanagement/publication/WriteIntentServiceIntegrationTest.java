@@ -31,15 +31,6 @@ import static org.mockito.Mockito.when;
  * </pre>
  */
 @SpringBootTest(properties = "spring.cloud.nacos.discovery.enabled=false")
-/**
- * <pre>
- * Write Intent 创建集成测试
- * 用途：验证 Task Control Accepted Result 核验、Intent 幂等创建和 Pointer 快照持久化。
- * 1. 仅 SUCCEEDED Accepted Result 可以创建 Intent。
- * 2. 未接受结果、FAILED 结果和幂等键内容冲突必须被拒绝。
- * 3. 使用测试数据库验证 Intent 与初始状态审计的持久化结果。
- * </pre>
- */
 class WriteIntentServiceIntegrationTest {
 
     private static final String RESULT_DIGEST =
@@ -62,6 +53,24 @@ class WriteIntentServiceIntegrationTest {
     private String datasetId;
     private WriteIntentService.CreateWriteIntentCommand command;
 
+    /**
+
+
+     * <pre>
+
+
+     * 准备 Accepted Result 查询测试桩
+
+
+     * 用途：为当前测试生成唯一执行身份，并配置 Task Control 客户端返回对应成功结果。
+
+
+     * </pre>
+
+
+     */
+
+
     @BeforeEach
     void prepareCommand() {
         datasetId = "intent-" + UUID.randomUUID().toString().replace("-", "");
@@ -70,6 +79,24 @@ class WriteIntentServiceIntegrationTest {
                 command.taskId(), command.attemptId(), command.fencingToken(), command.eventId()
         )).thenReturn(Optional.of(acceptedResult("SUCCEEDED")));
     }
+
+    /**
+
+
+     * <pre>
+
+
+     * 清理 Write Intent 测试夹具
+
+
+     * 用途：删除本测试创建的状态审计、Pointer 和 Intent，保持测试数据隔离。
+
+
+     * </pre>
+
+
+     */
+
 
     @AfterEach
     void cleanFixtures() {
@@ -187,6 +214,12 @@ class WriteIntentServiceIntegrationTest {
                 """, Integer.class, datasetId, created.writeIntentId())).isEqualTo(1);
     }
 
+    /**
+     * <pre>
+     * 构造 Write Intent 测试命令
+     * 用途：使用当前 Dataset 标识生成稳定的 Task/Attempt/Event 身份，并填充固定输入契约字段。
+     * </pre>
+     */
     private WriteIntentService.CreateWriteIntentCommand command(
             String dataset,
             String idempotencyKey,
@@ -211,6 +244,12 @@ class WriteIntentServiceIntegrationTest {
         );
     }
 
+    /**
+     * <pre>
+     * 构造 Task Control Accepted Result 测试响应
+     * 用途：按当前测试命令构造身份完全匹配的成功或失败结果事实。
+     * </pre>
+     */
     private AcceptedExecutionResult acceptedResult(String outcome) {
         return new AcceptedExecutionResult(
                 command.taskId(),
