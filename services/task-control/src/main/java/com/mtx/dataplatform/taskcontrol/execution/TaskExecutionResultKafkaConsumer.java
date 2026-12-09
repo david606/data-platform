@@ -358,6 +358,12 @@ public class TaskExecutionResultKafkaConsumer {
         }
     }
 
+    /**
+     * <pre>
+     * 校验后的平台事件封套
+     * 用途：保存通过结构校验的事件元数据，供后续 Inbox 和 Task 判定使用。
+     * </pre>
+     */
     private record Envelope(String eventId, String eventType, int schemaVersion,
                             TaskExecutionResultPayload payload) {
     }
