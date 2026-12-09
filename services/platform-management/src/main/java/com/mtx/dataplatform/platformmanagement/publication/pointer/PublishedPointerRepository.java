@@ -81,6 +81,12 @@ public class PublishedPointerRepository {
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
+    /**
+     * <pre>
+     * 按 Dataset ID 查询 Published Pointer
+     * 用途：读取当前已发布版本指针，不锁定行且不修改状态。
+     * </pre>
+     */
     public Optional<PublishedPointer> findByDatasetId(String datasetId) {
         requireDatasetId(datasetId);
         return query(FIND_BY_DATASET_ID_SQL, datasetId).stream().findFirst();
@@ -158,10 +164,22 @@ public class PublishedPointerRepository {
         return result;
     }
 
+    /**
+     * <pre>
+     * 在当前事务中锁定读取 Pointer
+     * 用途：使用 SELECT FOR UPDATE 获取 Dataset Pointer 当前行，供 CAS 冲突诊断使用。
+     * </pre>
+     */
     private Optional<PublishedPointer> lockByDatasetId(String datasetId) {
         return query(LOCK_BY_DATASET_ID_SQL, datasetId).stream().findFirst();
     }
 
+    /**
+     * <pre>
+     * 执行 Pointer 查询并映射结果
+     * 用途：将查询结果映射为 PublishedPointer 快照，供普通读取和锁定读取共用。
+     * </pre>
+     */
     private List<PublishedPointer> query(String sql, String datasetId) {
         return jdbcTemplate.query(sql, (rs, rowNum) -> {
             Timestamp updatedAt = rs.getTimestamp("updated_at");
