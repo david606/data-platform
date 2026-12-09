@@ -69,11 +69,23 @@ public class WriteIntentController {
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
+    /**
+     * <pre>
+     * 处理 Write Intent 请求参数错误
+     * 用途：将字段缺失或格式错误映射为 HTTP 400。
+     * </pre>
+     */
     public ResponseEntity<ApiError> handleInvalidRequest(IllegalArgumentException exception) {
         return ResponseEntity.badRequest().body(new ApiError("INVALID_WRITE_INTENT", exception.getMessage()));
     }
 
     @ExceptionHandler(WriteIntentService.AcceptedExecutionResultNotFoundException.class)
+    /**
+     * <pre>
+     * 处理 Accepted Result 不存在
+     * 用途：将 Task Control 未找到精确执行凭证映射为 HTTP 409，阻止创建发布意图。
+     * </pre>
+     */
     public ResponseEntity<ApiError> handleAcceptedResultNotFound(
             WriteIntentService.AcceptedExecutionResultNotFoundException exception
     ) {
@@ -86,11 +98,25 @@ public class WriteIntentController {
             WriteIntentService.IdempotencyConflictException.class,
             WriteIntentService.ExecutionIdentityConflictException.class
     })
+    /**
+     * <pre>
+     * 处理 Write Intent 业务冲突
+     * 用途：将执行结果状态不符、幂等键冲突和执行身份冲突统一映射为 HTTP 409。
+     * </pre>
+     */
     public ResponseEntity<ApiError> handleConflict(RuntimeException exception) {
         return ResponseEntity.status(HttpStatus.CONFLICT)
                 .body(new ApiError("WRITE_INTENT_CONFLICT", exception.getMessage()));
     }
 
+    /**
+     * <pre>
+     * Write Intent 创建请求
+     * 用途：携带 Dataset、执行身份、幂等信息及管道输入契约。
+     * 1. Task、Attempt、Fencing Token、Event ID 必须对应 Task Control 已接受结果。
+     * 2. 请求不允许指定 Worker 输出引用；输出引用和摘要以 Task Control Accepted Result 为准。
+     * </pre>
+     */
     public record CreateWriteIntentRequest(
             String datasetId,
             String taskId,
@@ -110,6 +136,12 @@ public class WriteIntentController {
     ) {
     }
 
+    /**
+     * <pre>
+     * Write Intent 创建响应
+     * 用途：返回已持久化 Intent 的身份、预期 Pointer 快照和当前状态。
+     * </pre>
+     */
     public record CreateWriteIntentResponse(
             String writeIntentId,
             String datasetId,
@@ -124,6 +156,12 @@ public class WriteIntentController {
     ) {
     }
 
+    /**
+     * <pre>
+     * Write Intent 接口错误响应
+     * 用途：向内部调用方返回稳定错误码和诊断信息。
+     * </pre>
+     */
     public record ApiError(String code, String message) {
     }
 }
