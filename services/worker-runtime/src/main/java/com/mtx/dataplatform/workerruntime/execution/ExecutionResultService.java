@@ -39,6 +39,7 @@ public class ExecutionResultService {
     /**
      * <pre>
      * 持久化一次执行结果及其事件。
+ * 用途：说明该功能的职责及其关键约束。
      * 1. 校验任务身份、Fencing Token 和结果字段组合。
      * 2. 对相同执行身份执行幂等判定，冲突请求不得覆盖原结果。
      * 3. 结果记录和 Outbox 事件在同一事务中提交。
