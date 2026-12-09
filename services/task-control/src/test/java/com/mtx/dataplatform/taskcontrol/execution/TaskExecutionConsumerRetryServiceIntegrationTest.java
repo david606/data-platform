@@ -196,6 +196,12 @@ class TaskExecutionConsumerRetryServiceIntegrationTest {
         assertThat(redelivery.status()).isEqualTo("ALREADY_PROCESSED");
     }
 
+    /**
+     * <pre>
+     * 创建 Kafka 物理记录重试身份
+     * 用途：返回固定 Consumer Group、Cluster、Topic、Partition、Offset 和 Event ID 组合，用于测试重试账本键。
+     * </pre>
+     */
     private TaskExecutionConsumerRetryService.RecordIdentity identity() {
         String suffix = UUID.randomUUID().toString();
         var identity = new TaskExecutionConsumerRetryService.RecordIdentity(
