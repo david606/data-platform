@@ -6,6 +6,13 @@ import org.springframework.test.context.ActiveProfiles;
 
 @SpringBootTest
 @ActiveProfiles("test")
+/**
+ * <pre>
+ * Worker Runtime Spring 上下文测试
+ * 用途：验证 Worker Runtime 的基础配置、Bean 装配和定时任务组件能够启动。
+ * 1. 不替代 Outbox 发布及执行结果持久化测试。
+ * </pre>
+ */
 class ApplicationContextTest {
     @Test
     void applicationContextLoads() {
