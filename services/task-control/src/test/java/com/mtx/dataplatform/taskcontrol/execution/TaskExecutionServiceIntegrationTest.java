@@ -13,8 +13,6 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-@ActiveProfiles("test")
-@SpringBootTest
 /**
  * <pre>
  * Task Execution 状态服务集成测试
@@ -24,6 +22,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 3. Task、Attempt 和 Accepted Result 的变更在本地事务中保持一致。
  * </pre>
  */
+@ActiveProfiles("test")
+@SpringBootTest
 class TaskExecutionServiceIntegrationTest {
 
     @Autowired
