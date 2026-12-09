@@ -246,6 +246,12 @@ class TaskExecutionInboxServiceIntegrationTest {
                 String.class, assignment.taskId())).isEqualTo("RUNNING");
     }
 
+    /**
+     * <pre>
+     * 创建 Inbox 测试 Task
+     * 用途：通过 Task Control 服务生成当前有效 Attempt，供 Inbox 业务处理测试使用。
+     * </pre>
+     */
     private TaskExecutionService.TaskAssignment createTask() {
         TaskExecutionService.TaskAssignment assignment =
                 taskExecutionService.createTask("PIPELINE_EXECUTION");
@@ -253,18 +259,36 @@ class TaskExecutionInboxServiceIntegrationTest {
         return assignment;
     }
 
+    /**
+     * <pre>
+     * 生成测试 Event ID
+     * 用途：为每个 Inbox 测试事件生成可区分的 UUID 格式标识。
+     * </pre>
+     */
     private String eventId(String suffix) {
         String value = "inbox-" + suffix + "-" + java.util.UUID.randomUUID().toString().replace("-", "");
         eventIds.add(value);
         return value;
     }
 
+    /**
+     * <pre>
+     * 构造成功执行结果 Payload
+     * 用途：根据 Task Assignment 构造身份匹配且包含 Manifest 引用与摘要的成功结果。
+     * </pre>
+     */
     private static TaskExecutionResultPayload success(TaskExecutionService.TaskAssignment assignment) {
         return new TaskExecutionResultPayload(
                 assignment.taskId(), assignment.attemptId(), assignment.fencingToken(),
                 "manifest://" + assignment.taskId(), digest('e'), null, null);
     }
 
+    /**
+     * <pre>
+     * 生成测试 SHA-256 格式摘要
+     * 用途：生成固定长度十六进制测试值，避免测试依赖真实业务数据摘要。
+     * </pre>
+     */
     private static String digest(char value) {
         return String.valueOf(value).repeat(64);
     }
