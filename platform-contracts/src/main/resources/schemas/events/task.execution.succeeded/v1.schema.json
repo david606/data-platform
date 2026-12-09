@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:mtx:event:task.execution.succeeded:v1",
+  "title": "task.execution.succeeded payload v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "taskId",
+    "attemptId",
+    "fencingToken",
+    "outputManifestRef",
+    "resultDigest"
+  ],
+  "properties": {
+    "taskId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "attemptId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "fencingToken": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "outputManifestRef": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "resultDigest": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{64}$"
+    }
+  }
+}
