@@ -463,8 +463,12 @@ class PublishedPointerRepositoryIntegrationTest {
      * 2. 所有 Future 必须在限定时间内完成，超时视为测试失败。
      * </pre>
      */    /**
-     * 两个调用分别在独立线程和独立数据库连接上执行。
-     * 条件更新由 Repository 自己的短事务提交，测试只观察提交后的行。
+     * <pre>
+     * 并发执行多个数据库操作
+     * 用途：在独立线程和连接上同时启动调用，观察各自短事务提交后的结果。
+     * 1. 使用闩锁尽量对齐开始时刻，制造真实数据库竞争。
+     * 2. 所有 Future 必须在限定时间内完成，超时视为测试失败。
+     * </pre>
      */
     @SafeVarargs
     private final <T> List<T> race(ThrowingSupplier<T>... attempts)
