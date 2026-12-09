@@ -30,7 +30,7 @@ public class TaskExecutionKafkaConsumerConfiguration {
      */
     @Bean
     CommonErrorHandler taskExecutionKafkaErrorHandler() {
-        // The durable retry/DLT ledgers decide when a record may advance; never skip a failed offset.
+        // 重试账本与 DLT 账本决定记录何时可以推进；失败记录不得被跳过。
         return new DefaultErrorHandler(new FixedBackOff(1_000L, Long.MAX_VALUE));
     }
 
