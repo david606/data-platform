@@ -71,6 +71,12 @@ public class KafkaRecordIdentityResolver {
     public record KafkaPhysicalIdentity(String clusterId, String topicId) {
     }
 
+    /**
+     * <pre>
+     * Kafka AdminClient 内部配置
+     * 用途：根据应用 Kafka Bootstrap Servers 创建可由 Spring 生命周期关闭的 AdminClient。
+     * </pre>
+     */
     @Configuration
     static class AdminClientConfiguration {
         @Bean(destroyMethod = "close")
