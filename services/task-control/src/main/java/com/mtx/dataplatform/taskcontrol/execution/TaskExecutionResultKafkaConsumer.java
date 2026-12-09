@@ -4,15 +4,14 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mtx.dataplatform.contracts.TaskExecutionResultPayload;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
-import org.apache.kafka.common.header.Header;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.support.Acknowledgment;
 import org.springframework.stereotype.Component;
 
-import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.HexFormat;
 import java.util.Iterator;
 import java.util.Set;
@@ -151,6 +150,12 @@ public class TaskExecutionResultKafkaConsumer {
         requiredText(root, "producer", 128);
         requiredText(root, "subject", 256);
         requiredText(root, "correlationId", 128);
+        parseInstant(root, "occurredAt");
+        parseInstant(root, "createdAt");
+        if (root.has("causationId") && !root.get("causationId").isNull()
+                && (!root.get("causationId").isTextual() || root.get("causationId").asText().isBlank())) {
+            throw new IllegalArgumentException("INVALID_CAUSATION_ID");
+        }
         if (!"worker-runtime".equals(root.get("producer").asText())) {
             throw new IllegalArgumentException("UNEXPECTED_EVENT_PRODUCER");
         }
@@ -198,6 +203,15 @@ public class TaskExecutionResultKafkaConsumer {
         }
         return new TaskExecutionResultPayload(taskId, attemptId, token.longValue(),
                 null, null, category, errorCode);
+    }
+
+    private static Instant parseInstant(JsonNode object, String field) {
+        String value = requiredText(object, field, 64);
+        try {
+            return Instant.parse(value);
+        } catch (RuntimeException exception) {
+            throw new IllegalArgumentException("INVALID_" + field.toUpperCase(), exception);
+        }
     }
 
     private static String requiredText(JsonNode object, String field, int maxLength) {
