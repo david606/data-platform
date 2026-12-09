@@ -51,7 +51,7 @@ public class OutboxPublisher {
     /**
      * <pre>
      * 扫描并发布当前可领取的 Outbox 记录。
- * 用途：说明该功能的职责及其关键约束。
+ * 用途：按配置批量领取到期 Outbox 记录，逐条发送 Kafka，并仅在收到 Broker 确认后标记 SENT。
      * 单次最多处理配置的批量数量；每条记录独立领取、发送和确认。
      * </pre>
      */
