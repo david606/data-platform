@@ -1,13 +1,13 @@
 package com.mtx.dataplatform.scheduler;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
-@SpringBootApplication
 /**
  * <pre>
  * Scheduler 服务启动入口
  * 用途：启动任务调度服务；当前工程骨架只建立应用入口，不代表调度执行闭环已实现。
  * </pre>
  */
+@SpringBootApplication
 public class Application {
     /**
      * <pre>
