@@ -99,7 +99,7 @@ public class TaskExecutionDeadLetterService {
                     metadata.getRecordMetadata().offset(), identity.consumerGroupId(),
                     identity.sourceClusterId(), identity.sourceTopicId(), identity.sourcePartition(),
                     identity.sourceOffset(), claim.claimToken()));
-            if (updated == null || updated != 1) {
+            if (updated != 1) {
                 throw new IllegalStateException("DLT_FORWARDING_CLAIM_LOST_AFTER_BROKER_CONFIRMATION");
             }
             return true;
