@@ -70,6 +70,15 @@ public class TaskExecutionInboxService {
                 sourceOffset, taskId, messageSha256, payload, recordIdentity, claimToken);
     }
 
+    /**
+     * <pre>
+     * 执行 Inbox 与 Task 结果处理
+     * 用途：统一处理事件幂等登记、Task 状态判定和可选 Retry Claim 完成。
+     * 1. Inbox 插入或重复/冲突判定与 Task 结果处理处于同一事务。
+     * 2. 带 Claim 的生产消费路径必须在本事务内校验并完成 Claim Token。
+     * 3. 任一业务步骤失败时，Inbox 和 Task 变更一起回滚。
+     * </pre>
+     */
     private TaskExecutionService.ResultDecision processInternal(
             String eventId, String eventType, int schemaVersion, String sourceTopic,
             int sourcePartition, long sourceOffset, String taskId, String messageSha256,
@@ -135,6 +144,12 @@ public class TaskExecutionInboxService {
         });
     }
 
+    /**
+     * <pre>
+     * 校验必填文本
+     * 用途：拒绝空值或纯空白字段，避免无效事件身份进入 Inbox。
+     * </pre>
+     */
     private static void requireText(String value, String field) {
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException(field + " is required");
