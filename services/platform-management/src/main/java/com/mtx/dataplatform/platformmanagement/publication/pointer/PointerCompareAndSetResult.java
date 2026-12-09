@@ -33,14 +33,32 @@ public record PointerCompareAndSetResult(
         }
     }
 
+    /**
+     * <pre>
+     * 创建 CAS 成功结果
+     * 用途：表示 Pointer 条件更新影响了目标行。
+     * </pre>
+     */
     public static PointerCompareAndSetResult applied() {
         return new PointerCompareAndSetResult(Outcome.APPLIED, Optional.empty());
     }
 
+    /**
+     * <pre>
+     * 创建 Revision 冲突结果
+     * 用途：携带冲突时观察到的 Pointer，仅用于诊断。
+     * </pre>
+     */
     public static PointerCompareAndSetResult conflict(PublishedPointer observed) {
         return new PointerCompareAndSetResult(Outcome.REVISION_CONFLICT, Optional.of(observed));
     }
 
+    /**
+     * <pre>
+     * 创建 Pointer 不存在结果
+     * 用途：表示目标 Dataset 尚无可执行 CAS 的 Pointer 行。
+     * </pre>
+     */
     public static PointerCompareAndSetResult notFound() {
         return new PointerCompareAndSetResult(Outcome.POINTER_NOT_FOUND, Optional.empty());
     }
