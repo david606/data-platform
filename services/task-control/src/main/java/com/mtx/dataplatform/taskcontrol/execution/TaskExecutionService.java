@@ -8,9 +8,14 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.util.UUID;
 
 /**
- * Owns task execution authority and accepted-result decisions.
- * Result events are expected to enter through the Kafka adapter; this service
- * deliberately contains no transport or publication-control behavior.
+ * <pre>
+ * Task Execution 领域状态服务
+ * 用途：维护 Task、Attempt、Fencing Token 和 Accepted Execution Result 的权威状态。
+ * 1. Task Control 独占任务执行状态和 Accepted Result 的写入权。
+ * 2. 每次分配新 Attempt 都递增 Fencing Token，使旧 Attempt 的迟到结果失效。
+ * 3. 只处理业务判定，不依赖 Kafka 传输细节，也不负责 Dataset Publication。
+ * 4. 状态更新、Accepted Result 和处理报告在本地事务中保持一致。
+ * </pre>
  */
 @Service
 public class TaskExecutionService {
@@ -23,6 +28,12 @@ public class TaskExecutionService {
         this.transactionTemplate = transactionTemplate;
     }
 
+    /**
+     * <pre>
+     * 创建 Task 并分配首个 Attempt。
+     * Task 与首个 Attempt 在同一事务中创建，初始 Fencing Token 从 1 开始。
+     * </pre>
+     */
     public TaskAssignment createTask(String taskType) {
         requireText(taskType, "taskType");
         return transactionTemplate.execute(status -> {
