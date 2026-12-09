@@ -5,7 +5,6 @@ package
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
-@SpringBootApplication
 /**
  * <pre>
  * Platform Management 启动入口
@@ -14,7 +13,14 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
  * 2. 本服务通过内部集成客户端读取 Task Control 的 Accepted Result，不共享跨服务本地事务。
  * </pre>
  */
+@SpringBootApplication
 public class Application {
+    /**
+     * <pre>
+     * 启动 Spring Boot 应用
+     * 用途：装配当前服务的 Spring 容器并启动服务生命周期。
+     * </pre>
+     */
     public static void main(String[] args) {
         SpringApplication.run(Application.class, args);
     }
