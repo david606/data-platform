@@ -326,6 +326,12 @@ public class TaskExecutionResultKafkaConsumer {
         return value.asText();
     }
 
+    /**
+     * <pre>
+     * 提取 Kafka 消费安全错误码
+     * 用途：将异常归类为受限错误标识，避免将原始异常文本写入重试或 DLT 诊断字段。
+     * </pre>
+     */
     private static String safeErrorCode(Throwable throwable) {
         if (throwable instanceof com.fasterxml.jackson.core.JsonProcessingException) {
             return "MALFORMED_EVENT_JSON";
