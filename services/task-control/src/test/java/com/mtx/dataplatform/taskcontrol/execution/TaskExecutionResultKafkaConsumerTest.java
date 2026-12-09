@@ -29,6 +29,8 @@ class TaskExecutionResultKafkaConsumerTest {
     @Mock
     private TaskExecutionInboxService inboxService;
     @Mock
+    private TaskExecutionDeadLetterService deadLetterService;
+    @Mock
     private Acknowledgment acknowledgment;
 
     private TaskExecutionResultKafkaConsumer consumer;
@@ -36,7 +38,8 @@ class TaskExecutionResultKafkaConsumerTest {
     @BeforeEach
     void setUp() {
         consumer = new TaskExecutionResultKafkaConsumer(new ObjectMapper(), identityResolver,
-                retryService, inboxService, "test-consumer", 5, Duration.ofMinutes(2));
+                retryService, inboxService, deadLetterService,
+                "test-consumer", 5, Duration.ofMinutes(2));
     }
 
     @Test
@@ -60,6 +63,7 @@ class TaskExecutionResultKafkaConsumerTest {
                 eq(identity), eq(1L));
         verify(acknowledgment).acknowledge();
         verify(retryService, never()).markRetry(any(), anyLong(), anyString(), anyString(), any(), anyInt());
+        verifyNoInteractions(deadLetterService);
     }
 
     @Test
@@ -78,8 +82,29 @@ class TaskExecutionResultKafkaConsumerTest {
 
         verify(retryService).markRetry(eq(identity), eq(1L), eq("INVALID_EVENT"),
                 eq("KAFKA_KEY_TASK_ID_MISMATCH"), any(), eq(5));
-        verifyNoInteractions(inboxService);
+        verifyNoInteractions(inboxService, deadLetterService);
         verify(acknowledgment, never()).acknowledge();
+    }
+
+    @Test
+    void shouldForwardExhaustedMalformedRecordBeforeAcknowledgingSourceOffset() {
+        var physical = new KafkaRecordIdentityResolver.KafkaPhysicalIdentity("cluster-test", "topic-test-id");
+        var identity = new TaskExecutionConsumerRetryService.RecordIdentity(
+                "task-control.task-execution-results", "cluster-test", "topic-test-id",
+                TOPIC, 0, 17L, null);
+        ConsumerRecord<String, byte[]> malformed = new ConsumerRecord<>(
+                TOPIC, 0, 18L, "task-18", "{".getBytes(StandardCharsets.UTF_8));
+        when(identityResolver.resolve(TOPIC)).thenReturn(physical);
+        when(retryService.claim(eq(identity), eq("test-consumer"), any(), eq(5)))
+                .thenReturn(new TaskExecutionConsumerRetryService.ClaimDecision("DLT_PENDING", 5L, 5));
+        when(deadLetterService.forward(eq(malformed), eq(identity),
+                eq("INVALID_EVENT"), eq("MALFORMED_EVENT_JSON"))).thenReturn(true);
+
+        consumer.consume(malformed, acknowledgment);
+
+        verify(deadLetterService).forward(malformed, identity, "INVALID_EVENT", "MALFORMED_EVENT_JSON");
+        verify(acknowledgment).acknowledge();
+        verifyNoInteractions(inboxService);
     }
 
     private static ConsumerRecord<String, byte[]> record(String topic, String key, String value) {

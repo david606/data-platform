@@ -18,7 +18,8 @@ import java.util.Set;
 
 /**
  * Kafka transport adapter for Worker Runtime execution-result facts.
- * It acknowledges a source offset only after the Task Control MySQL transaction commits.
+ * A source offset is acknowledged only after the Task Control transaction commits
+ * or the original record has been durably forwarded to the dead-letter topic.
  */
 @Component
 public class TaskExecutionResultKafkaConsumer {
@@ -33,6 +34,7 @@ public class TaskExecutionResultKafkaConsumer {
     private final KafkaRecordIdentityResolver identityResolver;
     private final TaskExecutionConsumerRetryService retryService;
     private final TaskExecutionInboxService inboxService;
+    private final TaskExecutionDeadLetterService deadLetterService;
     private final String leaseOwner;
     private final int maxAttempts;
     private final Duration leaseDuration;
@@ -42,6 +44,7 @@ public class TaskExecutionResultKafkaConsumer {
             KafkaRecordIdentityResolver identityResolver,
             TaskExecutionConsumerRetryService retryService,
             TaskExecutionInboxService inboxService,
+            TaskExecutionDeadLetterService deadLetterService,
             @Value("${task-control.kafka.consumer-instance-id:${HOSTNAME:task-control}}") String leaseOwner,
             @Value("${task-control.kafka.retry.max-attempts:5}") int maxAttempts,
             @Value("${task-control.kafka.retry.lease-duration:2m}") Duration leaseDuration) {
@@ -49,6 +52,7 @@ public class TaskExecutionResultKafkaConsumer {
         this.identityResolver = identityResolver;
         this.retryService = retryService;
         this.inboxService = inboxService;
+        this.deadLetterService = deadLetterService;
         this.leaseOwner = leaseOwner;
         this.maxAttempts = maxAttempts;
         this.leaseDuration = leaseDuration;
@@ -78,13 +82,14 @@ public class TaskExecutionResultKafkaConsumer {
             envelope = validateEnvelope(root, expectedType);
             eventId = envelope.eventId();
         } catch (Exception exception) {
-            processInvalidRecord(record, eventId, exception);
+            processInvalidRecord(record, eventId, exception, acknowledgment);
             return;
         }
 
         String taskId = envelope.payload().taskId();
         if (record.key() == null || !record.key().equals(taskId)) {
-            processInvalidRecord(record, eventId, new IllegalArgumentException("KAFKA_KEY_TASK_ID_MISMATCH"));
+            processInvalidRecord(record, eventId,
+                    new IllegalArgumentException("KAFKA_KEY_TASK_ID_MISMATCH"), acknowledgment);
             return;
         }
 
@@ -102,7 +107,12 @@ public class TaskExecutionResultKafkaConsumer {
             case "CLAIMED" -> {
                 // Continue with the current durable claim.
             }
-            case "BUSY", "NOT_DUE", "DLT_PENDING" ->
+            case "DLT_PENDING" -> {
+                forwardToDeadLetter(record, identity, "CONSUMER_PROCESSING", "RETRY_EXHAUSTED");
+                acknowledgment.acknowledge();
+                return;
+            }
+            case "BUSY", "NOT_DUE" ->
                     throw new IllegalStateException("TASK_RESULT_RECORD_" + claim.status());
             default -> throw new IllegalStateException("UNKNOWN_RETRY_CLAIM_STATUS");
         }
@@ -122,19 +132,43 @@ public class TaskExecutionResultKafkaConsumer {
     }
 
     private void processInvalidRecord(ConsumerRecord<String, byte[]> record,
-                                      String eventId, Exception cause) {
+                                      String eventId, Exception cause,
+                                      Acknowledgment acknowledgment) {
         KafkaRecordIdentityResolver.KafkaPhysicalIdentity physical =
                 identityResolver.resolve(record.topic());
         var identity = new TaskExecutionConsumerRetryService.RecordIdentity(
                 CONSUMER_GROUP, physical.clusterId(), physical.topicId(), record.topic(),
                 record.partition(), record.offset(), eventId);
         var claim = retryService.claim(identity, leaseOwner, leaseDuration, maxAttempts);
+
+        if ("DLT_PENDING".equals(claim.status())) {
+            forwardToDeadLetter(record, identity, "INVALID_EVENT", safeErrorCode(cause));
+            acknowledgment.acknowledge();
+            return;
+        }
         if (!"CLAIMED".equals(claim.status())) {
             throw new IllegalStateException("INVALID_TASK_RESULT_RECORD_" + claim.status(), cause);
         }
+
+        String errorCode = safeErrorCode(cause);
         retryService.markRetry(identity, claim.claimToken(), "INVALID_EVENT",
-                safeErrorCode(cause), retryDelay(claim.attemptCount()), maxAttempts);
+                errorCode, retryDelay(claim.attemptCount()), maxAttempts);
+        if (claim.attemptCount() >= maxAttempts) {
+            forwardToDeadLetter(record, identity, "INVALID_EVENT", errorCode);
+            acknowledgment.acknowledge();
+            return;
+        }
         throw new IllegalStateException("INVALID_TASK_RESULT_RECORD", cause);
+    }
+
+    private void forwardToDeadLetter(
+            ConsumerRecord<String, byte[]> record,
+            TaskExecutionConsumerRetryService.RecordIdentity identity,
+            String failureCategory,
+            String errorCode) {
+        if (!deadLetterService.forward(record, identity, failureCategory, errorCode)) {
+            throw new IllegalStateException("DLT_FORWARDING_CLAIM_BUSY");
+        }
     }
 
     private Envelope validateEnvelope(JsonNode root, String expectedType) {
