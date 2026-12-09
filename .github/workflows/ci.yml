@@ -1,6 +1,6 @@
 name: build
 
-# Keep the active publication POC branch covered by the same full verification job.
+# Keep the active publication POC branch covered by the same full verification job; rerun after schema-aligned changes.
 on:
   push:
     branches: [main, feat/08-04c-http-client-adr, architecture/data-write-publication-v1]
