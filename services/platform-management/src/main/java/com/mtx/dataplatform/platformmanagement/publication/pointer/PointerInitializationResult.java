@@ -13,6 +13,12 @@ public record PointerInitializationResult(
         Outcome outcome,
         PublishedPointer pointer
 ) {
+    /**
+     * <pre>
+     * Pointer 初始化处理结果枚举
+     * 用途：区分本次创建初始行和检测到既有行两种情况。
+     * </pre>
+     */
     public enum Outcome {
         CREATED,
         ALREADY_EXISTS
