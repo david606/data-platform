@@ -35,6 +35,7 @@ public class DatasetPublicationController {
     /**
      * <pre>
      * 提交指定 Publication。
+ * 用途：说明该功能的职责及其关键约束。
      * 只有预先完成校验并进入 PREPARED 的 Publication 才能进入最终提交事务。
      * </pre>
      */
@@ -53,6 +54,7 @@ public class DatasetPublicationController {
     /**
      * <pre>
      * 将 Publication 不存在或状态非法映射为 HTTP 错误响应。
+ * 用途：说明该功能的职责及其关键约束。
      * </pre>
      */
     public ResponseEntity<ApiError> handleNotFoundOrInvalid(IllegalArgumentException exception) {
