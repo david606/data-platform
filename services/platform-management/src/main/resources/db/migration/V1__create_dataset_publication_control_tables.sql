@@ -1,8 +1,9 @@
--- Dataset Publication Control: initial relational schema.
--- Target: MySQL 8.0.46 / InnoDB.
--- This migration creates control-plane metadata only; it does not create Doris objects.
+-- Publication Control 初始控制面关系模型。
+-- 目标数据库：MySQL 8.0 / InnoDB。
+-- 本迁移只创建控制面元数据，不创建或修改 Doris 物理对象。
 SET time_zone = '+00:00';
 
+-- Write Intent：固定 Dataset、Task Attempt、幂等请求和创建时的 Published Pointer 预期快照。
 CREATE TABLE dataset_write_intent (
     write_intent_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     dataset_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -37,6 +38,7 @@ CREATE TABLE dataset_write_intent (
     CONSTRAINT chk_intent_fencing_positive CHECK (fencing_token > 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Output Manifest：登记一次 Intent 对应的不可变输出清单及其摘要。
 CREATE TABLE dataset_output_manifest (
     manifest_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     write_intent_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -54,6 +56,7 @@ CREATE TABLE dataset_output_manifest (
     CONSTRAINT chk_manifest_member_count CHECK (member_count > 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Manifest Object：逐项登记 Manifest 成员的逻辑身份、物理定位和内容/Schema 摘要。
 CREATE TABLE dataset_manifest_object (
     manifest_object_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     manifest_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -74,6 +77,7 @@ CREATE TABLE dataset_manifest_object (
         REFERENCES dataset_output_manifest (manifest_id) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Validation Run：记录针对固定 Manifest、Contract 和规则集执行的一次校验结果。
 CREATE TABLE dataset_validation_run (
     validation_run_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     write_intent_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -104,6 +108,7 @@ CREATE TABLE dataset_validation_run (
     )
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Validation Rule Result：保存每条校验规则的结果和有限诊断信息。
 CREATE TABLE dataset_validation_rule_result (
     rule_result_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     validation_run_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -126,6 +131,7 @@ CREATE TABLE dataset_validation_rule_result (
     CONSTRAINT chk_skipped_rule_optional CHECK (result <> 'SKIPPED' OR required = FALSE)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Dataset Version：把不可变 Manifest 和契约版本登记为一个可发布的数据集版本。
 CREATE TABLE dataset_version (
     dataset_version_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     dataset_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -152,6 +158,7 @@ CREATE TABLE dataset_version (
     )
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Publication：记录 PUBLISH/ROLLBACK 命令；最终提交时与 Pointer 在同一事务内更新。
 CREATE TABLE dataset_publication (
     publication_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     dataset_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -188,6 +195,7 @@ CREATE TABLE dataset_publication (
     CONSTRAINT chk_publication_status CHECK (status IN ('PREPARED', 'COMMITTED', 'CONFLICTED', 'FAILED'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Published Pointer：唯一权威的当前版本入口；Revision 用于并发 CAS。
 CREATE TABLE dataset_published_pointer (
     dataset_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     current_dataset_version_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
@@ -207,6 +215,7 @@ CREATE TABLE dataset_published_pointer (
     )
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- State Transition：保存 Intent、Publication 和 Pointer 的状态变更审计。
 CREATE TABLE dataset_publication_state_transition (
     transition_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     aggregate_type VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -230,7 +239,7 @@ CREATE TABLE dataset_publication_state_transition (
     )
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
--- Complete the two intentional circular references after all target tables exist.
+-- 所有目标表创建完成后，再补充 Intent 到 Dataset Version/Validation Run 的循环外键。
 ALTER TABLE dataset_write_intent
     ADD CONSTRAINT fk_intent_expected_dataset_version
         FOREIGN KEY (dataset_id, expected_dataset_version_id)
@@ -239,9 +248,8 @@ ALTER TABLE dataset_write_intent
         FOREIGN KEY (write_intent_id, selected_validation_run_id)
         REFERENCES dataset_validation_run (write_intent_id, validation_run_id) ON DELETE RESTRICT;
 
--- For PUBLISH, enforce that the target Dataset Version was created by the same
--- Write Intent. ROLLBACK keeps write_intent_id NULL and is covered by the
--- same-Dataset target-version foreign key above.
+-- PUBLISH 必须保证目标 Dataset Version 由同一个 Write Intent 创建。
+-- ROLLBACK 的 write_intent_id 保持 NULL，并由上方同 Dataset 版本外键约束目标版本。
 ALTER TABLE dataset_publication
     ADD CONSTRAINT fk_publication_intent_target_version
         FOREIGN KEY (dataset_id, write_intent_id, target_dataset_version_id)
