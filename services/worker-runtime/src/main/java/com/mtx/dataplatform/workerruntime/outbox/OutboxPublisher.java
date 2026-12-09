@@ -13,8 +13,14 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Publishes durable outbox records. A broker acknowledgement precedes SENT;
- * a crash after broker acknowledgement may cause a duplicate, which consumers deduplicate by eventId.
+ * <pre>
+ * Worker Outbox Kafka 发布器
+ * 用途：异步发布 Worker Runtime 已持久化的执行结果事件。
+ * 1. 先领取带租约和 Claim Token 的 Outbox 记录，再发送 Kafka。
+ * 2. Broker 确认后才标记 SENT；发送确认后进程崩溃可能导致重复发送。
+ * 3. 消费端必须按 Event ID 幂等，不能假设 Outbox 到 Kafka 是 exactly-once。
+ * 4. 发布失败时记录重试状态，不删除原始 Outbox 事实。
+ * </pre>
  */
 @Component
 public class OutboxPublisher {
@@ -42,6 +48,12 @@ public class OutboxPublisher {
     }
 
     @Scheduled(fixedDelayString = "${worker-runtime.outbox.publisher.poll-delay:1000}")
+    /**
+     * <pre>
+     * 扫描并发布当前可领取的 Outbox 记录。
+     * 单次最多处理配置的批量数量；每条记录独立领取、发送和确认。
+     * </pre>
+     */
     public void publishPending() {
         if (!enabled) return;
         for (int i = 0; i < batchSize; i++) {
