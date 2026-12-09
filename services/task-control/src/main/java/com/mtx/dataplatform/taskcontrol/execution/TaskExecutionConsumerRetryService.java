@@ -208,6 +208,12 @@ public class TaskExecutionConsumerRetryService {
                 identity.sourcePartition(), identity.sourceOffset(), claimToken);
     }
 
+    /**
+     * <pre>
+     * 锁定并读取重试账本行
+     * 用途：在领取或完成操作前对指定 Kafka 物理记录执行当前读。
+     * </pre>
+     */
     private RetryRow lock(RecordIdentity identity) {
         return jdbcTemplate.query("""
                 SELECT attempt_count, processing_status, claim_token,
@@ -227,18 +233,36 @@ public class TaskExecutionConsumerRetryService {
                 identity.sourcePartition(), identity.sourceOffset());
     }
 
+    /**
+     * <pre>
+     * 校验 Claim Token
+     * 用途：拒绝已过期或已被其他消费者接管的领取凭证。
+     * </pre>
+     */
     private static void requireCurrentClaim(RetryRow row, long claimToken) {
         if (!"PROCESSING".equals(row.status()) || row.claimToken() != claimToken) {
             throw new IllegalStateException("RETRY_CLAIM_TOKEN_STALE");
         }
     }
 
+    /**
+     * <pre>
+     * 校验当前数据库事务
+     * 用途：确保 Claim 检查和完成操作只能加入调用方 Inbox/业务事务。
+     * </pre>
+     */
     private static void requireActiveTransaction() {
         if (!TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("Retry ledger completion must join the business transaction");
         }
     }
 
+    /**
+     * <pre>
+     * 校验 Kafka 物理记录身份
+     * 用途：确保重试账本键包含有效的消费者组、集群、Topic、Partition 和 Offset。
+     * </pre>
+     */
     private static void validate(RecordIdentity identity) {
         Objects.requireNonNull(identity, "identity");
         requireText(identity.consumerGroupId(), "consumerGroupId");
@@ -259,10 +283,22 @@ public class TaskExecutionConsumerRetryService {
         }
     }
 
+    /**
+     * <pre>
+     * 重试账本行快照
+     * 用途：承载锁定读取到的重试次数、处理状态、Claim Token 和租约信息。
+     * </pre>
+     */
     private record RetryRow(int attemptCount, String status, long claimToken,
                             boolean leaseExpired, boolean retryDue) {
     }
 
+    /**
+     * <pre>
+     * Kafka 源记录身份
+     * 用途：以消费者组和 Kafka 物理记录位置唯一标识一条待处理记录。
+     * </pre>
+     */
     public record RecordIdentity(
             String consumerGroupId,
             String sourceClusterId,
@@ -274,6 +310,12 @@ public class TaskExecutionConsumerRetryService {
     ) {
     }
 
+    /**
+     * <pre>
+     * Kafka 记录领取判定
+     * 用途：返回本次领取状态、Claim Token 和累计处理尝试次数。
+     * </pre>
+     */
     public record ClaimDecision(String status, long claimToken, int attemptCount) {
     }
 }
