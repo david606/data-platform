@@ -1,5 +1,3 @@
--- Kafka 执行结果事件 Inbox 幂等账本。
--- 以 event_id 唯一约束事件身份，并保存消息摘要与 Kafka 来源位置用于重复/冲突判定。
 CREATE TABLE task_execution_inbox (
     event_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     event_type VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
