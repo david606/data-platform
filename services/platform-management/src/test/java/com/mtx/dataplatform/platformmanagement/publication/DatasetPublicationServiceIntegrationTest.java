@@ -16,8 +16,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * 使用独立 Dataset ID 验证 PUBLISH 的控制面原子提交。
- * 测试只构造已完成前置准备的 PREPARED Publication，不模拟远程 Task Control 或 Doris。
+ * <pre>
+ * Dataset Publication 最终提交集成测试
+ * 用途：验证 Pointer、Dataset Version、Publication、Intent 和审计状态的本地事务一致性。
+ * 1. 通过真实测试数据库验证提交成功、重复提交和 Revision 冲突。
+ * 2. 审计写入失败时验证整个最终提交事务回滚。
+ * 3. 测试夹具预先构造 PREPARED 数据，不代表 Worker 到 Doris 的完整链路。
+ * </pre>
  */
 @SpringBootTest(properties = "spring.cloud.nacos.discovery.enabled=false")
 /**
