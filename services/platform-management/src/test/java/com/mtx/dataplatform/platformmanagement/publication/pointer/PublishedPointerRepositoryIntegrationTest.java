@@ -21,8 +21,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * 使用平台管理库中的独立 Dataset ID 做 MySQL 集成验证。
- * 每个用例只清理自己写入的 Dataset，避免回滚或删除其他测试数据。
+ * <pre>
+ * Published Pointer 仓库集成测试
+ * 用途：使用真实 MySQL 测试库验证 Pointer 初始化、Revision CAS 和并发竞争行为。
+ * 1. 每个用例使用独立 Dataset ID，并只清理自己创建的记录。
+ * 2. 并发用例使用独立线程和数据库连接，验证数据库约束而非单线程模拟。
+ * </pre>
  */
 @SpringBootTest(properties = "spring.cloud.nacos.discovery.enabled=false")
 class PublishedPointerRepositoryIntegrationTest {
@@ -36,6 +40,24 @@ class PublishedPointerRepositoryIntegrationTest {
     private JdbcTemplate jdbcTemplate;
 
     private final List<String> datasetIds = new ArrayList<>();
+
+    /**
+
+
+     * <pre>
+
+
+     * 清理 Pointer 仓库测试夹具
+
+
+     * 用途：按外键依赖顺序删除本测试创建的 Dataset 相关记录，不影响其他测试数据。
+
+
+     * </pre>
+
+
+     */
+
 
     @AfterEach
     void deleteFixtures() {
@@ -53,6 +75,24 @@ class PublishedPointerRepositoryIntegrationTest {
         }
     }
 
+    /**
+
+
+     * <pre>
+
+
+     * 验证不存在的 Pointer 返回空结果
+
+
+     * 用途：确认普通读取不会隐式创建 Pointer 行。
+
+
+     * </pre>
+
+
+     */
+
+
     @Test
     void shouldReturnEmptyWhenPointerDoesNotExist() {
         var result = repository.findByDatasetId("test-dataset-pointer-not-exist");
@@ -60,11 +100,47 @@ class PublishedPointerRepositoryIntegrationTest {
         assertThat(result).isEmpty();
     }
 
+    /**
+
+
+     * <pre>
+
+
+     * 验证空白 Dataset ID 被拒绝
+
+
+     * 用途：确认查询入口在访问数据库前拒绝无效 Dataset 标识。
+
+
+     * </pre>
+
+
+     */
+
+
     @Test
     void shouldRejectBlankDatasetId() {
         assertThatThrownBy(() -> repository.findByDatasetId(" "))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    /**
+
+
+     * <pre>
+
+
+     * 验证 Pointer 初始化为 Revision 0
+
+
+     * 用途：确认新建行的当前版本和 Publication 为空，且可被普通读取返回。
+
+
+     * </pre>
+
+
+     */
+
 
     @Test
     void shouldInitializePointerAtRevisionZero() {
@@ -81,6 +157,24 @@ class PublishedPointerRepositoryIntegrationTest {
         assertThat(repository.findByDatasetId(datasetId)).contains(result.pointer());
     }
 
+    /**
+
+
+     * <pre>
+
+
+     * 验证重复初始化不会覆盖已有 Pointer
+
+
+     * 用途：确认重复调用返回 ALREADY_EXISTS，原 Pointer 快照不变且数据库仅有一行。
+
+
+     * </pre>
+
+
+     */
+
+
     @Test
     void shouldNotOverwritePointerWhenInitializationIsRepeated() {
         String datasetId = newDatasetId();
@@ -92,6 +186,24 @@ class PublishedPointerRepositoryIntegrationTest {
         assertThat(repeated.pointer()).isEqualTo(created.pointer());
         assertThat(countPointers(datasetId)).isEqualTo(1);
     }
+
+    /**
+
+
+     * <pre>
+
+
+     * 验证并发初始化最终只产生一行
+
+
+     * 用途：确认两个独立事务竞争初始化时只有一个创建成功，另一个识别既有行。
+
+
+     * </pre>
+
+
+     */
+
 
     @Test
     void shouldKeepASingleInitialPointerWhenInitializationRaces() throws Exception {
@@ -114,6 +226,24 @@ class PublishedPointerRepositoryIntegrationTest {
         assertThat(pointer.currentDatasetVersionId()).isNull();
         assertThat(pointer.currentPublicationId()).isNull();
     }
+
+    /**
+
+
+     * <pre>
+
+
+     * 验证匹配 Revision 时 CAS 推进 Pointer
+
+
+     * 用途：确认 CAS 更新当前 Dataset Version/Publication 并将 Revision 递增一次。
+
+
+     * </pre>
+
+
+     */
+
 
     @Test
     void shouldAdvanceRevisionWhenCompareAndSetMatches() {
@@ -140,6 +270,24 @@ class PublishedPointerRepositoryIntegrationTest {
         assertThat(repeated.pointer()).isEqualTo(pointer);
     }
 
+    /**
+
+
+     * <pre>
+
+
+     * 验证 Revision 不匹配时 CAS 冲突
+
+
+     * 用途：确认冲突返回当前 Pointer 诊断快照，但不修改原行。
+
+
+     * </pre>
+
+
+     */
+
+
     @Test
     void shouldRejectCompareAndSetWhenRevisionDoesNotMatch() {
         String datasetId = newDatasetId();
@@ -158,6 +306,24 @@ class PublishedPointerRepositoryIntegrationTest {
         assertThat(repository.findByDatasetId(datasetId)).contains(initial);
     }
 
+    /**
+
+
+     * <pre>
+
+
+     * 验证 Pointer 不存在时 CAS 返回未找到
+
+
+     * 用途：确认 CAS 不会隐式初始化 Pointer，也不会产生诊断行。
+
+
+     * </pre>
+
+
+     */
+
+
     @Test
     void shouldRejectCompareAndSetWhenPointerDoesNotExist() {
         String datasetId = newDatasetId();
@@ -173,6 +339,24 @@ class PublishedPointerRepositoryIntegrationTest {
         assertThat(result.diagnostic()).isEmpty();
         assertThat(repository.findByDatasetId(datasetId)).isEmpty();
     }
+
+    /**
+
+
+     * <pre>
+
+
+     * 验证相同 Revision 的并发 CAS 只有一个胜出
+
+
+     * 用途：确认同一预期 Revision 下仅一个事务能够推进 Pointer，另一个得到冲突诊断。
+
+
+     * </pre>
+
+
+     */
+
 
     @Test
     void shouldLetOnlyOneTransactionWinTheSameRevision() throws Exception {
@@ -212,6 +396,24 @@ class PublishedPointerRepositoryIntegrationTest {
                 .satisfies(conflict -> assertThat(conflict.diagnostic()).contains(pointer));
     }
 
+    /**
+
+
+     * <pre>
+
+
+     * 验证 CAS 参数校验
+
+
+     * 用途：确认空白 Dataset/Version/Publication 和负 Revision 在访问数据库前被拒绝。
+
+
+     * </pre>
+
+
+     */
+
+
     @Test
     void shouldRejectInvalidCompareAndSetArguments() {
         assertThatThrownBy(() -> repository.compareAndSet(" ", 0L, "version", "publication"))
@@ -226,12 +428,24 @@ class PublishedPointerRepositoryIntegrationTest {
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
+    /**
+     * <pre>
+     * 生成并登记测试 Dataset ID
+     * 用途：创建本测试类独占的随机 Dataset 标识，并加入清理集合。
+     * </pre>
+     */
     private String newDatasetId() {
         String datasetId = "ptr-" + UUID.randomUUID().toString().replace("-", "");
         datasetIds.add(datasetId);
         return datasetId;
     }
 
+    /**
+     * <pre>
+     * 查询 Pointer 行数量
+     * 用途：验证初始化和并发竞争后数据库中实际存在的 Pointer 行数。
+     * </pre>
+     */
     private int countPointers(String datasetId) {
         Integer count = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM dataset_published_pointer WHERE dataset_id = ?",
@@ -242,6 +456,13 @@ class PublishedPointerRepositoryIntegrationTest {
     }
 
     /**
+     * <pre>
+     * 并发执行多个数据库操作
+     * 用途：在独立线程和连接上同时启动调用，观察各自短事务提交后的结果。
+     * 1. 使用闩锁尽量对齐开始时刻，制造真实数据库竞争。
+     * 2. 所有 Future 必须在限定时间内完成，超时视为测试失败。
+     * </pre>
+     */    /**
      * 两个调用分别在独立线程和独立数据库连接上执行。
      * 条件更新由 Repository 自己的短事务提交，测试只观察提交后的行。
      */
@@ -276,6 +497,12 @@ class PublishedPointerRepositoryIntegrationTest {
         }
     }
 
+    /**
+     * <pre>
+     * 创建 CAS 测试所需的发布目标
+     * 用途：插入满足外键关系的 Intent、Manifest、Dataset Version 和 PREPARED Publication。
+     * </pre>
+     */
     private PublicationTarget insertPublicationTarget(String datasetId, String suffix) {
         String intentId = datasetId + "-i" + suffix;
         String manifestId = datasetId + "-m" + suffix;
@@ -324,10 +551,22 @@ class PublishedPointerRepositoryIntegrationTest {
         return new PublicationTarget(versionId, publicationId);
     }
 
+    /**
+     * <pre>
+     * Pointer CAS 测试目标
+     * 用途：保存待写入 Pointer 的 Dataset Version ID 和 Publication ID。
+     * </pre>
+     */
     private record PublicationTarget(String versionId, String publicationId) {
     }
 
     @FunctionalInterface
+    /**
+     * <pre>
+     * 可抛出异常的并发测试操作
+     * 用途：允许 race 辅助方法统一执行可能抛出受检异常的任务。
+     * </pre>
+     */
     private interface ThrowingSupplier<T> {
         T get() throws Exception;
     }
