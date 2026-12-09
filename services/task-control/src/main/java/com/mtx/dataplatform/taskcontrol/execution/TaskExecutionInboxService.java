@@ -23,6 +23,12 @@ public class TaskExecutionInboxService {
     private final TaskExecutionService taskExecutionService;
     private final TaskExecutionConsumerRetryService retryService;
 
+    /**
+     * <pre>
+     * 构造 Task Execution Inbox 服务
+     * 用途：注入 Inbox 事务资源、Task 状态服务和重试账本，协调事件幂等与业务判定。
+     * </pre>
+     */
     public TaskExecutionInboxService(JdbcTemplate jdbcTemplate, TransactionTemplate transactionTemplate,
                                      TaskExecutionService taskExecutionService,
                                      TaskExecutionConsumerRetryService retryService) {
