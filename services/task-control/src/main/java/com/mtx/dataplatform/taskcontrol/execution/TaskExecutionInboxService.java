@@ -7,42 +7,57 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.Objects;
 
-/**
- * Persists execution-result consumption and its Task Control decision atomically.
- *
- * <p>The inbox row and the task state transition share this service's local
- * MySQL transaction. Kafka offsets must only be acknowledged after this method
- * returns successfully. A repeated eventId with different bytes is rejected
- * rather than silently treated as a harmless redelivery.</p>
- */
+/** Atomically records inbox processing, task decisions, and retry-ledger completion. */
 @Service
 public class TaskExecutionInboxService {
-
     private final JdbcTemplate jdbcTemplate;
     private final TransactionTemplate transactionTemplate;
     private final TaskExecutionService taskExecutionService;
+    private final TaskExecutionConsumerRetryService retryService;
 
-    public TaskExecutionInboxService(
-            JdbcTemplate jdbcTemplate,
-            TransactionTemplate transactionTemplate,
-            TaskExecutionService taskExecutionService
-    ) {
+    public TaskExecutionInboxService(JdbcTemplate jdbcTemplate, TransactionTemplate transactionTemplate,
+                                     TaskExecutionService taskExecutionService,
+                                     TaskExecutionConsumerRetryService retryService) {
         this.jdbcTemplate = jdbcTemplate;
         this.transactionTemplate = transactionTemplate;
         this.taskExecutionService = taskExecutionService;
+        this.retryService = retryService;
     }
 
+    /** Direct entry point retained for focused service tests; Kafka must use processClaimed. */
     public TaskExecutionService.ResultDecision process(
-            String eventId,
-            String eventType,
-            int schemaVersion,
-            String sourceTopic,
-            int sourcePartition,
-            long sourceOffset,
-            String taskId,
-            String messageSha256,
-            TaskExecutionResultPayload payload
-    ) {
+            String eventId, String eventType, int schemaVersion, String sourceTopic,
+            int sourcePartition, long sourceOffset, String taskId, String messageSha256,
+            TaskExecutionResultPayload payload) {
+        return processInternal(eventId, eventType, schemaVersion, sourceTopic, sourcePartition,
+                sourceOffset, taskId, messageSha256, payload, null, null);
+    }
+
+    /**
+     * The retry claim is checked and completed in the same transaction as Inbox
+     * and Task state. A consumer whose claim was taken over cannot commit effects.
+     */
+    public TaskExecutionService.ResultDecision processClaimed(
+            String eventId, String eventType, int schemaVersion, String sourceTopic,
+            int sourcePartition, long sourceOffset, String taskId, String messageSha256,
+            TaskExecutionResultPayload payload,
+            TaskExecutionConsumerRetryService.RecordIdentity recordIdentity, long claimToken) {
+        Objects.requireNonNull(recordIdentity, "recordIdentity");
+        if (!Objects.equals(eventId, recordIdentity.eventId())
+                || !Objects.equals(sourceTopic, recordIdentity.sourceTopic())
+                || sourcePartition != recordIdentity.sourcePartition()
+                || sourceOffset != recordIdentity.sourceOffset()) {
+            throw new IllegalArgumentException("Retry ledger identity must match the Kafka record");
+        }
+        return processInternal(eventId, eventType, schemaVersion, sourceTopic, sourcePartition,
+                sourceOffset, taskId, messageSha256, payload, recordIdentity, claimToken);
+    }
+
+    private TaskExecutionService.ResultDecision processInternal(
+            String eventId, String eventType, int schemaVersion, String sourceTopic,
+            int sourcePartition, long sourceOffset, String taskId, String messageSha256,
+            TaskExecutionResultPayload payload,
+            TaskExecutionConsumerRetryService.RecordIdentity recordIdentity, Long claimToken) {
         requireText(eventId, "eventId");
         requireText(eventType, "eventType");
         requireText(sourceTopic, "sourceTopic");
@@ -62,9 +77,11 @@ public class TaskExecutionInboxService {
         }
 
         return transactionTemplate.execute(status -> {
-            // INSERT IGNORE reports 1 for a new row and 0 for a duplicate key.
-            // Unlike a no-op ON DUPLICATE KEY UPDATE, this does not depend on
-            // Connector/J's CLIENT_FOUND_ROWS handling for unchanged updates.
+            if (recordIdentity != null) {
+                retryService.assertClaimCurrentInTransaction(recordIdentity, claimToken);
+            }
+            // INSERT IGNORE has stable insert-vs-duplicate semantics independent
+            // of Connector/J's CLIENT_FOUND_ROWS setting.
             int inserted = jdbcTemplate.update("""
                     INSERT IGNORE INTO task_execution_inbox (
                         event_id, event_type, schema_version, source_topic,
@@ -72,8 +89,7 @@ public class TaskExecutionInboxService {
                         disposition, received_at, processed_at
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACCEPTED',
                               UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
-                    """,
-                    eventId, eventType, schemaVersion, sourceTopic,
+                    """, eventId, eventType, schemaVersion, sourceTopic,
                     sourcePartition, sourceOffset, messageSha256, taskId);
 
             if (inserted == 0) {
@@ -82,6 +98,9 @@ public class TaskExecutionInboxService {
                         String.class, eventId);
                 if (!Objects.equals(originalDigest, messageSha256)) {
                     throw new IllegalStateException("EVENT_ID_PAYLOAD_CONFLICT");
+                }
+                if (recordIdentity != null) {
+                    retryService.markProcessedInTransaction(recordIdentity, claimToken);
                 }
                 return new TaskExecutionService.ResultDecision("DUPLICATE", "EVENT_ALREADY_IN_INBOX");
             }
@@ -93,6 +112,9 @@ public class TaskExecutionInboxService {
                     SET disposition = ?, reason_code = ?, processed_at = UTC_TIMESTAMP(6)
                     WHERE event_id = ?
                     """, decision.disposition(), decision.reasonCode(), eventId);
+            if (recordIdentity != null) {
+                retryService.markProcessedInTransaction(recordIdentity, claimToken);
+            }
             return decision;
         });
     }
