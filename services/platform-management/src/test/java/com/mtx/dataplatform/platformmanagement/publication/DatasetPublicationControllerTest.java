@@ -27,6 +27,24 @@ class DatasetPublicationControllerTest {
     private DatasetPublicationService publicationService;
     private MockMvc mockMvc;
 
+    /**
+
+
+     * <pre>
+
+
+     * 准备独立的 Controller MockMvc 环境
+
+
+     * 用途：每个测试使用隔离的 Publication Service Mock，验证 HTTP 适配行为。
+
+
+     * </pre>
+
+
+     */
+
+
     @BeforeEach
     void setUp() {
         publicationService = mock(DatasetPublicationService.class);
@@ -34,6 +52,24 @@ class DatasetPublicationControllerTest {
                 new DatasetPublicationController(publicationService)
         ).build();
     }
+
+    /**
+
+
+     * <pre>
+
+
+     * 验证发布成功响应
+
+
+     * 用途：确认成功提交返回 Publication、Dataset Version 和 Pointer Revision，并委托服务层执行提交。
+
+
+     * </pre>
+
+
+     */
+
 
     @Test
     void shouldPublishAndReturnCommittedVersionAndPointerRevision() throws Exception {
@@ -54,6 +90,24 @@ class DatasetPublicationControllerTest {
         verify(publicationService).publish("publication-1");
     }
 
+    /**
+
+
+     * <pre>
+
+
+     * 验证 Publication 不存在时返回 404
+
+
+     * 用途：确认服务层的资源不存在异常映射为稳定错误码和 HTTP 404。
+
+
+     * </pre>
+
+
+     */
+
+
     @Test
     void shouldReturnNotFoundForUnknownPublication() throws Exception {
         when(publicationService.publish("missing"))
@@ -63,6 +117,24 @@ class DatasetPublicationControllerTest {
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("INVALID_PUBLICATION"));
     }
+
+    /**
+
+
+     * <pre>
+
+
+     * 验证 Pointer Revision 冲突返回 409
+
+
+     * 用途：确认并发发布条件失效映射为 HTTP 409，而不是被当作普通请求错误。
+
+
+     * </pre>
+
+
+     */
+
 
     @Test
     void shouldReturnConflictWhenPointerRevisionChanged() throws Exception {
