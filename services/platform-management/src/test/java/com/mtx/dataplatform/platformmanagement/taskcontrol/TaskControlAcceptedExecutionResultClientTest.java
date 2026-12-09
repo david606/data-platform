@@ -42,7 +42,8 @@ class TaskControlAcceptedExecutionResultClientTest {
 
     /**
      * <pre>
-     * 主题：成功读取完整 Accepted Result
+     * 成功读取完整 Accepted Result
+* 用途：说明该测试场景的验证目标和边界。
      * 1. 请求携带完整执行身份。
      * 2. 响应保留 SUCCEEDED、Manifest 引用、摘要和接受时间。
      * </pre>
@@ -77,7 +78,8 @@ class TaskControlAcceptedExecutionResultClientTest {
 
     /**
      * <pre>
-     * 主题：404 按未确认凭证处理
+     * 404 按未确认凭证处理
+* 用途：说明该测试场景的验证目标和边界。
      * 1. 只将 Task Control 明确返回的 404 转换为空结果。
      * </pre>
      */
@@ -93,7 +95,8 @@ class TaskControlAcceptedExecutionResultClientTest {
 
     /**
      * <pre>
-     * 主题：远端服务故障不能降级为凭证不存在
+     * 远端服务故障不能降级为凭证不存在
+* 用途：说明该测试场景的验证目标和边界。
      * 1. 5xx 必须向调用方传播，避免服务故障时误判为普通未找到。
      * </pre>
      */
@@ -110,7 +113,8 @@ class TaskControlAcceptedExecutionResultClientTest {
 
     /**
      * <pre>
-     * 主题：拒绝身份不匹配的响应
+     * 拒绝身份不匹配的响应
+* 用途：说明该测试场景的验证目标和边界。
      * 1. 即使远端返回 200，也必须核对响应中的四项执行身份。
      * </pre>
      */
