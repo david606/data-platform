@@ -1,0 +1,110 @@
+package com.mtx.dataplatform.taskcontrol.execution;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.kafka.support.Acknowledgment;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+@ExtendWith(MockitoExtension.class)
+class TaskExecutionResultKafkaConsumerTest {
+
+    private static final String TOPIC = "dp.task.execution-succeeded.v1";
+    private static final String EVENT_ID = "7e4c9f4a-3e89-4e87-8e35-5e1df5c1b120";
+
+    @Mock
+    private KafkaRecordIdentityResolver identityResolver;
+    @Mock
+    private TaskExecutionConsumerRetryService retryService;
+    @Mock
+    private TaskExecutionInboxService inboxService;
+    @Mock
+    private Acknowledgment acknowledgment;
+
+    private TaskExecutionResultKafkaConsumer consumer;
+
+    @BeforeEach
+    void setUp() {
+        consumer = new TaskExecutionResultKafkaConsumer(new ObjectMapper(), identityResolver,
+                retryService, inboxService, "test-consumer", 5, Duration.ofMinutes(2));
+    }
+
+    @Test
+    void shouldRouteValidSuccessEventAndAcknowledgeOnlyAfterInboxReturns() {
+        var physical = new KafkaRecordIdentityResolver.KafkaPhysicalIdentity("cluster-test", "topic-test-id");
+        var identity = new TaskExecutionConsumerRetryService.RecordIdentity(
+                "task-control.task-execution-results", "cluster-test", "topic-test-id",
+                TOPIC, 0, 17L, EVENT_ID);
+        when(identityResolver.resolve(TOPIC)).thenReturn(physical);
+        when(retryService.claim(eq(identity), eq("test-consumer"), any(), eq(5)))
+                .thenReturn(new TaskExecutionConsumerRetryService.ClaimDecision("CLAIMED", 1L, 1));
+        when(inboxService.processClaimed(eq(EVENT_ID), eq("task.execution.succeeded"), eq(1),
+                eq(TOPIC), eq(0), eq(17L), eq("task-17"), anyString(), any(),
+                eq(identity), eq(1L)))
+                .thenReturn(new TaskExecutionService.ResultDecision("ACCEPTED", null));
+
+        consumer.consume(record(TOPIC, "task-17", successEvent()), acknowledgment);
+
+        verify(inboxService).processClaimed(eq(EVENT_ID), eq("task.execution.succeeded"), eq(1),
+                eq(TOPIC), eq(0), eq(17L), eq("task-17"), anyString(), any(),
+                eq(identity), eq(1L));
+        verify(acknowledgment).acknowledge();
+        verify(retryService, never()).markRetry(any(), anyLong(), anyString(), anyString(), any(), anyInt());
+    }
+
+    @Test
+    void shouldPersistInvalidKeyFailureAndNeverAcknowledgeTheOffset() {
+        var physical = new KafkaRecordIdentityResolver.KafkaPhysicalIdentity("cluster-test", "topic-test-id");
+        var identity = new TaskExecutionConsumerRetryService.RecordIdentity(
+                "task-control.task-execution-results", "cluster-test", "topic-test-id",
+                TOPIC, 0, 17L, EVENT_ID);
+        when(identityResolver.resolve(TOPIC)).thenReturn(physical);
+        when(retryService.claim(eq(identity), eq("test-consumer"), any(), eq(5)))
+                .thenReturn(new TaskExecutionConsumerRetryService.ClaimDecision("CLAIMED", 1L, 1));
+
+        assertThatThrownBy(() -> consumer.consume(record(TOPIC, "wrong-key", successEvent()), acknowledgment))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("INVALID_TASK_RESULT_RECORD");
+
+        verify(retryService).markRetry(eq(identity), eq(1L), eq("INVALID_EVENT"),
+                eq("KAFKA_KEY_TASK_ID_MISMATCH"), any(), eq(5));
+        verifyNoInteractions(inboxService);
+        verify(acknowledgment, never()).acknowledge();
+    }
+
+    private static ConsumerRecord<String, byte[]> record(String topic, String key, String value) {
+        return new ConsumerRecord<>(topic, 0, 17L, key, value.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static String successEvent() {
+        return """
+                {
+                  "eventId": "%s",
+                  "eventType": "task.execution.succeeded",
+                  "schemaVersion": 1,
+                  "occurredAt": "2026-12-09T00:00:00Z",
+                  "createdAt": "2026-12-09T00:00:01Z",
+                  "producer": "worker-runtime",
+                  "subject": "task/task-17",
+                  "correlationId": "corr-17",
+                  "payload": {
+                    "taskId": "task-17",
+                    "attemptId": "attempt-17",
+                    "fencingToken": 1,
+                    "outputManifestRef": "manifest://task-17/attempt-17",
+                    "resultDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  }
+                }
+                """.formatted(EVENT_ID);
+    }
+}
