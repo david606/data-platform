@@ -1,0 +1,7 @@
+{
+  "taskId": "task-002",
+  "attemptId": "attempt-002",
+  "fencingToken": 2,
+  "failureCategory": "EXECUTION_ERROR",
+  "safeErrorCode": "WORKER_EXECUTION_FAILED"
+}
