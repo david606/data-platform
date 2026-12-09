@@ -17,6 +17,15 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
+/**
+ * <pre>
+ * Task Execution Result Kafka 消费器测试
+ * 用途：验证事件封套、Kafka Key、Payload 和源 Offset 确认时机。
+ * 1. 非法消息不得进入 Task 状态写入。
+ * 2. 成功消费必须等待本地事务提交后确认 Offset。
+ * 3. DLT 转发未确认时不得确认源 Offset。
+ * </pre>
+ */
 class TaskExecutionResultKafkaConsumerTest {
 
     private static final String TOPIC = "dp.task.execution-succeeded.v1";
