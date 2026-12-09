@@ -11,8 +11,13 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * Published Pointer 的持久化入口。只执行初始化和按 Revision 的条件更新，
- * 不编排发布事务，也不调用 Task Control。
+ * <pre>
+ * Published Pointer 持久化仓库
+ * 用途：提供 Pointer 初始化、读取、行锁读取和 Revision 条件更新能力。
+ * 1. 仓库只封装单表持久化操作，不编排完整 Publication 事务。
+ * 2. CAS 只在 Dataset ID 与预期 Revision 同时匹配时推进 Pointer。
+ * 3. 不调用 Task Control，不在此处变更 Publication 或 Dataset Version 状态。
+ * </pre>
  */
 @Repository
 public class PublishedPointerRepository {
@@ -31,8 +36,10 @@ public class PublishedPointerRepository {
             """;
 
     /**
-     * 与条件更新处在同一事务中的当前读。普通查询在可重复读下可能看到事务开始时的快照，
-     * 不能用来解释刚刚失败的更新。
+     * <pre>
+     * Pointer 行锁查询 SQL
+     * 用途：在条件更新事务中读取当前 Pointer，确保冲突诊断基于当前读而非事务旧快照。
+     * </pre>
      */
     private static final String LOCK_BY_DATASET_ID_SQL = FIND_BY_DATASET_ID_SQL + " FOR UPDATE";
 
@@ -47,7 +54,11 @@ public class PublishedPointerRepository {
             """;
 
     /**
-     * 条件只包含 Dataset ID 和预期 Revision。影响行数不是 1 时不会再次更新。
+     * <pre>
+     * Pointer Revision CAS 更新 SQL
+     * 用途：仅当 Dataset ID 和预期 Revision 匹配时推进版本指针并递增 Revision。
+     * 影响行数不是 1 时不得自动读取新 Revision 后重试更新。
+     * </pre>
      */
     private static final String COMPARE_AND_SET_SQL = """
             UPDATE dataset_published_pointer
@@ -76,9 +87,12 @@ public class PublishedPointerRepository {
     }
 
     /**
-     * 为 Dataset 插入 revision 为 0、版本和 Publication 都为空的初始行。
-     * 主键冲突时保留已有行，包括已经被 CAS 推进过的行。
-     * 并发插入由主键收成一行，不会留下 revision 非 0 的半初始化状态。
+     * <pre>
+     * 初始化 Dataset Published Pointer。
+     * 1. 初始 Revision 为 0，当前 Dataset Version 与 Publication 均为空。
+     * 2. 主键冲突时保留已有行，包括已经被 CAS 推进过的行。
+     * 3. 并发初始化最终收敛为一行，不覆盖已存在的发布状态。
+     * </pre>
      */
     public PointerInitializationResult initialize(String datasetId) {
         requireDatasetId(datasetId);
@@ -97,10 +111,13 @@ public class PublishedPointerRepository {
     }
 
     /**
-     * 仅当当前 Revision 等于预期值时更新指针，并在同一条语句中把 Revision 加 1。
-     * 影响 1 行才是成功。影响 0 行时在同一事务里区分“行不存在”和“Revision 冲突”，
-     * 然后结束；不会读取新 Revision 后再更新。
-     * 这里的事务只覆盖这次条件更新和失败诊断，不包含发布流程的其他写入。
+     * <pre>
+     * 按预期 Revision 更新 Published Pointer。
+     * 1. 仅当当前 Revision 等于 expectedRevision 时更新指针，并在同一条 SQL 中递增 Revision。
+     * 2. 影响 1 行表示成功；影响 0 行时在同一事务中区分 Pointer 不存在和 Revision 冲突。
+     * 3. 冲突后只返回诊断结果，不读取新 Revision 再次更新。
+     * 4. 本方法事务只覆盖 CAS 与失败诊断，不包含 Publication 完整提交流程。
+     * </pre>
      */
     public PointerCompareAndSetResult compareAndSet(
             String datasetId,
