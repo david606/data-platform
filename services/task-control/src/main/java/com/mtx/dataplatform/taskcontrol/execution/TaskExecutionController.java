@@ -39,6 +39,7 @@ public class TaskExecutionController {
     /**
      * <pre>
      * 创建任务及首个 Attempt
+ * 用途：说明该功能的职责及其关键约束。
      * 1. 委托 Task Control 服务在同一事务中创建任务和首个执行尝试。
      * 2. 初始 Fencing Token 从 1 开始。
      * </pre>
@@ -48,6 +49,7 @@ public class TaskExecutionController {
     /**
      * <pre>
      * 创建 Task 并分配首个 Attempt。
+ * 用途：说明该功能的职责及其关键约束。
      * 该接口仅创建执行控制记录，不代表 Worker 已开始实际执行。
      * </pre>
      */
@@ -58,6 +60,7 @@ public class TaskExecutionController {
     /**
      * <pre>
      * 分配新的 Attempt
+ * 用途：说明该功能的职责及其关键约束。
      * 1. 委托 Task Control 服务递增 Fencing Token 并使旧 Attempt 失效。
      * 2. 只有 RUNNING 状态的 Task 才允许分配新 Attempt。
      * </pre>
@@ -66,6 +69,7 @@ public class TaskExecutionController {
     /**
      * <pre>
      * 为指定 Task 分配下一次 Attempt。
+ * 用途：说明该功能的职责及其关键约束。
      * 新 Attempt 会取得递增后的 Fencing Token，旧 Attempt 的结果不能再推进 Task 状态。
      * </pre>
      */
@@ -76,6 +80,7 @@ public class TaskExecutionController {
     /**
      * <pre>
      * 查询已接受的执行结果凭证
+ * 用途：说明该功能的职责及其关键约束。
      * 1. 使用 Task、Attempt、Fencing Token 和 Event ID 四项身份进行精确匹配。
      * 2. 不存在完全匹配的权威记录时返回 404，调用方必须按凭证未确认处理。
      * 3. FAILED 是有效的执行结果事实，但不代表满足数据发布条件。
@@ -85,6 +90,7 @@ public class TaskExecutionController {
     /**
      * <pre>
      * 按完整执行身份查询 Accepted Result。
+ * 用途：说明该功能的职责及其关键约束。
      * Task、Attempt、Fencing Token、Event ID 任一不匹配均返回 404。
      * </pre>
      */
