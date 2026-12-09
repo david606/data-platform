@@ -44,6 +44,12 @@ public class TaskExecutionResultKafkaConsumer {
     private final int maxAttempts;
     private final Duration leaseDuration;
 
+    /**
+     * <pre>
+     * 构造 Task Execution Result 消费器
+     * 用途：注入事件解析、物理身份解析、重试账本、Inbox 和 DLT 服务，并校验租约配置。
+     * </pre>
+     */
     public TaskExecutionResultKafkaConsumer(
             ObjectMapper objectMapper,
             KafkaRecordIdentityResolver identityResolver,
@@ -66,19 +72,19 @@ public class TaskExecutionResultKafkaConsumer {
         }
     }
 
-    @KafkaListener(
-            topics = {SUCCEEDED_TOPIC, FAILED_TOPIC},
-            groupId = CONSUMER_GROUP,
-            containerFactory = "kafkaListenerContainerFactory")
     /**
      * <pre>
-     * 消费一条 Worker Execution Result 记录。
- * 用途：说明该功能的职责及其关键约束。
+     * 消费一条 Worker Execution Result 记录
+     * 用途：校验 Worker Runtime 事件并协调重试账本、Inbox 业务处理和手动 Offset 确认。
      * 1. 解析并校验事件封套及 Kafka 物理记录身份。
      * 2. 领取 Retry Ledger Claim，再执行 Inbox 与 Task 状态判定。
      * 3. 仅在本地事务提交后确认 Offset；失败记录按租约和 DLT 状态恢复。
      * </pre>
      */
+    @KafkaListener(
+            topics = {SUCCEEDED_TOPIC, FAILED_TOPIC},
+            groupId = CONSUMER_GROUP,
+            containerFactory = "kafkaListenerContainerFactory")
     public void consume(ConsumerRecord<String, byte[]> record, Acknowledgment acknowledgment) {
         String expectedType = switch (record.topic()) {
             case SUCCEEDED_TOPIC -> SUCCEEDED_TYPE;
