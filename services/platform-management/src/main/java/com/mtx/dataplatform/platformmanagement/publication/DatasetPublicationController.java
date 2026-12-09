@@ -82,6 +82,12 @@ public class DatasetPublicationController {
                 .body(new ApiError("POINTER_REVISION_CONFLICT", exception.getMessage()));
     }
 
+    /**
+     * <pre>
+     * Publication 提交响应
+     * 用途：返回已提交 Publication、Dataset Version、Pointer Revision 和提交时间。
+     * </pre>
+     */
     public record PublishResponse(
             String publicationId,
             String datasetId,
@@ -91,6 +97,12 @@ public class DatasetPublicationController {
     ) {
     }
 
+    /**
+     * <pre>
+     * Publication 接口错误响应
+     * 用途：向内部调用方返回错误码和诊断信息。
+     * </pre>
+     */
     public record ApiError(String code, String message) {
     }
 }
