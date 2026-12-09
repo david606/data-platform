@@ -27,6 +27,12 @@ public class KafkaRecordIdentityResolver {
     private final AdminClient adminClient;
     private final Duration timeout;
 
+    /**
+     * <pre>
+     * 构造 Kafka 物理身份解析器
+     * 用途：注入 Kafka AdminClient 和元数据查询超时，确保身份解析具有明确的等待上限。
+     * </pre>
+     */
     public KafkaRecordIdentityResolver(AdminClient adminClient,
             @Value("${task-control.kafka.metadata-timeout:5s}") Duration timeout) {
         this.adminClient = adminClient;
