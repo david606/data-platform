@@ -34,7 +34,7 @@ public class TaskAcceptedExecutionResultQueryService {
     /**
      * <pre>
      * 按完整执行身份查询已接受结果
- * 用途：只读查询 Accepted Result，并要求 Task、Attempt、Fencing Token、Event ID 与双方终态全部匹配。
+     * 用途：只读查询 Accepted Result，并要求 Task、Attempt、Fencing Token、Event ID 与双方终态全部匹配。
      * 1. Task、Attempt、Fencing Token 和 Event ID 必须全部匹配。
      * 2. Task 与 Attempt 的状态必须和已接受结果 outcome 一致。
      * 3. FAILED 结果也作为真实接受事实返回；是否允许进入发布流程由 Publication Control 决定。

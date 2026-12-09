@@ -53,7 +53,7 @@ public class DatasetPublicationService {
     /**
      * <pre>
      * 提交已准备好的 Publication。
- * 用途：执行已准备 Publication 的最终提交，并保证 Pointer、版本、Publication、Intent 与审计在同一事务中原子完成。
+     * 用途：执行已准备 Publication 的最终提交，并保证 Pointer、版本、Publication、Intent 与审计在同一事务中原子完成。
      * 1. 同一个 publicationId 重复提交时返回原 COMMITTED 事实。
      * 2. Pointer Revision 冲突先回滚发布事务，再用独立短事务记录 CONFLICTED。
      * 3. Pointer 与 Publication 等控制面状态在同一事务提交，失败时整体回滚。

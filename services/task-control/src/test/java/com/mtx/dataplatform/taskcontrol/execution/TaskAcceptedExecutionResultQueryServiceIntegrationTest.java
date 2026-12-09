@@ -49,7 +49,7 @@ class TaskAcceptedExecutionResultQueryServiceIntegrationTest {
     /**
      * <pre>
      * 只返回身份完全匹配的成功凭证
-* 用途：说明该测试场景的验证目标和边界。
+     * 用途：用途：验证通过正式接收流程创建的成功结果只能按 Task、Attempt、Fencing Token 和 Event ID 完整匹配后查询。。
      * 1. 先通过正式结果接收逻辑写入 Accepted Result。
      * 2. 精确身份应查询成功；修改 Event ID 或 Token 均不得返回结果。
      * </pre>
@@ -89,7 +89,7 @@ class TaskAcceptedExecutionResultQueryServiceIntegrationTest {
     /**
      * <pre>
      * 失败结果仍保持其真实结果语义
-* 用途：说明该测试场景的验证目标和边界。
+     * 用途：用途：验证已接受的 FAILED 结果仍按失败事实返回，并保留失败分类和安全错误码，不由查询层改变业务语义。。
      * 1. Task Control 接受 FAILED 后，查询接口返回 FAILED 和安全错误字段。
      * 2. 查询接口不擅自把失败结果转换为成功或隐藏已接受事实。
      * </pre>

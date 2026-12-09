@@ -24,7 +24,7 @@ public class TaskExecutionKafkaConsumerConfiguration {
     /**
      * <pre>
      * 创建 Kafka 消费错误处理器。
- * 用途：配置统一消费错误处理器，使异常记录保留在可重试状态，不因容器层有限重试耗尽而跳过源 Offset。
+     * 用途：配置统一消费错误处理器，使异常记录保留在可重试状态，不因容器层有限重试耗尽而跳过源 Offset。
      * 失败时保持记录可重试，不允许因有限重试次数耗尽而跳过源 Offset。
      * </pre>
      */
@@ -37,7 +37,7 @@ public class TaskExecutionKafkaConsumerConfiguration {
     /**
      * <pre>
      * 创建手动确认的 Kafka Listener 容器工厂。
- * 用途：创建手动确认的 Listener 容器，绑定 ConsumerFactory 和 Error Handler，并应用正数并发配置。
+     * 用途：创建手动确认的 Listener 容器，绑定 ConsumerFactory 和 Error Handler，并应用正数并发配置。
      * 1. 注入统一 Error Handler 和 ConsumerFactory。
      * 2. 并发数必须为正数，AckMode 固定为 MANUAL。
      * </pre>

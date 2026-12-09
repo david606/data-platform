@@ -42,7 +42,7 @@ public class KafkaRecordIdentityResolver {
     /**
      * <pre>
      * 解析 Topic 对应的 Kafka 物理身份。
- * 用途：查询 Kafka Cluster ID 和 Topic ID，生成稳定的物理 Topic 身份；元数据不可用时失败关闭。
+     * 用途：查询 Kafka Cluster ID 和 Topic ID，生成稳定的物理 Topic 身份；元数据不可用时失败关闭。
      * 1. 同时读取 Cluster ID 和 Topic ID，任一缺失均视为身份不可用。
      * 2. 元数据请求超时或失败向上抛出，调用方不得使用不稳定身份继续处理。
      * </pre>
