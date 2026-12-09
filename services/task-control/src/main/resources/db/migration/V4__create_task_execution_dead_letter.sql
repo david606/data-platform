@@ -1,3 +1,5 @@
+-- Dead Letter Ledger：记录源 Kafka 物理记录的 DLT 转发领取、Broker 确认位置和最终确认状态。
+-- 只有 Broker 确认且本 Ledger 更新成功后，消费者才可确认源 Offset。
 CREATE TABLE task_execution_dead_letter (
     consumer_group_id VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     source_cluster_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
