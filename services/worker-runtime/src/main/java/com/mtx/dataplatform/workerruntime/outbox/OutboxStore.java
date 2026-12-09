@@ -21,6 +21,12 @@ public class OutboxStore {
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transactions;
 
+    /**
+     * <pre>
+     * 构造 Worker Outbox 仓库
+     * 用途：注入 JDBC 和事务模板，管理本地 Outbox 的领取与投递状态。
+     * </pre>
+     */
     public OutboxStore(JdbcTemplate jdbc, TransactionTemplate transactions) {
         this.jdbc = jdbc;
         this.transactions = transactions;
