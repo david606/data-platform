@@ -1,6 +1,6 @@
--- Dataset Publication Control: initial relational schema.
--- Target: MySQL 8.0.46 / InnoDB.
--- This migration creates control-plane metadata only; it does not create Doris objects.
+-- Publication Control 初始控制面表结构。
+-- 目标数据库：MySQL 8.0 / InnoDB。
+-- 本迁移只创建控制面元数据，不创建或修改 Doris 物理对象。
 SET time_zone = '+00:00';
 
 CREATE TABLE dataset_write_intent (
