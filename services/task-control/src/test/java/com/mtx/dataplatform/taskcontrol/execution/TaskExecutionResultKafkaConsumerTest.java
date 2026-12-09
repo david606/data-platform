@@ -91,7 +91,7 @@ class TaskExecutionResultKafkaConsumerTest {
         var physical = new KafkaRecordIdentityResolver.KafkaPhysicalIdentity("cluster-test", "topic-test-id");
         var identity = new TaskExecutionConsumerRetryService.RecordIdentity(
                 "task-control.task-execution-results", "cluster-test", "topic-test-id",
-                TOPIC, 0, 17L, null);
+                TOPIC, 0, 18L, null);
         ConsumerRecord<String, byte[]> malformed = new ConsumerRecord<>(
                 TOPIC, 0, 18L, "task-18", "{".getBytes(StandardCharsets.UTF_8));
         when(identityResolver.resolve(TOPIC)).thenReturn(physical);
