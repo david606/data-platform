@@ -79,7 +79,7 @@ public class WriteIntentService {
 
         try {
             WriteIntentResult created = transactionTemplate.execute(status ->
-                    createInTransaction(command, requestHash, workerDigest)
+                    createInTransaction(command, requestHash, accepted.outputManifestRef(), workerDigest)
             );
             if (created == null) {
                 throw new IllegalStateException("Write Intent transaction produced no result");
@@ -110,6 +110,7 @@ public class WriteIntentService {
     private WriteIntentResult createInTransaction(
             CreateWriteIntentCommand command,
             byte[] requestHash,
+            String workerOutputManifestRef,
             byte[] workerDigest
     ) {
         pointerRepository.initialize(command.datasetId());
@@ -140,7 +141,7 @@ public class WriteIntentService {
                 command.attemptId(),
                 command.fencingToken(),
                 command.eventId(),
-                command.workerOutputManifestRef(),
+                workerOutputManifestRef,
                 workerDigest,
                 command.callerScope(),
                 command.idempotencyKey(),
