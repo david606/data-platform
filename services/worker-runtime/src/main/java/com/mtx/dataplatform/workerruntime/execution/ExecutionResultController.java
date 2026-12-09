@@ -20,19 +20,28 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/internal/executions")
 public class ExecutionResultController {
+
     private final ExecutionResultService service;
 
-    public ExecutionResultController(ExecutionResultService service) { this.service = service; }
-
-    @PostMapping("/{taskId}/attempts/{attemptId}/result")
-    @ResponseStatus(HttpStatus.ACCEPTED)
     /**
      * <pre>
-     * 提交模拟执行结果。
- * 用途：将内部 HTTP 请求交给执行结果服务，在本地事务中保存结果事实和 Outbox 事件；202 不代表 Kafka 或 Task Control 已确认。
-     * 结果记录与 Outbox 事件在 Worker Runtime 本地事务中持久化，Kafka 发送由后台发布器负责。
+     * 构造执行结果控制器
+     * 用途：注入 Worker 执行结果持久化服务，不在 HTTP 适配层实现 Outbox 或 Kafka 逻辑。
      * </pre>
      */
+    public ExecutionResultController(ExecutionResultService service) {
+        this.service = service;
+    }
+
+    /**
+     * <pre>
+     * 提交模拟执行结果
+     * 用途：接收一次 Task Attempt 的执行结果，并由服务层在本地事务中保存结果事实和 Outbox 事件。
+     * HTTP 202 只表示本地已接受提交，不表示 Kafka 已投递或 Task Control 已接受。
+     * </pre>
+     */
+    @PostMapping("/{taskId}/attempts/{attemptId}/result")
+    @ResponseStatus(HttpStatus.ACCEPTED)
     public ExecutionResultService.Submission submit(
             @PathVariable String taskId,
             @PathVariable String attemptId,
