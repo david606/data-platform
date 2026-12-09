@@ -170,10 +170,22 @@ class TaskExecutionResultKafkaConsumerTest {
         verifyNoInteractions(inboxService);
     }
 
+    /**
+     * <pre>
+     * 构造 Kafka 测试记录
+     * 用途：使用指定 Topic、Key 和 JSON 内容构造 ConsumerRecord，验证消息适配行为。
+     * </pre>
+     */
     private static ConsumerRecord<String, byte[]> record(String topic, String key, String value) {
         return new ConsumerRecord<>(topic, 0, 17L, key, value.getBytes(StandardCharsets.UTF_8));
     }
 
+    /**
+     * <pre>
+     * 构造成功事件 JSON
+     * 用途：返回符合当前 V1 Envelope 和成功 Payload 契约的测试消息。
+     * </pre>
+     */
     private static String successEvent() {
         return """
                 {
