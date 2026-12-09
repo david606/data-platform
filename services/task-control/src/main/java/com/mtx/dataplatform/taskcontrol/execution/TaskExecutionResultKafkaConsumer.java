@@ -73,6 +73,7 @@ public class TaskExecutionResultKafkaConsumer {
     /**
      * <pre>
      * 消费一条 Worker Execution Result 记录。
+ * 用途：说明该功能的职责及其关键约束。
      * 1. 解析并校验事件封套及 Kafka 物理记录身份。
      * 2. 领取 Retry Ledger Claim，再执行 Inbox 与 Task 状态判定。
      * 3. 仅在本地事务提交后确认 Offset；失败记录按租约和 DLT 状态恢复。
