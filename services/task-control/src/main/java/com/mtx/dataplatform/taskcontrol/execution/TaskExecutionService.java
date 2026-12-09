@@ -31,6 +31,7 @@ public class TaskExecutionService {
     /**
      * <pre>
      * 创建 Task 并分配首个 Attempt。
+ * 用途：说明该功能的职责及其关键约束。
      * Task 与首个 Attempt 在同一事务中创建，初始 Fencing Token 从 1 开始。
      * </pre>
      */
