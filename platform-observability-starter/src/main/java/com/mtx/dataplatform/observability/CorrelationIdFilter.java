@@ -10,7 +10,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 
-public final /**
+/**
  * <pre>
  * HTTP 请求关联 ID 过滤器
  * 用途：为每个 Web 请求建立统一 Correlation ID，并写入响应 Header 和日志 MDC。
@@ -19,17 +19,17 @@ public final /**
  * 3. 过滤器只负责技术链路追踪，不承载用户身份或业务权限信息。
  * </pre>
  */
-class CorrelationIdFilter extends OncePerRequestFilter {
+public final class CorrelationIdFilter extends OncePerRequestFilter {
     public static final String HEADER_NAME = "X-Correlation-Id";
     private static final String MDC_KEY = "correlationId";
 
-    @Override
     /**
      * <pre>
      * 处理单次 HTTP 请求的关联 ID 上下文
      * 用途：将关联 ID 贯穿当前请求处理链，并确保线程日志上下文在结束时清理。
      * </pre>
      */
+    @Override
     protected void doFilterInternal(
             HttpServletRequest request,
             HttpServletResponse response,
