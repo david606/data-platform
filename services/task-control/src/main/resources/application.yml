@@ -16,6 +16,7 @@ spring:
       value-deserializer: org.apache.kafka.common.serialization.ByteArrayDeserializer
       properties:
         isolation.level: read_committed
+        partition.assignment.strategy: org.apache.kafka.clients.consumer.RoundRobinAssignor
     producer:
       acks: all
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
@@ -52,6 +53,10 @@ info:
 task-control:
   kafka:
     consumer-instance-id: ${TASK_CONTROL_CONSUMER_INSTANCE_ID:${HOSTNAME:task-control}}
+    listener:
+      # Six threads map one-to-one to the two current three-partition result topics.
+      # Increase this together with partition count if the local topic topology changes.
+      concurrency: ${TASK_CONTROL_KAFKA_LISTENER_CONCURRENCY:6}
     metadata-timeout: 5s
     dlt:
       topic: ${TASK_CONTROL_DLT_TOPIC:dp.task.execution-dead-letter.v1}
