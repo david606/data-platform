@@ -1,3 +1,5 @@
+-- Kafka 执行结果死信转发账本。
+-- 记录原始源记录的 DLT 转发租约、Broker 确认位置和最终转发状态，作为源 Offset 确认依据。
 CREATE TABLE task_execution_dead_letter (
     consumer_group_id VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     source_cluster_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
