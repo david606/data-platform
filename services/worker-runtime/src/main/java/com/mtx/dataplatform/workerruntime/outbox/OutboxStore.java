@@ -7,7 +7,15 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.time.Duration;
 import java.util.UUID;
 
-/** Claims rows with MySQL row locks; claim tokens fence completion by expired publishers. */
+/**
+ * <pre>
+ * Worker Outbox 持久化仓库
+ * 用途：管理 Outbox 记录的领取租约、发送确认和失败重试状态。
+ * 1. 通过 MySQL 行锁和 SKIP LOCKED 避免多个发布实例领取同一条待处理记录。
+ * 2. Claim Token 对过期租约接管进行 fencing，旧发布者不能覆盖新发布者状态。
+ * 3. 该仓库只管理本地 Outbox，不直接发送 Kafka 消息。
+ * </pre>
+ */
 @Repository
 public class OutboxStore {
     private final JdbcTemplate jdbc;
@@ -18,6 +26,14 @@ public class OutboxStore {
         this.transactions = transactions;
     }
 
+    /**
+     * <pre>
+     * 领取下一条可发送 Outbox 记录。
+     * 1. 选择到期 PENDING 或租约过期 IN_FLIGHT 记录。
+     * 2. 使用行锁领取并生成新的 Claim Token。
+     * 3. 无可领取记录时返回 null。
+     * </pre>
+     */
     public Claim claimNext(Duration leaseDuration) {
         return transactions.execute(status -> {
             Candidate candidate = jdbc.query("""
@@ -46,6 +62,12 @@ public class OutboxStore {
         });
     }
 
+    /**
+     * <pre>
+     * 将 Outbox 记录标记为 SENT。
+     * 仅允许匹配当前 Claim Token 的领取者完成状态更新，并保存 Kafka 分区与 Offset。
+     * </pre>
+     */
     public void markSent(Claim claim, int partition, long offset) {
         int changed = jdbc.update("""
                 UPDATE worker_event_outbox
@@ -57,6 +79,12 @@ public class OutboxStore {
         if (changed != 1) throw new IllegalStateException("OUTBOX_SENT_CLAIM_FENCED");
     }
 
+    /**
+     * <pre>
+     * 记录 Kafka 发送失败并安排下一次重试。
+     * 仅允许当前 Claim Token 对应的领取者更新，防止过期发布者覆盖新状态。
+     * </pre>
+     */
     public void markRetry(Claim claim, String errorCode) {
         jdbc.update("""
                 UPDATE worker_event_outbox
