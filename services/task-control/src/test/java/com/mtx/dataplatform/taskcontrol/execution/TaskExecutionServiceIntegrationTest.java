@@ -44,6 +44,24 @@ class TaskExecutionServiceIntegrationTest {
         }
     }
 
+    /**
+
+
+     * <pre>
+
+
+     * 验证新 Attempt 的 Fencing Token 使旧 Attempt 失效
+
+
+     * 用途：确认旧尝试迟到结果不能推进 Task，只有当前 Attempt 的结果可以被接受。
+
+
+     * </pre>
+
+
+     */
+
+
     @Test
     void shouldFenceOldAttemptAndAcceptOnlyCurrentAttemptResult() {
         TaskExecutionService.TaskAssignment first = createTask();
@@ -77,6 +95,24 @@ class TaskExecutionServiceIntegrationTest {
                 String.class, "event-stale-" + first.taskId())).isEqualTo("STALE_ATTEMPT");
     }
 
+    /**
+
+
+     * <pre>
+
+
+     * 验证重复事件幂等且冲突结果被拒绝
+
+
+     * 用途：确认相同 Event ID 的相同结果返回重复判定，不同结果不能覆盖已接受事实。
+
+
+     * </pre>
+
+
+     */
+
+
     @Test
     void shouldTreatSameEventAsDuplicateAndRejectConflictingResultForAcceptedAttempt() {
         TaskExecutionService.TaskAssignment assignment = createTask();
@@ -97,6 +133,24 @@ class TaskExecutionServiceIntegrationTest {
                 "SELECT result_digest FROM task_accepted_execution_result WHERE task_id = ?",
                 String.class, assignment.taskId())).isEqualTo("c".repeat(64));
     }
+
+    /**
+
+
+     * <pre>
+
+
+     * 验证连续分配 Attempt 时 Fencing Token 单调递增
+
+
+     * 用途：确认每次分配新 Attempt 都增加 Token，并保持 Task 当前 Attempt 指向最新尝试。
+
+
+     * </pre>
+
+
+     */
+
 
     @Test
     void shouldAllocateMonotonicallyIncreasingFencingTokens() {
