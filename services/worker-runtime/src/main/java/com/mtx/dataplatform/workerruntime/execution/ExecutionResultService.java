@@ -30,6 +30,12 @@ public class ExecutionResultService {
     private final TransactionTemplate transactions;
     private final ObjectMapper mapper;
 
+    /**
+     * <pre>
+     * 构造 Worker 执行结果服务
+     * 用途：注入结果持久化、事务管理和事件序列化依赖。
+     * </pre>
+     */
     public ExecutionResultService(JdbcTemplate jdbc, TransactionTemplate transactions, ObjectMapper mapper) {
         this.jdbc = jdbc;
         this.transactions = transactions;
@@ -169,6 +175,12 @@ public class ExecutionResultService {
                 nullToEmpty(r.correlationId()), nullToEmpty(r.causationId()));
     }
 
+    /**
+     * <pre>
+     * 计算执行请求 SHA-256 摘要
+     * 用途：将规范化请求内容转换为固定长度摘要，用于相同执行身份的幂等比较。
+     * </pre>
+     */
     private static String sha256(String value) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
@@ -179,6 +191,12 @@ public class ExecutionResultService {
     }
 
     private static String nullToEmpty(String value) { return value == null ? "" : value; }
+    /**
+     * <pre>
+     * 校验执行请求必填文本
+     * 用途：拒绝空白任务身份或结果字段，避免生成不完整的执行事实。
+     * </pre>
+     */
     private static void require(String value, String field) {
         if (value == null || value.isBlank()) throw new IllegalArgumentException("INVALID_" + field.toUpperCase());
     }
@@ -199,6 +217,12 @@ public class ExecutionResultService {
      * </pre>
      */
     public static class ExecutionConflictException extends RuntimeException {
+        /**
+         * <pre>
+         * 构造执行结果内容冲突异常
+         * 用途：表示同一 Task/Attempt 已绑定不同结果内容，阻止覆盖已持久化的执行事实。
+         * </pre>
+         */
         public ExecutionConflictException(String message) { super(message); }
     }
 }
