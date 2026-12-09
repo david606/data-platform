@@ -18,6 +18,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @ActiveProfiles("test")
 @SpringBootTest
+/**
+ * <pre>
+ * Kafka 消费重试账本集成测试
+ * 用途：验证记录领取、租约过期接管、Claim Token fencing 和最大重试次数处理。
+ * 1. 旧 Claim Token 不得完成新领取者的任务。
+ * 2. 超过重试上限进入 DLT_PENDING，不允许静默丢弃源记录。
+ * </pre>
+ */
 class TaskExecutionConsumerRetryServiceIntegrationTest {
 
     @Autowired
