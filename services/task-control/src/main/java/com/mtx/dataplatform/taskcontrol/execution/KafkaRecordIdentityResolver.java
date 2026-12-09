@@ -36,6 +36,7 @@ public class KafkaRecordIdentityResolver {
     /**
      * <pre>
      * 解析 Topic 对应的 Kafka 物理身份。
+ * 用途：说明该功能的职责及其关键约束。
      * 1. 同时读取 Cluster ID 和 Topic ID，任一缺失均视为身份不可用。
      * 2. 元数据请求超时或失败向上抛出，调用方不得使用不稳定身份继续处理。
      * </pre>
