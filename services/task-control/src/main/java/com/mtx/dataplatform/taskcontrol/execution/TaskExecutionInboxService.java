@@ -32,7 +32,12 @@ public class TaskExecutionInboxService {
         this.retryService = retryService;
     }
 
-    /** Direct entry point retained for focused service tests; Kafka must use processClaimed. */
+    /**
+     * <pre>
+     * 处理不带重试 Claim 的事件记录
+     * 用途：为聚焦服务测试保留直接入口；生产 Kafka 消费路径必须使用 processClaimed。
+     * </pre>
+     */
     public TaskExecutionService.ResultDecision process(
             String eventId, String eventType, int schemaVersion, String sourceTopic,
             int sourcePartition, long sourceOffset, String taskId, String messageSha256,
@@ -42,8 +47,12 @@ public class TaskExecutionInboxService {
     }
 
     /**
-     * The retry claim is checked and completed in the same transaction as Inbox
-     * and Task state. A consumer whose claim was taken over cannot commit effects.
+     * <pre>
+     * 处理已领取的 Kafka 事件
+     * 用途：在 Inbox 和 Task 状态事务中校验并完成 Retry Claim。
+     * 1. Claim 检查、Inbox 记录、Task 判定和 Claim 完成都在同一事务内执行。
+     * 2. Claim 已被接管的旧消费者不能提交任何业务副作用。
+     * </pre>
      */
     public TaskExecutionService.ResultDecision processClaimed(
             String eventId, String eventType, int schemaVersion, String sourceTopic,
