@@ -53,8 +53,12 @@ public class TaskExecutionDeadLetterService {
     }
 
     /**
-     * @return true only when the record is already confirmed or this call confirms it.
-     * A false result means another live forwarding claim owns the record.
+     * <pre>
+     * 转发死信记录
+     * 用途：将达到重试上限的原始 Kafka 记录可靠写入 DLT。
+     * 1. 返回 true 表示记录已确认或本次完成 Broker 确认与 Ledger 持久化。
+     * 2. 返回 false 表示其他有效转发 Claim 正持有该记录，本次未完成转发。
+     * </pre>
      */
     public boolean forward(
             ConsumerRecord<String, byte[]> source,
