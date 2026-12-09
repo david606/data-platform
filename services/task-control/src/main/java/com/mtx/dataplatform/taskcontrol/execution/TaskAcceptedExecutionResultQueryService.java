@@ -21,6 +21,12 @@ public class TaskAcceptedExecutionResultQueryService {
 
     private final JdbcTemplate jdbcTemplate;
 
+    /**
+     * <pre>
+     * 构造 Accepted Result 查询服务
+     * 用途：注入 Task Control 本地数据库访问能力，查询权威执行结果记录。
+     * </pre>
+     */
     public TaskAcceptedExecutionResultQueryService(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = jdbcTemplate;
     }
