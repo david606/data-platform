@@ -124,6 +124,12 @@ public class TaskExecutionDeadLetterService {
         }
     }
 
+    /**
+     * <pre>
+     * 领取 DLT 转发租约
+     * 用途：通过 DLT Ledger 行锁和 Claim Token 防止多个实例并发转发同一源记录。
+     * </pre>
+     */
     private Claim claim(TaskExecutionConsumerRetryService.RecordIdentity identity, String dltRecordId) {
         return transactionTemplate.execute(status -> {
             jdbcTemplate.update("""
@@ -174,6 +180,12 @@ public class TaskExecutionDeadLetterService {
         });
     }
 
+    /**
+     * <pre>
+     * 释放失败的 DLT 转发租约
+     * 用途：记录本次发送失败并允许后续实例在重试时间到达后重新领取。
+     * </pre>
+     */
     private void releaseForRetry(TaskExecutionConsumerRetryService.RecordIdentity identity,
                                  long claimToken, String errorCode) {
         transactionTemplate.executeWithoutResult(status -> jdbcTemplate.update("""
@@ -187,6 +199,12 @@ public class TaskExecutionDeadLetterService {
                 identity.sourceTopicId(), identity.sourcePartition(), identity.sourceOffset(), claimToken));
     }
 
+    /**
+     * <pre>
+     * 复制源 Kafka Headers
+     * 用途：在死信转发时保留源记录已有的 Header 信息。
+     * </pre>
+     */
     private static RecordHeaders copyHeaders(ConsumerRecord<String, byte[]> source) {
         RecordHeaders headers = new RecordHeaders();
         for (Header header : source.headers()) {
@@ -200,6 +218,12 @@ public class TaskExecutionDeadLetterService {
         headers.add(new RecordHeader(name, value.getBytes(StandardCharsets.UTF_8)));
     }
 
+    /**
+     * <pre>
+     * 生成 DLT 记录稳定标识
+     * 用途：根据源 Kafka 物理记录身份生成可重复计算的 DLT Record ID。
+     * </pre>
+     */
     private static String dltRecordId(TaskExecutionConsumerRetryService.RecordIdentity identity) {
         String canonical = identity.consumerGroupId() + "/" + identity.sourceClusterId() + "/"
                 + identity.sourceTopicId() + "/" + identity.sourcePartition() + "/" + identity.sourceOffset();
@@ -211,6 +235,12 @@ public class TaskExecutionDeadLetterService {
         }
     }
 
+    /**
+     * <pre>
+     * 提取安全错误码
+     * 用途：将异常转换为可持久化的有限长度错误标识，避免写入不受控异常文本。
+     * </pre>
+     */
     private static String safeCode(RuntimeException exception) {
         String message = exception.getMessage();
         return message != null && message.matches("[A-Z][A-Z0-9_.-]{0,127}")
