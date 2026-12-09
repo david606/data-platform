@@ -1,0 +1,8 @@
+{
+  "taskId": "task-001",
+  "attemptId": "attempt-001",
+  "fencingToken": 0,
+  "outputManifestRef": "manifest://task-001/attempt-001",
+  "resultDigest": "not-a-sha256",
+  "unexpected": "not-allowed"
+}
