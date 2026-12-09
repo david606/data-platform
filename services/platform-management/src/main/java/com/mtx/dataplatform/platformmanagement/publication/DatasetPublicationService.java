@@ -465,6 +465,12 @@ public class DatasetPublicationService {
         }
     }
 
+    /**
+     * <pre>
+     * Publication 最终提交结果
+     * 用途：返回已提交 Publication 对应的 Dataset Version、Pointer Revision 和提交时间。
+     * </pre>
+     */
     public record PublishResult(
             String publicationId,
             String datasetId,
@@ -474,6 +480,13 @@ public class DatasetPublicationService {
     ) {
     }
 
+    /**
+     * <pre>
+     * Published Pointer Revision 冲突异常
+     * 用途：表示提交时 Pointer 已不处于 Intent 记录的预期 Revision。
+     * 调用方不得自动使用新 Revision 重试原发布命令。
+     * </pre>
+     */
     public static final class PointerRevisionConflictException extends RuntimeException {
         public PointerRevisionConflictException(String publicationId) {
             super("Published Pointer revision conflict for Publication " + publicationId);
