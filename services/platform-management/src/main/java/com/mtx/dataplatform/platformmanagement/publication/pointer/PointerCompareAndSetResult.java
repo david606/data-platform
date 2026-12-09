@@ -15,6 +15,12 @@ public record PointerCompareAndSetResult(
         Outcome outcome,
         Optional<PublishedPointer> diagnostic
 ) {
+    /**
+     * <pre>
+     * Pointer CAS 处理结果枚举
+     * 用途：区分条件更新成功、Revision 冲突和 Pointer 行不存在三种持久化结果。
+     * </pre>
+     */
     public enum Outcome {
         APPLIED,
         REVISION_CONFLICT,
