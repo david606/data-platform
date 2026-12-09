@@ -3,13 +3,13 @@ package com.mtx.dataplatform.dataservice;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
-@SpringBootApplication
 /**
  * <pre>
  * Data Service 启动入口
  * 用途：启动数据读取服务；数据读取应通过 Published Pointer 解析已提交的 Dataset Version。
  * </pre>
  */
+@SpringBootApplication
 public class Application {
     /**
      * <pre>
