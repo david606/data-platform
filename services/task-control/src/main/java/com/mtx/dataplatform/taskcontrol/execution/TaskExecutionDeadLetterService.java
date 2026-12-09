@@ -247,9 +247,21 @@ public class TaskExecutionDeadLetterService {
                 ? message : "DLT_FORWARDING_ERROR";
     }
 
+    /**
+     * <pre>
+     * DLT Ledger 行快照
+     * 用途：承载转发状态、尝试次数、Claim Token 和租约是否有效。
+     * </pre>
+     */
     private record DltRow(String status, int attemptCount, long claimToken, boolean leaseActive) {
     }
 
+    /**
+     * <pre>
+     * DLT 转发领取结果
+     * 用途：标识记录是否已确认、是否成功领取以及本次 Claim Token。
+     * </pre>
+     */
     private record Claim(boolean confirmed, boolean acquired, long claimToken) {
     }
 }
