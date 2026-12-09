@@ -1,0 +1,255 @@
+package com.mtx.dataplatform.taskcontrol.execution;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.time.Duration;
+import java.util.Objects;
+
+/**
+ * Persists retry attempts and fences stale consumers independently from task attempts.
+ *
+ * <p>The Kafka record identity, not eventId, is the ledger key because malformed
+ * records may not contain a usable event envelope. A claim token changes only
+ * when a record is newly claimed or taken over after its lease expires.</p>
+ */
+@Service
+public class TaskExecutionConsumerRetryService {
+
+    private final JdbcTemplate jdbcTemplate;
+    private final TransactionTemplate transactionTemplate;
+
+    public TaskExecutionConsumerRetryService(
+            JdbcTemplate jdbcTemplate,
+            TransactionTemplate transactionTemplate
+    ) {
+        this.jdbcTemplate = jdbcTemplate;
+        this.transactionTemplate = transactionTemplate;
+    }
+
+    public ClaimDecision claim(
+            RecordIdentity identity,
+            String leaseOwner,
+            Duration leaseDuration,
+            int maxAttempts
+    ) {
+        validate(identity);
+        requireText(leaseOwner, "leaseOwner");
+        if (leaseOwner.length() > 128 || leaseDuration == null
+                || leaseDuration.isZero() || leaseDuration.isNegative()
+                || maxAttempts < 1) {
+            throw new IllegalArgumentException("Invalid retry claim settings");
+        }
+        long leaseMicros = leaseDuration.toNanos() / 1_000L;
+        if (leaseMicros < 1) {
+            throw new IllegalArgumentException("leaseDuration must be at least one microsecond");
+        }
+
+        return transactionTemplate.execute(status -> {
+            int inserted = jdbcTemplate.update("""
+                    INSERT IGNORE INTO task_execution_consumer_retry (
+                        consumer_group_id, source_cluster_id, source_topic_id, source_topic,
+                        source_partition, source_offset, event_id, attempt_count,
+                        processing_status, lease_owner, lease_expires_at, claim_token,
+                        created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'PROCESSING', ?,
+                              DATE_ADD(UTC_TIMESTAMP(6), INTERVAL ? MICROSECOND), 1,
+                              UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
+                    """,
+                    identity.consumerGroupId(), identity.sourceClusterId(), identity.sourceTopicId(),
+                    identity.sourceTopic(), identity.sourcePartition(), identity.sourceOffset(),
+                    identity.eventId(), leaseOwner, leaseMicros);
+
+            if (inserted == 1) {
+                return new ClaimDecision("CLAIMED", 1L, 1);
+            }
+
+            RetryRow row = lock(identity);
+            if ("PROCESSED".equals(row.status())) {
+                return new ClaimDecision("ALREADY_PROCESSED", row.claimToken(), row.attemptCount());
+            }
+            if ("DLT_PENDING".equals(row.status()) || "DLT_CONFIRMED".equals(row.status())) {
+                return new ClaimDecision("DLT_PENDING", row.claimToken(), row.attemptCount());
+            }
+            if ("PROCESSING".equals(row.status()) && !row.leaseExpired()) {
+                return new ClaimDecision("BUSY", row.claimToken(), row.attemptCount());
+            }
+            if ("RETRY_WAIT".equals(row.status()) && !row.retryDue()) {
+                return new ClaimDecision("NOT_DUE", row.claimToken(), row.attemptCount());
+            }
+            if (row.attemptCount() >= maxAttempts) {
+                jdbcTemplate.update("""
+                        UPDATE task_execution_consumer_retry
+                        SET processing_status = 'DLT_PENDING', lease_owner = NULL,
+                            lease_expires_at = NULL, next_attempt_at = NULL,
+                            updated_at = UTC_TIMESTAMP(6)
+                        WHERE consumer_group_id = ? AND source_cluster_id = ? AND source_topic_id = ?
+                          AND source_partition = ? AND source_offset = ?
+                        """, identity.consumerGroupId(), identity.sourceClusterId(), identity.sourceTopicId(),
+                        identity.sourcePartition(), identity.sourceOffset());
+                return new ClaimDecision("DLT_PENDING", row.claimToken(), row.attemptCount());
+            }
+
+            long nextToken = Math.addExact(row.claimToken(), 1L);
+            int nextAttempt = Math.addExact(row.attemptCount(), 1);
+            jdbcTemplate.update("""
+                    UPDATE task_execution_consumer_retry
+                    SET attempt_count = ?, processing_status = 'PROCESSING',
+                        lease_owner = ?, lease_expires_at = DATE_ADD(UTC_TIMESTAMP(6), INTERVAL ? MICROSECOND),
+                        next_attempt_at = NULL, claim_token = ?, updated_at = UTC_TIMESTAMP(6)
+                    WHERE consumer_group_id = ? AND source_cluster_id = ? AND source_topic_id = ?
+                      AND source_partition = ? AND source_offset = ?
+                    """, nextAttempt, leaseOwner, leaseMicros, nextToken,
+                    identity.consumerGroupId(), identity.sourceClusterId(), identity.sourceTopicId(),
+                    identity.sourcePartition(), identity.sourceOffset());
+            return new ClaimDecision("CLAIMED", nextToken, nextAttempt);
+        });
+    }
+
+    /**
+     * Records a retryable failure after the business transaction has rolled back.
+     * The fifth failed attempt moves directly to DLT_PENDING; no sixth claim is issued.
+     */
+    public void markRetry(
+            RecordIdentity identity,
+            long claimToken,
+            String failureCategory,
+            String errorCode,
+            Duration delay,
+            int maxAttempts
+    ) {
+        validate(identity);
+        requireText(failureCategory, "failureCategory");
+        requireText(errorCode, "errorCode");
+        if (failureCategory.length() > 64 || errorCode.length() > 128
+                || delay == null || delay.isNegative() || maxAttempts < 1) {
+            throw new IllegalArgumentException("Invalid retry failure details");
+        }
+        long delayMicros = delay.toNanos() / 1_000L;
+
+        transactionTemplate.executeWithoutResult(status -> {
+            RetryRow row = lock(identity);
+            requireCurrentClaim(row, claimToken);
+            String nextStatus = row.attemptCount() >= maxAttempts ? "DLT_PENDING" : "RETRY_WAIT";
+            if ("DLT_PENDING".equals(nextStatus)) {
+                jdbcTemplate.update("""
+                        UPDATE task_execution_consumer_retry
+                        SET processing_status = 'DLT_PENDING', first_failed_at = COALESCE(first_failed_at, UTC_TIMESTAMP(6)),
+                            last_failure_category = ?, last_error_code = ?, next_attempt_at = NULL,
+                            lease_owner = NULL, lease_expires_at = NULL, updated_at = UTC_TIMESTAMP(6)
+                        WHERE consumer_group_id = ? AND source_cluster_id = ? AND source_topic_id = ?
+                          AND source_partition = ? AND source_offset = ? AND claim_token = ?
+                        """, failureCategory, errorCode, identity.consumerGroupId(), identity.sourceClusterId(),
+                        identity.sourceTopicId(), identity.sourcePartition(), identity.sourceOffset(), claimToken);
+            } else {
+                jdbcTemplate.update("""
+                        UPDATE task_execution_consumer_retry
+                        SET processing_status = 'RETRY_WAIT', first_failed_at = COALESCE(first_failed_at, UTC_TIMESTAMP(6)),
+                            last_failure_category = ?, last_error_code = ?,
+                            next_attempt_at = DATE_ADD(UTC_TIMESTAMP(6), INTERVAL ? MICROSECOND),
+                            lease_owner = NULL, lease_expires_at = NULL, updated_at = UTC_TIMESTAMP(6)
+                        WHERE consumer_group_id = ? AND source_cluster_id = ? AND source_topic_id = ?
+                          AND source_partition = ? AND source_offset = ? AND claim_token = ?
+                        """, failureCategory, errorCode, delayMicros, identity.consumerGroupId(),
+                        identity.sourceClusterId(), identity.sourceTopicId(), identity.sourcePartition(),
+                        identity.sourceOffset(), claimToken);
+            }
+        });
+    }
+
+    /**
+     * Must be called inside the same database transaction as Inbox and task changes.
+     * The row lock keeps lease takeover from racing the business commit.
+     */
+    void assertClaimCurrentInTransaction(RecordIdentity identity, long claimToken) {
+        requireActiveTransaction();
+        requireCurrentClaim(lock(identity), claimToken);
+    }
+
+    /** Completes the retry ledger in the caller's Inbox/business transaction. */
+    void markProcessedInTransaction(RecordIdentity identity, long claimToken) {
+        requireActiveTransaction();
+        RetryRow row = lock(identity);
+        requireCurrentClaim(row, claimToken);
+        jdbcTemplate.update("""
+                UPDATE task_execution_consumer_retry
+                SET processing_status = 'PROCESSED', lease_owner = NULL,
+                    lease_expires_at = NULL, next_attempt_at = NULL,
+                    updated_at = UTC_TIMESTAMP(6)
+                WHERE consumer_group_id = ? AND source_cluster_id = ? AND source_topic_id = ?
+                  AND source_partition = ? AND source_offset = ? AND claim_token = ?
+                """, identity.consumerGroupId(), identity.sourceClusterId(), identity.sourceTopicId(),
+                identity.sourcePartition(), identity.sourceOffset(), claimToken);
+    }
+
+    private RetryRow lock(RecordIdentity identity) {
+        return jdbcTemplate.query("""
+                SELECT attempt_count, processing_status, claim_token,
+                       (lease_expires_at IS NULL OR lease_expires_at <= UTC_TIMESTAMP(6)) AS lease_expired,
+                       (next_attempt_at IS NULL OR next_attempt_at <= UTC_TIMESTAMP(6)) AS retry_due
+                FROM task_execution_consumer_retry
+                WHERE consumer_group_id = ? AND source_cluster_id = ? AND source_topic_id = ?
+                  AND source_partition = ? AND source_offset = ?
+                FOR UPDATE
+                """, rs -> {
+            if (!rs.next()) {
+                throw new IllegalStateException("RETRY_LEDGER_RECORD_NOT_FOUND");
+            }
+            return new RetryRow(rs.getInt("attempt_count"), rs.getString("processing_status"),
+                    rs.getLong("claim_token"), rs.getBoolean("lease_expired"), rs.getBoolean("retry_due"));
+        }, identity.consumerGroupId(), identity.sourceClusterId(), identity.sourceTopicId(),
+                identity.sourcePartition(), identity.sourceOffset());
+    }
+
+    private static void requireCurrentClaim(RetryRow row, long claimToken) {
+        if (!"PROCESSING".equals(row.status()) || row.claimToken() != claimToken) {
+            throw new IllegalStateException("RETRY_CLAIM_TOKEN_STALE");
+        }
+    }
+
+    private static void requireActiveTransaction() {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("Retry ledger completion must join the business transaction");
+        }
+    }
+
+    private static void validate(RecordIdentity identity) {
+        Objects.requireNonNull(identity, "identity");
+        requireText(identity.consumerGroupId(), "consumerGroupId");
+        requireText(identity.sourceClusterId(), "sourceClusterId");
+        requireText(identity.sourceTopicId(), "sourceTopicId");
+        requireText(identity.sourceTopic(), "sourceTopic");
+        if (identity.consumerGroupId().length() > 128 || identity.sourceClusterId().length() > 64
+                || identity.sourceTopicId().length() > 64 || identity.sourceTopic().length() > 249
+                || identity.sourcePartition() < 0 || identity.sourceOffset() < 0
+                || (identity.eventId() != null && identity.eventId().length() > 64)) {
+            throw new IllegalArgumentException("Invalid Kafka record identity");
+        }
+    }
+
+    private static void requireText(String value, String field) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException(field + " is required");
+        }
+    }
+
+    private record RetryRow(int attemptCount, String status, long claimToken,
+                            boolean leaseExpired, boolean retryDue) {
+    }
+
+    public record RecordIdentity(
+            String consumerGroupId,
+            String sourceClusterId,
+            String sourceTopicId,
+            String sourceTopic,
+            int sourcePartition,
+            long sourceOffset,
+            String eventId
+    ) {
+    }
+
+    public record ClaimDecision(String status, long claimToken, int attemptCount) {
+    }
+}
