@@ -95,7 +95,7 @@ public class PublishedPointerRepository {
     /**
      * <pre>
      * 初始化 Dataset Published Pointer。
- * 用途：说明该功能的职责及其关键约束。
+ * 用途：插入 revision 为 0 的初始 Pointer；遇到主键冲突时保留原行及其当前发布状态。
      * 1. 初始 Revision 为 0，当前 Dataset Version 与 Publication 均为空。
      * 2. 主键冲突时保留已有行，包括已经被 CAS 推进过的行。
      * 3. 并发初始化最终收敛为一行，不覆盖已存在的发布状态。
@@ -120,7 +120,7 @@ public class PublishedPointerRepository {
     /**
      * <pre>
      * 按预期 Revision 更新 Published Pointer。
- * 用途：说明该功能的职责及其关键约束。
+ * 用途：执行单条 Revision CAS；失败后只返回当前读诊断，不自动刷新 Revision 重试。
      * 1. 仅当当前 Revision 等于 expectedRevision 时更新指针，并在同一条 SQL 中递增 Revision。
      * 2. 影响 1 行表示成功；影响 0 行时在同一事务中区分 Pointer 不存在和 Revision 冲突。
      * 3. 冲突后只返回诊断结果，不读取新 Revision 再次更新。
