@@ -1,3 +1,5 @@
+-- Kafka 消费物理记录重试账本。
+-- 使用 Cluster ID、Topic ID、Partition、Offset 标识源记录，并以租约和 Claim Token fencing 并发消费者。
 CREATE TABLE task_execution_consumer_retry (
     consumer_group_id VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     source_cluster_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
