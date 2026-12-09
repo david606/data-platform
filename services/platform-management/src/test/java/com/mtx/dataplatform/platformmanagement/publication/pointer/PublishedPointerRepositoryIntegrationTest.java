@@ -560,13 +560,13 @@ class PublishedPointerRepositoryIntegrationTest {
     private record PublicationTarget(String versionId, String publicationId) {
     }
 
-    @FunctionalInterface
     /**
      * <pre>
      * 可抛出异常的并发测试操作
      * 用途：允许 race 辅助方法统一执行可能抛出受检异常的任务。
      * </pre>
      */
+    @FunctionalInterface
     private interface ThrowingSupplier<T> {
         T get() throws Exception;
     }
