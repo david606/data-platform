@@ -33,14 +33,15 @@ public class DatasetPublicationController {
         this.publicationService = publicationService;
     }
 
-    @PostMapping("/{publicationId}/publish")
     /**
      * <pre>
-     * 提交指定 Publication。
- * 用途：调用发布服务提交指定 Publication，并返回控制面原子提交结果；控制器本身不执行状态变更。
-     * 只有预先完成校验并进入 PREPARED 的 Publication 才能进入最终提交事务。
+     * 提交指定 Publication
+     * 用途：调用发布服务提交指定 Publication，并返回控制面原子提交结果。
+     * 1. 只有预先完成校验并进入 PREPARED 的 Publication 才能进入最终提交事务。
+     * 2. 控制器不创建 Manifest、Validation 或 Dataset Version。
      * </pre>
      */
+    @PostMapping("/{publicationId}/publish")
     public PublishResponse publish(@PathVariable String publicationId) {
         DatasetPublicationService.PublishResult result = publicationService.publish(publicationId);
         return new PublishResponse(
@@ -52,26 +53,27 @@ public class DatasetPublicationController {
         );
     }
 
-    @ExceptionHandler(IllegalArgumentException.class)
     /**
      * <pre>
-     * 将 Publication 不存在或状态非法映射为 HTTP 错误响应。
- * 用途：将 Publication 不存在或状态非法转换为明确的 HTTP 状态和稳定错误码。
+     * 处理 Publication 不存在或状态非法
+     * 用途：将资源不存在映射为 HTTP 404，将其他请求参数或状态错误映射为 HTTP 400。
      * </pre>
      */
+    @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<ApiError> handleNotFoundOrInvalid(IllegalArgumentException exception) {
         HttpStatus status = "Publication not found".equals(exception.getMessage())
                 ? HttpStatus.NOT_FOUND : HttpStatus.BAD_REQUEST;
         return ResponseEntity.status(status).body(new ApiError("INVALID_PUBLICATION", exception.getMessage()));
     }
 
-    @ExceptionHandler(DatasetPublicationService.PointerRevisionConflictException.class)
     /**
      * <pre>
-     * 将 Published Pointer Revision 冲突映射为 HTTP 409。
-     * 调用方必须重新核对发布条件，不得使用冲突诊断值自动覆盖 Pointer。
+     * 处理 Published Pointer Revision 冲突
+     * 用途：将并发发布条件失效映射为 HTTP 409，要求调用方重新核对发布前置条件。
+     * 不允许使用冲突诊断值自动覆盖当前 Pointer。
      * </pre>
      */
+    @ExceptionHandler(DatasetPublicationService.PointerRevisionConflictException.class)
     public ResponseEntity<ApiError> handlePointerConflict(
             DatasetPublicationService.PointerRevisionConflictException exception
     ) {
