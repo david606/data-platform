@@ -7,7 +7,15 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.Objects;
 
-/** Atomically records inbox processing, task decisions, and retry-ledger completion. */
+/**
+ * <pre>
+ * Task Execution Inbox 服务
+ * 用途：在同一个 Task Control 本地事务中登记事件接收、执行业务判定和重试领取完成。
+ * 1. Inbox 是 Event ID 与消息摘要的幂等账本，不替代 Kafka 物理记录重试账本。
+ * 2. 相同 Event ID、相同消息摘要按重复事件处理；摘要不同则作为冲突隔离。
+ * 3. Kafka 消费路径必须使用 processClaimed，确保 Claim Token 完成与业务判定原子提交。
+ * </pre>
+ */
 @Service
 public class TaskExecutionInboxService {
     private final JdbcTemplate jdbcTemplate;
