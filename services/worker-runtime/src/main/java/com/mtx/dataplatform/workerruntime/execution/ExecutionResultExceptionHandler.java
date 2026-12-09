@@ -16,25 +16,27 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
  */
 @RestControllerAdvice
 public class ExecutionResultExceptionHandler {
-    @ExceptionHandler(ExecutionResultService.ExecutionConflictException.class)
+
     /**
      * <pre>
-     * 将执行结果身份冲突映射为 HTTP 409。
- * 用途：将相同执行身份对应不同结果内容的冲突转换为 HTTP 409，提示调用方不得覆盖既有事实。
+     * 处理执行结果身份冲突
+     * 用途：将相同执行身份对应不同结果内容的冲突转换为 HTTP 409，提示调用方不得覆盖既有事实。
      * </pre>
      */
+    @ExceptionHandler(ExecutionResultService.ExecutionConflictException.class)
     ProblemDetail conflict(RuntimeException exception) {
         ProblemDetail detail = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, exception.getMessage());
         detail.setTitle("Execution result conflict");
         return detail;
     }
 
-    @ExceptionHandler(IllegalArgumentException.class)
     /**
      * <pre>
-     * 将请求参数错误映射为 HTTP 400。
+     * 处理执行结果请求参数错误
+     * 用途：将字段缺失或格式不合法映射为 HTTP 400。
      * </pre>
      */
+    @ExceptionHandler(IllegalArgumentException.class)
     ProblemDetail badRequest(IllegalArgumentException exception) {
         ProblemDetail detail = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, exception.getMessage());
         detail.setTitle("Invalid execution result");
