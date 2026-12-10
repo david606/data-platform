@@ -42,9 +42,9 @@ public class ExecutionRequestRegistrationService {
         }
 
         var existingAttempt = jdbc.query("""
-                SELECT event_id, payload_sha256 FROM worker_execution_registration
+                SELECT event_id FROM worker_execution_registration
                 WHERE task_id = ? AND attempt_id = ?
-                """, rs -> rs.next() ? new ExistingAttempt(rs.getString(1), rs.getString(2)) : null,
+                """, rs -> rs.next() ? new ExistingAttempt(rs.getString(1)) : null,
                 payload.taskId(), payload.attemptId());
         if (existingAttempt != null) {
             quarantine(topic, partition, offset, eventId,
@@ -104,7 +104,7 @@ public class ExecutionRequestRegistrationService {
         }
     }
 
-    private record ExistingAttempt(String eventId, String payloadSha256) {}
+    private record ExistingAttempt(String eventId) {}
 
     public enum RegistrationOutcome { REGISTERED, DUPLICATE, QUARANTINED }
 }
