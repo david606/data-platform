@@ -1,0 +1,223 @@
+package com.mtx.dataplatform.workerruntime.executionrequest;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mtx.dataplatform.contracts.PlatformEventEnvelope;
+import com.mtx.dataplatform.contracts.TaskExecutionRequestedPayload;
+import com.mtx.dataplatform.workerruntime.Application;
+import org.apache.kafka.clients.admin.AdminClient;
+import org.apache.kafka.clients.admin.AdminClientConfig;
+import org.apache.kafka.clients.admin.ConsumerGroupDescription;
+import org.apache.kafka.clients.consumer.OffsetAndMetadata;
+import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.header.Headers;
+import org.apache.kafka.common.header.internals.RecordHeader;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.test.context.ActiveProfiles;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Properties;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * Verifies request-ingress recovery across actual JVM process termination and restart.
+ * The parent test context pauses its listener while a separate Worker Runtime JVM owns the
+ * same consumer group, MySQL test schema, and Kafka broker.
+ */
+@ActiveProfiles("test")
+@SpringBootTest(properties = {
+        "spring.kafka.listener.auto-startup=true",
+        "spring.kafka.listener.concurrency=1"
+})
+class TaskExecutionRequestedProcessRestartIntegrationTest {
+    private static final String TOPIC = "dp.task.execution-requested.v1";
+    private static final String GROUP = TaskExecutionRequestedKafkaConsumer.GROUP;
+    private static final String LISTENER_ID = "worker-runtime-task-execution-requested-listener";
+
+    @Autowired private KafkaTemplate<String, byte[]> kafkaTemplate;
+    @Autowired private ObjectMapper objectMapper;
+    @Autowired private JdbcTemplate jdbcTemplate;
+    @Autowired private KafkaListenerEndpointRegistry listenerRegistry;
+    @Value("${spring.kafka.bootstrap-servers}") private String bootstrapServers;
+
+    @Test
+    void shouldRecoverCommittedRegistrationAfterWorkerRuntimeJvmRestart() throws Exception {
+        String suffix = UUID.randomUUID().toString().replace("-", "");
+        String eventId = UUID.randomUUID().toString();
+        String taskId = "process-restart-" + suffix;
+        String attemptId = "attempt-" + suffix;
+        String correlationId = "process-restart-" + suffix;
+        var payload = new TaskExecutionRequestedPayload(
+                taskId, attemptId, 1L, "PIPELINE_EXECUTION",
+                "pipeline-process-restart", "v1",
+                List.of(new TaskExecutionRequestedPayload.ImmutableReference("input/process-restart", "v1")),
+                List.of());
+        var envelope = new PlatformEventEnvelope<>(
+                eventId, "task.execution.requested", 1,
+                Instant.now(), Instant.now(), "task-control", "task/" + taskId,
+                correlationId, null, payload);
+        byte[] rawMessage = objectMapper.writeValueAsBytes(envelope);
+
+        var parentContainer = listenerRegistry.getListenerContainer(LISTENER_ID);
+        assertThat(parentContainer).as("parent test listener").isNotNull();
+        parentContainer.stop();
+
+        Path firstLog = Files.createTempFile("worker-runtime-first-process-", ".log");
+        Path secondLog = Files.createTempFile("worker-runtime-second-process-", ".log");
+        Process first = null;
+        Process second = null;
+        try {
+            first = startWorkerProcess(firstLog);
+            awaitProcessStarted(first, firstLog);
+
+            var record = new ProducerRecord<String, byte[]>(TOPIC, taskId, rawMessage);
+            addHeaders(record.headers(), eventId, correlationId);
+            var metadata = kafkaTemplate.send(record).get(10, TimeUnit.SECONDS).getRecordMetadata();
+
+            awaitCount("SELECT COUNT(*) FROM worker_execution_request_inbox WHERE event_id = ?", eventId, 1);
+            awaitCount("SELECT COUNT(*) FROM worker_execution_registration WHERE event_id = ?", eventId, 1);
+            awaitCommitted(metadata, metadata.offset() + 1);
+            long committedBeforeRestart = committedOffset(metadata);
+            assertThat(committedBeforeRestart).isGreaterThanOrEqualTo(metadata.offset() + 1);
+
+            stopWorkerProcess(first);
+            first = null;
+
+            second = startWorkerProcess(secondLog);
+            awaitProcessStarted(second, secondLog);
+            awaitConsumerGroupStable();
+
+            // Allow the restarted consumer to complete assignment and any immediately available poll.
+            Thread.sleep(1_500L);
+            assertThat(second.isAlive()).as("restarted Worker Runtime process").isTrue();
+            assertThat(count("SELECT COUNT(*) FROM worker_execution_request_inbox WHERE event_id = ?", eventId))
+                    .isEqualTo(1);
+            assertThat(count("SELECT COUNT(*) FROM worker_execution_registration WHERE event_id = ?", eventId))
+                    .isEqualTo(1);
+            assertThat(committedOffset(metadata)).isEqualTo(committedBeforeRestart);
+        } finally {
+            if (second != null) stopWorkerProcess(second);
+            if (first != null) stopWorkerProcess(first);
+            parentContainer.start();
+            Files.deleteIfExists(firstLog);
+            Files.deleteIfExists(secondLog);
+            jdbcTemplate.update("DELETE FROM worker_execution_registration WHERE task_id = ?", taskId);
+            jdbcTemplate.update("DELETE FROM worker_execution_request_inbox WHERE event_id = ?", eventId);
+        }
+    }
+
+    private Process startWorkerProcess(Path logFile) throws Exception {
+        String classpath = System.getProperty("surefire.test.class.path",
+                System.getProperty("java.class.path"));
+        ProcessBuilder builder = new ProcessBuilder(
+                Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-cp", classpath,
+                Application.class.getName(),
+                "--spring.profiles.active=test",
+                "--spring.kafka.listener.auto-startup=true",
+                "--spring.kafka.listener.concurrency=1",
+                "--worker-runtime.outbox.publisher.enabled=false",
+                "--server.port=0");
+        builder.redirectErrorStream(true);
+        builder.redirectOutput(logFile.toFile());
+        builder.environment().put("NACOS_DISCOVERY_ENABLED", "false");
+        builder.environment().put("WORKER_RUNTIME_KAFKA_LISTENER_CONCURRENCY", "1");
+        builder.environment().put("WORKER_OUTBOX_PUBLISHER_ENABLED", "false");
+        return builder.start();
+    }
+
+    private static void awaitProcessStarted(Process process, Path logFile) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+        while (System.nanoTime() < deadline) {
+            if (!process.isAlive()) {
+                throw new AssertionError("Worker Runtime process exited during startup:\n" + Files.readString(logFile));
+            }
+            String log = Files.readString(logFile);
+            if (log.contains("Started Application")) return;
+            Thread.sleep(100L);
+        }
+        throw new AssertionError("Worker Runtime process did not start within 60 seconds:\n" + Files.readString(logFile));
+    }
+
+    private static void stopWorkerProcess(Process process) throws Exception {
+        process.destroy();
+        if (!process.waitFor(15, TimeUnit.SECONDS)) {
+            process.destroyForcibly();
+            assertThat(process.waitFor(10, TimeUnit.SECONDS)).as("Worker Runtime process termination").isTrue();
+        }
+    }
+
+    private void awaitConsumerGroupStable() throws Exception {
+        Properties properties = new Properties();
+        properties.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
+        try (var admin = AdminClient.create(properties)) {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+            while (System.nanoTime() < deadline) {
+                Map<String, ConsumerGroupDescription> groups =
+                        admin.describeConsumerGroups(List.of(GROUP)).all().get(5, TimeUnit.SECONDS);
+                ConsumerGroupDescription group = groups.get(GROUP);
+                if (group != null && "STABLE".equalsIgnoreCase(group.state().toString())
+                        && !group.members().isEmpty()) return;
+                Thread.sleep(100L);
+            }
+        }
+        throw new AssertionError("Worker Runtime consumer group did not become stable after process restart");
+    }
+
+    private long committedOffset(org.apache.kafka.clients.producer.RecordMetadata metadata) throws Exception {
+        TopicPartition partition = new TopicPartition(metadata.topic(), metadata.partition());
+        Properties properties = new Properties();
+        properties.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
+        try (var admin = AdminClient.create(properties)) {
+            OffsetAndMetadata committed = admin.listConsumerGroupOffsets(GROUP)
+                    .partitionsToOffsetAndMetadata().get(5, TimeUnit.SECONDS).get(partition);
+            return committed == null ? -1L : committed.offset();
+        }
+    }
+
+    private void awaitCommitted(org.apache.kafka.clients.producer.RecordMetadata metadata,
+                                long expectedOffset) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (System.nanoTime() < deadline) {
+            if (committedOffset(metadata) >= expectedOffset) return;
+            Thread.sleep(100L);
+        }
+        throw new AssertionError("Kafka offset was not committed before process restart");
+    }
+
+    private void awaitCount(String sql, Object value, int expected) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (System.nanoTime() < deadline) {
+            if (count(sql, value) == expected) return;
+            Thread.sleep(100L);
+        }
+        assertThat(count(sql, value)).isEqualTo(expected);
+    }
+
+    private int count(String sql, Object value) {
+        return jdbcTemplate.queryForObject(sql, Integer.class, value);
+    }
+
+    private static void addHeaders(Headers headers, String eventId, String correlationId) {
+        headers.add(new RecordHeader("eventId", eventId.getBytes(StandardCharsets.UTF_8)));
+        headers.add(new RecordHeader("eventType", "task.execution.requested".getBytes(StandardCharsets.UTF_8)));
+        headers.add(new RecordHeader("schemaVersion", "1".getBytes(StandardCharsets.UTF_8)));
+        headers.add(new RecordHeader("correlationId", correlationId.getBytes(StandardCharsets.UTF_8)));
+        headers.add(new RecordHeader("content-type",
+                "application/json; charset=utf-8".getBytes(StandardCharsets.UTF_8)));
+    }
+}
