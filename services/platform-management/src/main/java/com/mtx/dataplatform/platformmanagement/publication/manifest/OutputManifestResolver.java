@@ -51,6 +51,19 @@ public interface OutputManifestResolver {
 
     /**
      * <pre>
+     * Output Manifest 引用格式无效
+     * 用途：表示引用协议、Authority 或路径不符合受控本地存储格式。
+     * 该异常是确定性输入错误，不应按存储依赖故障重试。
+     * </pre>
+     */
+    final class ManifestReferenceInvalidException extends IllegalArgumentException {
+        public ManifestReferenceInvalidException(String manifestRef, Throwable cause) {
+            super("Output Manifest reference is invalid: " + manifestRef, cause);
+        }
+    }
+
+    /**
+     * <pre>
      * Output Manifest 引用不存在
      * 用途：表示受控存储明确确认指定不可变引用不存在。
      * 该异常只用于确定性 Not Found，不用于超时、鉴权失败或存储不可用。

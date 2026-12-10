@@ -52,11 +52,11 @@ class LocalFileOutputManifestStoreTest {
 
         assertThatThrownBy(() ->
                 store.resolve("file:///tmp/manifest.json"))
-                .isInstanceOf(OutputManifestResolver.ManifestReadException.class);
+                .isInstanceOf(OutputManifestResolver.ManifestReferenceInvalidException.class);
 
         assertThatThrownBy(() ->
                 store.resolve("localmanifest://task-1/attempt-1/7/%2e%2e/manifest.json"))
-                .isInstanceOf(OutputManifestResolver.ManifestReadException.class);
+                .isInstanceOf(OutputManifestResolver.ManifestReferenceInvalidException.class);
     }
 
     @Test
@@ -88,8 +88,13 @@ class LocalFileOutputManifestStoreTest {
             return;
         }
 
-        assertThatThrownBy(() ->
-                store.resolve("localmanifest://task-1/attempt-1/7/manifest.json"))
-                .isInstanceOf(OutputManifestResolver.ManifestReadException.class);
+        try {
+            assertThatThrownBy(() ->
+                    store.resolve("localmanifest://task-1/attempt-1/7/manifest.json"))
+                    .isInstanceOf(OutputManifestResolver.ManifestReadException.class);
+        } finally {
+            Files.deleteIfExists(outside.resolve("manifest.json"));
+            Files.deleteIfExists(outside);
+        }
     }
 }

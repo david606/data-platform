@@ -68,7 +68,7 @@ services:
       PLATFORM_MANAGEMENT_DB_USERNAME: platform_management_app
       PLATFORM_MANAGEMENT_DB_PASSWORD: ${PLATFORM_MANAGEMENT_DB_PASSWORD:?PLATFORM_MANAGEMENT_DB_PASSWORD is required}
       TASK_CONTROL_BASE_URL: http://task-control:8087
-      PLATFORM_MANIFEST_REGISTRATION_ENABLED: ${PLATFORM_MANIFEST_REGISTRATION_ENABLED:-true}
+      PLATFORM_MANIFEST_REGISTRATION_ENABLED: ${PLATFORM_MANIFEST_REGISTRATION_ENABLED:-false}
       PLATFORM_MANIFEST_ROOT: /var/lib/data-platform/worker-output
     volumes:
       - worker-output-data:/var/lib/data-platform/worker-output

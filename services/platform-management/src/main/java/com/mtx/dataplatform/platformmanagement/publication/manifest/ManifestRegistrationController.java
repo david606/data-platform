@@ -79,6 +79,12 @@ public class ManifestRegistrationController {
         return ResponseEntity.status(HttpStatus.NOT_FOUND).body(new ApiError("MANIFEST_NOT_FOUND", exception.getMessage()));
     }
 
+    @ExceptionHandler(OutputManifestResolver.ManifestReferenceInvalidException.class)
+    public ResponseEntity<ApiError> handleInvalidManifestReference(RuntimeException exception) {
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(new ApiError("MANIFEST_REFERENCE_INVALID", exception.getMessage()));
+    }
+
     @ExceptionHandler(OutputManifestResolver.ManifestReadException.class)
     public ResponseEntity<ApiError> handleManifestReadFailure(RuntimeException exception) {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)

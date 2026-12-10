@@ -83,20 +83,25 @@ public final class LocalFileOutputManifestStore
         final ParsedLocation location;
         try {
             location = parseLocation(manifestRef, MANIFEST_SCHEME, true);
-        } catch (RuntimeException exception) {
-            throw new ManifestReadException("Manifest reference is not a supported local reference", exception);
+        } catch (IllegalArgumentException exception) {
+            throw new ManifestReferenceInvalidException(manifestRef, exception);
         }
 
         Path file = resolvePath(location, List.of(MANIFEST_FILE_NAME));
+        final BasicFileAttributes before;
         try {
             rejectSymbolicLinks(file);
-            BasicFileAttributes before = Files.readAttributes(
-                    file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS
-            );
+            before = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        } catch (NoSuchFileException exception) {
+            throw new ManifestNotFoundException(manifestRef);
+        } catch (IOException | SecurityException exception) {
+            throw new ManifestReadException("Cannot safely inspect local Manifest", exception);
+        }
+
+        try {
             if (!before.isRegularFile()) {
                 throw new IOException("Manifest path is not a regular file");
             }
-
             byte[] content = Files.readAllBytes(file);
             BasicFileAttributes after = Files.readAttributes(
                     file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS
@@ -104,10 +109,7 @@ public final class LocalFileOutputManifestStore
             if (!sameFileVersion(before, after) || content.length != after.size()) {
                 throw new IOException("Manifest file changed while it was being read");
             }
-
             return new ResolvedOutputManifest(content, versionOf(after));
-        } catch (NoSuchFileException exception) {
-            throw new ManifestNotFoundException(manifestRef);
         } catch (IOException | SecurityException exception) {
             throw new ManifestReadException("Cannot safely read local Manifest", exception);
         }
