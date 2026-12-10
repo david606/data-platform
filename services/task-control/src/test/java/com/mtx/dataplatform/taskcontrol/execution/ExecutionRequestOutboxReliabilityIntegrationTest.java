@@ -5,6 +5,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 
@@ -44,9 +45,58 @@ class ExecutionRequestOutboxReliabilityIntegrationTest {
     }
 
     @Test
+    void shouldRollbackTaskAttemptContextAndOutboxWhenOutboxInsertFails() {
+        String suffix = java.util.UUID.randomUUID().toString().replace("-", "");
+        String taskType = "OUTBOX_ATOMICITY_TEST";
+        String pipelineId = "atomicity-" + suffix;
+        String correlationId = "outbox-atomicity-" + suffix;
+        String triggerName = "trg_test_execution_request_outbox_failure";
+
+        jdbcTemplate.execute("DROP TRIGGER IF EXISTS " + triggerName);
+        jdbcTemplate.execute("""
+                CREATE TRIGGER trg_test_execution_request_outbox_failure
+                BEFORE INSERT ON task_execution_request_outbox
+                FOR EACH ROW
+                SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'forced outbox insert failure'
+                """);
+        try {
+            assertThatThrownBy(() -> taskExecutionService.createTask(new TaskExecutionService.TaskCreationCommand(
+                    taskType, pipelineId, "v1",
+                    List.of(new TaskExecutionRequestedPayload.ImmutableReference("input/atomicity", "v1")),
+                    List.of(), correlationId)))
+                    .isInstanceOf(DataAccessException.class);
+
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM task_instance WHERE task_type = ?", Integer.class, taskType)).isZero();
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT COUNT(*) FROM task_attempt a
+                    JOIN task_instance t ON t.task_id = a.task_id
+                    WHERE t.task_type = ?
+                    """, Integer.class, taskType)).isZero();
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM task_execution_context_snapshot WHERE pipeline_id = ?",
+                    Integer.class, pipelineId)).isZero();
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM task_execution_request_outbox WHERE correlation_id = ?",
+                    Integer.class, correlationId)).isZero();
+        } finally {
+            jdbcTemplate.execute("DROP TRIGGER IF EXISTS " + triggerName);
+            List<String> leftovers = jdbcTemplate.query(
+                    "SELECT task_id FROM task_instance WHERE task_type = ?",
+                    (rs, rowNum) -> rs.getString(1), taskType);
+            for (String taskId : leftovers) {
+                jdbcTemplate.update("DELETE FROM task_execution_request_outbox WHERE task_id = ?", taskId);
+                jdbcTemplate.update("DELETE FROM task_execution_context_snapshot WHERE task_id = ?", taskId);
+                jdbcTemplate.update("DELETE FROM task_attempt WHERE task_id = ?", taskId);
+                jdbcTemplate.update("DELETE FROM task_instance WHERE task_id = ?", taskId);
+            }
+        }
+    }
+
+    @Test
     void shouldAllowConcurrentPublishersToClaimDifferentRows() throws Exception {
-        createTask("outbox-concurrency-a");
-        createTask("outbox-concurrency-b");
+        var assignmentA = createTask("outbox-concurrency-a");
+        var assignmentB = createTask("outbox-concurrency-b");
         var ready = new CountDownLatch(2);
         var start = new CountDownLatch(1);
         try (var executor = Executors.newFixedThreadPool(2)) {
@@ -60,6 +110,8 @@ class ExecutionRequestOutboxReliabilityIntegrationTest {
             assertThat(secondClaim).isNotNull();
             assertThat(firstClaim.id()).isNotEqualTo(secondClaim.id());
             assertThat(firstClaim.claimToken()).isNotEqualTo(secondClaim.claimToken());
+            assertThat(List.of(firstClaim.eventId(), secondClaim.eventId()))
+                    .containsExactlyInAnyOrder(assignmentA.eventId(), assignmentB.eventId());
         }
     }
 
@@ -84,7 +136,13 @@ class ExecutionRequestOutboxReliabilityIntegrationTest {
         assertThatThrownBy(() -> outboxStore.markPublished(original, 0, 0))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("EXECUTION_REQUEST_OUTBOX_CLAIM_FENCED");
+        assertThatThrownBy(() -> outboxStore.markRetry(original, "STALE_PUBLISH_FAILURE"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("EXECUTION_REQUEST_OUTBOX_CLAIM_FENCED");
 
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT delivery_status FROM task_execution_request_outbox WHERE outbox_id = ?
+                """, String.class, replacement.id())).isEqualTo("IN_FLIGHT");
         outboxStore.markPublished(replacement, 2, 41L);
         assertThat(jdbcTemplate.queryForObject("""
                 SELECT delivery_status FROM task_execution_request_outbox WHERE outbox_id = ?

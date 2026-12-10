@@ -52,13 +52,14 @@ public class ExecutionRequestOutboxStore {
     }
 
     public void markRetry(Claim claim, String errorCode) {
-        jdbc.update("""
+        int count = jdbc.update("""
                 UPDATE task_execution_request_outbox SET delivery_status = 'PENDING',
                     attempt_count = attempt_count + 1,
                     next_attempt_at = TIMESTAMPADD(SECOND, LEAST(300, POW(2, LEAST(attempt_count, 8))), UTC_TIMESTAMP(6)),
                     last_error_code = ?, claim_token = NULL, lease_until = NULL, updated_at = UTC_TIMESTAMP(6)
                 WHERE outbox_id = ? AND delivery_status = 'IN_FLIGHT' AND claim_token = ?
                 """, errorCode, claim.id(), claim.claimToken());
+        if (count != 1) throw new IllegalStateException("EXECUTION_REQUEST_OUTBOX_CLAIM_FENCED");
     }
 
     private record Candidate(long id, String eventId, String topic, String kafkaKey,
