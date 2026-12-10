@@ -75,7 +75,8 @@ public class ExecutionRequestRegistrationService {
             // The unique event_id constraint elects one winner; the loser may acknowledge
             // only after verifying that the winner committed the complete registration.
             var committedDigest = jdbc.query("""
-                    SELECT payload_sha256 FROM worker_execution_request_inbox WHERE event_id = ?
+                    SELECT payload_sha256 FROM worker_execution_request_inbox
+                    WHERE event_id = ? FOR UPDATE
                     """, rs -> rs.next() ? rs.getString(1) : null, eventId);
             if (committedDigest == null) {
                 // A different unique constraint (for example, a task/attempt collision)
@@ -130,7 +131,7 @@ public class ExecutionRequestRegistrationService {
                        w.attempt_id AS work_item_attempt_id, w.registration_id AS work_item_registration_id
                 FROM worker_execution_registration r
                 LEFT JOIN worker_execution_work_item w ON w.registration_id = r.registration_id
-                WHERE r.event_id = ?
+                WHERE r.event_id = ? FOR UPDATE
                 """, eventId);
         if (rows.size() != 1) {
             throw new IllegalStateException("EXECUTION_REQUEST_DUPLICATE_REGISTRATION_INCOMPLETE");
