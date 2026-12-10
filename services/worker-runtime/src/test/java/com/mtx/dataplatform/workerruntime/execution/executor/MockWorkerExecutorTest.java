@@ -1,0 +1,77 @@
+package com.mtx.dataplatform.workerruntime.execution.executor;
+
+import com.mtx.dataplatform.workerruntime.execution.ExecutionRegistrationSnapshotLoader.ExecutionSnapshot;
+import org.junit.jupiter.api.Test;
+
+import java.time.Instant;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+class MockWorkerExecutorTest {
+
+    @Test
+    void returnsConfiguredSuccessWithoutPersistingOrPublishingAnything() {
+        MockWorkerExecutor executor = new MockWorkerExecutor(
+                "SUCCEEDED", "mock-output", "MOCK_FAILURE", "MOCK_FAILED");
+
+        WorkerExecutionResult result = executor.execute(snapshot());
+
+        assertThat(executor.taskType()).isEqualTo("PIPELINE_EXECUTION");
+        assertThat(result).isEqualTo(WorkerExecutionResult.succeeded("mock-output"));
+    }
+
+    @Test
+    void returnsConfiguredFailureAsStructuredData() {
+        MockWorkerExecutor executor = new MockWorkerExecutor(
+                "FAILED", "unused", "MOCK_FAILURE", "MOCK_FAILED");
+
+        assertThat(executor.execute(snapshot()))
+                .isEqualTo(WorkerExecutionResult.failed("MOCK_FAILURE", "MOCK_FAILED"));
+    }
+
+    @Test
+    void rejectsInvalidModeAndInvalidResultPayloads() {
+        assertThatThrownBy(() -> new MockWorkerExecutor(
+                "UNKNOWN", "output", "MOCK_FAILURE", "MOCK_FAILED"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("INVALID_MOCK_EXECUTOR_MODE");
+
+        assertThatThrownBy(() -> WorkerExecutionResult.succeeded(""))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("INVALID_EXECUTOR_SUCCESS_RESULT");
+        assertThatThrownBy(() -> WorkerExecutionResult.failed("bad category", "bad code"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("INVALID_EXECUTOR_FAILURE_RESULT");
+    }
+
+    @Test
+    void rejectsSnapshotForAnotherTaskType() {
+        MockWorkerExecutor executor = new MockWorkerExecutor(
+                "SUCCEEDED", "mock-output", "MOCK_FAILURE", "MOCK_FAILED");
+        ExecutionSnapshot wrongType = new ExecutionSnapshot(1, "event-1",
+                Instant.parse("2026-12-10T00:00:00Z"), "task-1", "attempt-1", 1,
+                "OTHER_TASK", "pipeline-1", "v1", List.of(), List.of());
+
+        assertThatThrownBy(() -> executor.execute(wrongType))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("MOCK_EXECUTOR_TASK_TYPE_MISMATCH");
+    }
+
+    @Test
+    void rejectsMissingExecutionSnapshot() {
+        MockWorkerExecutor executor = new MockWorkerExecutor(
+                "SUCCEEDED", "mock-output", "MOCK_FAILURE", "MOCK_FAILED");
+
+        assertThatThrownBy(() -> executor.execute(null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("EXECUTION_SNAPSHOT_REQUIRED");
+    }
+
+    private static ExecutionSnapshot snapshot() {
+        return new ExecutionSnapshot(1, "event-1", Instant.parse("2026-12-10T00:00:00Z"),
+                "task-1", "attempt-1", 1, "PIPELINE_EXECUTION", "pipeline-1", "v1",
+                List.of(), List.of());
+    }
+}

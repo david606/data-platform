@@ -61,6 +61,13 @@ worker-runtime:
   kafka:
     consumer:
       retry-backoff-ms: ${WORKER_RUNTIME_KAFKA_RETRY_BACKOFF_MS:1000}
+  executor:
+    mock:
+      enabled: ${WORKER_RUNTIME_MOCK_EXECUTOR_ENABLED:true}
+      mode: ${WORKER_RUNTIME_MOCK_EXECUTOR_MODE:SUCCEEDED}
+      output-content: ${WORKER_RUNTIME_MOCK_EXECUTOR_OUTPUT:mock-executor-output}
+      failure-category: ${WORKER_RUNTIME_MOCK_EXECUTOR_FAILURE_CATEGORY:MOCK_EXECUTOR_FAILURE}
+      safe-error-code: ${WORKER_RUNTIME_MOCK_EXECUTOR_SAFE_ERROR_CODE:MOCK_EXECUTOR_FAILED}
   outbox:
     publisher:
       enabled: ${WORKER_OUTBOX_PUBLISHER_ENABLED:true}
