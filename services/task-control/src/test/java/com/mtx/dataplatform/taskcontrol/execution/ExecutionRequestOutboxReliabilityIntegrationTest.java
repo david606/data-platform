@@ -98,6 +98,36 @@ class ExecutionRequestOutboxReliabilityIntegrationTest {
     }
 
     @Test
+    void shouldRejectMutableAndOutOfContractExecutionReferencesBeforePersistence() {
+        var immutableInput = List.of(new TaskExecutionRequestedPayload.ImmutableReference("input/ref", "v1"));
+
+        assertThatThrownBy(() -> taskExecutionService.createTask(new TaskExecutionService.TaskCreationCommand(
+                "PIPELINE_EXECUTION", "pipeline", "latest", immutableInput, List.of(), "invalid-latest-pipeline")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("pipelineVersion must be immutable, not latest");
+        assertThatThrownBy(() -> taskExecutionService.createTask(new TaskExecutionService.TaskCreationCommand(
+                "PIPELINE_EXECUTION", "pipeline", "v1",
+                List.of(new TaskExecutionRequestedPayload.ImmutableReference("input/ref", "LATEST")),
+                List.of(), "invalid-latest-input")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("inputRefs versions must be immutable, not latest");
+        assertThatThrownBy(() -> taskExecutionService.createTask(new TaskExecutionService.TaskCreationCommand(
+                "T".repeat(65), "pipeline", "v1", immutableInput, List.of(), "invalid-task-type-length")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("taskType exceeds 64 characters");
+        assertThatThrownBy(() -> taskExecutionService.createTask(new TaskExecutionService.TaskCreationCommand(
+                "PIPELINE_EXECUTION", "P".repeat(129), "v1", immutableInput, List.of(), "invalid-pipeline-id-length")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("pipelineId exceeds 128 characters");
+        assertThatThrownBy(() -> taskExecutionService.createTask(new TaskExecutionService.TaskCreationCommand(
+                "PIPELINE_EXECUTION", "pipeline", "v1",
+                List.of(new TaskExecutionRequestedPayload.ImmutableReference("R".repeat(1025), "v1")),
+                List.of(), "invalid-reference-length")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("inputRefs.ref exceeds 1024 characters");
+    }
+
+    @Test
     void shouldAllowConcurrentPublishersToClaimDifferentRows() throws Exception {
         var assignmentA = createTask("outbox-concurrency-a");
         var assignmentB = createTask("outbox-concurrency-b");

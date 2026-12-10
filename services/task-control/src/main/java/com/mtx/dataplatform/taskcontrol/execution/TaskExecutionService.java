@@ -153,9 +153,9 @@ public class TaskExecutionService {
 
     private static void validate(TaskCreationCommand command) {
         if (command == null) throw new IllegalArgumentException("request is required");
-        requireText(command.taskType(), "taskType");
-        requireText(command.pipelineId(), "pipelineId");
-        requireText(command.pipelineVersion(), "pipelineVersion");
+        requireBoundedText(command.taskType(), "taskType", 64);
+        requireBoundedText(command.pipelineId(), "pipelineId", 128);
+        requireBoundedText(command.pipelineVersion(), "pipelineVersion", 128);
         if ("latest".equalsIgnoreCase(command.pipelineVersion()))
             throw new IllegalArgumentException("pipelineVersion must be immutable, not latest");
         validateReferences(command.inputRefs(), "inputRefs", true);
@@ -171,8 +171,8 @@ public class TaskExecutionService {
             throw new IllegalArgumentException(field + (required ? " must contain at least one reference" : " is required"));
         for (var ref : refs) {
             if (ref == null) throw new IllegalArgumentException(field + " cannot contain null");
-            requireText(ref.ref(), field + ".ref");
-            requireText(ref.version(), field + ".version");
+            requireBoundedText(ref.ref(), field + ".ref", 1024);
+            requireBoundedText(ref.version(), field + ".version", 128);
             if ("latest".equalsIgnoreCase(ref.version()))
                 throw new IllegalArgumentException(field + " versions must be immutable, not latest");
         }
@@ -273,6 +273,10 @@ public class TaskExecutionService {
     }
 
     private static String id() { return UUID.randomUUID().toString().replace("-", ""); }
+    private static void requireBoundedText(String value, String field, int maxLength) {
+        requireText(value, field);
+        if (value.length() > maxLength) throw new IllegalArgumentException(field + " exceeds " + maxLength + " characters");
+    }
     private static void requireText(String value, String field) {
         if (value == null || value.isBlank()) throw new IllegalArgumentException(field + " is required");
     }

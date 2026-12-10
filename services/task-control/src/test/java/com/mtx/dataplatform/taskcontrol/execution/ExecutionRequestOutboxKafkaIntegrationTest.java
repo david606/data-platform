@@ -1,5 +1,7 @@
 package com.mtx.dataplatform.taskcontrol.execution;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mtx.dataplatform.contracts.TaskExecutionRequestedPayload;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -43,6 +45,7 @@ class ExecutionRequestOutboxKafkaIntegrationTest {
     private static final String TOPIC = "dp.task.execution-requested.v1";
 
     @Autowired private TaskExecutionService taskExecutionService;
+    @Autowired private ObjectMapper objectMapper;
     @Autowired private ExecutionRequestOutboxStore outboxStore;
     @Autowired private KafkaTemplate<String, byte[]> kafkaTemplate;
     @Autowired private JdbcTemplate jdbcTemplate;
@@ -91,15 +94,25 @@ class ExecutionRequestOutboxKafkaIntegrationTest {
                     String eventId = header(record.headers().lastHeader("eventId"));
                     if (!assignment.eventId().equals(eventId)) continue;
 
-                    assertThat(header(record.headers().lastHeader("eventType")))
-                            .isEqualTo("task.execution.requested");
-                    assertThat(header(record.headers().lastHeader("schemaVersion"))).isEqualTo("1");
-                    assertThat(header(record.headers().lastHeader("correlationId"))).isEqualTo(correlationId);
+                    JsonNode envelope = objectMapper.readTree(record.value());
+                    assertHeaderMatchesEnvelope(record, "eventId", envelope, "eventId");
+                    assertHeaderMatchesEnvelope(record, "eventType", envelope, "eventType");
+                    assertHeaderMatchesEnvelope(record, "schemaVersion", envelope, "schemaVersion");
+                    assertHeaderMatchesEnvelope(record, "correlationId", envelope, "correlationId");
                     assertThat(header(record.headers().lastHeader("content-type")))
                             .isEqualTo("application/json; charset=utf-8");
-                    assertThat(new String(record.value(), StandardCharsets.UTF_8))
-                            .contains("\"taskId\":\"" + assignment.taskId() + "\"")
-                            .contains("\"attemptId\":\"" + assignment.attemptId() + "\"");
+                    assertThat(headerCount(record, "content-type")).isEqualTo(1);
+                    assertThat(envelope.path("eventId").asText()).isEqualTo(assignment.eventId());
+                    assertThat(envelope.path("eventType").asText()).isEqualTo("task.execution.requested");
+                    assertThat(envelope.path("schemaVersion").asInt()).isEqualTo(1);
+                    assertThat(envelope.path("producer").asText()).isEqualTo("task-control");
+                    assertThat(envelope.path("subject").asText()).isEqualTo("task/" + assignment.taskId());
+                    assertThat(envelope.path("correlationId").asText()).isEqualTo(correlationId);
+                    assertThat(envelope.path("occurredAt").isTextual()).isTrue();
+                    assertThat(envelope.path("createdAt").isTextual()).isTrue();
+                    assertThat(envelope.path("payload").path("taskId").asText()).isEqualTo(assignment.taskId());
+                    assertThat(envelope.path("payload").path("attemptId").asText()).isEqualTo(assignment.attemptId());
+                    assertThat(record.key()).isEqualTo(assignment.taskId());
                     assertThat(jdbcTemplate.queryForObject("""
                             SELECT delivery_status FROM task_execution_request_outbox WHERE event_id = ?
                             """, String.class, assignment.eventId())).isEqualTo("PUBLISHED");
@@ -219,6 +232,20 @@ class ExecutionRequestOutboxKafkaIntegrationTest {
         properties.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, "false");
         properties.put(ConsumerConfig.ISOLATION_LEVEL_CONFIG, "read_committed");
         return properties;
+    }
+
+    private static void assertHeaderMatchesEnvelope(
+            ConsumerRecord<String, byte[]> record, String headerName, JsonNode envelope, String fieldName) {
+        assertThat(headerCount(record, headerName)).as(headerName + " must appear exactly once").isEqualTo(1);
+        Header header = record.headers().lastHeader(headerName);
+        assertThat(header).isNotNull();
+        assertThat(header.value()).containsExactly(envelope.path(fieldName).asText().getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static int headerCount(ConsumerRecord<String, byte[]> record, String name) {
+        int count = 0;
+        for (Header ignored : record.headers().headers(name)) count++;
+        return count;
     }
 
     private static String header(Header header) {

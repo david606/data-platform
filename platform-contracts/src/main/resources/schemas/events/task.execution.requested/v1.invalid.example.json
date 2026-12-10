@@ -1,5 +1,15 @@
 {
-  "taskId": "task-001", "attemptId": "attempt-001", "fencingToken": 0,
-  "taskType": "PIPELINE_EXECUTION", "pipelineId": "orders-hourly", "pipelineVersion": "latest",
-  "inputRefs": [], "resourceRefs": [], "unexpected": true
+  "taskId": "task-001",
+  "attemptId": "attempt-001",
+  "fencingToken": 1,
+  "taskType": "PIPELINE_EXECUTION",
+  "pipelineId": "orders-hourly",
+  "pipelineVersion": "latest",
+  "inputRefs": [
+    {
+      "ref": "ingestion-record/record-001",
+      "version": "v1"
+    }
+  ],
+  "resourceRefs": []
 }
