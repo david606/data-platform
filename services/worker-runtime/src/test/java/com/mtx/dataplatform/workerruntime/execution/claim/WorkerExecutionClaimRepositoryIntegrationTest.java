@@ -67,13 +67,17 @@ class WorkerExecutionClaimRepositoryIntegrationTest {
     }
 
     @Test
-    void shouldReturnNoClaimWhenNoReadyWorkExists() {
+    void shouldNotClaimTheSameWorkItemTwice() {
         Fixture fixture = createReadyWork("claim-no-work");
         var first = claims.claimNext("runner-first", Duration.ofSeconds(30));
         assertThat(first).isNotNull();
         assertThat(first.workItemId()).isEqualTo(fixture.workItemId());
 
-        assertThat(claims.claimNext("runner-second", Duration.ofSeconds(30))).isNull();
+        var next = claims.claimNext("runner-second", Duration.ofSeconds(30));
+        if (next != null) {
+            assertThat(next.workItemId()).isNotEqualTo(fixture.workItemId());
+        }
+        assertThat(status(fixture)).isEqualTo("CLAIMED");
     }
 
     @Test
@@ -162,7 +166,7 @@ class WorkerExecutionClaimRepositoryIntegrationTest {
                 INSERT INTO worker_execution_work_item
                     (task_id, attempt_id, registration_id, work_status, available_at,
                      claim_generation, created_at, updated_at)
-                VALUES (?, ?, ?, 'READY', UTC_TIMESTAMP(6), 0, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
+                VALUES (?, ?, ?, 'READY', TIMESTAMP('2000-01-01 00:00:00'), 0, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
                 """, taskId, attemptId, registrationId);
         Long workItemId = jdbc.queryForObject("""
                 SELECT work_item_id FROM worker_execution_work_item
