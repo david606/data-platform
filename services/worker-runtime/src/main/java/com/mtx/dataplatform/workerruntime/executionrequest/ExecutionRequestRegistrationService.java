@@ -50,6 +50,27 @@ public class ExecutionRequestRegistrationService {
                 """, rs -> rs.next() ? rs.getString(1) : null,
                 payload.taskId(), payload.attemptId());
         if (existingAttempt != null) {
+            // Under READ_COMMITTED, a concurrent delivery can pass the first Inbox read
+            // before the winning transaction commits, then observe its Registration here.
+            // If that Registration belongs to this same event, classify it as a duplicate
+            // only after checking the committed Inbox digest and complete Work Item.
+            if (existingAttempt.equals(eventId)) {
+                var committedDigest = jdbc.query("""
+                        SELECT payload_sha256 FROM worker_execution_request_inbox
+                        WHERE event_id = ?
+                        """, rs -> rs.next() ? rs.getString(1) : null, eventId);
+                if (committedDigest == null) {
+                    throw new IllegalStateException(
+                            "EXECUTION_REQUEST_DUPLICATE_REGISTRATION_INCOMPLETE");
+                }
+                if (!committedDigest.equals(digest)) {
+                    quarantine(topic, partition, offset, eventId, "EVENT_ID_PAYLOAD_CONFLICT",
+                            rawMessage, digest);
+                    return RegistrationOutcome.QUARANTINED;
+                }
+                verifyDuplicateRegistration(eventId, payload.taskId(), payload.attemptId());
+                return RegistrationOutcome.DUPLICATE;
+            }
             quarantine(topic, partition, offset, eventId,
                     "EXECUTION_ATTEMPT_AUTHORIZATION_CONFLICT", rawMessage, digest);
             return RegistrationOutcome.QUARANTINED;
