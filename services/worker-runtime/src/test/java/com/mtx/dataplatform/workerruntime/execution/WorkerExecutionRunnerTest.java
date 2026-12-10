@@ -1,0 +1,210 @@
+package com.mtx.dataplatform.workerruntime.execution;
+
+import com.mtx.dataplatform.workerruntime.execution.claim.WorkerExecutionClaimRepository;
+import com.mtx.dataplatform.workerruntime.execution.claim.WorkerExecutionClaimRepository.Claim;
+import com.mtx.dataplatform.workerruntime.execution.executor.WorkerExecutionResult;
+import com.mtx.dataplatform.workerruntime.execution.executor.WorkerExecutor;
+import com.mtx.dataplatform.workerruntime.execution.executor.WorkerExecutorRegistry;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.*;
+
+class WorkerExecutionRunnerTest {
+
+    private WorkerExecutionClaimRepository claims;
+    private ExecutionRegistrationSnapshotLoader snapshots;
+    private WorkerExecutorRegistry executors;
+    private ClaimAwareExecutionResultService results;
+    private WorkerExecutionRunner runner;
+    private Claim claim;
+    private ExecutionRegistrationSnapshotLoader.ExecutionSnapshot snapshot;
+
+    @BeforeEach
+    void setUp() {
+        claims = mock(WorkerExecutionClaimRepository.class);
+        snapshots = mock(ExecutionRegistrationSnapshotLoader.class);
+        executors = mock(WorkerExecutorRegistry.class);
+        results = mock(ClaimAwareExecutionResultService.class);
+        runner = new WorkerExecutionRunner(claims, snapshots, executors, results);
+        claim = new Claim(41, "task-41", "attempt-41", 7, 1, "claim-token",
+                "runner-test", Instant.parse("2026-12-10T00:01:00Z"));
+        snapshot = new ExecutionRegistrationSnapshotLoader.ExecutionSnapshot(
+                9, "event-41", Instant.parse("2026-12-10T00:00:00Z"),
+                "task-41", "attempt-41", 7, "PIPELINE_EXECUTION",
+                "pipeline-1", "v1", List.of(), List.of());
+    }
+
+    @Test
+    void claimsStartsLoadsExecutesAndCommitsOneSuccessfulWorkItem() {
+        WorkerExecutor executor = mock(WorkerExecutor.class);
+        WorkerExecutionResult execution = WorkerExecutionResult.succeeded("mock-output");
+        var submission = new ExecutionResultService.Submission(
+                "result-event", "CREATED", "SUCCEEDED", "localmanifest://ref", "digest", "manifest");
+        when(claims.claimNext("runner-test", Duration.ofSeconds(30))).thenReturn(claim);
+        when(snapshots.load(claim)).thenReturn(snapshot);
+        when(executors.resolve(snapshot)).thenReturn(executor);
+        when(executor.execute(snapshot)).thenReturn(execution);
+        when(results.submit(eq(claim), any(ExecutionResultRequest.class))).thenReturn(submission);
+
+        WorkerExecutionRunner.RunResult result = runner.runOne(
+                "runner-test", Duration.ofSeconds(30), Duration.ofSeconds(10));
+
+        assertThat(result).isEqualTo(new WorkerExecutionRunner.RunResult(
+                41, "task-41", "attempt-41", "result-event", "CREATED", "SUCCEEDED"));
+        var order = inOrder(claims, snapshots, executors, executor, results);
+        order.verify(claims).claimNext("runner-test", Duration.ofSeconds(30));
+        order.verify(claims).markRunning(claim);
+        order.verify(snapshots).load(claim);
+        order.verify(executors).resolve(snapshot);
+        order.verify(executor).execute(snapshot);
+        order.verify(results).submit(eq(claim), any(ExecutionResultRequest.class));
+        verify(claims, never()).renew(any(), any());
+    }
+
+    @Test
+    void mapsStructuredExecutorFailureIntoClaimAwareResultRequest() {
+        WorkerExecutor executor = mock(WorkerExecutor.class);
+        when(claims.claimNext("runner-test", Duration.ofSeconds(30))).thenReturn(claim);
+        when(snapshots.load(claim)).thenReturn(snapshot);
+        when(executors.resolve(snapshot)).thenReturn(executor);
+        when(executor.execute(snapshot)).thenReturn(
+                WorkerExecutionResult.failed("MOCK_FAILURE", "MOCK_FAILED"));
+        when(results.submit(eq(claim), any(ExecutionResultRequest.class))).thenAnswer(invocation -> {
+            ExecutionResultRequest request = invocation.getArgument(1);
+            assertThat(request.outcome()).isEqualTo("FAILED");
+            assertThat(request.failureCategory()).isEqualTo("MOCK_FAILURE");
+            assertThat(request.safeErrorCode()).isEqualTo("MOCK_FAILED");
+            assertThat(request.outputContent()).isNull();
+            return new ExecutionResultService.Submission(
+                    "failure-event", "CREATED", "FAILED", null, null, null);
+        });
+
+        WorkerExecutionRunner.RunResult result = runner.runOne(
+                "runner-test", Duration.ofSeconds(30), Duration.ofSeconds(10));
+
+        assertThat(result.outcome()).isEqualTo("FAILED");
+        verify(results).submit(eq(claim), any(ExecutionResultRequest.class));
+    }
+
+    @Test
+    void doesNotClaimOrExecuteWhenQueueIsEmpty() {
+        when(claims.claimNext("runner-test", Duration.ofSeconds(30))).thenReturn(null);
+
+        assertThat(runner.runOne("runner-test",
+                Duration.ofSeconds(30), Duration.ofSeconds(10))).isNull();
+
+        verify(claims, never()).markRunning(any());
+        verifyNoInteractions(snapshots, executors, results);
+    }
+
+    @Test
+    void submitsWithTheLatestClaimAfterSuccessfulHeartbeatRenewal() throws Exception {
+        WorkerExecutor executor = mock(WorkerExecutor.class);
+        Claim renewedClaim = new Claim(41, "task-41", "attempt-41", 7, 1, "claim-token",
+                "runner-test", Instant.parse("2026-12-10T00:02:00Z"));
+        CountDownLatch executionStarted = new CountDownLatch(1);
+        CountDownLatch releaseExecution = new CountDownLatch(1);
+        CountDownLatch heartbeatRenewed = new CountDownLatch(1);
+        when(claims.claimNext("runner-test", Duration.ofSeconds(1))).thenReturn(claim);
+        when(claims.renew(any(Claim.class), eq(Duration.ofMillis(20)))).thenAnswer(invocation -> {
+            heartbeatRenewed.countDown();
+            return renewedClaim;
+        });
+        when(snapshots.load(claim)).thenReturn(snapshot);
+        when(executors.resolve(snapshot)).thenReturn(executor);
+        when(executor.execute(snapshot)).thenAnswer(invocation -> {
+            executionStarted.countDown();
+            if (!releaseExecution.await(3, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("TEST_EXECUTOR_RELEASE_TIMEOUT");
+            }
+            return WorkerExecutionResult.succeeded("renewed-output");
+        });
+        when(results.submit(eq(renewedClaim), any(ExecutionResultRequest.class))).thenReturn(
+                new ExecutionResultService.Submission(
+                        "renewed-result-event", "CREATED", "SUCCEEDED",
+                        "localmanifest://renewed", "digest", "manifest"));
+
+        var caller = new java.util.concurrent.FutureTask<>(() -> runner.runOne(
+                "runner-test", Duration.ofSeconds(1), Duration.ofMillis(20)));
+        Thread thread = new Thread(caller, "runner-renewal-test-caller");
+        thread.start();
+        assertThat(executionStarted.await(1, TimeUnit.SECONDS)).isTrue();
+        assertThat(heartbeatRenewed.await(2, TimeUnit.SECONDS)).isTrue();
+        releaseExecution.countDown();
+
+        assertThat(caller.get(2, TimeUnit.SECONDS).resultEventId())
+                .isEqualTo("renewed-result-event");
+        verify(results).submit(eq(renewedClaim), any(ExecutionResultRequest.class));
+    }
+
+    @Test
+    void suppressesResultCommitWhenHeartbeatLosesTheClaimDuringExecution() throws Exception {
+        WorkerExecutor executor = mock(WorkerExecutor.class);
+        CountDownLatch executionStarted = new CountDownLatch(1);
+        CountDownLatch releaseExecution = new CountDownLatch(1);
+        CountDownLatch heartbeatFailed = new CountDownLatch(1);
+        when(claims.claimNext("runner-test", Duration.ofSeconds(1))).thenReturn(claim);
+        when(snapshots.load(claim)).thenReturn(snapshot);
+        when(executors.resolve(snapshot)).thenReturn(executor);
+        when(executor.execute(snapshot)).thenAnswer(invocation -> {
+            executionStarted.countDown();
+            if (!releaseExecution.await(3, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("TEST_EXECUTOR_RELEASE_TIMEOUT");
+            }
+            return WorkerExecutionResult.succeeded("late-output");
+        });
+        when(claims.renew(claim, Duration.ofSeconds(1))).thenAnswer(invocation -> {
+            heartbeatFailed.countDown();
+            throw new WorkerExecutionClaimRepository.ClaimFencedException(
+                    "WORKER_EXECUTION_CLAIM_FENCED");
+        });
+
+        var caller = new java.util.concurrent.FutureTask<>(() -> runner.runOne(
+                "runner-test", Duration.ofSeconds(1), Duration.ofMillis(20)));
+        Thread thread = new Thread(caller, "runner-test-caller");
+        thread.start();
+        assertThat(executionStarted.await(1, TimeUnit.SECONDS)).isTrue();
+        assertThat(heartbeatFailed.await(2, TimeUnit.SECONDS)).isTrue();
+        releaseExecution.countDown();
+
+        assertThatThrownBy(() -> caller.get(2, TimeUnit.SECONDS))
+                .hasCauseInstanceOf(WorkerExecutionClaimRepository.ClaimFencedException.class);
+        verify(results, never()).submit(any(), any());
+    }
+
+    @Test
+    void leavesRunningWorkForLeaseRecoveryWhenExecutorThrows() {
+        WorkerExecutor executor = mock(WorkerExecutor.class);
+        when(claims.claimNext("runner-test", Duration.ofSeconds(30))).thenReturn(claim);
+        when(snapshots.load(claim)).thenReturn(snapshot);
+        when(executors.resolve(snapshot)).thenReturn(executor);
+        when(executor.execute(snapshot)).thenThrow(new IllegalStateException("EXECUTOR_CRASH"));
+
+        assertThatThrownBy(() -> runner.runOne(
+                "runner-test", Duration.ofSeconds(30), Duration.ofSeconds(10)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("EXECUTOR_CRASH");
+
+        verify(results, never()).submit(any(), any());
+    }
+
+    @Test
+    void rejectsInvalidLeaseAndHeartbeatDurationsBeforeClaiming() {
+        assertThatThrownBy(() -> runner.runOne(
+                "runner-test", Duration.ofSeconds(10), Duration.ofSeconds(10)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("INVALID_RUNNER_LEASE_CONFIGURATION");
+        verifyNoInteractions(claims, snapshots, executors, results);
+    }
+}
