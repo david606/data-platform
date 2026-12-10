@@ -75,3 +75,11 @@ worker-runtime:
       lease-duration: ${WORKER_OUTBOX_LEASE_DURATION:30s}
       send-timeout: ${WORKER_OUTBOX_SEND_TIMEOUT:10s}
       batch-size: ${WORKER_OUTBOX_BATCH_SIZE:20}
+  runner:
+    # Disabled by default. Enable only when lease and heartbeat policy values are explicitly supplied.
+    enabled: ${WORKER_RUNTIME_RUNNER_ENABLED:false}
+    poll-delay: ${WORKER_RUNTIME_RUNNER_POLL_DELAY:1000ms}
+    max-concurrency: ${WORKER_RUNTIME_RUNNER_MAX_CONCURRENCY:1}
+    lease-duration: ${WORKER_RUNTIME_RUNNER_LEASE_DURATION:}
+    heartbeat-interval: ${WORKER_RUNTIME_RUNNER_HEARTBEAT_INTERVAL:}
+    shutdown-timeout: ${WORKER_RUNTIME_RUNNER_SHUTDOWN_TIMEOUT:30s}
