@@ -275,7 +275,7 @@ class TaskExecutionRequestedKafkaConsumerIntegrationTest {
         byte[] bytes = objectMapper.writeValueAsBytes(envelope);
         taskIds.add(taskId);
         eventIds.add(eventId);
-        return new Message(eventId, taskId, correlationId, bytes);
+        return new Message(eventId, taskId, attemptId, correlationId, bytes);
     }
 
     private org.apache.kafka.clients.producer.RecordMetadata send(Message message) throws Exception {
@@ -343,6 +343,6 @@ class TaskExecutionRequestedKafkaConsumerIntegrationTest {
         throw new AssertionError("Kafka offset was not committed: " + partition + " >= " + expectedOffset);
     }
 
-    private record Message(String eventId, String taskId, String correlationId, byte[] bytes) {}
+    private record Message(String eventId, String taskId, String attemptId, String correlationId, byte[] bytes) {}
     private record QuarantinePosition(int partition, long offset) {}
 }
