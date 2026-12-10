@@ -333,25 +333,29 @@ class TaskExecutionRequestedKafkaConsumerIntegrationTest {
         WorkItemFixture invalidReady = createWorkItemFixture("constraint-invalid-ready");
         assertThatThrownBy(() -> insertWorkItem(invalidReady, "READY", 1, null, null,
                 null, null, null, null, null))
-                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+                .isInstanceOf(org.springframework.jdbc.UncategorizedSQLException.class)
+                .satisfies(this::assertWorkItemCheckConstraintViolation);
 
         WorkItemFixture invalidClaimed = createWorkItemFixture("constraint-invalid-claimed");
         assertThatThrownBy(() -> insertWorkItem(invalidClaimed, "CLAIMED", 1,
                 UUID.randomUUID().toString(), "runner-invalid-claimed",
                 dbTimestamp(), null, null, null, null))
-                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+                .isInstanceOf(org.springframework.jdbc.UncategorizedSQLException.class)
+                .satisfies(this::assertWorkItemCheckConstraintViolation);
 
         WorkItemFixture invalidRunning = createWorkItemFixture("constraint-invalid-running");
         assertThatThrownBy(() -> insertWorkItem(invalidRunning, "RUNNING", 1,
                 UUID.randomUUID().toString(), "runner-invalid-running",
                 dbTimestamp(), dbTimestamp(), null, null, null))
-                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+                .isInstanceOf(org.springframework.jdbc.UncategorizedSQLException.class)
+                .satisfies(this::assertWorkItemCheckConstraintViolation);
 
         WorkItemFixture invalidReported = createWorkItemFixture("constraint-invalid-reported");
         assertThatThrownBy(() -> insertWorkItem(invalidReported, "RESULT_REPORTED", 1,
                 UUID.randomUUID().toString(), "runner-invalid-reported",
                 dbTimestamp(), null, dbTimestamp(), UUID.randomUUID().toString(), dbTimestamp()))
-                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+                .isInstanceOf(org.springframework.jdbc.UncategorizedSQLException.class)
+                .satisfies(this::assertWorkItemCheckConstraintViolation);
 
         assertThat(countWorkItem(ready)).isEqualTo(1);
         assertThat(countWorkItem(claimed)).isEqualTo(1);
@@ -373,13 +377,15 @@ class TaskExecutionRequestedKafkaConsumerIntegrationTest {
         assertThatThrownBy(() -> insertWorkItemWithIdentity(
                 first.taskId(), first.attemptId(), second.registrationId(),
                 "READY", 0, null, null, null, null, null, null, null))
-                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+                .isInstanceOf(org.springframework.jdbc.UncategorizedSQLException.class)
+                .satisfies(this::assertWorkItemCheckConstraintViolation);
 
         // A distinct task/attempt pair ensures this failure is the registration_id unique key.
         assertThatThrownBy(() -> insertWorkItemWithIdentity(
                 second.taskId(), second.attemptId(), first.registrationId(),
                 "READY", 0, null, null, null, null, null, null, null))
-                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+                .isInstanceOf(org.springframework.jdbc.UncategorizedSQLException.class)
+                .satisfies(this::assertWorkItemCheckConstraintViolation);
 
         assertThat(countWorkItem(first)).isEqualTo(1);
         assertThat(countWorkItem(second)).isZero();
@@ -438,6 +444,13 @@ class TaskExecutionRequestedKafkaConsumerIntegrationTest {
                 SELECT COUNT(*) FROM worker_execution_work_item
                 WHERE task_id = ? AND attempt_id = ?
                 """, Integer.class, fixture.taskId(), fixture.attemptId());
+    }
+
+
+    private void assertWorkItemCheckConstraintViolation(Throwable throwable) {
+        var sqlException = ((org.springframework.jdbc.UncategorizedSQLException) throwable).getSQLException();
+        assertThat(sqlException.getErrorCode()).isEqualTo(3819);
+        assertThat(sqlException.getMessage()).contains("chk_worker_work_item_claim_fields");
     }
 
     private static java.sql.Timestamp dbTimestamp() {
