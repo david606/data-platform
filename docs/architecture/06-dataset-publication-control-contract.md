@@ -503,13 +503,6 @@ Manifest 的 `manifestVersion` 对应持久化字段 `manifest_schema_version`�
 
 本操作不运行 Validation、不创建 Dataset Version 或 Publication、不修改 Published Pointer，也不触碰 Doris。
 
-### 14.6 Manifest Schema V1 对象类型与物理定位策略
-
-- 首期 `manifestVersion` 固定为字符串 `1`，对应数据库 `manifest_schema_version = '1'`；解析器拒绝未支持的版本，不对未知版本降级解析。
-- V1 的 `objectKind` 只允许 `TABLE`、`PARTITION`、`OBJECT`。该枚举描述通用逻辑对象，不绑定 Doris 的表类型、分区实现或对象存储产品。
-- `physicalLocator` 是受控物理定位符，不是任意 URL。解析器必须调用显式注入的 `AttemptPhysicalLocatorValidator`，由对应存储策略同时验证受支持的定位符协议/格式及 `taskId + attemptId + fencingToken` 命名空间归属。
-- 未配置物理定位校验策略、定位符协议不受支持、属于其他 Attempt 或无法确定归属时，一律拒绝解析；不得提供默认放行策略。具体定位符语法由后续物理存储适配设计定义，不在通用 Manifest Schema 中写死。
-- Parser 只执行原始正文的 UTF-8/JSON、必填字段、长度/ASCII、摘要格式、非负计数、成员唯一性、Schema 版本、执行身份和策略委托校验；不计算正文摘要、不访问数据库、不读取物理对象。
 ### 14.5 失败与重试语义
 
 - 引用不存在：`MANIFEST_NOT_FOUND`。
@@ -519,3 +512,10 @@ Manifest 的 `manifestVersion` 对应持久化字段 `manifest_schema_version`�
 - 同一 Intent 已登记不同内容：`MANIFEST_IMMUTABLE_CONFLICT`。
 - 数据库事务失败：不留下 Manifest 主记录、部分成员或状态审计；调用方使用原登记身份重试。
 
+### 14.6 Manifest Schema V1 对象类型与物理定位策略
+
+- 首期 `manifestVersion` 固定为字符串 `1`，对应数据库 `manifest_schema_version = '1'`；解析器拒绝未支持的版本，不对未知版本降级解析。
+- V1 的 `objectKind` 只允许 `TABLE`、`PARTITION`、`OBJECT`。该枚举描述通用逻辑对象，不绑定 Doris 的表类型、分区实现或对象存储产品。
+- `physicalLocator` 是受控物理定位符，不是任意 URL。解析器必须调用显式注入的 `AttemptPhysicalLocatorValidator`，由对应存储策略同时验证受支持的定位符协议/格式及 `taskId + attemptId + fencingToken` 命名空间归属。
+- 未配置物理定位校验策略、定位符协议不受支持、属于其他 Attempt 或无法确定归属时，一律拒绝解析；不得提供默认放行策略。具体定位符语法由后续物理存储适配设计定义，不在通用 Manifest Schema 中写死。
+- Parser 只执行原始正文的 UTF-8/JSON、必填字段、长度/ASCII、摘要格式、非负计数、成员唯一性、Schema 版本、执行身份和策略委托校验；不计算正文摘要、不访问数据库、不读取物理对象。
