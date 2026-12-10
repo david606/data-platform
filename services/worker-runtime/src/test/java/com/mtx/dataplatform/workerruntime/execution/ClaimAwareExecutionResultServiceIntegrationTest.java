@@ -5,7 +5,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.UncategorizedSQLException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 
@@ -145,7 +145,7 @@ class ClaimAwareExecutionResultServiceIntegrationTest {
             assertThatThrownBy(() -> results.submit(fixture.claim(),
                     new ExecutionResultRequest(7, "FAILED", null,
                             "EXECUTION_ERROR", "WORKER_FAILED", null, null)))
-                    .isInstanceOf(DataIntegrityViolationException.class);
+                    .isInstanceOf(UncategorizedSQLException.class);
             assertNoResultFacts(fixture.taskId());
             assertThat(status(fixture.taskId())).isEqualTo("RUNNING");
         } finally {
@@ -175,7 +175,7 @@ class ClaimAwareExecutionResultServiceIntegrationTest {
 
     @Test
     void serializesConcurrentExactSubmissionsIntoOneCreatedAndOneDuplicate() throws Exception {
-        Fixture fixture = createRunningWork("claim-result-concurrent-same");
+        Fixture fixture = createRunningWork("claim-result-same-race");
         var request = new ExecutionResultRequest(7, "FAILED", null,
                 "EXECUTION_ERROR", "WORKER_FAILED", "correlation-same", "cause-same");
         List<String> dispositions = runConcurrentSubmissions(fixture, request, request);
@@ -192,7 +192,7 @@ class ClaimAwareExecutionResultServiceIntegrationTest {
 
     @Test
     void serializesConcurrentConflictingSubmissionsWithOnlyOneCommittedResult() throws Exception {
-        Fixture fixture = createRunningWork("claim-result-concurrent-conflict");
+        Fixture fixture = createRunningWork("claim-result-race-conflict");
         var first = new ExecutionResultRequest(7, "FAILED", null,
                 "EXECUTION_ERROR", "WORKER_FAILED", "correlation-a", "cause-a");
         var second = new ExecutionResultRequest(7, "FAILED", null,
