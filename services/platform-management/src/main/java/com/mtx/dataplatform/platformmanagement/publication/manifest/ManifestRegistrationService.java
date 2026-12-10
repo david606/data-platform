@@ -17,6 +17,7 @@ import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.HexFormat;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -89,6 +90,9 @@ public class ManifestRegistrationService {
         IntentSnapshot intent = findIntent(command.writeIntentId())
                 .orElseThrow(() -> new WriteIntentNotFoundException(command.writeIntentId()));
 
+        if (!READY_TO_PUBLISH.equals(intent.status()) && !OUTPUT_REGISTERED.equals(intent.status())) {
+            throw new WriteIntentStateConflictException(command.writeIntentId(), intent.status());
+        }
         if (!intent.workerOutputManifestRef().equals(command.manifestRef())) {
             throw new ManifestReferenceMismatchException(command.writeIntentId());
         }
@@ -165,6 +169,9 @@ public class ManifestRegistrationService {
         }
         if (!READY_TO_PUBLISH.equals(lockedIntent.status())) {
             throw new WriteIntentStateConflictException(command.writeIntentId(), lockedIntent.status());
+        }
+        if (preflightIntent.stateRevision() != lockedIntent.stateRevision()) {
+            throw new WriteIntentChangedException(command.writeIntentId());
         }
 
         jdbcTemplate.update("""
@@ -503,7 +510,7 @@ public class ManifestRegistrationService {
                     && fencingToken == other.fencingToken
                     && acceptedEventId.equals(other.acceptedEventId)
                     && workerOutputManifestRef.equals(other.workerOutputManifestRef)
-                    && MessageDigest.isEqual(workerResultDigest, other.workerResultDigest);
+                    && Arrays.equals(workerResultDigest, other.workerResultDigest);
         }
     }
 
