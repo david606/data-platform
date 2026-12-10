@@ -8,6 +8,8 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Comparator;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -39,44 +41,61 @@ public class WorkerExecutionClaimRepository {
         long leaseMicros = toPositiveMicros(leaseDuration);
 
         return transactions.execute(status -> {
-            Candidate candidate = jdbc.query("""
+            // Keep each state class on its own indexed locking read. Combining READY
+            // and expired rows with OR/CASE can make MySQL lock multiple candidate rows
+            // before LIMIT, defeating the intended SKIP LOCKED parallelism.
+            Candidate ready = findCandidate("""
                     SELECT w.work_item_id, w.task_id, w.attempt_id, w.claim_generation,
-                           w.work_status, r.fencing_token
+                           w.work_status, r.fencing_token, w.available_at AS eligible_at
                     FROM worker_execution_work_item w
                     JOIN worker_execution_registration r
                       ON r.registration_id = w.registration_id
-                    WHERE (w.work_status = 'READY' AND w.available_at <= UTC_TIMESTAMP(6))
-                       OR (w.work_status IN ('CLAIMED', 'RUNNING')
-                           AND w.lease_until <= UTC_TIMESTAMP(6))
-                    ORDER BY CASE
-                                 WHEN w.work_status = 'READY' THEN w.available_at
-                                 ELSE w.lease_until
-                             END,
-                             w.work_item_id
+                    WHERE w.work_status = 'READY'
+                      AND w.available_at <= UTC_TIMESTAMP(6)
+                    ORDER BY w.available_at, w.work_item_id
                     LIMIT 1
                     FOR UPDATE SKIP LOCKED
-                    """, rs -> {
-                if (!rs.next()) return null;
-                BigDecimal generationValue = rs.getBigDecimal("claim_generation");
-                BigInteger generation = generationValue.toBigIntegerExact();
-                if (generation.compareTo(MAX_JAVA_GENERATION) >= 0) {
-                    throw new IllegalStateException("WORKER_CLAIM_GENERATION_EXHAUSTED");
-                }
-                BigDecimal fencingValue = rs.getBigDecimal("fencing_token");
-                BigInteger fencing = fencingValue.toBigIntegerExact();
-                if (fencing.signum() <= 0 || fencing.compareTo(MAX_JAVA_GENERATION) > 0) {
-                    throw new IllegalStateException("WORKER_FENCING_TOKEN_OUT_OF_RANGE");
-                }
-                return new Candidate(
-                        rs.getLong("work_item_id"),
-                        rs.getString("task_id"),
-                        rs.getString("attempt_id"),
-                        generation.longValueExact(),
-                        rs.getString("work_status"),
-                        fencing.longValueExact());
-            });
-
+                    """);
+            Candidate expiredClaimed = findCandidate("""
+                    SELECT w.work_item_id, w.task_id, w.attempt_id, w.claim_generation,
+                           w.work_status, r.fencing_token, w.lease_until AS eligible_at
+                    FROM worker_execution_work_item w
+                    JOIN worker_execution_registration r
+                      ON r.registration_id = w.registration_id
+                    WHERE w.work_status = 'CLAIMED'
+                      AND w.lease_until <= UTC_TIMESTAMP(6)
+                    ORDER BY w.lease_until, w.work_item_id
+                    LIMIT 1
+                    FOR UPDATE SKIP LOCKED
+                    """);
+            Candidate expiredRunning = findCandidate("""
+                    SELECT w.work_item_id, w.task_id, w.attempt_id, w.claim_generation,
+                           w.work_status, r.fencing_token, w.lease_until AS eligible_at
+                    FROM worker_execution_work_item w
+                    JOIN worker_execution_registration r
+                      ON r.registration_id = w.registration_id
+                    WHERE w.work_status = 'RUNNING'
+                      AND w.lease_until <= UTC_TIMESTAMP(6)
+                    ORDER BY w.lease_until, w.work_item_id
+                    LIMIT 1
+                    FOR UPDATE SKIP LOCKED
+                    """);
+            Candidate candidate = java.util.stream.Stream.of(ready, expiredClaimed, expiredRunning)
+                    .filter(Objects::nonNull)
+                    .min(Comparator.comparing(Candidate::eligibleAt)
+                            .thenComparingLong(Candidate::workItemId))
+                    .orElse(null);
             if (candidate == null) return null;
+            BigInteger generation = candidate.previousGeneration().toBigIntegerExact();
+            if (generation.compareTo(MAX_JAVA_GENERATION) >= 0) {
+                throw new IllegalStateException("WORKER_CLAIM_GENERATION_EXHAUSTED");
+            }
+            BigInteger fencing = candidate.fencingToken().toBigIntegerExact();
+            if (fencing.signum() <= 0 || fencing.compareTo(MAX_JAVA_GENERATION) > 0) {
+                throw new IllegalStateException("WORKER_FENCING_TOKEN_OUT_OF_RANGE");
+            }
+            long previousGeneration = generation.longValueExact();
+            long fencingToken = fencing.longValueExact();
             String claimToken = UUID.randomUUID().toString();
             int changed = jdbc.update("""
                     UPDATE worker_execution_work_item
@@ -97,7 +116,7 @@ public class WorkerExecutionClaimRepository {
                               AND lease_until <= UTC_TIMESTAMP(6))
                       )
                     """, claimToken, runnerId, leaseMicros, candidate.workItemId(),
-                    candidate.previousStatus(), candidate.previousGeneration());
+                    candidate.previousStatus(), previousGeneration);
             if (changed != 1) {
                 throw new IllegalStateException("WORKER_EXECUTION_CLAIM_LOST");
             }
@@ -106,7 +125,7 @@ public class WorkerExecutionClaimRepository {
                     SELECT lease_until FROM worker_execution_work_item WHERE work_item_id = ?
                     """, (rs, rowNum) -> rs.getTimestamp(1).toInstant(), candidate.workItemId());
             return new Claim(candidate.workItemId(), candidate.taskId(), candidate.attemptId(),
-                    candidate.fencingToken(), candidate.previousGeneration() + 1,
+                    fencingToken, previousGeneration + 1,
                     claimToken, runnerId, leaseUntil);
         });
     }
@@ -174,6 +193,20 @@ public class WorkerExecutionClaimRepository {
         }
     }
 
+    private Candidate findCandidate(String sql) {
+        return jdbc.query(sql, rs -> {
+            if (!rs.next()) return null;
+            return new Candidate(
+                    rs.getLong("work_item_id"),
+                    rs.getString("task_id"),
+                    rs.getString("attempt_id"),
+                    rs.getBigDecimal("claim_generation"),
+                    rs.getString("work_status"),
+                    rs.getBigDecimal("fencing_token"),
+                    rs.getTimestamp("eligible_at").toInstant());
+        });
+    }
+
     private static long toPositiveMicros(Duration duration) {
         if (duration == null || duration.isZero() || duration.isNegative()) {
             throw new IllegalArgumentException("INVALID_CLAIM_LEASE_DURATION");
@@ -196,7 +229,8 @@ public class WorkerExecutionClaimRepository {
     }
 
     private record Candidate(long workItemId, String taskId, String attemptId,
-                             long previousGeneration, String previousStatus, long fencingToken) {}
+                             BigDecimal previousGeneration, String previousStatus,
+                             BigDecimal fencingToken, Instant eligibleAt) {}
 
     public record Claim(long workItemId, String taskId, String attemptId, long fencingToken,
                         long claimGeneration, String claimToken, String runnerId,
