@@ -436,7 +436,7 @@ PREPARED 记录必须可恢复：进程重启后按 publicationId 查询其状�
 2. 本轮已为 Platform Management 增加独立 platform_management_db、platform_management_app、DataSource 和 Flyway 依赖；这只建立持久化连接基础，不代表发布控制业务表已迁移。init 脚本负责全新数据卷初始化，upgrade 脚本用于已有数据卷的显式幂等补齐。
 3. MySQL 初始化脚本通过环境变量注入账号密码，并限制为本地允许字符集；CI 使用一次性凭证验证账号连接。
 4. Redis、Doris 尚未加入当前开发 Compose；当前仓库没有在本专项证据中确认 Doris 精确目标版本或运行实例。
-5. Dataset Publication Control 业务 Schema/迁移、Doris Adapter 和实际发布验证仍未实现。
+5. Dataset Publication Control 的 V1 核心表、Write Intent 创建和 Published Pointer 最小发布接口已进入工程实现；Output Manifest V1 Parser、Resolver 端口及 Manifest Registration 服务/内部接口已提交代码，尚待本地 Maven 验证和集成验收。真实存储 Resolver 与 Attempt 物理定位策略尚未接入；Manifest Registration 默认关闭，启用时必须提供两项真实适配 Bean，否则应用装配失败。Doris Adapter、Validation、Dataset Version 创建和完整端到端发布仍未实现。
 
 因此下一阶段实施前置顺序为：
 1. 使用 Compose 显式 upgrade 脚本为已有 MySQL 数据卷补齐 U03 Schema/账号（全新数据卷由 init 脚本初始化）；由 CI 验证初始化和 upgrade 幂等性、账号连接及服务启动。
@@ -448,7 +448,8 @@ PREPARED 记录必须可恢复：进程重启后按 publicationId 查询其状�
 
 ## 13. 版本记录
 | V1.1 | Proposed / 未实现 | 增加 MySQL 逻辑持久化模型、事务边界、Doris 物理版本隔离候选与验证矩阵 |
-| V1.2 | Proposed / 未实现 | 接入 U03 独立 MySQL Schema/账号、DataSource、Flyway 与新旧数据卷初始化/升级路径 |
+| V1.2 | Partially implemented | 接入 U03 独立 MySQL Schema/账号、DataSource、Flyway 与新旧数据卷初始化/升级路径 |
+| V1.3 | Implementation submitted / pending verification | Output Manifest V1 Parser、Manifest Registration 内部接口、事务内原子登记、不可变幂等和存储对象版本持久化 |
 
 
 | 版本 | 状态 | 说明 |
@@ -519,3 +520,14 @@ Manifest 的 `manifestVersion` 对应持久化字段 `manifest_schema_version`�
 - `physicalLocator` 是受控物理定位符，不是任意 URL。解析器必须调用显式注入的 `AttemptPhysicalLocatorValidator`，由对应存储策略同时验证受支持的定位符协议/格式及 `taskId + attemptId + fencingToken` 命名空间归属。
 - 未配置物理定位校验策略、定位符协议不受支持、属于其他 Attempt 或无法确定归属时，一律拒绝解析；不得提供默认放行策略。具体定位符语法由后续物理存储适配设计定义，不在通用 Manifest Schema 中写死。
 - Parser 只执行原始正文的 UTF-8/JSON、必填字段、长度/ASCII、摘要格式、非负计数、成员唯一性、Schema 版本、执行身份和策略委托校验；不计算正文摘要、不访问数据库、不读取物理对象。
+
+
+### 14.7 Manifest Registration 工程落地边界
+
+- 内部接口：`POST /internal/write-intents/{writeIntentId}/manifest`。请求只包含 `manifestRef`、`manifestDigest` 和 `actorId`；禁止由客户端直接提交 Manifest 成员明细。
+- 能力开关：`platform.publication.manifest-registration.enabled`，默认关闭。启用时必须同时装配真实 `OutputManifestResolver` 和 `AttemptPhysicalLocatorValidator`；缺少任一依赖时应用启动失败。不得将测试 Fake 注册为生产实现。
+- 登记服务在事务外读取 Intent、查询 Task Control Accepted Result、读取 Resolver 原始正文、计算摘要并调用 Parser；进入事务后锁定 Intent，复核执行绑定和状态。
+- 本地事务写入 `dataset_output_manifest`、`dataset_manifest_object`、`dataset_publication_state_transition`，并将 Intent 从 `READY_TO_PUBLISH` 推进到 `OUTPUT_REGISTERED`。状态更新、成员插入或审计任一步失败，全部回滚。
+- Resolver 提供的可选存储对象版本通过新增 Flyway V5 列 `dataset_output_manifest.storage_object_version` 保存，并纳入幂等重试比较。
+- 相同 Intent、Manifest ID、原始正文摘要、引用、Schema 版本、存储对象版本和成员数量重试时返回既有登记；任何差异均拒绝覆盖并返回 `MANIFEST_IMMUTABLE_CONFLICT`。
+- 本阶段不执行 Validation，不创建 Dataset Version/Publication，不修改 Published Pointer，不访问 Doris。代码提交不等于验收通过；构建、数据库迁移和集成测试结果必须以实际执行证据记录。
