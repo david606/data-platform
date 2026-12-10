@@ -52,10 +52,6 @@ public class ClaimAwareExecutionResultService {
     ) {
         validate(claim, request);
         String outcome = request.outcome().toUpperCase();
-        LocalWorkerOutputWriter.OutputArtifact artifact = "SUCCEEDED".equals(outcome)
-                ? outputWriter.persistForClaim(claim.taskId(), claim.attemptId(),
-                    claim.fencingToken(), claim.claimGeneration(), request.outputContent())
-                : null;
         String requestHash = sha256(canonicalRequest(claim, request, outcome));
 
         return transactions.execute(status -> {
@@ -99,7 +95,14 @@ public class ClaimAwareExecutionResultService {
                 if (existing != null
                         && existing.requestHash().equals(requestHash)
                         && existing.eventId().equals(work.resultEventId())) {
-                    return submission(existing.eventId(), "DUPLICATE", outcome, artifact);
+                    // Recreate/verify the immutable artifact only after the stored request
+                    // digest proves this is an exact retry; conflicting content must not
+                    // reach the filesystem writer.
+                    LocalWorkerOutputWriter.OutputArtifact duplicateArtifact = "SUCCEEDED".equals(outcome)
+                            ? outputWriter.persistForClaim(claim.taskId(), claim.attemptId(),
+                                claim.fencingToken(), claim.claimGeneration(), request.outputContent())
+                            : null;
+                    return submission(existing.eventId(), "DUPLICATE", outcome, duplicateArtifact);
                 }
                 throw new ExecutionResultService.ExecutionConflictException(
                         "EXECUTION_RESULT_CONFLICT");
@@ -118,6 +121,15 @@ public class ClaimAwareExecutionResultService {
                 throw new WorkerExecutionClaimRepository.ClaimFencedException(
                         "WORKER_EXECUTION_CLAIM_FENCED");
             }
+
+            // File writes are not part of the MySQL transaction. They are deliberately
+            // performed only after the locked Work Item and current Claim have passed
+            // validation; a rollback may leave an isolated orphan generation, never a
+            // committed result or a reusable pointer.
+            LocalWorkerOutputWriter.OutputArtifact artifact = "SUCCEEDED".equals(outcome)
+                    ? outputWriter.persistForClaim(claim.taskId(), claim.attemptId(),
+                        claim.fencingToken(), claim.claimGeneration(), request.outputContent())
+                    : null;
 
             String eventId = UUID.randomUUID().toString();
             Instant now = Instant.now();
