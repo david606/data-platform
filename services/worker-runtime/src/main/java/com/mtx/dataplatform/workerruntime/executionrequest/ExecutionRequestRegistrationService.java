@@ -2,13 +2,11 @@ package com.mtx.dataplatform.workerruntime.executionrequest;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mtx.dataplatform.contracts.TaskExecutionRequestedPayload;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.security.MessageDigest;
-import java.time.Instant;
 import java.util.HexFormat;
 
 /**
@@ -44,7 +42,7 @@ public class ExecutionRequestRegistrationService {
         var existingAttempt = jdbc.query("""
                 SELECT event_id FROM worker_execution_registration
                 WHERE task_id = ? AND attempt_id = ?
-                """, rs -> rs.next() ? new ExistingAttempt(rs.getString(1)) : null,
+                """, rs -> rs.next() ? rs.getString(1) : null,
                 payload.taskId(), payload.attemptId());
         if (existingAttempt != null) {
             quarantine(topic, partition, offset, eventId,
@@ -103,8 +101,6 @@ public class ExecutionRequestRegistrationService {
             throw new IllegalStateException("SHA256_UNAVAILABLE", exception);
         }
     }
-
-    private record ExistingAttempt(String eventId) {}
 
     public enum RegistrationOutcome { REGISTERED, DUPLICATE, QUARANTINED }
 }

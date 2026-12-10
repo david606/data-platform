@@ -8,6 +8,7 @@ import org.apache.kafka.clients.admin.AdminClientConfig;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.header.Headers;
 import org.apache.kafka.common.header.internals.RecordHeader;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -143,6 +144,7 @@ class TaskExecutionRequestedKafkaConsumerIntegrationTest {
         try {
             var record = new org.apache.kafka.clients.consumer.ConsumerRecord<>(
                     TOPIC, 0, 999_999L, message.taskId(), message.bytes());
+            addRequiredHeaders(record.headers(), message);
             var acknowledgment = mock(org.springframework.kafka.support.Acknowledgment.class);
 
             assertThatThrownBy(() -> listener.consume(record, acknowledgment))
@@ -185,13 +187,17 @@ class TaskExecutionRequestedKafkaConsumerIntegrationTest {
 
     private org.apache.kafka.clients.producer.RecordMetadata send(Message message) throws Exception {
         var record = new ProducerRecord<String, byte[]>(TOPIC, message.taskId(), message.bytes());
-        record.headers().add(new RecordHeader("eventId", message.eventId().getBytes(StandardCharsets.UTF_8)));
-        record.headers().add(new RecordHeader("eventType", "task.execution.requested".getBytes(StandardCharsets.UTF_8)));
-        record.headers().add(new RecordHeader("schemaVersion", "1".getBytes(StandardCharsets.UTF_8)));
-        record.headers().add(new RecordHeader("correlationId", message.correlationId().getBytes(StandardCharsets.UTF_8)));
-        record.headers().add(new RecordHeader("content-type",
-                "application/json; charset=utf-8".getBytes(StandardCharsets.UTF_8)));
+        addRequiredHeaders(record.headers(), message);
         return kafkaTemplate.send(record).get(10, TimeUnit.SECONDS).getRecordMetadata();
+    }
+
+    private static void addRequiredHeaders(Headers headers, Message message) {
+        headers.add(new RecordHeader("eventId", message.eventId().getBytes(StandardCharsets.UTF_8)));
+        headers.add(new RecordHeader("eventType", "task.execution.requested".getBytes(StandardCharsets.UTF_8)));
+        headers.add(new RecordHeader("schemaVersion", "1".getBytes(StandardCharsets.UTF_8)));
+        headers.add(new RecordHeader("correlationId", message.correlationId().getBytes(StandardCharsets.UTF_8)));
+        headers.add(new RecordHeader("content-type",
+                "application/json; charset=utf-8".getBytes(StandardCharsets.UTF_8)));
     }
 
     private void awaitCount(String sql, Object value, int expected) throws Exception {
