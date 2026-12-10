@@ -9,9 +9,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -24,6 +28,9 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * <pre>
@@ -32,6 +39,7 @@ import static org.mockito.Mockito.when;
  * 1. 使用真实 MySQL/Flyway 表结构，Task Control、Resolver 和物理定位策略通过测试替身隔离。
  * 2. 验证远程预检失败或摘要错误时不留下部分登记。
  * 3. 验证同一正文重试幂等，不同正文不能覆盖已登记 Manifest。
+ * 4. HTTP 冲突用例复用本类 Spring Boot 测试上下文，用 MockMvc 验证 Controller 映射，不另建 Web 环境。
  * </pre>
  */
 @ActiveProfiles("test")
@@ -52,6 +60,9 @@ class ManifestRegistrationIntegrationTest {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private WebApplicationContext webApplicationContext;
 
     @MockitoBean
     private TaskControlAcceptedExecutionResultClient taskControlClient;
@@ -206,6 +217,71 @@ class ManifestRegistrationIntegrationTest {
                 """, Integer.class, "manifest-" + datasetId)).isEqualTo(1);
     }
 
+    /**
+     * <pre>
+     * 验证 HTTP 层拒绝用不同内容替换已登记 Manifest
+     * 用途：确认 Controller 将不可变冲突映射为 HTTP 409 和 MANIFEST_IMMUTABLE_CONFLICT。
+     * 1. 使用本用例新建的 Write Intent，不读取本地联调已经登记的数据。
+     * 2. 首次 POST 登记 Manifest A；随后同一 manifestRef 的 Resolver 改为 Manifest B。
+     * 3. Manifest B 使用不同 manifestId、不同成员版本，并提交 B 的正确 SHA-256。
+     * 4. 冲突后主记录、成员、Intent 状态和登记迁移必须仍保持为 A。
+     * </pre>
+     */
+    @Test
+    void shouldReturnHttpConflictWhenDifferentManifestReplacesRegisteredContent() throws Exception {
+        String manifestAId = "manifest-" + datasetId;
+        // 当前测试环境没有独立 MockMvc Bean；直接复用 Spring Boot 4 集成测试的 WebApplicationContext。
+        MockMvc mockMvc = MockMvcBuilders.webAppContextSetup(webApplicationContext).build();
+
+        mockMvc.perform(post("/internal/write-intents/{writeIntentId}/manifest", writeIntentId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(registrationRequestJson(sha256(body))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.manifestId").value(manifestAId))
+                .andExpect(jsonPath("$.status").value("OUTPUT_REGISTERED"));
+
+        String manifestBId = "manifest-b-" + datasetId;
+        String manifestB = manifestBody(manifestBId, "orders-v2");
+        when(manifestResolver.resolve(manifestRef)).thenReturn(
+                new ResolvedOutputManifest(manifestB.getBytes(StandardCharsets.UTF_8), "generation-18")
+        );
+
+        mockMvc.perform(post("/internal/write-intents/{writeIntentId}/manifest", writeIntentId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(registrationRequestJson(sha256(manifestB))))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("MANIFEST_IMMUTABLE_CONFLICT"));
+
+        // 不可变性：第二次请求不得替换已登记 Manifest，数据库仍只保留 A 的主记录和成员。
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM dataset_output_manifest WHERE write_intent_id = ?
+                """, Integer.class, writeIntentId)).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT manifest_id FROM dataset_output_manifest WHERE write_intent_id = ?
+                """, String.class, writeIntentId)).isEqualTo(manifestAId);
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM dataset_manifest_object
+                WHERE manifest_id IN (
+                    SELECT manifest_id FROM dataset_output_manifest WHERE write_intent_id = ?
+                )
+                """, Integer.class, writeIntentId)).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT physical_object_version FROM dataset_manifest_object WHERE manifest_id = ?
+                """, String.class, manifestAId)).isEqualTo("orders-v1");
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM dataset_manifest_object WHERE manifest_id = ?
+                """, Integer.class, manifestBId)).isZero();
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT status FROM dataset_write_intent WHERE write_intent_id = ?
+                """, String.class, writeIntentId)).isEqualTo("OUTPUT_REGISTERED");
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM dataset_publication_state_transition
+                WHERE aggregate_type = 'WRITE_INTENT' AND aggregate_id = ?
+                  AND from_state = 'READY_TO_PUBLISH' AND to_state = 'OUTPUT_REGISTERED'
+                  AND reason_code = 'OUTPUT_MANIFEST_REGISTERED'
+                """, Integer.class, writeIntentId)).isEqualTo(1);
+    }
+
     @Test
     void shouldRejectWorkerReferenceDifferentFromIntentSnapshotBeforeStorageRead() {
         assertThatThrownBy(() -> registrationService.register(
@@ -219,6 +295,12 @@ class ManifestRegistrationIntegrationTest {
         return new ManifestRegistrationService.RegisterManifestCommand(
                 writeIntentId, manifestRef, digest, "manifest-integration-test"
         );
+    }
+
+    private String registrationRequestJson(String digest) {
+        return """
+                {"manifestRef":"%s","manifestDigest":"%s","actorId":"manifest-integration-test"}
+                """.formatted(manifestRef, digest).trim();
     }
 
     private AcceptedExecutionResult acceptedResult(String outcome) {
