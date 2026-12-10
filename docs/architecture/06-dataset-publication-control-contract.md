@@ -57,7 +57,7 @@ Dataset Publication Control 首期提议作为 U03 Platform Management 内的独
 |---|---|---|
 | `OPEN` | Write Intent 已创建，执行身份及已接受执行结果快照已固定，等待输出 Manifest；不表示 Manifest 已登记或数据已验证 | `OUTPUT_REGISTERED`、`ABORTED` |
 | `OUTPUT_REGISTERED` | Manifest 已登记且不可变，等待发布前验证 | `VALIDATING`、`ABORTED` |
-| `VALIDATING` | 正在执行发布前验证 | `READY_TO_PUBLISH`、`REJECTED`、`OUTPUT_REGISTERED` |
+| `VALIDATING` | 正在执行发布前验证 | `READY_TO_PUBLISH`、`REJECTED`、`OUTPUT_REGISTERED`、`ABORTED` |
 | `READY_TO_PUBLISH` | 全部必需验证通过，且已固定明确的 PASSED Validation Run，等待发布准备 | `PUBLISHING`、`CONFLICTED`、`ABORTED` |
 | `PUBLISHING` | 正在执行 CAS 发布提交 | `PUBLISHED`、`CONFLICTED`、`FAILED_RETRYABLE`、`FAILED_FINAL` |
 | `FAILED_RETRYABLE` | 可恢复的发布控制/适配器故障，且已证明 Published Pointer 原子提交未完成 | `PUBLISHING`、`ABORTED` |
