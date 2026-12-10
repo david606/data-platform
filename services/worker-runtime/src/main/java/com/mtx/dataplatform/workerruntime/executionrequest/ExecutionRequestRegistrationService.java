@@ -5,6 +5,7 @@ import com.mtx.dataplatform.contracts.TaskExecutionRequestedPayload;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.security.MessageDigest;
@@ -24,7 +25,7 @@ public class ExecutionRequestRegistrationService {
         this.objectMapper = objectMapper;
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public RegistrationOutcome register(
             String eventId, String eventType, int schemaVersion, String correlationId,
             String topic, int partition, long offset, byte[] rawMessage,
@@ -76,7 +77,7 @@ public class ExecutionRequestRegistrationService {
             // only after verifying that the winner committed the complete registration.
             var committedDigest = jdbc.query("""
                     SELECT payload_sha256 FROM worker_execution_request_inbox
-                    WHERE event_id = ? FOR UPDATE
+                    WHERE event_id = ?
                     """, rs -> rs.next() ? rs.getString(1) : null, eventId);
             if (committedDigest == null) {
                 // A different unique constraint (for example, a task/attempt collision)
@@ -131,7 +132,7 @@ public class ExecutionRequestRegistrationService {
                        w.attempt_id AS work_item_attempt_id, w.registration_id AS work_item_registration_id
                 FROM worker_execution_registration r
                 LEFT JOIN worker_execution_work_item w ON w.registration_id = r.registration_id
-                WHERE r.event_id = ? FOR UPDATE
+                WHERE r.event_id = ?
                 """, eventId);
         if (rows.size() != 1) {
             throw new IllegalStateException("EXECUTION_REQUEST_DUPLICATE_REGISTRATION_INCOMPLETE");
