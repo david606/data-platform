@@ -377,15 +377,13 @@ class TaskExecutionRequestedKafkaConsumerIntegrationTest {
         assertThatThrownBy(() -> insertWorkItemWithIdentity(
                 first.taskId(), first.attemptId(), second.registrationId(),
                 "READY", 0, null, null, null, null, null, null, null))
-                .isInstanceOf(org.springframework.jdbc.UncategorizedSQLException.class)
-                .satisfies(this::assertWorkItemCheckConstraintViolation);
+                .isInstanceOf(org.springframework.dao.DuplicateKeyException.class);
 
         // A distinct task/attempt pair ensures this failure is the registration_id unique key.
         assertThatThrownBy(() -> insertWorkItemWithIdentity(
                 second.taskId(), second.attemptId(), first.registrationId(),
                 "READY", 0, null, null, null, null, null, null, null))
-                .isInstanceOf(org.springframework.jdbc.UncategorizedSQLException.class)
-                .satisfies(this::assertWorkItemCheckConstraintViolation);
+                .isInstanceOf(org.springframework.dao.DuplicateKeyException.class);
 
         assertThat(countWorkItem(first)).isEqualTo(1);
         assertThat(countWorkItem(second)).isZero();
