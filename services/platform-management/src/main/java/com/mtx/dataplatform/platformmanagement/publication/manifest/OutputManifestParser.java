@@ -1,9 +1,9 @@
 package com.mtx.dataplatform.platformmanagement.publication.manifest;
 
-import tools.jackson.core.JsonFactory;
 import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -28,11 +28,9 @@ import java.util.Set;
  */
 public final class OutputManifestParser {
 
-    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper(
-            JsonFactory.builder()
-                    .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
-                    .build()
-    );
+    private static final ObjectMapper OBJECT_MAPPER = JsonMapper.builder()
+            .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+            .build();
     private static final String DIGEST_PATTERN = "[0-9a-fA-F]{64}";
     private static final String SUPPORTED_MANIFEST_VERSION = "1";
 
