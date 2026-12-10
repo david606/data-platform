@@ -11,7 +11,6 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -35,6 +34,7 @@ public final class OutputManifestParser {
                     .build()
     );
     private static final String DIGEST_PATTERN = "[0-9a-fA-F]{64}";
+    private static final String SUPPORTED_MANIFEST_VERSION = "1";
 
     private final AttemptPhysicalLocatorValidator physicalLocatorValidator;
 
@@ -83,6 +83,9 @@ public final class OutputManifestParser {
 
         String manifestId = requiredText(root, "manifestId", 64);
         String manifestVersion = requiredText(root, "manifestVersion", 128);
+        if (!SUPPORTED_MANIFEST_VERSION.equals(manifestVersion)) {
+            throw invalid("Unsupported manifestVersion: " + manifestVersion);
+        }
         String taskId = requiredText(root, "taskId", 64);
         String attemptId = requiredText(root, "attemptId", 64);
         long fencingToken = requiredNonNegativeLong(root, "fencingToken", false);
@@ -173,7 +176,7 @@ public final class OutputManifestParser {
         if (value == null || !value.isTextual()) {
             throw invalid(field + " must be a string");
         }
-        String text = value.stringValue();
+        String text = value.textValue();
         if (text.isBlank()) {
             throw invalid(field + " must not be blank");
         }
