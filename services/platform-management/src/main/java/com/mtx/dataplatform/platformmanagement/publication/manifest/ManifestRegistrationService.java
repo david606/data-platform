@@ -13,6 +13,7 @@ import org.springframework.web.client.RestClientException;
 
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.HexFormat;
@@ -103,6 +104,11 @@ public class ManifestRegistrationService {
         validateAcceptedResult(intent, accepted);
 
         ResolvedOutputManifest resolved = manifestResolver.resolve(command.manifestRef());
+        if (resolved.objectVersion() != null
+                && (resolved.objectVersion().length() > 512
+                || !StandardCharsets.US_ASCII.newEncoder().canEncode(resolved.objectVersion()))) {
+            throw new IllegalArgumentException("Manifest storage object version exceeds ASCII storage constraints");
+        }
         byte[] rawContent = resolved.content();
         byte[] actualDigest = sha256(rawContent);
         byte[] expectedDigest = HexFormat.of().parseHex(command.manifestDigest());
@@ -161,16 +167,16 @@ public class ManifestRegistrationService {
             throw new WriteIntentStateConflictException(command.writeIntentId(), lockedIntent.status());
         }
 
-        LocalDateTime registeredAt = LocalDateTime.now();
         jdbcTemplate.update("""
                 INSERT INTO dataset_output_manifest (
-                    manifest_id, write_intent_id, manifest_ref, manifest_digest,
+                    manifest_id, write_intent_id, manifest_ref, storage_object_version, manifest_digest,
                     manifest_schema_version, member_count, registered_at
-                ) VALUES (?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6))
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6))
                 """,
                 manifest.manifestId(),
                 lockedIntent.writeIntentId(),
                 command.manifestRef(),
+                objectVersion,
                 manifestDigest,
                 manifest.manifestVersion(),
                 manifest.members().size()
@@ -266,7 +272,7 @@ public class ManifestRegistrationService {
             String objectVersion
     ) {
         List<StoredManifest> rows = jdbcTemplate.query("""
-                SELECT manifest_id, manifest_ref, manifest_digest,
+                SELECT manifest_id, manifest_ref, storage_object_version, manifest_digest,
                        manifest_schema_version, member_count, registered_at
                 FROM dataset_output_manifest
                 WHERE write_intent_id = ?
@@ -274,6 +280,7 @@ public class ManifestRegistrationService {
                 (rs, rowNum) -> new StoredManifest(
                         rs.getString("manifest_id"),
                         rs.getString("manifest_ref"),
+                        rs.getString("storage_object_version"),
                         rs.getBytes("manifest_digest"),
                         rs.getString("manifest_schema_version"),
                         rs.getInt("member_count"),
@@ -287,6 +294,7 @@ public class ManifestRegistrationService {
         StoredManifest stored = rows.getFirst();
         boolean same = stored.manifestId().equals(manifest.manifestId())
                 && stored.manifestRef().equals(command.manifestRef())
+                && Objects.equals(stored.storageObjectVersion(), objectVersion)
                 && MessageDigest.isEqual(stored.manifestDigest(), manifestDigest)
                 && stored.schemaVersion().equals(manifest.manifestVersion())
                 && stored.memberCount() == manifest.members().size();
@@ -303,7 +311,7 @@ public class ManifestRegistrationService {
                 stored.memberCount(),
                 OUTPUT_REGISTERED,
                 stored.registeredAt(),
-                objectVersion
+                stored.storageObjectVersion()
         );
     }
 
@@ -418,8 +426,11 @@ public class ManifestRegistrationService {
         requireText(command.actorId(), "actorId");
         if (command.writeIntentId().length() > 64
                 || command.manifestRef().length() > 512
-                || command.actorId().length() > 64) {
-            throw new IllegalArgumentException("Manifest registration request field exceeds storage length");
+                || command.actorId().length() > 64
+                || !StandardCharsets.US_ASCII.newEncoder().canEncode(command.writeIntentId())
+                || !StandardCharsets.US_ASCII.newEncoder().canEncode(command.manifestRef())
+                || !StandardCharsets.US_ASCII.newEncoder().canEncode(command.actorId())) {
+            throw new IllegalArgumentException("Manifest registration request fields must fit ASCII storage constraints");
         }
         if (command.manifestDigest() == null || !command.manifestDigest().matches(SHA_256_PATTERN)) {
             throw new IllegalArgumentException("manifestDigest must be a 64-character SHA-256 hex value");
@@ -499,6 +510,7 @@ public class ManifestRegistrationService {
     private record StoredManifest(
             String manifestId,
             String manifestRef,
+            String storageObjectVersion,
             byte[] manifestDigest,
             String schemaVersion,
             int memberCount,
