@@ -27,7 +27,7 @@ Worker Runtime 已经实现执行请求 Kafka 消费、Inbox 幂等、执行授�
 
 ### 3.1 职责与数据所有权
 
-- Task Control 是 Task、Attempt、全局状态、执行权授予/撤销和结果接受的唯一权威，规则以 ADR-0004 为准。
+- Task Control 是 Task、Attempt、全局状态、执行权授予/撤销和结果接受的唯一权威；具体结果裁决规则以经批准的 ADR-0004 为准。在 ADR-0004 获批前，本 ADR 不定义或替代其尚未冻结的全局裁决细则。
 - Worker Runtime 只拥有自身的执行登记、执行工作项、领取状态和本地运行诊断；不得访问或修改 Task Control 数据库，不得自行创建、重分配或终结全局 Task/Attempt。
 - Worker Runtime 仅在自己的数据库内管理 Runner Claim。Runner Claim 不等同于 Task Control 执行租约，也不授予新的全局执行权。
 - Kafka Listener 只负责验证消息、幂等登记及持久化执行工作项，不执行 Pipeline，不在 Listener 线程内等待长任务。
@@ -105,8 +105,8 @@ Claim 的具体 SQL、隔离级别、索引、批量大小和并发压测结果�
 
 仅在完成时检查 Claim Token 不足以阻止旧 Runner 在接管后继续写外部存储。因此提议：
 
-- 执行输出在物理上按 `taskId + attemptId` 隔离；为隔离同一 Attempt 内不同 Runner Claim 的并发副作用，暂存写入还应能区分 Claim Generation，或采用具有等价隔离保证的写入协议。
-- Output Writer 在接受写入、登记输出对象和生成最终 Manifest 时，必须校验当前本地 Claim Generation。
+- 执行输出在物理上至少按 `taskId + attemptId + Claim Generation` 隔离，或采用经验证具有等价隔离保证的写入协议。不同 Generation 不得共享可覆盖的输出对象或 Manifest 路径。当前 `LocalWorkerOutputWriter` 只按 `taskId + attemptId + Task Control fencingToken` 组织路径，尚不满足此要求，Runner 实施时必须扩展写入接口和物理命名空间。
+- Output Writer 必须把 Claim Generation 纳入输出对象与 Manifest 身份；Worker 数据库中的最终结果登记事务还必须以当前 Work Item 状态、Claim Generation/Token 为条件执行。由于文件/对象存储写入与 MySQL 事务无法天然原子提交，允许旧 Generation 留下不可变、不可引用的孤儿暂存对象，但旧 Generation 绝不能登记有效 Manifest 引用或写入结果 Outbox。外部写入目标若支持服务端 fencing，应在写入端校验单调递增 Generation；否则必须使用 Generation 独立命名空间及幂等/隔离协议。
 - 最终 Manifest 只能由当前有效 Claim 生成并登记；旧 Claim 的输出即使物理存在，也不能被登记为本次有效执行结果或进入发布流程。
 - 写入适配器不能提供 Claim 校验或物理隔离能力时，不得假定数据库状态检查可以撤销已经发生的外部副作用；该适配器必须提供独立的幂等/隔离保证，或暂不允许用于可重试的并发执行。
 - Task Control 的全局 `fencingToken` 仍由 Publication Control 按 ADR-0005/ADR-0004 相关规则核对；Worker 本地 Claim Generation 不取代该校验。
@@ -127,10 +127,10 @@ Claim 的具体 SQL、隔离级别、索引、批量大小和并发压测结果�
 
 - Work Item、当前 Claim Generation 和执行状态必须持久化，不能只保存在 Runner 内存队列。
 - 进程重启后，Runner 从数据库重新发现 `READY` 工作及符合接管条件的未完成工作；不得仅依赖 Kafka 重放来恢复已经登记的任务。
-- `RESULT_REPORTED` 不得重新调用 Executor；应依赖现有 Outbox Publisher 恢复尚未发布的结果事件。
+- `RESULT_REPORTED` 不得重新调用 Executor；应依赖现有 Outbox Publisher 恢复尚未发布的结果事件。将 Work Item 置为 `RESULT_REPORTED`、写入 Worker Execution Result 和对应 Outbox 必须在同一个 Worker 本地数据库事务中完成，并在该事务内再次校验当前 Claim Generation/Token。
 - 对 `CLAIMED/RUNNING` 工作的恢复必须经过租约与 Claim 接管协议，不能简单将所有记录重置为 `READY`。
 - 重启恢复不自动创建新的 Task Attempt；是否重新执行同一 Attempt、如何处理不可恢复的执行器现场，以及何时向 Task Control 报告失败，须遵守 Task Control 授权并由后续策略定义。
-- 若 Executor 无法安全恢复中断现场，必须采用可证明的重新执行隔离或报告受控失败，不能静默假定执行从断点继续。
+- Runner/Executor 调用语义按至少一次（at-least-once）设计，不承诺 exactly-once 物理执行。租约接管和进程恢复可能导致同一 Attempt 被再次调用；若 Executor 无法安全恢复中断现场，必须采用可证明的重新执行隔离、幂等键/幂等副作用协议，或报告受控失败，不能静默假定执行从断点继续。
 
 ### 3.9 Executor SPI 与扩展边界
 
@@ -185,9 +185,51 @@ Executor 不应直接获得 Worker Repository、Task Control 数据库连接或�
 10. 执行成功/失败报告经过现有 Outbox 发布路径，Worker 不直接修改 Task Control 全局状态。
 11. 使用真实 MySQL 进行并发 Claim、租约接管、旧 Claim fencing、事务回滚和进程重启集成测试；不能仅以 Mockito 测试替代。
 12. 使用可控的模拟 Executor 完成端到端闭环，并证明新增 Executor 不需要修改 Runner 核心调度代码。
+13. 模拟在外部输出写入后、结果数据库事务前发生 Claim 接管；旧 Generation 可以留下不可引用的孤儿对象，但不得登记有效 Manifest、Worker Result 或 Outbox。
+14. 验证 `RESULT_REPORTED`、Worker Execution Result 与 Outbox 在同一事务中提交；任一写入失败时全部回滚，且旧 Claim 无法完成该事务。
+15. 验证 Executor 至少一次调用语义：执行期间进程崩溃后可能再次调用时，幂等/隔离约束能够阻止重复副作用污染当前有效输出。
 
 ## 7. 评审记录
 
 - 当前状态：Proposed，尚未批准。
 - 批准人、批准日期和评审结论：待项目负责人确认。
 - 本 ADR 仅提出 Worker Runtime Claim 与 Runner 生命周期边界；租约数值、重试策略、取消协议及 Executor 插件实现继续独立评审。
+
+## 8. 架构评审补充与实施门禁
+
+本节记录对当前代码基线的评审结论，是本 ADR 后续实施拆分的约束补充；不代表 ADR 已获批准。
+
+### 8.1 当前代码差距
+
+1. 当前 `LocalWorkerOutputWriter.persist(taskId, attemptId, fencingToken, outputContent)` 不接收 Worker Claim Generation，输出路径按 Task Control fencingToken 命名。同一 Attempt 内发生 Runner Claim 接管时，无法凭现有路径隔离两个 Runner 的物理输出。
+2. 当前 `ExecutionResultService.submit(...)` 不接收 Worker Claim 凭证，也不核验 Work Item 当前 Generation。其文件写入发生在结果数据库事务之前，不能据此证明调用者在输出写入或结果登记时仍持有 Claim。
+3. 当前 Worker Execution Result 与 Outbox 在一个事务中提交，但未来 Work Item 状态尚不存在；实施时必须把 Work Item 的 `RESULT_REPORTED` 条件更新并入同一事务，不能形成三个事实各自提交的窗口。
+4. 当前 Registration Service 只原子写入 Inbox 和 Registration。新增 Work Item 必须加入同一事务，并保留重复事件与确定性冲突的既有语义。
+5. 当前代码没有可证明的 Executor exactly-once 能力。Runner 接管只保证数据库中单一有效 Claim，不会强制终止暂停或网络隔离中的旧 JVM，也不能撤销已经发出的外部副作用。
+
+### 8.2 结果与输出提交协议的强制边界
+
+- 执行器产出的暂存对象必须按本地 Claim Generation 隔离；Task Control `fencingToken` 仍保留为独立的全局执行权身份，不能拿来代替本地 Generation。
+- 外部对象/文件写入可先于 MySQL 事务发生，但只能产生不可变、Generation 隔离的暂存对象。若后续 Claim 校验失败，该对象只能成为不可引用的孤儿，不能生成可被结果事件引用的有效 Manifest。
+- 最终结果事务必须锁定或条件更新 Work Item，校验状态仍允许提交且 Claim Generation/Token 匹配；同一事务中写入 Execution Result、Outbox，并将 Work Item 更新为 `RESULT_REPORTED`。任何一步失败都必须整体回滚。
+- 不能只在进入 Executor 前校验一次 Claim，也不能只在 Runner 内存中判断 Claim 有效。所有最终状态提交都必须由 Worker 数据库条件更新进行 fencing。
+- 对无法提供服务端 fencing 的外部系统，必须通过每代独立命名空间、不可变对象、幂等操作及“仅当前 Generation 可登记引用”实现隔离。不能声称数据库 Claim 能撤销已发生的外部副作用。
+
+### 8.3 至少一次执行语义
+
+Runner 调用 Executor 按至少一次语义设计。进程崩溃、租约接管或结果提交前失联可能导致相同 Attempt 被再次调用；本地 Claim Generation 解决的是当前写权限和提交权，不是物理执行 exactly-once。Executor 必须声明其副作用幂等性/隔离能力；不具备安全重入能力的执行器，在恢复策略未明确前不得自动重新执行。
+
+### 8.4 依赖 ADR 状态
+
+当前分支中的 ADR-0004 与 ADR-0003 均为 Proposed。ADR-0006 可以提出 Worker 本地机制，但不得将这些 Proposed 文档中的规则表述为已批准的全局执行权裁决或消息重试政策。若后续 ADR-0004 决策发生变化，必须重新核对本 ADR 的结果提交与 Attempt 失效边界。
+
+### 8.5 实施门禁
+
+在上述差距通过设计和测试方案评审前，不进入 Runner 实施。第一批实现设计必须明确：
+
+1. Registration + Inbox + Work Item 的单事务登记边界；
+2. Work Item Claim 的数据库条件与 Generation 单调递增方式；
+3. Generation 隔离的 Output Writer 接口和物理命名空间；
+4. Execution Result + Outbox + Work Item 的单事务完成协议；
+5. 至少一次 Executor 调用下的幂等/隔离约束；
+6. 真实 MySQL 并发与故障注入测试矩阵。
