@@ -1,5 +1,6 @@
 package com.mtx.dataplatform.taskcontrol.execution;
 
+import com.mtx.dataplatform.contracts.TaskExecutionRequestedPayload;
 import com.mtx.dataplatform.contracts.TaskExecutionResultPayload;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -59,28 +60,13 @@ class TaskExecutionInboxServiceIntegrationTest {
         for (String taskId : taskIds) {
             jdbcTemplate.update("DELETE FROM task_execution_result_report WHERE task_id = ?", taskId);
             jdbcTemplate.update("DELETE FROM task_accepted_execution_result WHERE task_id = ?", taskId);
+            // Remove Task-owned execution records before deleting the parent Task.
+            jdbcTemplate.update("DELETE FROM task_execution_request_outbox WHERE task_id = ?", taskId);
+            jdbcTemplate.update("DELETE FROM task_execution_context_snapshot WHERE task_id = ?", taskId);
             jdbcTemplate.update("DELETE FROM task_attempt WHERE task_id = ?", taskId);
             jdbcTemplate.update("DELETE FROM task_instance WHERE task_id = ?", taskId);
         }
     }
-
-    /**
-
-
-     * <pre>
-
-
-     * 验证 Inbox 与 Task 判定原子提交并支持重复投递
-
-
-     * 用途：确认同一事件重投不会重复应用 Task 状态变更。
-
-
-     * </pre>
-
-
-     */
-
 
     @Test
     void shouldCommitInboxAndTaskDecisionTogetherAndDeduplicateRedelivery() {
@@ -107,24 +93,6 @@ class TaskExecutionInboxServiceIntegrationTest {
                 "SELECT COUNT(*) FROM task_accepted_execution_result WHERE task_id = ?",
                 Integer.class, assignment.taskId())).isEqualTo(1);
     }
-
-    /**
-
-
-     * <pre>
-
-
-     * 验证 Retry Claim 与 Inbox 原子完成并隔离旧消费者
-
-
-     * 用途：确认业务事务内校验 Claim Token，接管后的旧消费者不能提交副作用。
-
-
-     * </pre>
-
-
-     */
-
 
     @Test
     void shouldCommitRetryClaimWithInboxAndFenceStaleConsumer() {
@@ -166,24 +134,6 @@ class TaskExecutionInboxServiceIntegrationTest {
                 Integer.class, assignment.taskId())).isEqualTo(1);
     }
 
-    /**
-
-
-     * <pre>
-
-
-     * 验证相同 Event ID 不同消息内容产生冲突
-
-
-     * 用途：确认消息摘要不同不能被当作正常重复事件。
-
-
-     * </pre>
-
-
-     */
-
-
     @Test
     void shouldRejectSameEventIdWithDifferentMessageBytes() {
         TaskExecutionService.TaskAssignment assignment = createTask();
@@ -205,24 +155,6 @@ class TaskExecutionInboxServiceIntegrationTest {
                 "SELECT source_offset FROM task_execution_inbox WHERE event_id = ?",
                 Long.class, eventId)).isEqualTo(20L);
     }
-
-    /**
-
-
-     * <pre>
-
-
-     * 验证 Task 结果校验失败时 Inbox 一并回滚
-
-
-     * 用途：确认业务判定异常不会留下已接受的 Inbox 记录。
-
-
-     * </pre>
-
-
-     */
-
 
     @Test
     void shouldRollbackInboxWhenTaskResultValidationFails() {
@@ -249,46 +181,35 @@ class TaskExecutionInboxServiceIntegrationTest {
     /**
      * <pre>
      * 创建 Inbox 测试 Task
-     * 用途：通过 Task Control 服务生成当前有效 Attempt，供 Inbox 业务处理测试使用。
+     * 用途：提供固定 Pipeline 和输入版本，满足 Task 创建契约并生成执行请求 Outbox。
      * </pre>
      */
     private TaskExecutionService.TaskAssignment createTask() {
-        TaskExecutionService.TaskAssignment assignment =
-                taskExecutionService.createTask("PIPELINE_EXECUTION");
+        var command = new TaskExecutionService.TaskCreationCommand(
+                "PIPELINE_EXECUTION",
+                "task-inbox-test",
+                "v1",
+                List.of(new TaskExecutionRequestedPayload.ImmutableReference(
+                        "input://task-inbox-test", "v1")),
+                List.of(),
+                "task-inbox-test");
+        TaskExecutionService.TaskAssignment assignment = taskExecutionService.createTask(command);
         taskIds.add(assignment.taskId());
         return assignment;
     }
 
-    /**
-     * <pre>
-     * 生成测试 Event ID
-     * 用途：为每个 Inbox 测试事件生成可区分的 UUID 格式标识。
-     * </pre>
-     */
     private String eventId(String suffix) {
         String value = "inbox-" + suffix + "-" + java.util.UUID.randomUUID().toString().replace("-", "");
         eventIds.add(value);
         return value;
     }
 
-    /**
-     * <pre>
-     * 构造成功执行结果 Payload
-     * 用途：根据 Task Assignment 构造身份匹配且包含 Manifest 引用与摘要的成功结果。
-     * </pre>
-     */
     private static TaskExecutionResultPayload success(TaskExecutionService.TaskAssignment assignment) {
         return new TaskExecutionResultPayload(
                 assignment.taskId(), assignment.attemptId(), assignment.fencingToken(),
                 "manifest://" + assignment.taskId(), digest('e'), null, null);
     }
 
-    /**
-     * <pre>
-     * 生成测试 SHA-256 格式摘要
-     * 用途：生成固定长度十六进制测试值，避免测试依赖真实业务数据摘要。
-     * </pre>
-     */
     private static String digest(char value) {
         return String.valueOf(value).repeat(64);
     }

@@ -1,5 +1,6 @@
 package com.mtx.dataplatform.taskcontrol.execution;
 
+import com.mtx.dataplatform.contracts.TaskExecutionRequestedPayload;
 import com.mtx.dataplatform.contracts.TaskExecutionResultPayload;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -41,6 +42,9 @@ class TaskAcceptedExecutionResultQueryServiceIntegrationTest {
         for (String taskId : taskIds) {
             jdbcTemplate.update("DELETE FROM task_execution_result_report WHERE task_id = ?", taskId);
             jdbcTemplate.update("DELETE FROM task_accepted_execution_result WHERE task_id = ?", taskId);
+            // Task-owned rows must be removed before the referenced Task row.
+            jdbcTemplate.update("DELETE FROM task_execution_request_outbox WHERE task_id = ?", taskId);
+            jdbcTemplate.update("DELETE FROM task_execution_context_snapshot WHERE task_id = ?", taskId);
             jdbcTemplate.update("DELETE FROM task_attempt WHERE task_id = ?", taskId);
             jdbcTemplate.update("DELETE FROM task_instance WHERE task_id = ?", taskId);
         }
@@ -49,9 +53,7 @@ class TaskAcceptedExecutionResultQueryServiceIntegrationTest {
     /**
      * <pre>
      * 只返回身份完全匹配的成功凭证
-     * 用途：用途：验证通过正式接收流程创建的成功结果只能按 Task、Attempt、Fencing Token 和 Event ID 完整匹配后查询。。
-     * 1. 先通过正式结果接收逻辑写入 Accepted Result。
-     * 2. 精确身份应查询成功；修改 Event ID 或 Token 均不得返回结果。
+     * 用途：验证通过正式结果接收流程写入的成功结果，必须按完整执行身份匹配后查询。
      * </pre>
      */
     @Test
@@ -89,9 +91,7 @@ class TaskAcceptedExecutionResultQueryServiceIntegrationTest {
     /**
      * <pre>
      * 失败结果仍保持其真实结果语义
-     * 用途：用途：验证已接受的 FAILED 结果仍按失败事实返回，并保留失败分类和安全错误码，不由查询层改变业务语义。。
-     * 1. Task Control 接受 FAILED 后，查询接口返回 FAILED 和安全错误字段。
-     * 2. 查询接口不擅自把失败结果转换为成功或隐藏已接受事实。
+     * 用途：验证已接受的 FAILED 结果保留失败分类和安全错误码。
      * </pre>
      */
     @Test
@@ -120,11 +120,19 @@ class TaskAcceptedExecutionResultQueryServiceIntegrationTest {
     /**
      * <pre>
      * 创建查询测试用 Task 与 Attempt
-     * 用途：通过 Task Control 服务创建可供 Accepted Result 查询测试使用的执行身份。
+     * 用途：提供固定 Pipeline 和输入版本，满足 Task 创建契约并生成执行请求 Outbox。
      * </pre>
      */
     private TaskExecutionService.TaskAssignment createTask() {
-        TaskExecutionService.TaskAssignment assignment = taskExecutionService.createTask("PIPELINE_EXECUTION");
+        var command = new TaskExecutionService.TaskCreationCommand(
+                "PIPELINE_EXECUTION",
+                "accepted-result-query-test",
+                "v1",
+                List.of(new TaskExecutionRequestedPayload.ImmutableReference(
+                        "input://accepted-result-query-test", "v1")),
+                List.of(),
+                "accepted-result-query-test");
+        TaskExecutionService.TaskAssignment assignment = taskExecutionService.createTask(command);
         taskIds.add(assignment.taskId());
         return assignment;
     }
