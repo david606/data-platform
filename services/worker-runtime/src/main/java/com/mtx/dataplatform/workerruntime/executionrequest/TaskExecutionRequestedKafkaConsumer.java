@@ -83,7 +83,7 @@ public class TaskExecutionRequestedKafkaConsumer {
         requireSingleHeader(record, "eventType", eventType);
         requireSingleHeader(record, "schemaVersion", Integer.toString(schemaVersion));
         requireSingleHeader(record, "correlationId", correlationId);
-        requireSingleHeader(record, "content-type", "application/json");
+        requireSingleHeader(record, "content-type", "application/json; charset=utf-8");
     }
 
     private static void requireSingleHeader(ConsumerRecord<String, byte[]> record,
