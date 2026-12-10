@@ -86,8 +86,6 @@ class TaskExecutionRequestedSchemaTest {
         JsonNode valid = readResource("schemas/events/task.execution.requested/v1.valid.example.json");
 
         var latestReference = valid.deepCopy();
-        ((com.fasterxml.jackson.databind.node.ObjectNode) latestReference)
-                .withArray("inputRefs").get(0).deepCopy();
         ((com.fasterxml.jackson.databind.node.ObjectNode) latestReference.path("inputRefs").get(0))
                 .put("version", "latest");
         assertRejected(latestReference);
