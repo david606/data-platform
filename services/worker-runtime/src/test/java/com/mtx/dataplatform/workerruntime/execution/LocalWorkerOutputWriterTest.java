@@ -91,6 +91,25 @@ class LocalWorkerOutputWriterTest {
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
+    @Test
+    void rejectsSymlinkedAttemptDirectoryWithoutWritingOutsideRoot() throws Exception {
+        LocalWorkerOutputWriter writer = new LocalWorkerOutputWriter(tempDir.toString(), mapper);
+        Path outside = tempDir.getParent().resolve("worker-output-outside-" + System.nanoTime());
+        Files.createDirectories(outside);
+        Path link = tempDir.resolve("task-link");
+        try {
+            Files.createSymbolicLink(link, outside);
+        } catch (UnsupportedOperationException | java.io.IOException | SecurityException exception) {
+            return;
+        }
+
+        assertThatThrownBy(() -> writer.persist("task-link", "attempt-1", 7, "payload"))
+                .isInstanceOf(LocalWorkerOutputWriter.OutputStorageException.class);
+        assertThat(outside.resolve("attempt-1")).doesNotExist();
+        Files.deleteIfExists(link);
+        Files.deleteIfExists(outside);
+    }
+
     private static String sha256(byte[] content) throws Exception {
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
     }

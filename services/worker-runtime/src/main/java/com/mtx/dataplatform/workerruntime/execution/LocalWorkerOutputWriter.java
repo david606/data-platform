@@ -166,16 +166,20 @@ public class LocalWorkerOutputWriter {
             if (!normalized.startsWith(rootDirectory)) {
                 throw new OutputStorageException("Worker output path escaped configured root");
             }
-            Files.createDirectories(normalized);
             Path current = rootDirectory;
             for (Path segment : rootDirectory.relativize(normalized)) {
                 current = current.resolve(segment);
-                if (Files.isSymbolicLink(current)) {
-                    throw new OutputStorageException("Symbolic links are not allowed in Worker output tree");
+                try {
+                    Files.createDirectory(current);
+                } catch (FileAlreadyExistsException ignored) {
+                    // 目录已存在时继续检查其真实类型；绝不沿符号链接创建子目录。
+                }
+                if (Files.isSymbolicLink(current)
+                        || !Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS)) {
+                    throw new OutputStorageException("Symbolic links and non-directory entries are not allowed");
                 }
             }
-            if (!Files.isDirectory(normalized, LinkOption.NOFOLLOW_LINKS)
-                    || !normalized.toRealPath().startsWith(rootDirectory)) {
+            if (!normalized.toRealPath().startsWith(rootDirectory)) {
                 throw new OutputStorageException("Worker output directory is not within configured root");
             }
         } catch (IOException exception) {

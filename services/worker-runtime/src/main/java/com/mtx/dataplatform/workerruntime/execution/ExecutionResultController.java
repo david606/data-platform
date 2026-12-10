@@ -59,6 +59,14 @@ public class ExecutionResultController {
                 .body(new ApiError("WORKER_OUTPUT_IMMUTABLE_CONFLICT", exception.getMessage()));
     }
 
+    @ExceptionHandler(LocalWorkerOutputWriter.OutputStorageException.class)
+    public ResponseEntity<ApiError> handleOutputStorageFailure(
+            LocalWorkerOutputWriter.OutputStorageException exception
+    ) {
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .body(new ApiError("WORKER_OUTPUT_STORAGE_UNAVAILABLE", exception.getMessage()));
+    }
+
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<ApiError> handleInvalidRequest(IllegalArgumentException exception) {
         return ResponseEntity.badRequest().body(new ApiError("INVALID_EXECUTION_RESULT", exception.getMessage()));
