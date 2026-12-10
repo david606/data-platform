@@ -253,9 +253,11 @@ class TaskExecutionRequestedKafkaConsumerIntegrationTest {
                 futures.add(executor.submit(() -> {
                     ready.countDown();
                     start.await();
+                    // This direct service-concurrency test uses synthetic source coordinates.
+                    // Keep them outside partition 0, which is populated by the real Kafka tests.
                     return registrations.register(
                             message.eventId(), "task.execution.requested", 1, message.correlationId(),
-                            TOPIC, 0, offset, message.bytes(), payload);
+                            TOPIC, 99, offset, message.bytes(), payload);
                 }));
             }
             assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
