@@ -275,7 +275,7 @@ public class TaskExecutionService {
     private static String id() { return UUID.randomUUID().toString().replace("-", ""); }
     private static void requireBoundedText(String value, String field, int maxLength) {
         requireText(value, field);
-        if (value.length() > maxLength) throw new IllegalArgumentException(field + " exceeds " + maxLength + " characters");
+        if (value.codePointCount(0, value.length()) > maxLength) throw new IllegalArgumentException(field + " exceeds " + maxLength + " characters");
     }
     private static void requireText(String value, String field) {
         if (value == null || value.isBlank()) throw new IllegalArgumentException(field + " is required");
