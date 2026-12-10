@@ -9,8 +9,6 @@ import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.header.internals.RecordHeader;
-import org.apache.kafka.common.serialization.StringSerializer;
-import org.apache.kafka.common.serialization.ByteArraySerializer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -22,7 +20,6 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.test.context.ActiveProfiles;
 
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -60,15 +57,15 @@ class TaskExecutionRequestedKafkaConsumerIntegrationTest {
 
     private final List<String> eventIds = new java.util.ArrayList<>();
     private final List<String> taskIds = new java.util.ArrayList<>();
-    private final List<Long> quarantineOffsets = new java.util.ArrayList<>();
+    private final List<QuarantinePosition> quarantinePositions = new java.util.ArrayList<>();
 
     @AfterEach
     void cleanFixtures() {
-        for (Long offset : quarantineOffsets) {
+        for (QuarantinePosition position : quarantinePositions) {
             jdbcTemplate.update("""
                     DELETE FROM worker_execution_request_quarantine
-                    WHERE source_topic = ? AND source_partition = 0 AND source_offset = ?
-                    """, TOPIC, offset);
+                    WHERE source_topic = ? AND source_partition = ? AND source_offset = ?
+                    """, TOPIC, position.partition(), position.offset());
         }
         for (String eventId : eventIds) {
             jdbcTemplate.update("DELETE FROM worker_execution_registration WHERE event_id = ?", eventId);
@@ -89,7 +86,7 @@ class TaskExecutionRequestedKafkaConsumerIntegrationTest {
                 message.eventId(), 1);
         awaitCount("SELECT COUNT(*) FROM worker_execution_registration WHERE event_id = ?",
                 message.eventId(), 1);
-        awaitCommitted(metadata.topicPartition(), metadata.offset() + 1);
+        awaitCommitted(metadata, metadata.offset() + 1);
 
         var container = listenerRegistry.getListenerContainer(LISTENER_ID);
         assertThat(container).isNotNull();
@@ -109,10 +106,10 @@ class TaskExecutionRequestedKafkaConsumerIntegrationTest {
         var first = send(original);
         awaitCount("SELECT COUNT(*) FROM worker_execution_registration WHERE event_id = ?",
                 original.eventId(), 1);
-        awaitCommitted(first.topicPartition(), first.offset() + 1);
+        awaitCommitted(first, first.offset() + 1);
 
         var duplicate = send(original);
-        awaitCommitted(duplicate.topicPartition(), duplicate.offset() + 1);
+        awaitCommitted(duplicate, duplicate.offset() + 1);
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM worker_execution_request_inbox WHERE event_id = ?",
                 Integer.class, original.eventId())).isEqualTo(1);
@@ -122,13 +119,13 @@ class TaskExecutionRequestedKafkaConsumerIntegrationTest {
 
         var conflict = createMessageWithEventId(original.eventId(), "worker-ingress-conflict");
         var conflictMetadata = send(conflict);
-        quarantineOffsets.add(conflictMetadata.offset());
+        quarantinePositions.add(new QuarantinePosition(conflictMetadata.partition(), conflictMetadata.offset()));
         awaitCount("""
                 SELECT COUNT(*) FROM worker_execution_request_quarantine
                 WHERE source_topic = ? AND source_partition = ? AND source_offset = ?
                   AND error_code = 'EVENT_ID_PAYLOAD_CONFLICT'
                 """, TOPIC, conflictMetadata.partition(), conflictMetadata.offset(), 1);
-        awaitCommitted(conflictMetadata.topicPartition(), conflictMetadata.offset() + 1);
+        awaitCommitted(conflictMetadata, conflictMetadata.offset() + 1);
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM worker_execution_registration WHERE task_id = ?",
                 Integer.class, conflict.taskId())).isZero();
@@ -217,7 +214,8 @@ class TaskExecutionRequestedKafkaConsumerIntegrationTest {
         assertThat(jdbcTemplate.queryForObject(sql, Integer.class, first, second, third)).isEqualTo(expected);
     }
 
-    private void awaitCommitted(TopicPartition partition, long expectedOffset) throws Exception {
+    private void awaitCommitted(org.apache.kafka.clients.producer.RecordMetadata metadata, long expectedOffset) throws Exception {
+        TopicPartition partition = new TopicPartition(metadata.topic(), metadata.partition());
         Properties properties = new Properties();
         properties.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
         try (var admin = AdminClient.create(properties)) {
@@ -235,4 +233,5 @@ class TaskExecutionRequestedKafkaConsumerIntegrationTest {
     }
 
     private record Message(String eventId, String taskId, String correlationId, byte[] bytes) {}
+    private record QuarantinePosition(int partition, long offset) {}
 }
