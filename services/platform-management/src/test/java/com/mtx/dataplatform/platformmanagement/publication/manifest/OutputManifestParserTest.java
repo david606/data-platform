@@ -70,6 +70,16 @@ class OutputManifestParserTest {
     }
 
     @Test
+    void shouldRejectUnsupportedManifestVersion() {
+        String unsupportedVersion = VALID_MANIFEST.replace(
+                '"manifestVersion": "1"', '"manifestVersion": "2"'
+        );
+        assertThatThrownBy(() -> parser.parse(
+                unsupportedVersion.getBytes(StandardCharsets.UTF_8), IDENTITY
+        )).isInstanceOf(OutputManifestParser.OutputManifestParseException.class)
+                .hasMessageContaining("Unsupported manifestVersion");
+    }
+    @Test
     void shouldAcceptAllV1ObjectKinds() {
         for (String objectKind : new String[]{"TABLE", "PARTITION", "OBJECT"}) {
             OutputManifest manifest = parser.parse(
