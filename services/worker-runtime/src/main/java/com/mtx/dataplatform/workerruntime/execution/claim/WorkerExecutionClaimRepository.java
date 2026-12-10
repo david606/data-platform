@@ -8,8 +8,6 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Comparator;
-import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -41,92 +39,96 @@ public class WorkerExecutionClaimRepository {
         long leaseMicros = toPositiveMicros(leaseDuration);
 
         return transactions.execute(status -> {
-            // Keep each state class on its own indexed locking read. Combining READY
-            // and expired rows with OR/CASE can make MySQL lock multiple candidate rows
-            // before LIMIT, defeating the intended SKIP LOCKED parallelism.
-            Candidate ready = findCandidate("""
-                    SELECT w.work_item_id, w.task_id, w.attempt_id, w.claim_generation,
-                           w.work_status, r.fencing_token, w.available_at AS eligible_at
-                    FROM worker_execution_work_item w
-                    JOIN worker_execution_registration r
-                      ON r.registration_id = w.registration_id
-                    WHERE w.work_status = 'READY'
-                      AND w.available_at <= UTC_TIMESTAMP(6)
-                    ORDER BY w.available_at, w.work_item_id
-                    LIMIT 1
-                    FOR UPDATE SKIP LOCKED
-                    """);
-            Candidate expiredClaimed = findCandidate("""
-                    SELECT w.work_item_id, w.task_id, w.attempt_id, w.claim_generation,
-                           w.work_status, r.fencing_token, w.lease_until AS eligible_at
-                    FROM worker_execution_work_item w
-                    JOIN worker_execution_registration r
-                      ON r.registration_id = w.registration_id
-                    WHERE w.work_status = 'CLAIMED'
-                      AND w.lease_until <= UTC_TIMESTAMP(6)
-                    ORDER BY w.lease_until, w.work_item_id
-                    LIMIT 1
-                    FOR UPDATE SKIP LOCKED
-                    """);
-            Candidate expiredRunning = findCandidate("""
-                    SELECT w.work_item_id, w.task_id, w.attempt_id, w.claim_generation,
-                           w.work_status, r.fencing_token, w.lease_until AS eligible_at
-                    FROM worker_execution_work_item w
-                    JOIN worker_execution_registration r
-                      ON r.registration_id = w.registration_id
-                    WHERE w.work_status = 'RUNNING'
-                      AND w.lease_until <= UTC_TIMESTAMP(6)
-                    ORDER BY w.lease_until, w.work_item_id
-                    LIMIT 1
-                    FOR UPDATE SKIP LOCKED
-                    """);
-            Candidate candidate = java.util.stream.Stream.of(ready, expiredClaimed, expiredRunning)
-                    .filter(Objects::nonNull)
-                    .min(Comparator.comparing(Candidate::eligibleAt)
-                            .thenComparingLong(Candidate::workItemId))
-                    .orElse(null);
-            if (candidate == null) return null;
-            BigInteger generation = candidate.previousGeneration().toBigIntegerExact();
-            if (generation.compareTo(MAX_JAVA_GENERATION) >= 0) {
-                throw new IllegalStateException("WORKER_CLAIM_GENERATION_EXHAUSTED");
-            }
-            BigInteger fencing = candidate.fencingToken().toBigIntegerExact();
-            if (fencing.signum() <= 0 || fencing.compareTo(MAX_JAVA_GENERATION) > 0) {
-                throw new IllegalStateException("WORKER_FENCING_TOKEN_OUT_OF_RANGE");
-            }
-            long previousGeneration = generation.longValueExact();
-            long fencingToken = fencing.longValueExact();
-            String claimToken = UUID.randomUUID().toString();
-            int changed = jdbc.update("""
-                    UPDATE worker_execution_work_item
-                    SET work_status = 'CLAIMED',
-                        claim_generation = claim_generation + 1,
-                        claim_token = ?,
-                        runner_id = ?,
-                        claimed_at = UTC_TIMESTAMP(6),
-                        lease_until = TIMESTAMPADD(MICROSECOND, ?, UTC_TIMESTAMP(6)),
-                        execution_started_at = NULL,
-                        updated_at = UTC_TIMESTAMP(6)
-                    WHERE work_item_id = ?
-                      AND work_status = ?
-                      AND claim_generation = ?
-                      AND (
-                          (work_status = 'READY' AND available_at <= UTC_TIMESTAMP(6))
-                          OR (work_status IN ('CLAIMED', 'RUNNING')
-                              AND lease_until <= UTC_TIMESTAMP(6))
-                      )
-                    """, claimToken, runnerId, leaseMicros, candidate.workItemId(),
-                    candidate.previousStatus(), previousGeneration);
-            if (changed != 1) {
-                throw new IllegalStateException("WORKER_EXECUTION_CLAIM_LOST");
-            }
+            // Discover candidates without locks, then lock exactly one Work Item by its
+            // primary key. Holding several state-specific candidate locks while comparing
+            // them can deadlock concurrent takeovers; the current locking read below
+            // rechecks eligibility against the database clock before any mutation.
+            final int pageSize = 100;
+            int offset = 0;
+            while (true) {
+                java.util.List<Long> candidateIds = jdbc.query("""
+                        SELECT work_item_id
+                        FROM (
+                            SELECT work_item_id, available_at AS eligible_at
+                            FROM worker_execution_work_item
+                            WHERE work_status = 'READY'
+                              AND available_at <= UTC_TIMESTAMP(6)
+                            UNION ALL
+                            SELECT work_item_id, lease_until AS eligible_at
+                            FROM worker_execution_work_item
+                            WHERE work_status = 'CLAIMED'
+                              AND lease_until <= UTC_TIMESTAMP(6)
+                            UNION ALL
+                            SELECT work_item_id, lease_until AS eligible_at
+                            FROM worker_execution_work_item
+                            WHERE work_status = 'RUNNING'
+                              AND lease_until <= UTC_TIMESTAMP(6)
+                        ) eligible
+                        ORDER BY eligible_at, work_item_id
+                        LIMIT ? OFFSET ?
+                        """, (rs, rowNum) -> rs.getLong(1), pageSize, offset);
+                if (candidateIds.isEmpty()) return null;
 
-            Instant leaseUntil = jdbc.queryForObject("""
-                    SELECT lease_until FROM worker_execution_work_item WHERE work_item_id = ?
-                    """, (rs, rowNum) -> rs.getTimestamp(1).toInstant(), candidate.workItemId());
-            return new Claim(candidate.workItemId(), candidate.taskId(), candidate.attemptId(),
-                    fencingToken, previousGeneration + 1,
-                    claimToken, runnerId, leaseUntil);
+                for (Long candidateId : candidateIds) {
+                    Candidate candidate = lockEligibleCandidate(candidateId);
+                    if (candidate == null) continue;
+
+                    BigInteger generation = candidate.previousGeneration().toBigIntegerExact();
+                    if (generation.compareTo(MAX_JAVA_GENERATION) >= 0) {
+                        throw new IllegalStateException("WORKER_CLAIM_GENERATION_EXHAUSTED");
+                    }
+                    BigDecimal fencingValue = jdbc.queryForObject("""
+                            SELECT fencing_token
+                            FROM worker_execution_registration
+                            WHERE registration_id = ?
+                            """, BigDecimal.class, candidate.registrationId());
+                    if (fencingValue == null) {
+                        throw new IllegalStateException("WORKER_EXECUTION_REGISTRATION_MISSING");
+                    }
+                    BigInteger fencing = fencingValue.toBigIntegerExact();
+                    if (fencing.signum() <= 0 || fencing.compareTo(MAX_JAVA_GENERATION) > 0) {
+                        throw new IllegalStateException("WORKER_FENCING_TOKEN_OUT_OF_RANGE");
+                    }
+
+                    long previousGeneration = generation.longValueExact();
+                    long fencingToken = fencing.longValueExact();
+                    String claimToken = UUID.randomUUID().toString();
+                    int changed = jdbc.update("""
+                            UPDATE worker_execution_work_item
+                            SET work_status = 'CLAIMED',
+                                claim_generation = claim_generation + 1,
+                                claim_token = ?,
+                                runner_id = ?,
+                                claimed_at = UTC_TIMESTAMP(6),
+                                lease_until = TIMESTAMPADD(MICROSECOND, ?, UTC_TIMESTAMP(6)),
+                                execution_started_at = NULL,
+                                updated_at = UTC_TIMESTAMP(6)
+                            WHERE work_item_id = ?
+                              AND work_status = ?
+                              AND claim_generation = ?
+                              AND (
+                                  (work_status = 'READY' AND available_at <= UTC_TIMESTAMP(6))
+                                  OR (work_status IN ('CLAIMED', 'RUNNING')
+                                      AND lease_until <= UTC_TIMESTAMP(6))
+                              )
+                            """, claimToken, runnerId, leaseMicros, candidate.workItemId(),
+                            candidate.previousStatus(), previousGeneration);
+                    if (changed != 1) {
+                        throw new IllegalStateException("WORKER_EXECUTION_CLAIM_LOST");
+                    }
+
+                    Instant leaseUntil = jdbc.queryForObject("""
+                            SELECT lease_until FROM worker_execution_work_item WHERE work_item_id = ?
+                            """, (rs, rowNum) -> rs.getTimestamp(1).toInstant(), candidate.workItemId());
+                    return new Claim(candidate.workItemId(), candidate.taskId(), candidate.attemptId(),
+                            fencingToken, previousGeneration + 1, claimToken, runnerId, leaseUntil);
+                }
+
+                // A page may consist entirely of rows another Runner currently locks.
+                // Advance without retaining locks; later pages remain eligible candidates.
+                offset += candidateIds.size();
+                if (candidateIds.size() < pageSize) return null;
+            }
         });
     }
 
@@ -193,18 +195,26 @@ public class WorkerExecutionClaimRepository {
         }
     }
 
-    private Candidate findCandidate(String sql) {
-        return jdbc.query(sql, rs -> {
-            if (!rs.next()) return null;
-            return new Candidate(
-                    rs.getLong("work_item_id"),
-                    rs.getString("task_id"),
-                    rs.getString("attempt_id"),
-                    rs.getBigDecimal("claim_generation"),
-                    rs.getString("work_status"),
-                    rs.getBigDecimal("fencing_token"),
-                    rs.getTimestamp("eligible_at").toInstant());
-        });
+    private Candidate lockEligibleCandidate(long workItemId) {
+        return jdbc.query("""
+                SELECT work_item_id, task_id, attempt_id, registration_id,
+                       claim_generation, work_status
+                FROM worker_execution_work_item
+                WHERE work_item_id = ?
+                  AND (
+                      (work_status = 'READY' AND available_at <= UTC_TIMESTAMP(6))
+                      OR (work_status IN ('CLAIMED', 'RUNNING')
+                          AND lease_until <= UTC_TIMESTAMP(6))
+                  )
+                FOR UPDATE SKIP LOCKED
+                """, rs -> rs.next() ? new Candidate(
+                rs.getLong("work_item_id"),
+                rs.getString("task_id"),
+                rs.getString("attempt_id"),
+                rs.getLong("registration_id"),
+                rs.getBigDecimal("claim_generation"),
+                rs.getString("work_status")) : null,
+                workItemId);
     }
 
     private static long toPositiveMicros(Duration duration) {
@@ -229,8 +239,8 @@ public class WorkerExecutionClaimRepository {
     }
 
     private record Candidate(long workItemId, String taskId, String attemptId,
-                             BigDecimal previousGeneration, String previousStatus,
-                             BigDecimal fencingToken, Instant eligibleAt) {}
+                             long registrationId, BigDecimal previousGeneration,
+                             String previousStatus) {}
 
     public record Claim(long workItemId, String taskId, String attemptId, long fencingToken,
                         long claimGeneration, String claimToken, String runnerId,
