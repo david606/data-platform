@@ -12,10 +12,8 @@ import java.util.UUID;
 
 /**
  * Worker 本地执行工作领取仓库。
- * 仅管理 READY 工作的首次领取和 CLAIMED -> RUNNING 转换，不执行 Pipeline。
- *
- * 当前批次刻意不接管过期 CLAIMED/RUNNING 工作；接管可能导致 Executor 重复调用，
- * 必须等待租约恢复与副作用隔离策略明确后再开放。
+ * 管理 READY 首次领取、过期 Claim 接管、租约续期和 CLAIMED -> RUNNING 转换；
+ * 不执行 Pipeline，也不承诺 Executor 物理执行 exactly-once。
  */
 @Repository
 public class WorkerExecutionClaimRepository {
@@ -43,13 +41,18 @@ public class WorkerExecutionClaimRepository {
         return transactions.execute(status -> {
             Candidate candidate = jdbc.query("""
                     SELECT w.work_item_id, w.task_id, w.attempt_id, w.claim_generation,
-                           r.fencing_token
+                           w.work_status, r.fencing_token
                     FROM worker_execution_work_item w
                     JOIN worker_execution_registration r
                       ON r.registration_id = w.registration_id
-                    WHERE w.work_status = 'READY'
-                      AND w.available_at <= UTC_TIMESTAMP(6)
-                    ORDER BY w.available_at, w.work_item_id
+                    WHERE (w.work_status = 'READY' AND w.available_at <= UTC_TIMESTAMP(6))
+                       OR (w.work_status IN ('CLAIMED', 'RUNNING')
+                           AND w.lease_until <= UTC_TIMESTAMP(6))
+                    ORDER BY CASE
+                                 WHEN w.work_status = 'READY' THEN w.available_at
+                                 ELSE w.lease_until
+                             END,
+                             w.work_item_id
                     LIMIT 1
                     FOR UPDATE SKIP LOCKED
                     """, rs -> {
@@ -69,6 +72,7 @@ public class WorkerExecutionClaimRepository {
                         rs.getString("task_id"),
                         rs.getString("attempt_id"),
                         generation.longValueExact(),
+                        rs.getString("work_status"),
                         fencing.longValueExact());
             });
 
@@ -82,12 +86,18 @@ public class WorkerExecutionClaimRepository {
                         runner_id = ?,
                         claimed_at = UTC_TIMESTAMP(6),
                         lease_until = TIMESTAMPADD(MICROSECOND, ?, UTC_TIMESTAMP(6)),
+                        execution_started_at = NULL,
                         updated_at = UTC_TIMESTAMP(6)
                     WHERE work_item_id = ?
-                      AND work_status = 'READY'
+                      AND work_status = ?
                       AND claim_generation = ?
+                      AND (
+                          (work_status = 'READY' AND available_at <= UTC_TIMESTAMP(6))
+                          OR (work_status IN ('CLAIMED', 'RUNNING')
+                              AND lease_until <= UTC_TIMESTAMP(6))
+                      )
                     """, claimToken, runnerId, leaseMicros, candidate.workItemId(),
-                    candidate.previousGeneration());
+                    candidate.previousStatus(), candidate.previousGeneration());
             if (changed != 1) {
                 throw new IllegalStateException("WORKER_EXECUTION_CLAIM_LOST");
             }
@@ -98,6 +108,40 @@ public class WorkerExecutionClaimRepository {
             return new Claim(candidate.workItemId(), candidate.taskId(), candidate.attemptId(),
                     candidate.fencingToken(), candidate.previousGeneration() + 1,
                     claimToken, runnerId, leaseUntil);
+        });
+    }
+
+    /**
+     * 当前 Claim 在租约尚未到期时续租。过期 Claim 不允许通过迟到 Heartbeat 复活；
+     * 必须先由 claimNext 接管并递增 Generation。
+     */
+    public Claim renew(Claim claim, Duration leaseDuration) {
+        if (claim == null) throw new IllegalArgumentException("CLAIM_REQUIRED");
+        long leaseMicros = toPositiveMicros(leaseDuration);
+        return transactions.execute(status -> {
+            int changed = jdbc.update("""
+                    UPDATE worker_execution_work_item
+                    SET lease_until = TIMESTAMPADD(MICROSECOND, ?, UTC_TIMESTAMP(6)),
+                        updated_at = UTC_TIMESTAMP(6)
+                    WHERE work_item_id = ?
+                      AND task_id = ?
+                      AND attempt_id = ?
+                      AND work_status IN ('CLAIMED', 'RUNNING')
+                      AND claim_generation = ?
+                      AND claim_token = ?
+                      AND runner_id = ?
+                      AND lease_until > UTC_TIMESTAMP(6)
+                    """, leaseMicros, claim.workItemId(), claim.taskId(), claim.attemptId(),
+                    claim.claimGeneration(), claim.claimToken(), claim.runnerId());
+            if (changed != 1) {
+                throw new ClaimFencedException("WORKER_EXECUTION_CLAIM_FENCED");
+            }
+            Instant leaseUntil = jdbc.queryForObject("""
+                    SELECT lease_until FROM worker_execution_work_item WHERE work_item_id = ?
+                    """, (rs, rowNum) -> rs.getTimestamp(1).toInstant(), claim.workItemId());
+            return new Claim(claim.workItemId(), claim.taskId(), claim.attemptId(),
+                    claim.fencingToken(), claim.claimGeneration(), claim.claimToken(),
+                    claim.runnerId(), leaseUntil);
         });
     }
 
@@ -152,7 +196,7 @@ public class WorkerExecutionClaimRepository {
     }
 
     private record Candidate(long workItemId, String taskId, String attemptId,
-                             long previousGeneration, long fencingToken) {}
+                             long previousGeneration, String previousStatus, long fencingToken) {}
 
     public record Claim(long workItemId, String taskId, String attemptId, long fencingToken,
                         long claimGeneration, String claimToken, String runnerId,

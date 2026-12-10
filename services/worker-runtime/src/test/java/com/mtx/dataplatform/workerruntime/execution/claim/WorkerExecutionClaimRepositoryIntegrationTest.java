@@ -81,31 +81,116 @@ class WorkerExecutionClaimRepositoryIntegrationTest {
     }
 
     @Test
-    void shouldRejectExpiredClaimAndKeepItOutOfReadyQueue() {
-        Fixture fixture = createReadyWork("claim-expired");
-        var claim = claims.claimNext("runner-expired", Duration.ofSeconds(30));
+    void shouldTakeOverExpiredClaimedWorkWithANewGeneration() {
+        Fixture fixture = createReadyWork("claim-expired-claimed");
+        var oldClaim = claims.claimNext("runner-expired", Duration.ofSeconds(30));
+        assertThat(oldClaim).isNotNull();
+        assertThat(oldClaim.workItemId()).isEqualTo(fixture.workItemId());
+        expireLease(fixture);
+
+        assertThatThrownBy(() -> claims.markRunning(oldClaim))
+                .isInstanceOf(WorkerExecutionClaimRepository.ClaimFencedException.class);
+        var newClaim = claims.claimNext("runner-replacement", Duration.ofSeconds(60));
+
+        assertThat(newClaim).isNotNull();
+        assertThat(newClaim.workItemId()).isEqualTo(fixture.workItemId());
+        assertThat(newClaim.claimGeneration()).isEqualTo(oldClaim.claimGeneration() + 1);
+        assertThat(newClaim.claimToken()).isNotEqualTo(oldClaim.claimToken());
+        assertThat(newClaim.runnerId()).isEqualTo("runner-replacement");
+        assertThat(status(fixture)).isEqualTo("CLAIMED");
+        assertThatThrownBy(() -> claims.markRunning(oldClaim))
+                .isInstanceOf(WorkerExecutionClaimRepository.ClaimFencedException.class);
+        claims.markRunning(newClaim);
+        assertThat(status(fixture)).isEqualTo("RUNNING");
+    }
+
+    @Test
+    void shouldTakeOverExpiredRunningWorkAndRequireNewRunnerToStartAgain() {
+        Fixture fixture = createReadyWork("claim-expired-running");
+        var oldClaim = claims.claimNext("runner-running-old", Duration.ofSeconds(30));
+        assertThat(oldClaim).isNotNull();
+        assertThat(oldClaim.workItemId()).isEqualTo(fixture.workItemId());
+        claims.markRunning(oldClaim);
+        expireLease(fixture);
+
+        var newClaim = claims.claimNext("runner-running-new", Duration.ofSeconds(60));
+        assertThat(newClaim).isNotNull();
+        assertThat(newClaim.workItemId()).isEqualTo(fixture.workItemId());
+        assertThat(newClaim.claimGeneration()).isEqualTo(oldClaim.claimGeneration() + 1);
+        assertThat(newClaim.claimToken()).isNotEqualTo(oldClaim.claimToken());
+        assertThat(status(fixture)).isEqualTo("CLAIMED");
+        assertThat(jdbc.queryForObject("""
+                SELECT execution_started_at IS NULL FROM worker_execution_work_item
+                WHERE work_item_id = ?
+                """, Boolean.class, fixture.workItemId())).isTrue();
+
+        assertThatThrownBy(() -> claims.renew(oldClaim, Duration.ofSeconds(30)))
+                .isInstanceOf(WorkerExecutionClaimRepository.ClaimFencedException.class);
+        assertThatThrownBy(() -> claims.markRunning(oldClaim))
+                .isInstanceOf(WorkerExecutionClaimRepository.ClaimFencedException.class);
+        claims.markRunning(newClaim);
+        assertThat(status(fixture)).isEqualTo("RUNNING");
+    }
+
+    @Test
+    void shouldRenewCurrentClaimAndRejectLateHeartbeat() {
+        Fixture fixture = createReadyWork("claim-heartbeat");
+        var claim = claims.claimNext("runner-heartbeat", Duration.ofSeconds(30));
         assertThat(claim).isNotNull();
         assertThat(claim.workItemId()).isEqualTo(fixture.workItemId());
+        claims.markRunning(claim);
 
-        // Move the lease into the past using the database clock; no sleeps or host-clock assumptions.
-        jdbc.update("""
-                UPDATE worker_execution_work_item
-                SET lease_until = TIMESTAMP('2000-01-01 00:00:00'),
-                    updated_at = UTC_TIMESTAMP(6)
-                WHERE work_item_id = ? AND work_status = 'CLAIMED'
-                """, fixture.workItemId());
+        var renewed = claims.renew(claim, Duration.ofSeconds(90));
+        assertThat(renewed.claimGeneration()).isEqualTo(claim.claimGeneration());
+        assertThat(renewed.claimToken()).isEqualTo(claim.claimToken());
+        assertThat(renewed.leaseUntil()).isAfter(claim.leaseUntil());
+        assertThat(jdbc.queryForObject("""
+                SELECT lease_until > UTC_TIMESTAMP(6) FROM worker_execution_work_item
+                WHERE work_item_id = ?
+                """, Boolean.class, fixture.workItemId())).isTrue();
 
-        assertThatThrownBy(() -> claims.markRunning(claim))
-                .isInstanceOf(WorkerExecutionClaimRepository.ClaimFencedException.class)
-                .hasMessage("WORKER_EXECUTION_CLAIM_FENCED");
-        assertThat(status(fixture)).isEqualTo("CLAIMED");
+        expireLease(fixture);
+        assertThatThrownBy(() -> claims.renew(renewed, Duration.ofSeconds(90)))
+                .isInstanceOf(WorkerExecutionClaimRepository.ClaimFencedException.class);
+        assertThat(status(fixture)).isEqualTo("RUNNING");
+    }
 
-        // Expiry alone does not authorize takeover: this repository only selects READY rows.
-        var anotherClaim = claims.claimNext("runner-after-expiry", Duration.ofSeconds(30));
-        if (anotherClaim != null) {
-            assertThat(anotherClaim.workItemId()).isNotEqualTo(fixture.workItemId());
+    @Test
+    void shouldAllowOnlyOneConcurrentRunnerToTakeOverAnExpiredClaim() throws Exception {
+        Fixture fixture = createReadyWork("claim-takeover-race");
+        var original = claims.claimNext("runner-before-expiry", Duration.ofSeconds(30));
+        assertThat(original).isNotNull();
+        assertThat(original.workItemId()).isEqualTo(fixture.workItemId());
+        expireLease(fixture);
+
+        int callers = 2;
+        var ready = new CountDownLatch(callers);
+        var start = new CountDownLatch(1);
+        var pool = Executors.newFixedThreadPool(callers);
+        try {
+            var futures = new ArrayList<java.util.concurrent.Future<WorkerExecutionClaimRepository.Claim>>();
+            for (int i = 0; i < callers; i++) {
+                final String runner = "runner-takeover-" + i;
+                futures.add(pool.submit(() -> {
+                    ready.countDown();
+                    start.await();
+                    return claims.claimNext(runner, Duration.ofSeconds(60));
+                }));
+            }
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            var first = futures.get(0).get(10, TimeUnit.SECONDS);
+            var second = futures.get(1).get(10, TimeUnit.SECONDS);
+            long claimsForFixture = java.util.stream.Stream.of(first, second)
+                    .filter(claim -> claim != null && claim.workItemId() == fixture.workItemId())
+                    .count();
+            assertThat(claimsForFixture).isEqualTo(1);
+            assertThat(jdbc.queryForObject("""
+                    SELECT claim_generation FROM worker_execution_work_item WHERE work_item_id = ?
+                    """, Long.class, fixture.workItemId())).isEqualTo(2L);
+        } finally {
+            pool.shutdownNow();
         }
-        assertThat(status(fixture)).isEqualTo("CLAIMED");
     }
 
     @Test
@@ -161,6 +246,17 @@ class WorkerExecutionClaimRepositoryIntegrationTest {
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    private void expireLease(Fixture fixture) {
+        // Use the database clock and avoid sleeps or host-clock assumptions.
+        jdbc.update("""
+                UPDATE worker_execution_work_item
+                SET lease_until = TIMESTAMP('1900-01-01 00:00:00'),
+                    updated_at = UTC_TIMESTAMP(6)
+                WHERE work_item_id = ?
+                  AND work_status IN ('CLAIMED', 'RUNNING')
+                """, fixture.workItemId());
     }
 
     @Test
