@@ -42,6 +42,8 @@ info:
     name: Worker Runtime
     version: 1.0.0-SNAPSHOT
 worker-runtime:
+  output:
+    root: ${WORKER_OUTPUT_ROOT:/var/lib/data-platform/worker-output}
   outbox:
     publisher:
       enabled: ${WORKER_OUTBOX_PUBLISHER_ENABLED:true}

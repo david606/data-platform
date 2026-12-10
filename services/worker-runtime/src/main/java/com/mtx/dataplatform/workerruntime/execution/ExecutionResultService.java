@@ -17,11 +17,12 @@ import java.util.UUID;
 /**
  * <pre>
  * Worker 执行结果持久化服务
- * 用途：在 Worker Runtime 本地事务中保存执行结果事实和不可变 Outbox 事件。
- * 1. 相同 Task/Attempt/Fencing Token 的相同请求返回原 Event ID，保证提交幂等。
- * 2. 相同执行身份但结果内容不同视为冲突，不覆盖原始执行事实。
- * 3. 事务提交只保证本地结果与 Outbox 同时持久化，不代表 Kafka 已发送或 Task Control 已接受。
- * 4. Task/Attempt 状态权威性由 Task Control 决定。
+ * 用途：先生成不可变输出对象和 Manifest，再在 Worker Runtime 本地事务中保存执行结果事实与 Outbox 事件。
+ * 1. 成功结果的输出引用、Worker Result Digest 和 Manifest Digest 均由 Worker Runtime 生成。
+ * 2. Worker Result Digest 与 Manifest 正文 SHA-256 是不同语义的摘要，禁止相互替代。
+ * 3. 相同 Task/Attempt 的相同请求返回原 Event ID；不同内容视为冲突，不覆盖原始执行事实。
+ * 4. 事务提交只保证结果记录与 Outbox 同时持久化，不代表 Kafka 已发送或 Task Control 已接受。
+ * 5. Task/Attempt 状态权威性由 Task Control 决定。
  * </pre>
  */
 @Service
@@ -29,32 +30,43 @@ public class ExecutionResultService {
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transactions;
     private final ObjectMapper mapper;
+    private final LocalWorkerOutputWriter outputWriter;
 
     /**
      * <pre>
      * 构造 Worker 执行结果服务
-     * 用途：注入结果持久化、事务管理和事件序列化依赖。
+     * 用途：注入结果持久化、事务管理、事件序列化和受控输出写入依赖。
      * </pre>
      */
-    public ExecutionResultService(JdbcTemplate jdbc, TransactionTemplate transactions, ObjectMapper mapper) {
+    public ExecutionResultService(
+            JdbcTemplate jdbc,
+            TransactionTemplate transactions,
+            ObjectMapper mapper,
+            LocalWorkerOutputWriter outputWriter
+    ) {
         this.jdbc = jdbc;
         this.transactions = transactions;
         this.mapper = mapper;
+        this.outputWriter = outputWriter;
     }
 
     /**
      * <pre>
-     * 持久化一次执行结果及其事件。
-     * 用途：校验请求并以 Task/Attempt 为唯一执行身份执行幂等提交；结果记录与事件 Outbox 必须在同一事务内写入。
-     * 1. 校验任务身份、Fencing Token 和结果字段组合。
-     * 2. 对相同执行身份执行幂等判定，冲突请求不得覆盖原结果。
-     * 3. 结果记录和 Outbox 事件在同一事务中提交。
+     * 持久化一次执行结果及其事件
+     * 用途：成功时先生成不可变输出和 Manifest，再幂等保存执行结果及 Outbox 事件。
+     * 1. 文件系统写入不放在数据库事务内；确定性引用和只创建语义支持崩溃后重试。
+     * 2. 数据库结果记录与 Outbox 事件仍在同一事务中提交。
+     * 3. Manifest Digest 仅作为本地提交响应诊断信息，不替代 Task Control 的 Worker Result Digest。
      * </pre>
      */
     public Submission submit(String taskId, String attemptId, ExecutionResultRequest request) {
         validate(taskId, attemptId, request);
         String outcome = request.outcome().toUpperCase();
+        LocalWorkerOutputWriter.OutputArtifact artifact = "SUCCEEDED".equals(outcome)
+                ? outputWriter.persist(taskId, attemptId, request.fencingToken(), request.outputContent())
+                : null;
         String requestHash = sha256(canonicalRequest(request, outcome));
+
         return transactions.execute(status -> {
             var existing = jdbc.query("""
                     SELECT request_sha256, event_id FROM worker_execution_result
@@ -66,7 +78,7 @@ public class ExecutionResultService {
                 if (!existing.requestHash().equals(requestHash)) {
                     throw new ExecutionConflictException("EXECUTION_RESULT_CONFLICT");
                 }
-                return new Submission(existing.eventId(), "DUPLICATE", outcome);
+                return submission(existing.eventId(), "DUPLICATE", outcome, artifact);
             }
 
             String eventId = UUID.randomUUID().toString();
@@ -78,8 +90,8 @@ public class ExecutionResultService {
             payload.put("attemptId", attemptId);
             payload.put("fencingToken", request.fencingToken());
             if ("SUCCEEDED".equals(outcome)) {
-                payload.put("outputManifestRef", request.outputManifestRef());
-                payload.put("resultDigest", request.resultDigest());
+                payload.put("outputManifestRef", artifact.outputManifestRef());
+                payload.put("resultDigest", artifact.resultDigest());
             } else {
                 payload.put("failureCategory", request.failureCategory());
                 payload.put("safeErrorCode", request.safeErrorCode());
@@ -118,14 +130,31 @@ public class ExecutionResultService {
                         attempt_count, next_attempt_at, created_at, updated_at
                     ) VALUES (?, ?, ?, ?, 'PENDING', 0, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
                     """, eventId, eventType, taskId, eventJson);
-            return new Submission(eventId, "CREATED", outcome);
+            return submission(eventId, "CREATED", outcome, artifact);
         });
+    }
+
+    private Submission submission(
+            String eventId,
+            String disposition,
+            String outcome,
+            LocalWorkerOutputWriter.OutputArtifact artifact
+    ) {
+        return new Submission(
+                eventId,
+                disposition,
+                outcome,
+                artifact == null ? null : artifact.outputManifestRef(),
+                artifact == null ? null : artifact.resultDigest(),
+                artifact == null ? null : artifact.manifestDigest()
+        );
     }
 
     /**
      * <pre>
      * 校验执行结果请求
      * 用途：检查执行身份、Fencing Token 和成功/失败结果字段组合。
+     * 成功请求不接受外部 Manifest 引用或摘要，避免调用方伪造 Worker 输出凭证。
      * </pre>
      */
     private static void validate(String taskId, String attemptId, ExecutionResultRequest request) {
@@ -137,14 +166,19 @@ public class ExecutionResultService {
         require(request.outcome(), "outcome");
         String outcome = request.outcome().toUpperCase();
         if ("SUCCEEDED".equals(outcome)) {
-            require(request.outputManifestRef(), "outputManifestRef");
-            require(request.resultDigest(), "resultDigest");
-            if (!request.resultDigest().matches("[0-9a-fA-F]{64}")) {
-                throw new IllegalArgumentException("INVALID_RESULT_DIGEST");
+            require(request.outputContent(), "outputContent");
+            if (request.outputContent().getBytes(StandardCharsets.UTF_8).length > 10 * 1024 * 1024) {
+                throw new IllegalArgumentException("OUTPUT_CONTENT_TOO_LARGE");
+            }
+            if (request.failureCategory() != null || request.safeErrorCode() != null) {
+                throw new IllegalArgumentException("SUCCESS_RESULT_HAS_FAILURE_FIELDS");
             }
         } else if ("FAILED".equals(outcome)) {
             require(request.failureCategory(), "failureCategory");
             require(request.safeErrorCode(), "safeErrorCode");
+            if (request.outputContent() != null) {
+                throw new IllegalArgumentException("FAILED_RESULT_MUST_NOT_HAVE_OUTPUT_CONTENT");
+            }
             if (!request.failureCategory().matches("[A-Z][A-Z0-9_]{0,63}")
                     || !request.safeErrorCode().matches("[A-Z][A-Z0-9_.-]{0,127}")) {
                 throw new IllegalArgumentException("INVALID_FAILURE_DIAGNOSTIC");
@@ -170,9 +204,8 @@ public class ExecutionResultService {
      */
     private static String canonicalRequest(ExecutionResultRequest r, String outcome) {
         return String.join("\n", String.valueOf(r.fencingToken()), outcome,
-                nullToEmpty(r.outputManifestRef()), nullToEmpty(r.resultDigest()),
-                nullToEmpty(r.failureCategory()), nullToEmpty(r.safeErrorCode()),
-                nullToEmpty(r.correlationId()), nullToEmpty(r.causationId()));
+                nullToEmpty(r.outputContent()), nullToEmpty(r.failureCategory()),
+                nullToEmpty(r.safeErrorCode()), nullToEmpty(r.correlationId()), nullToEmpty(r.causationId()));
     }
 
     /**
@@ -191,6 +224,7 @@ public class ExecutionResultService {
     }
 
     private static String nullToEmpty(String value) { return value == null ? "" : value; }
+
     /**
      * <pre>
      * 校验执行请求必填文本
@@ -201,20 +235,22 @@ public class ExecutionResultService {
         if (value == null || value.isBlank()) throw new IllegalArgumentException("INVALID_" + field.toUpperCase());
     }
 
-    /**
-     * <pre>
-     * 已存在执行结果快照
-     * 用途：承载幂等查询命中的请求摘要和原始 Event ID。
-     * </pre>
-     */
     private record Existing(String requestHash, String eventId) {}
+
     /**
      * <pre>
      * 执行结果提交响应
-     * 用途：返回 Event ID、提交判定和执行结果类型，不表示 Kafka 或 Task Control 已确认。
+     * 用途：返回 Event ID、生成的输出凭证及提交判定，不表示 Kafka 或 Task Control 已确认。
      * </pre>
      */
-    public record Submission(String eventId, String disposition, String outcome) {}
+    public record Submission(
+            String eventId,
+            String disposition,
+            String outcome,
+            String outputManifestRef,
+            String resultDigest,
+            String manifestDigest
+    ) {}
 
     /**
      * <pre>
@@ -223,12 +259,6 @@ public class ExecutionResultService {
      * </pre>
      */
     public static class ExecutionConflictException extends RuntimeException {
-        /**
-         * <pre>
-         * 构造执行结果内容冲突异常
-         * 用途：表示同一 Task/Attempt 已绑定不同结果内容，阻止覆盖已持久化的执行事实。
-         * </pre>
-         */
         public ExecutionConflictException(String message) { super(message); }
     }
 }

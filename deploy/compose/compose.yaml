@@ -143,6 +143,7 @@ services:
       WORKER_RUNTIME_DB_USERNAME: worker_runtime_app
       WORKER_RUNTIME_DB_PASSWORD: ${WORKER_RUNTIME_DB_PASSWORD:?WORKER_RUNTIME_DB_PASSWORD is required}
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      WORKER_OUTPUT_ROOT: /var/lib/data-platform/worker-output
     volumes:
       - worker-output-data:/var/lib/data-platform/worker-output
     ports: ["127.0.0.1:8088:8088"]

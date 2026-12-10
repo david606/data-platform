@@ -1,0 +1,97 @@
+package com.mtx.dataplatform.workerruntime.execution;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.HexFormat;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * <pre>
+ * Worker 本地输出写入器测试
+ * 用途：验证输出对象与 Manifest 的固定引用、摘要语义、不可变写入和 Attempt 命名空间隔离。
+ * </pre>
+ */
+class LocalWorkerOutputWriterTest {
+
+    @TempDir
+    Path tempDir;
+
+    private final ObjectMapper mapper = new ObjectMapper();
+
+    @Test
+    void writesOutputAndManifestWithStableReferencesAndSeparateDigests() throws Exception {
+        LocalWorkerOutputWriter writer = new LocalWorkerOutputWriter(tempDir.toString(), mapper);
+        String output = "{\"rows\":[1,2,3]}";
+
+        var artifact = writer.persist("task-1", "attempt-1", 7, output);
+
+        Path attemptDirectory = tempDir.resolve("task-1/attempt-1/7");
+        Path outputFile = attemptDirectory.resolve("objects/output.json");
+        Path manifestFile = attemptDirectory.resolve("manifest.json");
+        byte[] manifestBytes = Files.readAllBytes(manifestFile);
+        JsonNode manifest = mapper.readTree(manifestBytes);
+        JsonNode member = manifest.path("members").get(0);
+        String outputDigest = sha256(output.getBytes(StandardCharsets.UTF_8));
+
+        assertThat(artifact.outputManifestRef())
+                .isEqualTo("localmanifest://task-1/attempt-1/7/manifest.json");
+        assertThat(Files.readString(outputFile)).isEqualTo(output);
+        assertThat(manifest.path("manifestVersion").asText()).isEqualTo("1");
+        assertThat(manifest.path("taskId").asText()).isEqualTo("task-1");
+        assertThat(manifest.path("attemptId").asText()).isEqualTo("attempt-1");
+        assertThat(manifest.path("fencingToken").asLong()).isEqualTo(7);
+        assertThat(member.path("physicalLocator").asText())
+                .isEqualTo("localobject://task-1/attempt-1/7/objects/output.json");
+        assertThat(member.path("contentDigest").asText()).isEqualTo(outputDigest);
+        assertThat(artifact.manifestDigest()).isEqualTo(sha256(manifestBytes));
+        assertThat(artifact.resultDigest()).isNotEqualTo(artifact.manifestDigest());
+    }
+
+    @Test
+    void sameAttemptAndSameContentAreIdempotentButDifferentContentCannotOverwrite() {
+        LocalWorkerOutputWriter writer = new LocalWorkerOutputWriter(tempDir.toString(), mapper);
+
+        var first = writer.persist("task-1", "attempt-1", 7, "first");
+        var retry = writer.persist("task-1", "attempt-1", 7, "first");
+
+        assertThat(retry).isEqualTo(first);
+        assertThatThrownBy(() -> writer.persist("task-1", "attempt-1", 7, "different"))
+                .isInstanceOf(LocalWorkerOutputWriter.OutputConflictException.class);
+    }
+
+    @Test
+    void differentFencingTokenUsesAnIsolatedOutputNamespace() throws Exception {
+        LocalWorkerOutputWriter writer = new LocalWorkerOutputWriter(tempDir.toString(), mapper);
+
+        var first = writer.persist("task-1", "attempt-1", 7, "token-seven");
+        var second = writer.persist("task-1", "attempt-1", 8, "token-eight");
+
+        assertThat(first.outputManifestRef()).contains("/7/");
+        assertThat(second.outputManifestRef()).contains("/8/");
+        assertThat(Files.readString(tempDir.resolve("task-1/attempt-1/7/objects/output.json")))
+                .isEqualTo("token-seven");
+        assertThat(Files.readString(tempDir.resolve("task-1/attempt-1/8/objects/output.json")))
+                .isEqualTo("token-eight");
+    }
+
+    @Test
+    void rejectsUnsafeIdentitySegments() {
+        LocalWorkerOutputWriter writer = new LocalWorkerOutputWriter(tempDir.toString(), mapper);
+
+        assertThatThrownBy(() -> writer.persist("../task", "attempt-1", 7, "x"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    private static String sha256(byte[] content) throws Exception {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
+    }
+}

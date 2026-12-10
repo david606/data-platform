@@ -1,6 +1,8 @@
 package com.mtx.dataplatform.workerruntime.execution;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -47,5 +49,21 @@ public class ExecutionResultController {
             @PathVariable String attemptId,
             @RequestBody ExecutionResultRequest request) {
         return service.submit(taskId, attemptId, request);
+    }
+
+    @ExceptionHandler(LocalWorkerOutputWriter.OutputConflictException.class)
+    public ResponseEntity<ApiError> handleOutputConflict(
+            LocalWorkerOutputWriter.OutputConflictException exception
+    ) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(new ApiError("WORKER_OUTPUT_IMMUTABLE_CONFLICT", exception.getMessage()));
+    }
+
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<ApiError> handleInvalidRequest(IllegalArgumentException exception) {
+        return ResponseEntity.badRequest().body(new ApiError("INVALID_EXECUTION_RESULT", exception.getMessage()));
+    }
+
+    public record ApiError(String code, String message) {
     }
 }
