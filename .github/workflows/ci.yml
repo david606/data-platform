@@ -27,6 +27,9 @@ jobs:
       WORKER_RUNTIME_DB_PASSWORD: ci-worker-runtime-db-password
       PLATFORM_MANAGEMENT_DB_PASSWORD: ci-platform-management-db-password
       KAFKA_CLUSTER_ID: 5L6g3nShT-eMCtK--X86sw
+      # Single-broker CI values only; production topic topology remains environment-specific.
+      TASK_EXECUTION_REQUEST_TOPIC_PARTITIONS: 3
+      TASK_EXECUTION_REQUEST_TOPIC_REPLICATION_FACTOR: 1
     steps:
       - name: Checkout
         uses: actions/checkout@v4
