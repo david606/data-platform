@@ -57,19 +57,19 @@ services:
           dp.task.execution-succeeded.v1 \
           dp.task.execution-failed.v1; do
           /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists \
-            --topic "$topic" \
-            --partitions "$TASK_EXECUTION_REQUEST_TOPIC_PARTITIONS" \
-            --replication-factor "$TASK_EXECUTION_REQUEST_TOPIC_REPLICATION_FACTOR"
-          description="$(/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --describe --topic "$topic")"
-          echo "$description"
-          actual_partitions="$(printf '%s' "$description" | sed -n 's/.*PartitionCount: \([0-9][0-9]*\).*/\1/p' | head -n 1)"
-          actual_replication="$(printf '%s' "$description" | sed -n 's/.*ReplicationFactor: \([0-9][0-9]*\).*/\1/p' | head -n 1)"
-          test "$actual_partitions" = "$TASK_EXECUTION_REQUEST_TOPIC_PARTITIONS" || {
-            echo "Existing topic $topic partition count ($actual_partitions) differs from configured count ($TASK_EXECUTION_REQUEST_TOPIC_PARTITIONS)" >&2
+            --topic "$$topic" \
+            --partitions "$$TASK_EXECUTION_REQUEST_TOPIC_PARTITIONS" \
+            --replication-factor "$$TASK_EXECUTION_REQUEST_TOPIC_REPLICATION_FACTOR"
+          description="$(/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --describe --topic "$$topic")"
+          echo "$$description"
+          actual_partitions="$(printf '%s' "$$description" | sed -n 's/.*PartitionCount: \([0-9][0-9]*\).*/\1/p' | head -n 1)"
+          actual_replication="$(printf '%s' "$$description" | sed -n 's/.*ReplicationFactor: \([0-9][0-9]*\).*/\1/p' | head -n 1)"
+          test "$$actual_partitions" = "$$TASK_EXECUTION_REQUEST_TOPIC_PARTITIONS" || {
+            echo "Existing topic $$topic partition count ($$actual_partitions) differs from configured count ($$TASK_EXECUTION_REQUEST_TOPIC_PARTITIONS)" >&2
             exit 3
           }
-          test "$actual_replication" = "$TASK_EXECUTION_REQUEST_TOPIC_REPLICATION_FACTOR" || {
-            echo "Existing topic $topic replication factor ($actual_replication) differs from configured factor ($TASK_EXECUTION_REQUEST_TOPIC_REPLICATION_FACTOR)" >&2
+          test "$$actual_replication" = "$$TASK_EXECUTION_REQUEST_TOPIC_REPLICATION_FACTOR" || {
+            echo "Existing topic $$topic replication factor ($$actual_replication) differs from configured factor ($$TASK_EXECUTION_REQUEST_TOPIC_REPLICATION_FACTOR)" >&2
             exit 3
           }
         done
