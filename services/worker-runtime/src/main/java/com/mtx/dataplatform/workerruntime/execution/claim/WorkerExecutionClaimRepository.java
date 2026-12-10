@@ -1,0 +1,164 @@
+package com.mtx.dataplatform.workerruntime.execution.claim;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.UUID;
+
+/**
+ * Worker 本地执行工作领取仓库。
+ * 仅管理 READY 工作的首次领取和 CLAIMED -> RUNNING 转换，不执行 Pipeline。
+ *
+ * 当前批次刻意不接管过期 CLAIMED/RUNNING 工作；接管可能导致 Executor 重复调用，
+ * 必须等待租约恢复与副作用隔离策略明确后再开放。
+ */
+@Repository
+public class WorkerExecutionClaimRepository {
+    private static final BigInteger MAX_JAVA_GENERATION = BigInteger.valueOf(Long.MAX_VALUE);
+
+    private final JdbcTemplate jdbc;
+    private final TransactionTemplate transactions;
+
+    public WorkerExecutionClaimRepository(JdbcTemplate jdbc, TransactionTemplate transactions) {
+        this.jdbc = jdbc;
+        this.transactions = transactions;
+    }
+
+    /**
+     * 原子领取一条到期 READY 工作。
+     * 数据库行锁只覆盖本方法事务；返回后不持有数据库锁。
+     */
+    public Claim claimNext(String runnerId, Duration leaseDuration) {
+        requireText(runnerId, "runnerId");
+        if (runnerId.length() > 128) {
+            throw new IllegalArgumentException("RUNNER_ID_TOO_LONG");
+        }
+        long leaseMicros = toPositiveMicros(leaseDuration);
+
+        return transactions.execute(status -> {
+            Candidate candidate = jdbc.query("""
+                    SELECT w.work_item_id, w.task_id, w.attempt_id, w.claim_generation,
+                           r.fencing_token
+                    FROM worker_execution_work_item w
+                    JOIN worker_execution_registration r
+                      ON r.registration_id = w.registration_id
+                    WHERE w.work_status = 'READY'
+                      AND w.available_at <= UTC_TIMESTAMP(6)
+                    ORDER BY w.available_at, w.work_item_id
+                    LIMIT 1
+                    FOR UPDATE SKIP LOCKED
+                    """, rs -> {
+                if (!rs.next()) return null;
+                BigDecimal generationValue = rs.getBigDecimal("claim_generation");
+                BigInteger generation = generationValue.toBigIntegerExact();
+                if (generation.compareTo(MAX_JAVA_GENERATION) >= 0) {
+                    throw new IllegalStateException("WORKER_CLAIM_GENERATION_EXHAUSTED");
+                }
+                BigDecimal fencingValue = rs.getBigDecimal("fencing_token");
+                BigInteger fencing = fencingValue.toBigIntegerExact();
+                if (fencing.signum() <= 0 || fencing.compareTo(MAX_JAVA_GENERATION) > 0) {
+                    throw new IllegalStateException("WORKER_FENCING_TOKEN_OUT_OF_RANGE");
+                }
+                return new Candidate(
+                        rs.getLong("work_item_id"),
+                        rs.getString("task_id"),
+                        rs.getString("attempt_id"),
+                        generation.longValueExact(),
+                        fencing.longValueExact());
+            });
+
+            if (candidate == null) return null;
+            String claimToken = UUID.randomUUID().toString();
+            int changed = jdbc.update("""
+                    UPDATE worker_execution_work_item
+                    SET work_status = 'CLAIMED',
+                        claim_generation = claim_generation + 1,
+                        claim_token = ?,
+                        runner_id = ?,
+                        claimed_at = UTC_TIMESTAMP(6),
+                        lease_until = TIMESTAMPADD(MICROSECOND, ?, UTC_TIMESTAMP(6)),
+                        updated_at = UTC_TIMESTAMP(6)
+                    WHERE work_item_id = ?
+                      AND work_status = 'READY'
+                      AND claim_generation = ?
+                    """, claimToken, runnerId, leaseMicros, candidate.workItemId(),
+                    candidate.previousGeneration());
+            if (changed != 1) {
+                throw new IllegalStateException("WORKER_EXECUTION_CLAIM_LOST");
+            }
+
+            Instant leaseUntil = jdbc.queryForObject("""
+                    SELECT lease_until FROM worker_execution_work_item WHERE work_item_id = ?
+                    """, (rs, rowNum) -> rs.getTimestamp(1).toInstant(), candidate.workItemId());
+            return new Claim(candidate.workItemId(), candidate.taskId(), candidate.attemptId(),
+                    candidate.fencingToken(), candidate.previousGeneration() + 1,
+                    claimToken, runnerId, leaseUntil);
+        });
+    }
+
+    /**
+     * 仅当前 Claim 凭证可将工作从 CLAIMED 推进到 RUNNING。
+     * 租约已到期时即使尚无新领取者，也拒绝旧 Runner 开始执行。
+     */
+    public void markRunning(Claim claim) {
+        if (claim == null) throw new IllegalArgumentException("CLAIM_REQUIRED");
+        int changed = jdbc.update("""
+                UPDATE worker_execution_work_item w
+                JOIN worker_execution_registration r
+                  ON r.registration_id = w.registration_id
+                SET w.work_status = 'RUNNING',
+                    w.execution_started_at = UTC_TIMESTAMP(6),
+                    w.updated_at = UTC_TIMESTAMP(6)
+                WHERE w.work_item_id = ?
+                  AND w.task_id = ?
+                  AND w.attempt_id = ?
+                  AND r.fencing_token = ?
+                  AND w.work_status = 'CLAIMED'
+                  AND w.claim_generation = ?
+                  AND w.claim_token = ?
+                  AND w.runner_id = ?
+                  AND w.lease_until > UTC_TIMESTAMP(6)
+                """, claim.workItemId(), claim.taskId(), claim.attemptId(),
+                claim.fencingToken(), claim.claimGeneration(), claim.claimToken(), claim.runnerId());
+        if (changed != 1) {
+            throw new ClaimFencedException("WORKER_EXECUTION_CLAIM_FENCED");
+        }
+    }
+
+    private static long toPositiveMicros(Duration duration) {
+        if (duration == null || duration.isZero() || duration.isNegative()) {
+            throw new IllegalArgumentException("INVALID_CLAIM_LEASE_DURATION");
+        }
+        try {
+            long micros = Math.addExact(
+                    Math.multiplyExact(duration.getSeconds(), 1_000_000L),
+                    duration.getNano() / 1_000L);
+            if (micros <= 0) throw new IllegalArgumentException("INVALID_CLAIM_LEASE_DURATION");
+            return micros;
+        } catch (ArithmeticException exception) {
+            throw new IllegalArgumentException("CLAIM_LEASE_DURATION_OUT_OF_RANGE", exception);
+        }
+    }
+
+    private static void requireText(String value, String field) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException("INVALID_" + field.toUpperCase());
+        }
+    }
+
+    private record Candidate(long workItemId, String taskId, String attemptId,
+                             long previousGeneration, long fencingToken) {}
+
+    public record Claim(long workItemId, String taskId, String attemptId, long fencingToken,
+                        long claimGeneration, String claimToken, String runnerId,
+                        Instant leaseUntil) {}
+
+    public static class ClaimFencedException extends RuntimeException {
+        public ClaimFencedException(String message) { super(message); }
+    }
+}
