@@ -121,6 +121,11 @@ public class ExecutionRequestRegistrationService {
                 && taskId.equals(row.get("work_item_task_id"))
                 && attemptId.equals(row.get("work_item_attempt_id"))
                 && row.get("registration_id").equals(row.get("work_item_registration_id"));
+        // A missing Work Item means the original atomic registration transaction is
+        // incomplete; mismatched fields indicate corruption of an existing Work Item.
+        if (row.get("work_item_id") == null) {
+            throw new IllegalStateException("EXECUTION_REQUEST_DUPLICATE_REGISTRATION_INCOMPLETE");
+        }
         if (!consistent) {
             throw new IllegalStateException("EXECUTION_REQUEST_DUPLICATE_WORK_ITEM_INCONSISTENT");
         }

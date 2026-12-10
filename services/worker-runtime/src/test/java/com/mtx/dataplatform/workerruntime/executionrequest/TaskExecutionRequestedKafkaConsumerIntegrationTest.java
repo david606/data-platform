@@ -173,11 +173,11 @@ class TaskExecutionRequestedKafkaConsumerIntegrationTest {
     void shouldRollbackInboxAndRegistrationWhenWorkItemInsertFailsAndRetryAfterRecovery() throws Exception {
         var message = createMessage("work-item-insert-failure");
         String constraint = "chk_test_work_item_insert_failure";
-        jdbcTemplate.execute("""
-                ALTER TABLE worker_execution_work_item
-                ADD CONSTRAINT chk_test_work_item_insert_failure
-                CHECK (work_status <> 'READY')
-                """);
+        // Scope the temporary fault to this fixture so existing READY rows remain valid
+        // when MySQL validates the CHECK constraint at ALTER TABLE time.
+        jdbcTemplate.execute("ALTER TABLE worker_execution_work_item "
+                + "ADD CONSTRAINT chk_test_work_item_insert_failure "
+                + "CHECK (task_id <> '" + message.taskId() + "' OR work_status <> 'READY')");
         org.apache.kafka.clients.producer.RecordMetadata metadata;
         try {
             metadata = send(message);
