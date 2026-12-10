@@ -454,3 +454,61 @@ PREPARED 记录必须可恢复：进程重启后按 publicationId 查询其状�
 | 版本 | 状态 | 说明 |
 |---|---|---|
 | V1.0 | Proposed / 未实现 | 定义首期逻辑状态机、内部接口、幂等、CAS、查询版本固定与验收场景 |
+
+## 14. Output Manifest 正文读取与摘要语义（工程实现约束）
+
+### 14.1 两类摘要不得混用
+
+- `dataset_write_intent.worker_result_digest` 保存 Task Control 已接受的 Worker 执行结果摘要，来源是 Accepted Execution Result 的 `resultDigest`。
+- `dataset_output_manifest.manifest_digest` 保存 Manifest 正文自身的 SHA-256 摘要，用于验证受控引用读取到的 Manifest 字节内容。
+- 两者属于不同对象、不同语义；除非未来某个明确版本的 Worker 输出契约显式定义二者相等，否则禁止直接比较、复制或互相替代。
+- 登记请求中的 `manifestRef` 必须与 Write Intent 固定的 `worker_output_manifest_ref` 完全一致。登记请求不能借由另一个引用替换已接受的 Worker 输出。
+- Manifest 摘要按存储读取返回的原始字节计算 SHA-256；首期不对 JSON 重新序列化后计算摘要，避免字段顺序、空白和转义差异改变摘要语义。
+
+### 14.2 Manifest Resolver 边界
+
+Publication Control 通过内部 `OutputManifestResolver` 端口读取正文，不直接依赖对象存储 SDK、文件系统或 Doris SDK。
+
+Resolver 的输入是已固定的 `manifestRef`；输出至少包含：
+- 原始正文 bytes；
+- 存储端返回的不可变对象版本/代次（若底层存储提供）；
+- 受控读取结果，不允许把任意外部 URL 当作可直接访问的地址。
+
+Resolver 不负责决定发布状态，不写 Publication Control 数据库，也不解释 Task/Attempt 是否有发布资格。摘要计算、正文 Schema 解析、执行身份核对和关系表持久化由 Publication Control 完成。
+
+首期若尚无真实存储实现，只允许在测试中注入确定性的 Fake Resolver；生产启动必须因缺少 Resolver 实现而失败，禁止使用空实现、客户端传入对象明细回退或跳过摘要验证。
+
+### 14.3 最小正文语义
+
+Manifest 正文至少描述：
+- `manifestId`、`manifestVersion`；
+- `taskId`、`attemptId`、`fencingToken`；
+- 非空 `members` 数组；
+- 每个成员的 `objectKey`、`logicalObjectId`、`objectKind`、`physicalLocator`、`physicalObjectVersion`、`schemaDigest`；
+- 可选的 `contentDigest`、`rowCount`、`byteSize`。
+
+成员 `objectKey` 在同一 Manifest 内唯一；物理定位必须属于该 Attempt 的隔离命名空间。正文解析时拒绝缺失必填字段、重复 objectKey、非法摘要格式、负数计数/大小和不支持的 Schema Version。对象类型的允许值由版本化 Manifest Schema 定义，不得由 Controller 临时猜测。
+
+Manifest 的 `manifestVersion` 对应持久化字段 `manifest_schema_version`。正文中的执行身份必须与 Write Intent 固定的 taskId、attemptId、fencingToken 完全一致。
+
+### 14.4 登记预检与本地事务
+
+1. 在 Publication Control 本地事务外读取 Write Intent，并确认状态仍允许登记。
+2. 使用 Intent 固定的执行身份向 Task Control 查询 Accepted Result；只接受身份完全匹配且 outcome 为 `SUCCEEDED` 的结果，并核对返回的输出引用/执行摘要与 Intent 快照一致。Task Control 不可用时失败关闭。
+3. 要求请求 `manifestRef` 与 Intent 的 `worker_output_manifest_ref` 完全相等；通过 Resolver 读取原始正文，计算 SHA-256 并与请求 `manifestDigest` 比较。
+4. 解析并校验正文 Schema、Manifest 身份和成员；不在数据库事务内进行远程存储读取。
+5. 在单个 Publication Control MySQL 本地事务中锁定 Intent，重新检查其状态和绑定字段；插入 Manifest 主记录、全部成员明细、状态迁移审计，并推进到 `OUTPUT_REGISTERED`。任何一步失败都回滚全部本地写入。
+6. 相同 Intent、Manifest ID、Manifest 摘要且正文身份/成员一致的重试返回既有记录；同一 Intent 已有不同 Manifest 或摘要/成员不一致时返回 `MANIFEST_IMMUTABLE_CONFLICT`，不更新或删除既有记录。
+7. Resolver 读取到的正文版本与首次登记不同、或同一引用内容发生变化时，不覆盖既有登记；按摘要冲突处理并保留诊断证据。
+
+本操作不运行 Validation、不创建 Dataset Version 或 Publication、不修改 Published Pointer，也不触碰 Doris。
+
+### 14.5 失败与重试语义
+
+- 引用不存在：`MANIFEST_NOT_FOUND`。
+- 引用读取超时、权限服务不可用或存储状态不确定：返回可重试的依赖不可用错误；不得伪装成 `MANIFEST_NOT_FOUND`。
+- 原始正文摘要不匹配：`MANIFEST_DIGEST_MISMATCH`，拒绝登记。
+- 正文 Schema、执行身份或成员约束不满足：返回稳定的 Manifest 格式/身份错误，拒绝登记。
+- 同一 Intent 已登记不同内容：`MANIFEST_IMMUTABLE_CONFLICT`。
+- 数据库事务失败：不留下 Manifest 主记录、部分成员或状态审计；调用方使用原登记身份重试。
+
