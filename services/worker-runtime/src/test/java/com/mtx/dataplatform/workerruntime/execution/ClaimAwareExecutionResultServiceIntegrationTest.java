@@ -165,7 +165,7 @@ class ClaimAwareExecutionResultServiceIntegrationTest {
             assertThatThrownBy(() -> results.submit(fixture.claim(),
                     new ExecutionResultRequest(7, "FAILED", null,
                             "EXECUTION_ERROR", "WORKER_FAILED", null, null)))
-                    .isInstanceOf(DataIntegrityViolationException.class);
+                    .isInstanceOf(UncategorizedSQLException.class);
             assertNoResultFacts(fixture.taskId());
             assertThat(status(fixture.taskId())).isEqualTo("RUNNING");
         } finally {
