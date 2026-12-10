@@ -53,6 +53,7 @@ class TaskExecutionRequestedKafkaConsumerIntegrationTest {
     @Autowired private ObjectMapper objectMapper;
     @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private TaskExecutionRequestedKafkaConsumer listener;
+    @Autowired private ExecutionRequestRegistrationService registrations;
     @Autowired private KafkaListenerEndpointRegistry listenerRegistry;
     @Value("${spring.kafka.bootstrap-servers}") private String bootstrapServers;
 
@@ -167,6 +168,43 @@ class TaskExecutionRequestedKafkaConsumerIntegrationTest {
     }
 
     @Test
+    void shouldRollbackInboxAndRegistrationWhenWorkItemInsertFailsAndRetryAfterRecovery() throws Exception {
+        var message = createMessage("work-item-insert-failure");
+        String constraint = "chk_test_work_item_insert_failure";
+        jdbcTemplate.execute("""
+                ALTER TABLE worker_execution_work_item
+                ADD CONSTRAINT chk_test_work_item_insert_failure
+                CHECK (work_status <> 'READY')
+                """);
+        org.apache.kafka.clients.producer.RecordMetadata metadata;
+        try {
+            metadata = send(message);
+            Thread.sleep(2_500L);
+            TopicPartition partition = new TopicPartition(metadata.topic(), metadata.partition());
+            assertThat(committedOffset(partition)).isLessThanOrEqualTo(metadata.offset());
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM worker_execution_request_inbox WHERE event_id = ?",
+                    Integer.class, message.eventId())).isZero();
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM worker_execution_registration WHERE event_id = ?",
+                    Integer.class, message.eventId())).isZero();
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM worker_execution_work_item WHERE task_id = ? AND attempt_id = ?",
+                    Integer.class, message.taskId(), message.attemptId())).isZero();
+        } finally {
+            jdbcTemplate.execute("ALTER TABLE worker_execution_work_item DROP CHECK " + constraint);
+        }
+
+        awaitCount("SELECT COUNT(*) FROM worker_execution_request_inbox WHERE event_id = ?",
+                message.eventId(), 1);
+        awaitCount("SELECT COUNT(*) FROM worker_execution_registration WHERE event_id = ?",
+                message.eventId(), 1);
+        awaitCount("SELECT COUNT(*) FROM worker_execution_work_item WHERE task_id = ? AND attempt_id = ?",
+                message.taskId(), message.attemptId(), 1);
+        awaitCommitted(metadata, metadata.offset() + 1);
+    }
+
+    @Test
     void shouldNotAcknowledgeWhenInboxWriteFailsAndShouldRollbackRegistrationTransaction() throws Exception {
         var message = createMessage("db-failure-worker-ingress");
         String constraint = "chk_test_worker_inbox_reject";
@@ -194,6 +232,27 @@ class TaskExecutionRequestedKafkaConsumerIntegrationTest {
         } finally {
             jdbcTemplate.execute("ALTER TABLE worker_execution_request_inbox DROP CHECK " + constraint);
         }
+    }
+
+    @Test
+    void shouldRejectDuplicateEventWhenItsWorkItemIsMissing() throws Exception {
+        var message = createMessage("missing-work-item-duplicate");
+        var metadata = send(message);
+        awaitCount("SELECT COUNT(*) FROM worker_execution_work_item WHERE task_id = ? AND attempt_id = ?",
+                message.taskId(), message.attemptId(), 1);
+        awaitCommitted(metadata, metadata.offset() + 1);
+
+        jdbcTemplate.update("DELETE FROM worker_execution_work_item WHERE task_id = ? AND attempt_id = ?",
+                message.taskId(), message.attemptId());
+        var root = objectMapper.readTree(message.bytes());
+        TaskExecutionRequestedPayload payload = objectMapper.treeToValue(
+                root.path("payload"), TaskExecutionRequestedPayload.class);
+
+        assertThatThrownBy(() -> registrations.register(
+                message.eventId(), "task.execution.requested", 1, message.correlationId(),
+                TOPIC, metadata.partition(), metadata.offset(), message.bytes(), payload))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("EXECUTION_REQUEST_DUPLICATE_REGISTRATION_INCOMPLETE");
     }
 
     private Message createMessage(String prefix) throws Exception {

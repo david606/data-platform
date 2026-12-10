@@ -33,7 +33,10 @@ public class ExecutionRequestRegistrationService {
                 SELECT payload_sha256 FROM worker_execution_request_inbox WHERE event_id = ?
                 """, rs -> rs.next() ? rs.getString(1) : null, eventId);
         if (existingEvent != null) {
-            if (existingEvent.equals(digest)) return RegistrationOutcome.DUPLICATE;
+            if (existingEvent.equals(digest)) {
+                verifyDuplicateRegistration(eventId, payload.taskId(), payload.attemptId());
+                return RegistrationOutcome.DUPLICATE;
+            }
             quarantine(topic, partition, offset, eventId, "EVENT_ID_PAYLOAD_CONFLICT",
                     rawMessage, digest);
             return RegistrationOutcome.QUARANTINED;
@@ -74,7 +77,53 @@ public class ExecutionRequestRegistrationService {
                 """, payload.taskId(), payload.attemptId(), eventId, payload.fencingToken(),
                 payload.pipelineId(), payload.pipelineVersion(), snapshot);
 
+        // The Registration is the immutable authorization snapshot; the Work Item is the
+        // independently claimable execution queue entry. They must become visible together.
+        Long registrationId = jdbc.queryForObject("""
+                SELECT registration_id FROM worker_execution_registration
+                WHERE task_id = ? AND attempt_id = ? AND event_id = ?
+                """, Long.class, payload.taskId(), payload.attemptId(), eventId);
+        if (registrationId == null) {
+            throw new IllegalStateException("EXECUTION_REGISTRATION_ID_MISSING");
+        }
+        jdbc.update("""
+                INSERT INTO worker_execution_work_item
+                    (task_id, attempt_id, registration_id, work_status, available_at,
+                     claim_generation, created_at, updated_at)
+                VALUES (?, ?, ?, 'READY', UTC_TIMESTAMP(6), 0, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
+                """, payload.taskId(), payload.attemptId(), registrationId);
+
         return RegistrationOutcome.REGISTERED;
+    }
+
+    /**
+     * A repeated Kafka event is safe to acknowledge only when the complete registration
+     * transaction from the original delivery is still present and internally consistent.
+     */
+    private void verifyDuplicateRegistration(String eventId, String taskId, String attemptId) {
+        var rows = jdbc.queryForList("""
+                SELECT r.registration_id, r.task_id AS registration_task_id,
+                       r.attempt_id AS registration_attempt_id, r.event_id AS registration_event_id,
+                       w.work_item_id, w.task_id AS work_item_task_id,
+                       w.attempt_id AS work_item_attempt_id, w.registration_id AS work_item_registration_id
+                FROM worker_execution_registration r
+                LEFT JOIN worker_execution_work_item w ON w.registration_id = r.registration_id
+                WHERE r.event_id = ?
+                """, eventId);
+        if (rows.size() != 1) {
+            throw new IllegalStateException("EXECUTION_REQUEST_DUPLICATE_REGISTRATION_INCOMPLETE");
+        }
+        var row = rows.getFirst();
+        boolean consistent = taskId.equals(row.get("registration_task_id"))
+                && attemptId.equals(row.get("registration_attempt_id"))
+                && eventId.equals(row.get("registration_event_id"))
+                && row.get("work_item_id") != null
+                && taskId.equals(row.get("work_item_task_id"))
+                && attemptId.equals(row.get("work_item_attempt_id"))
+                && row.get("registration_id").equals(row.get("work_item_registration_id"));
+        if (!consistent) {
+            throw new IllegalStateException("EXECUTION_REQUEST_DUPLICATE_WORK_ITEM_INCONSISTENT");
+        }
     }
 
     @Transactional

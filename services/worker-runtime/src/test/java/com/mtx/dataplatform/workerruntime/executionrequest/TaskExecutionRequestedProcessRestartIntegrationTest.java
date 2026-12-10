@@ -90,6 +90,8 @@ class TaskExecutionRequestedProcessRestartIntegrationTest {
 
             awaitCount("SELECT COUNT(*) FROM worker_execution_request_inbox WHERE event_id = ?", eventId, 1);
             awaitCount("SELECT COUNT(*) FROM worker_execution_registration WHERE event_id = ?", eventId, 1);
+            awaitCount("SELECT COUNT(*) FROM worker_execution_work_item WHERE task_id = ? AND attempt_id = ?",
+                    taskId, attemptId, 1);
             awaitCommitted(metadata, metadata.offset() + 1);
             long committedBeforeRestart = committedOffset(metadata);
             assertThat(committedBeforeRestart).isGreaterThanOrEqualTo(metadata.offset() + 1);
@@ -108,6 +110,8 @@ class TaskExecutionRequestedProcessRestartIntegrationTest {
                     .isEqualTo(1);
             assertThat(count("SELECT COUNT(*) FROM worker_execution_registration WHERE event_id = ?", eventId))
                     .isEqualTo(1);
+            assertThat(count("SELECT COUNT(*) FROM worker_execution_work_item WHERE task_id = ? AND attempt_id = ?",
+                    taskId, attemptId)).isEqualTo(1);
             assertThat(committedOffset(metadata)).isEqualTo(committedBeforeRestart);
         } finally {
             if (second != null) stopWorkerProcess(second);
@@ -115,6 +119,7 @@ class TaskExecutionRequestedProcessRestartIntegrationTest {
             parentContainer.start();
             Files.deleteIfExists(firstLog);
             Files.deleteIfExists(secondLog);
+            jdbcTemplate.update("DELETE FROM worker_execution_work_item WHERE task_id = ?", taskId);
             jdbcTemplate.update("DELETE FROM worker_execution_registration WHERE task_id = ?", taskId);
             jdbcTemplate.update("DELETE FROM worker_execution_request_inbox WHERE event_id = ?", eventId);
         }
@@ -206,6 +211,10 @@ class TaskExecutionRequestedProcessRestartIntegrationTest {
             Thread.sleep(100L);
         }
         assertThat(count(sql, value)).isEqualTo(expected);
+    }
+
+    private int count(String sql, Object first, Object second) {
+        return jdbcTemplate.queryForObject(sql, Integer.class, first, second);
     }
 
     private int count(String sql, Object value) {
