@@ -1,4 +1,4 @@
-# Dataset Publication Control MySQL 数据模型详细设计 V1.0
+# Dataset Publication Control MySQL 数据模型详细设计 V1.3
 
 > 文档类型：架构数据模型设计提议  
 > 状态：Proposed（待评审；未冻结、未实施）  
@@ -7,7 +7,7 @@
 > 上位依据：[Dataset Publication Control 接口与状态机契约](06-dataset-publication-control-contract.md)、[数据写入与数据集发布架构专项](05-data-write-and-publication.md)  
 > 相关决策：[ADR-0004](../decisions/ADR-0004-task-execution-authority-and-result-fencing.md)、[ADR-0005](../decisions/ADR-0005-dataset-write-and-publication-protocol.md)
 
-本文将接口契约中的九张逻辑表细化为可评审的 MySQL 关系模型。字段、索引、约束和事务均为设计提议，不代表已创建 DDL、已批准 ADR 或已完成 Doris 验证。正式 Flyway Migration 必须在本设计评审后另行生成并验证。
+本文将接口契约中的九张逻辑表细化为可评审的 MySQL 关系模型。字段、索引、约束和事务均为设计提议，不代表已创建 DDL、已批准 ADR 或已完成 Doris 验证。Write Intent 状态集合、迁移顺序与 reason code 以接口契约第 3.1、3.1.1 节为唯一权威；本文只说明状态字段持久化、事务和审计写入，不另行定义第二套状态机。正式 Flyway Migration 必须在本设计评审后另行生成并验证。
 
 ## 1. 设计目标与边界
 
@@ -732,3 +732,4 @@ COMMIT;
 | V1.0 | Proposed / 待评审 | 首次细化九张逻辑表、唯一约束、事务/CAS、幂等、Flyway 方案和验收矩阵 |
 | V1.1 | Proposed / 待评审 | 评审修正：选定 Validation Run 的复合归属外键、提交时 Dataset Version 可见状态切换、回滚目标资格约束 |
 | V1.2 | Proposed / 未验证 | 生成九张表的首个 Flyway Migration；待本地 MySQL 8.0.46 执行验证 |
+| V1.3 | Proposed / 契约对齐 | 明确状态迁移定义唯一引用接口契约 V1.4；数据模型的 Intent 初始状态 OPEN、Manifest 前置状态 OPEN 与状态审计语义保持一致 |

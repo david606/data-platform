@@ -4,7 +4,7 @@
 - **日期**：2026-12-08
 - **决策范围**：Worker 输出隔离、Output Manifest、数据集发布权威、Dataset Version、Published Pointer、查询可见性与回滚
 - **上位依据**：[总体架构](../architecture/01-overall-architecture.md)、[应用架构](../architecture/02-application-architecture.md)
-- **专项依据**：[数据写入与数据集发布架构专项 V1.0](../architecture/05-data-write-and-publication.md)、[Dataset Publication Control 接口与状态机契约 V1.2](../architecture/06-dataset-publication-control-contract.md)
+- **专项依据**：[数据写入与数据集发布架构专项 V1.0](../architecture/05-data-write-and-publication.md)、[Dataset Publication Control 接口与状态机契约 V1.4](../architecture/06-dataset-publication-control-contract.md)
 - **相关决策**：[ADR-0002](ADR-0002-event-contract-and-kafka-standards.md)、[ADR-0003](ADR-0003-kafka-delivery-reliability-and-consumer-governance.md)、[ADR-0004](ADR-0004-task-execution-authority-and-result-fencing.md)
 
 ## 1. 背景
@@ -80,6 +80,22 @@ Data Service 在查询开始时固定 Dataset Version。多 Dataset 查询只有
 - 首期不承诺多个独立 Dataset 之间的原子发布或全局一致性快照。多个 Dataset 的发布可先后完成，消费者必须能识别各自 Dataset Version。
 - 如果某组物理对象必须共同可见，应将其建模为同一个逻辑 Dataset 的成员；如果业务语义要求多个独立 Dataset 同步切换，则留待后续 Dataset Group/Publication Batch 专项设计，不得以首期协议暗中承诺。
 
+### 3.8 Write Intent 状态机
+
+本项目确认采用“OPEN 作为唯一初始状态”的方案。Write Intent 的权威状态顺序为：
+
+`OPEN → OUTPUT_REGISTERED → VALIDATING → READY_TO_PUBLISH → PUBLISHING → PUBLISHED`
+
+状态语义必须保持以下边界：
+
+- `OPEN`：Write Intent 已创建，执行身份及 Task Control 已接受的成功执行结果快照已固定，等待输出 Manifest；不代表 Manifest 已登记或数据已验证。
+- `OUTPUT_REGISTERED`：Manifest 已登记且不可变；不代表数据已通过 Validation。
+- `VALIDATING`：正在执行发布前验证。必需规则失败进入 `REJECTED`；依赖不可用或结果不确定时保留 INDETERMINATE Validation Run，并返回 `OUTPUT_REGISTERED` 以便使用新的 Validation Run 重试。
+- `READY_TO_PUBLISH`：仅当全部必需规则通过，且已显式固定与当前 Manifest、Contract 和 Rule Set 匹配的 PASSED Validation Run 时才能进入；禁止在创建 Intent 或登记 Manifest 时使用该状态。
+- `PUBLISHING` 与 `PUBLISHED`：分别表示发布准备/提交中与 Published Pointer 已原子提交。
+
+完整状态集合、迁移条件及 reason code 只在[接口与状态机契约第 3.1、3.1.1 节](../architecture/06-dataset-publication-control-contract.md#3-状态机)维护。本 ADR 不复制第二套迁移表；MySQL 持久化模型只描述其存储实现。ADR-0005 整体仍为 Proposed，本文记录的是本次已确认的状态机决策方向，不代表 Doris 物理能力或完整发布协议已验收。
+
 ## 4. 不在本 ADR 冻结的事项
 
 - Dataset Publication Control 的具体 DDL、字段类型/长度、索引、部署资源和 Published Pointer 的物理持久化位置；首个 Flyway V1 已生成九张控制表及关系约束，但尚未在本地 MySQL 8.0.46 执行验证。逻辑表模型及事务边界提议见接口契约第 10 节。模块归属已提议为 U03 Platform Management。
@@ -119,5 +135,5 @@ Data Service 在查询开始时固定 Dataset Version。多 Dataset 查询只有
 
 - 当前状态：Proposed，尚未批准。\n- 实施规则补充：成功执行结果接受事实不可被静默追溯撤销；Publication 历史 COMMITTED 不受后续 Pointer 推进影响；PREPARED 与 Pointer 的恢复裁决按接口契约 4.6–4.8 执行。
 - 批准人、批准日期和评审结论：待项目负责人确认。
-- Doris 物理实现须经目标版本验证；接口与状态机细节以[Dataset Publication Control 接口与状态机契约](../architecture/06-dataset-publication-control-contract.md)为 Proposed 实施输入。
+- Doris 物理实现须经目标版本验证；Write Intent 状态机以[Dataset Publication Control 接口与状态机契约 V1.4](../architecture/06-dataset-publication-control-contract.md)为唯一迁移定义来源；ADR-0005 整体仍为 Proposed。
 - 首期模块归属和发布原子单位已有提议方案，仍须项目负责人评审批准。

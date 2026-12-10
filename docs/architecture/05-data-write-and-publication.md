@@ -308,11 +308,11 @@ Data Service 开始一次查询时，应解析并固定本次查询使用的 Dat
 
 ## 16. 接口与状态机契约
 
-本专项的逻辑状态机、内部 REST 接口、幂等身份、CAS 语义、错误码和首期验收场景，进一步见[Dataset Publication Control 接口与状态机契约 V1.2](06-dataset-publication-control-contract.md)。该契约仍为 Proposed；其接口发起方、Task Control 权威查询 API、Manifest 存储、Pointer 物理持久化及 Doris 版本解析方式尚待实现设计确认。
+本专项的逻辑状态机、内部 REST 接口、幂等身份、CAS 语义、错误码和首期验收场景，进一步见[Dataset Publication Control 接口与状态机契约 V1.4](06-dataset-publication-control-contract.md)。该契约仍为 Proposed；其接口发起方、Task Control 权威查询 API、Manifest 存储、Pointer 物理持久化及 Doris 版本解析方式尚待实现设计确认。
 
 ## 17. 持久化与 Doris 实施依据
 
-MySQL 控制状态逻辑模型、发布事务边界、Doris 物理版本隔离候选和验证矩阵统一维护在[Dataset Publication Control 接口与状态机契约 V1.2](06-dataset-publication-control-contract.md)。本专项不复制其表清单或验证步骤；U03 MySQL 接入已建立，后续须完成发布控制业务 DDL，并确认 Doris 目标版本/拓扑。
+MySQL 控制状态逻辑模型、发布事务边界、Doris 物理版本隔离候选和验证矩阵统一维护在[Dataset Publication Control 接口与状态机契约 V1.4](06-dataset-publication-control-contract.md)。本专项不复制其表清单或验证步骤；U03 MySQL 接入已建立，后续须完成发布控制业务 DDL，并确认 Doris 目标版本/拓扑。
 
 ## 18. 版本记录
 

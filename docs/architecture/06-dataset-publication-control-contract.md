@@ -1,4 +1,4 @@
-# Dataset Publication Control 接口与状态机契约 V1.2
+# Dataset Publication Control 接口与状态机契约 V1.4
 
 > 文档类型：架构接口契约提议  
 > 状态：Proposed（待评审；未实现）  
@@ -55,17 +55,44 @@ Dataset Publication Control 首期提议作为 U03 Platform Management 内的独
 
 | 状态 | 含义 | 允许的后继状态 |
 |---|---|---|
-| `OPEN` | 已创建，等待输出 Manifest | `OUTPUT_REGISTERED`、`ABORTED` |
-| `OUTPUT_REGISTERED` | Manifest 已登记且不可变 | `VALIDATING`、`ABORTED` |
-| `VALIDATING` | 执行发布前验证 | `READY_TO_PUBLISH`、`REJECTED` |
-| `READY_TO_PUBLISH` | 必需验证通过，等待发布提交 | `PUBLISHING`、`CONFLICTED`、`ABORTED` |
+| `OPEN` | Write Intent 已创建，执行身份及已接受执行结果快照已固定，等待输出 Manifest；不表示 Manifest 已登记或数据已验证 | `OUTPUT_REGISTERED`、`ABORTED` |
+| `OUTPUT_REGISTERED` | Manifest 已登记且不可变，等待发布前验证 | `VALIDATING`、`ABORTED` |
+| `VALIDATING` | 正在执行发布前验证 | `READY_TO_PUBLISH`、`REJECTED`、`OUTPUT_REGISTERED` |
+| `READY_TO_PUBLISH` | 全部必需验证通过，且已固定明确的 PASSED Validation Run，等待发布准备 | `PUBLISHING`、`CONFLICTED`、`ABORTED` |
 | `PUBLISHING` | 正在执行 CAS 发布提交 | `PUBLISHED`、`CONFLICTED`、`FAILED_RETRYABLE`、`FAILED_FINAL` |
-| `FAILED_RETRYABLE` | 可恢复的发布控制/适配器故障 | `PUBLISHING`、`ABORTED` |
+| `FAILED_RETRYABLE` | 可恢复的发布控制/适配器故障，且已证明 Published Pointer 原子提交未完成 | `PUBLISHING`、`ABORTED` |
 | `PUBLISHED` | 已发布，终态 | 无 |
-| `REJECTED` | 身份、结构、完整性或质量门禁失败，终态 | 无 |
+| `REJECTED` | 必需身份、结构、完整性或质量门禁失败，终态 | 无 |
 | `CONFLICTED` | 预期前置版本不匹配或并发冲突，终态 | 无 |
 | `FAILED_FINAL` | 不可恢复失败，终态 | 无 |
 | `ABORTED` | 经授权主动终止，终态 | 无 |
+
+Write Intent 创建后的唯一初始状态是 `OPEN`。禁止在创建时写入 `READY_TO_PUBLISH`；该状态只能由必需验证全部通过的状态迁移产生。Task Control 接受执行结果、Manifest 登记和 Validation 通过是三个不同事实，不得合并为同一个状态。
+
+### 3.1.1 Write Intent 状态迁移与原因码
+
+以下是唯一权威迁移表。实现、数据库审计和测试必须使用相同的 from_state、to_state 与 reason_code；不得在其他文档维护相互独立的迁移定义。
+
+| From | To | Reason Code | 触发条件与约束 |
+|---|---|---|---|
+| `NULL` | `OPEN` | `WRITE_INTENT_CREATED` | Write Intent 创建事务成功；初始 `state_revision=0` |
+| `OPEN` | `OUTPUT_REGISTERED` | `OUTPUT_MANIFEST_REGISTERED` | Accepted Result、Manifest 引用、摘要、身份和正文校验通过，Manifest 与全部成员原子登记 |
+| `OPEN` | `ABORTED` | `WRITE_INTENT_ABORTED` | 授权主动终止 |
+| `OUTPUT_REGISTERED` | `VALIDATING` | `VALIDATION_STARTED` | 创建并启动针对固定 Manifest/Contract/Rule Set 的验证运行 |
+| `OUTPUT_REGISTERED` | `ABORTED` | `WRITE_INTENT_ABORTED` | 授权主动终止 |
+| `VALIDATING` | `READY_TO_PUBLISH` | `REQUIRED_VALIDATION_PASSED` | 全部必需规则通过，并在同一状态提交中固定匹配的 `selected_validation_run_id` |
+| `VALIDATING` | `REJECTED` | `REQUIRED_VALIDATION_FAILED` | 至少一项必需规则明确失败 |
+| `VALIDATING` | `OUTPUT_REGISTERED` | `VALIDATION_INDETERMINATE` | 外部依赖不可用、超时或无法确认结果；不得视为通过，保留 Manifest 并允许以新 Validation Run 重试 |
+| `VALIDATING` | `ABORTED` | `WRITE_INTENT_ABORTED` | 授权终止成功，且旧验证执行不能再提交状态结果 |
+| `READY_TO_PUBLISH` | `PUBLISHING` | `PUBLISH_PREPARED` | 已固定 PASSED Validation Run，候选 Dataset Version 与 PREPARED Publication 创建成功 |
+| `READY_TO_PUBLISH` | `CONFLICTED` | `POINTER_REVISION_CONFLICT` | 发布准备阶段发现预期 Pointer Revision/Version 冲突 |
+| `READY_TO_PUBLISH` | `ABORTED` | `WRITE_INTENT_ABORTED` | 授权主动终止 |
+| `PUBLISHING` | `PUBLISHED` | `PUBLISH_COMMITTED` | Publication、Published Pointer、Intent 状态和审计在同一控制库事务中原子提交 |
+| `PUBLISHING` | `CONFLICTED` | `POINTER_REVISION_CONFLICT` | 最终 CAS 失败，事务不得部分提交 |
+| `PUBLISHING` | `FAILED_RETRYABLE` | `PUBLISH_RETRYABLE_FAILURE` | 已证明发布原子提交未完成，且故障可恢复 |
+| `PUBLISHING` | `FAILED_FINAL` | `PUBLISH_FAILED_FINAL` | 不可恢复发布失败 |
+| `FAILED_RETRYABLE` | `PUBLISHING` | `PUBLISH_RETRY` | 按原 Publication 身份恢复；先核实最终提交事实，不创建第二个逻辑发布 |
+| `FAILED_RETRYABLE` | `ABORTED` | `WRITE_INTENT_ABORTED` | 授权主动终止 |
 
 状态迁移必须通过 Publication Control 的状态机命令执行，不能由 Worker 或调用方直接设置状态。终态不允许原地重开；需要重新处理时创建新的 Write Intent。
 
@@ -98,13 +125,13 @@ Validation Result 是不可变记录，不复用同一记录覆盖新结果：
 
 ### 4.1 创建 Intent
 
-创建时必须校验 Dataset 存在且可写、调用身份具有权限、任务执行身份字段完整、Pipeline/输入/Schema 版本固定。创建时由 Publication Control 读取当前 Published Pointer，保存为 `expectedPointerRevision` 与 `expectedDatasetVersion`。调用方可以可选提交预期 Pointer Revision 作为前置条件；未提交时以服务端创建事务读取到的当前值为准，避免调用方先读后写产生竞态。
+创建时必须校验 Dataset 存在且可写、调用身份具有权限、任务执行身份字段完整、Pipeline/输入/Schema 版本固定，并确认 Task Control 已接受对应成功执行结果。创建事务由 Publication Control 读取当前 Published Pointer，保存为 `expectedPointerRevision` 与 `expectedDatasetVersion`；成功后 Intent 必须处于 `OPEN`，初始 `state_revision=0`，并追加 `NULL → OPEN / WRITE_INTENT_CREATED`。调用方可以可选提交预期 Pointer Revision 作为前置条件；未提交时以服务端创建事务读取到的当前值为准，避免调用方先读后写产生竞态。
 
 创建操作必须携带 `Idempotency-Key`。相同调用方作用域、相同幂等键和相同请求摘要返回原 `writeIntentId`；相同键但请求摘要不同，返回 `IDEMPOTENCY_KEY_REUSED`。
 
 ### 4.2 登记 Manifest
 
-登记前必须确认 Task Control 已接受该 `taskId + attemptId + fencingToken` 的成功结果，并核对 Manifest 中的执行身份。Manifest 的所有物理对象引用必须属于该 attempt 的隔离命名空间。
+登记前 Intent 必须处于 `OPEN`；同时必须确认 Task Control 已接受该 `taskId + attemptId + fencingToken` 的成功结果，并核对 Manifest 中的执行身份。Manifest 的所有物理对象引用必须属于该 attempt 的隔离命名空间。`OUTPUT_REGISTERED` 仅表示 Manifest 已登记，不表示数据已通过 Validation。
 
 同一 Intent 重复提交相同 `manifestId + manifestDigest` 是幂等成功；提交不同摘要视为身份冲突，返回 `MANIFEST_IMMUTABLE_CONFLICT`，不得覆盖原 Manifest。
 
@@ -112,7 +139,7 @@ Validation Result 是不可变记录，不复用同一记录覆盖新结果：
 
 验证至少包含：执行身份、目标 Dataset/Schema、Manifest 成员完整性、对象存在性与摘要、计数/结构、Dataset Contract 规则、发布权限、当前 attempt 接受状态和预期 Pointer。
 
-外部依赖超时或不可用时结果为 `INDETERMINATE`；禁止 fail-open。必需规则失败则 Intent 进入 `REJECTED`。只有全部必需规则通过才能进入 `READY_TO_PUBLISH`。
+外部依赖超时或不可用时结果为 `INDETERMINATE`；禁止 fail-open。该次 Validation Run 以不可变记录保留，Intent 从 `VALIDATING` 返回 `OUTPUT_REGISTERED`（`VALIDATION_INDETERMINATE`），后续重试必须创建新的 Validation Run。必需规则明确失败则 Intent 进入 `REJECTED`。只有全部必需规则通过，且同一状态提交中固定与当前 Manifest Digest、Contract Version、Rule Set ID/Version 匹配的 PASSED Run，才能进入 `READY_TO_PUBLISH`。
 
 ### 4.4 发布提交
 
@@ -450,6 +477,7 @@ PREPARED 记录必须可恢复：进程重启后按 publicationId 查询其状�
 | V1.1 | Proposed / 未实现 | 增加 MySQL 逻辑持久化模型、事务边界、Doris 物理版本隔离候选与验证矩阵 |
 | V1.2 | Partially implemented | 接入 U03 独立 MySQL Schema/账号、DataSource、Flyway 与新旧数据卷初始化/升级路径 |
 | V1.3 | Implementation submitted / pending verification | Output Manifest V1 Parser、Manifest Registration 内部接口、事务内原子登记、不可变幂等和存储对象版本持久化 |
+| V1.4 | Proposed / state-machine alignment | 明确 OPEN 为唯一初始状态、Manifest 登记前置状态和唯一状态迁移表；READY_TO_PUBLISH 仅表示必需 Validation 通过 |
 
 
 | 版本 | 状态 | 说明 |
@@ -494,7 +522,7 @@ Manifest 的 `manifestVersion` 对应持久化字段 `manifest_schema_version`�
 
 ### 14.4 登记预检与本地事务
 
-1. 在 Publication Control 本地事务外读取 Write Intent，并确认状态仍允许登记。
+1. 在 Publication Control 本地事务外读取 Write Intent，并确认状态为 `OPEN`；其他状态不得开始首次 Manifest 登记。
 2. 使用 Intent 固定的执行身份向 Task Control 查询 Accepted Result；只接受身份完全匹配且 outcome 为 `SUCCEEDED` 的结果，并核对返回的输出引用/执行摘要与 Intent 快照一致。Task Control 不可用时失败关闭。
 3. 要求请求 `manifestRef` 与 Intent 的 `worker_output_manifest_ref` 完全相等；通过 Resolver 读取原始正文，计算 SHA-256 并与请求 `manifestDigest` 比较。
 4. 解析并校验正文 Schema、Manifest 身份和成员；不在数据库事务内进行远程存储读取。
@@ -527,7 +555,7 @@ Manifest 的 `manifestVersion` 对应持久化字段 `manifest_schema_version`�
 - 内部接口：`POST /internal/write-intents/{writeIntentId}/manifest`。请求只包含 `manifestRef`、`manifestDigest` 和 `actorId`；禁止由客户端直接提交 Manifest 成员明细。
 - 能力开关：`platform.publication.manifest-registration.enabled`，默认关闭。启用时必须同时装配真实 `OutputManifestResolver` 和 `AttemptPhysicalLocatorValidator`；缺少任一依赖时应用启动失败。不得将测试 Fake 注册为生产实现。
 - 登记服务在事务外读取 Intent、查询 Task Control Accepted Result、读取 Resolver 原始正文、计算摘要并调用 Parser；进入事务后锁定 Intent，复核执行绑定和状态。
-- 本地事务写入 `dataset_output_manifest`、`dataset_manifest_object`、`dataset_publication_state_transition`，并将 Intent 从 `READY_TO_PUBLISH` 推进到 `OUTPUT_REGISTERED`。状态更新、成员插入或审计任一步失败，全部回滚。
+- 本地事务写入 `dataset_output_manifest`、`dataset_manifest_object`、`dataset_publication_state_transition`，并将 Intent 从 `OPEN` 推进到 `OUTPUT_REGISTERED`，reason code 为 `OUTPUT_MANIFEST_REGISTERED`。状态更新、成员插入或审计任一步失败，全部回滚。
 - Resolver 提供的可选存储对象版本通过新增 Flyway V5 列 `dataset_output_manifest.storage_object_version` 保存，并纳入幂等重试比较。
 - 相同 Intent、Manifest ID、原始正文摘要、引用、Schema 版本、存储对象版本和成员数量重试时返回既有登记；任何差异均拒绝覆盖并返回 `MANIFEST_IMMUTABLE_CONFLICT`。
 - 本阶段不执行 Validation，不创建 Dataset Version/Publication，不修改 Published Pointer，不访问 Doris。代码提交不等于验收通过；构建、数据库迁移和集成测试结果必须以实际执行证据记录。
