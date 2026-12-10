@@ -32,6 +32,46 @@ services:
     networks:
       - platform
 
+
+  # Local single-broker topic provisioning. Defaults are development values, not production topology decisions.
+  kafka-topic-init:
+    image: apache/kafka:4.1.2
+    restart: "no"
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      TASK_EXECUTION_REQUEST_TOPIC_PARTITIONS: ${TASK_EXECUTION_REQUEST_TOPIC_PARTITIONS:-3}
+      TASK_EXECUTION_REQUEST_TOPIC_REPLICATION_FACTOR: ${TASK_EXECUTION_REQUEST_TOPIC_REPLICATION_FACTOR:-1}
+    entrypoint: ["/bin/bash", "-ec"]
+    command:
+      - |
+        case "$TASK_EXECUTION_REQUEST_TOPIC_PARTITIONS" in
+          ''|*[!0-9]*|0) echo "TASK_EXECUTION_REQUEST_TOPIC_PARTITIONS must be a positive integer" >&2; exit 2 ;;
+        esac
+        case "$TASK_EXECUTION_REQUEST_TOPIC_REPLICATION_FACTOR" in
+          ''|*[!0-9]*|0) echo "TASK_EXECUTION_REQUEST_TOPIC_REPLICATION_FACTOR must be a positive integer" >&2; exit 2 ;;
+        esac
+        topic="dp.task.execution-requested.v1"
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists \
+          --topic "$topic" \
+          --partitions "$TASK_EXECUTION_REQUEST_TOPIC_PARTITIONS" \
+          --replication-factor "$TASK_EXECUTION_REQUEST_TOPIC_REPLICATION_FACTOR"
+        description="$(/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --describe --topic "$topic")"
+        echo "$description"
+        actual_partitions="$(printf '%s' "$description" | sed -n 's/.*PartitionCount: \([0-9][0-9]*\).*/\1/p' | head -n 1)"
+        actual_replication="$(printf '%s' "$description" | sed -n 's/.*ReplicationFactor: \([0-9][0-9]*\).*/\1/p' | head -n 1)"
+        test "$actual_partitions" = "$TASK_EXECUTION_REQUEST_TOPIC_PARTITIONS" || {
+          echo "Existing topic partition count ($actual_partitions) differs from configured count ($TASK_EXECUTION_REQUEST_TOPIC_PARTITIONS)" >&2
+          exit 3
+        }
+        test "$actual_replication" = "$TASK_EXECUTION_REQUEST_TOPIC_REPLICATION_FACTOR" || {
+          echo "Existing topic replication factor ($actual_replication) differs from configured factor ($TASK_EXECUTION_REQUEST_TOPIC_REPLICATION_FACTOR)" >&2
+          exit 3
+        }
+    networks:
+      - platform
+
   kafka:
     image: apache/kafka:4.1.2
     restart: unless-stopped

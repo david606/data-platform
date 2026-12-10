@@ -117,6 +117,8 @@ services:
         condition: service_healthy
       kafka:
         condition: service_healthy
+      kafka-topic-init:
+        condition: service_completed_successfully
     environment:
       <<: *app-environment
       TASK_CONTROL_DB_URL: "jdbc:mysql://mysql:3306/task_control_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8"
