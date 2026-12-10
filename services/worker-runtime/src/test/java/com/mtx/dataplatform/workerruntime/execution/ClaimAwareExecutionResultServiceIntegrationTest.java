@@ -4,11 +4,14 @@ import com.mtx.dataplatform.workerruntime.execution.claim.WorkerExecutionClaimRe
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.UncategorizedSQLException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -32,6 +35,7 @@ class ClaimAwareExecutionResultServiceIntegrationTest {
     @Autowired private JdbcTemplate jdbc;
     @Autowired private WorkerExecutionClaimRepository claims;
     @Autowired private ClaimAwareExecutionResultService results;
+    @Value("${worker-runtime.output.root}") private String outputRoot;
 
     private final List<String> taskIds = new ArrayList<>();
 
@@ -150,6 +154,33 @@ class ClaimAwareExecutionResultServiceIntegrationTest {
             assertThat(status(fixture.taskId())).isEqualTo("RUNNING");
         } finally {
             jdbc.execute("ALTER TABLE worker_event_outbox DROP CHECK chk_test_worker_outbox_task_guard");
+        }
+    }
+
+    @Test
+    void leavesOnlyAnIsolatedOutputOrphanWhenOutboxInsertFailsAfterOutputWrite() throws Exception {
+        Fixture fixture = createRunningWork("claim-result-output-orphan");
+        String output = "{\"orphan-safe\":true}";
+        jdbc.execute("""
+                ALTER TABLE worker_event_outbox
+                ADD CONSTRAINT chk_test_worker_output_orphan_guard
+                CHECK (task_id NOT LIKE 'claim-result-output-orphan-%')
+                """);
+        try {
+            assertThatThrownBy(() -> results.submit(fixture.claim(),
+                    new ExecutionResultRequest(7, "SUCCEEDED", output,
+                            null, null, "correlation-orphan", "cause-orphan")))
+                    .isInstanceOf(UncategorizedSQLException.class);
+
+            Path generationDirectory = Path.of(outputRoot, fixture.taskId(),
+                    fixture.claim().attemptId(), Long.toString(fixture.claim().fencingToken()),
+                    Long.toString(fixture.claim().claimGeneration()));
+            assertThat(Files.exists(generationDirectory.resolve("objects/output.json"))).isTrue();
+            assertThat(Files.exists(generationDirectory.resolve("manifest.json"))).isTrue();
+            assertNoResultFacts(fixture.taskId());
+            assertThat(status(fixture.taskId())).isEqualTo("RUNNING");
+        } finally {
+            jdbc.execute("ALTER TABLE worker_event_outbox DROP CHECK chk_test_worker_output_orphan_guard");
         }
     }
 
