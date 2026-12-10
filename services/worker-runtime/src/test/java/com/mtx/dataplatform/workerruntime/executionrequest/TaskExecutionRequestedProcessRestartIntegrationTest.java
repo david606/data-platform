@@ -81,7 +81,7 @@ class TaskExecutionRequestedProcessRestartIntegrationTest {
         Process first = null;
         Process second = null;
         try {
-            first = startWorkerProcess(firstLog);
+            first = startWorkerProcess(firstLog, false);
             awaitProcessStarted(first, firstLog);
 
             var record = new ProducerRecord<String, byte[]>(TOPIC, taskId, rawMessage);
@@ -99,7 +99,7 @@ class TaskExecutionRequestedProcessRestartIntegrationTest {
             stopWorkerProcess(first);
             first = null;
 
-            second = startWorkerProcess(secondLog);
+            second = startWorkerProcess(secondLog, true);
             awaitProcessStarted(second, secondLog);
             awaitConsumerGroupStable();
 
@@ -110,8 +110,16 @@ class TaskExecutionRequestedProcessRestartIntegrationTest {
                     .isEqualTo(1);
             assertThat(count("SELECT COUNT(*) FROM worker_execution_registration WHERE event_id = ?", eventId))
                     .isEqualTo(1);
-            assertThat(count("SELECT COUNT(*) FROM worker_execution_work_item WHERE task_id = ? AND attempt_id = ?",
-                    taskId, attemptId)).isEqualTo(1);
+            awaitCount("""
+                    SELECT COUNT(*) FROM worker_execution_work_item
+                    WHERE task_id = ? AND attempt_id = ? AND work_status = 'RESULT_REPORTED'
+                    """, taskId, attemptId, 1);
+            awaitCount("""
+                    SELECT COUNT(*) FROM worker_event_outbox
+                    WHERE task_id = ? AND delivery_status = 'SENT'
+                    """, taskId, 1);
+            assertThat(count("SELECT COUNT(*) FROM worker_execution_result WHERE task_id = ?", taskId))
+                    .isEqualTo(1);
             assertThat(committedOffset(metadata)).isEqualTo(committedBeforeRestart);
         } finally {
             if (second != null) stopWorkerProcess(second);
@@ -120,12 +128,14 @@ class TaskExecutionRequestedProcessRestartIntegrationTest {
             Files.deleteIfExists(firstLog);
             Files.deleteIfExists(secondLog);
             jdbcTemplate.update("DELETE FROM worker_execution_work_item WHERE task_id = ?", taskId);
+            jdbcTemplate.update("DELETE FROM worker_execution_result WHERE task_id = ?", taskId);
+            jdbcTemplate.update("DELETE FROM worker_event_outbox WHERE task_id = ?", taskId);
             jdbcTemplate.update("DELETE FROM worker_execution_registration WHERE task_id = ?", taskId);
             jdbcTemplate.update("DELETE FROM worker_execution_request_inbox WHERE event_id = ?", eventId);
         }
     }
 
-    private Process startWorkerProcess(Path logFile) throws Exception {
+    private Process startWorkerProcess(Path logFile, boolean enableRunner) throws Exception {
         String classpath = System.getProperty("surefire.test.class.path",
                 System.getProperty("java.class.path"));
         ProcessBuilder builder = new ProcessBuilder(
@@ -135,13 +145,24 @@ class TaskExecutionRequestedProcessRestartIntegrationTest {
                 "--spring.profiles.active=test",
                 "--spring.kafka.listener.auto-startup=true",
                 "--spring.kafka.listener.concurrency=1",
-                "--worker-runtime.outbox.publisher.enabled=false",
+                "--worker-runtime.outbox.publisher.enabled=" + enableRunner,
+                "--worker-runtime.outbox.publisher.poll-delay=50",
+                "--worker-runtime.outbox.publisher.lease-duration=10s",
+                "--worker-runtime.outbox.publisher.send-timeout=5s",
+                "--worker-runtime.runner.enabled=" + enableRunner,
+                "--worker-runtime.runner.poll-delay=50ms",
+                "--worker-runtime.runner.max-concurrency=1",
+                "--worker-runtime.runner.lease-duration=10s",
+                "--worker-runtime.runner.heartbeat-interval=2s",
+                "--worker-runtime.runner.shutdown-timeout=10s",
+                "--worker-runtime.executor.mock.enabled=true",
+                "--worker-runtime.executor.mock.mode=SUCCEEDED",
                 "--server.port=0");
         builder.redirectErrorStream(true);
         builder.redirectOutput(logFile.toFile());
         builder.environment().put("NACOS_DISCOVERY_ENABLED", "false");
         builder.environment().put("WORKER_RUNTIME_KAFKA_LISTENER_CONCURRENCY", "1");
-        builder.environment().put("WORKER_OUTBOX_PUBLISHER_ENABLED", "false");
+        builder.environment().put("WORKER_OUTBOX_PUBLISHER_ENABLED", Boolean.toString(enableRunner));
         return builder.start();
     }
 
