@@ -29,7 +29,7 @@ import java.util.UUID;
  * 2. 只接受 SUCCEEDED 结果，并把 Event ID、Worker 输出引用和摘要固定写入 Intent。
  * 3. 在本地事务中初始化并锁定 Published Pointer，记录创建时的 Revision 和当前版本。
  * 4. 相同幂等键及相同请求返回原 Intent；幂等键复用或执行身份复用但请求不同均拒绝。
- * 5. 本服务只创建 READY_TO_PUBLISH Intent，不注册 Manifest、不执行 Validation、不创建 Publication。
+ * 5. 本服务只创建 OPEN Intent；Manifest 登记和 Validation 由后续独立步骤完成。
  * </pre>
  */
 @Service
@@ -140,7 +140,7 @@ public class WriteIntentService {
                     ?, ?, ?,
                     ?, ?, ?, ?,
                     ?, ?, ?,
-                    ?, ?, NULL, 'READY_TO_PUBLISH', 0, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6)
+                    ?, ?, NULL, 'OPEN', 0, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6)
                 )
                 """,
                 writeIntentId,
@@ -170,7 +170,7 @@ public class WriteIntentService {
                     transition_id, aggregate_type, aggregate_id, transition_no,
                     from_state, to_state, reason_code, actor_id, correlation_id,
                     command_id, occurred_at
-                ) VALUES (?, 'WRITE_INTENT', ?, 0, NULL, 'READY_TO_PUBLISH',
+                ) VALUES (?, 'WRITE_INTENT', ?, 0, NULL, 'OPEN',
                           'WRITE_INTENT_CREATED', ?, ?, ?, UTC_TIMESTAMP(6))
                 """,
                 UUID.randomUUID().toString().replace("-", ""),
@@ -197,7 +197,7 @@ public class WriteIntentService {
                 command.eventId(),
                 pointer.pointerRevision(),
                 pointer.currentDatasetVersionId(),
-                "READY_TO_PUBLISH",
+                "OPEN",
                 createdAt.toLocalDateTime()
         );
     }

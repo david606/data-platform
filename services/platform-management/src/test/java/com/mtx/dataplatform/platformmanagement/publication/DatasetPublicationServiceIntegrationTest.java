@@ -91,7 +91,7 @@ class DatasetPublicationServiceIntegrationTest {
                     'publication-service-test', ?, ?,
                     'pipeline', 'v1', 'input-manifest', ?,
                     'contract', 'v1', 'schema-v1',
-                    0, NULL, NULL, 'PUBLISHING', 1, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6)
+                    0, NULL, NULL, 'PUBLISHING', 4, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6)
                 )
                 """,
                 intentId, datasetId, datasetId + "-task", datasetId + "-attempt",
@@ -156,13 +156,30 @@ class DatasetPublicationServiceIntegrationTest {
                 )
                 """, publicationId, datasetId, intentId, versionId, HASH);
 
-        jdbcTemplate.update("""
-                INSERT INTO dataset_publication_state_transition (
-                    transition_id, aggregate_type, aggregate_id, transition_no,
-                    from_state, to_state, reason_code, actor_id, occurred_at
-                ) VALUES (?, 'WRITE_INTENT', ?, 1, 'READY_TO_PUBLISH', 'PUBLISHING',
-                          'PUBLISH_PREPARED', 'publication-service-test', UTC_TIMESTAMP(6))
-                """, datasetId + "-intent-audit", intentId);
+        String[][] intentTransitions = {
+                {null, "OPEN", "WRITE_INTENT_CREATED"},
+                {"OPEN", "OUTPUT_REGISTERED", "OUTPUT_MANIFEST_REGISTERED"},
+                {"OUTPUT_REGISTERED", "VALIDATING", "VALIDATION_STARTED"},
+                {"VALIDATING", "READY_TO_PUBLISH", "REQUIRED_VALIDATION_PASSED"},
+                {"READY_TO_PUBLISH", "PUBLISHING", "PUBLISH_PREPARED"}
+        };
+        for (int i = 0; i < intentTransitions.length; i++) {
+            String[] transition = intentTransitions[i];
+            jdbcTemplate.update("""
+                    INSERT INTO dataset_publication_state_transition (
+                        transition_id, aggregate_type, aggregate_id, transition_no,
+                        from_state, to_state, reason_code, actor_id, occurred_at
+                    ) VALUES (?, 'WRITE_INTENT', ?, ?, ?, ?, ?,
+                              'publication-service-test', UTC_TIMESTAMP(6))
+                    """,
+                    datasetId + "-intent-audit-" + i,
+                    intentId,
+                    i,
+                    transition[0],
+                    transition[1],
+                    transition[2]
+            );
+        }
     }
 
     /**
@@ -246,7 +263,7 @@ class DatasetPublicationServiceIntegrationTest {
                 SELECT COUNT(*) FROM dataset_publication_state_transition
                 WHERE (aggregate_type = 'POINTER' AND aggregate_id = ? AND transition_no = 1)
                    OR (aggregate_type = 'PUBLICATION' AND aggregate_id = ? AND transition_no = 1)
-                   OR (aggregate_type = 'WRITE_INTENT' AND aggregate_id = ? AND transition_no = 2)
+                   OR (aggregate_type = 'WRITE_INTENT' AND aggregate_id = ? AND transition_no = 5)
                 """, Integer.class, datasetId, publicationId, intentId)).isEqualTo(3);
     }
 

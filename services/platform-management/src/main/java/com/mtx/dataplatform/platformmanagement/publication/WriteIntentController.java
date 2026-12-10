@@ -13,7 +13,7 @@ import org.springframework.web.bind.annotation.RestController;
  * Write Intent 内部创建接口
  * 用途：接收发布意图命令，并返回已绑定 Accepted Result 的 Write Intent。
  * 1. 创建前必须由 Publication Control 向 Task Control 核验成功执行结果。
- * 2. 接口只创建 READY_TO_PUBLISH Intent，不直接注册 Manifest 或发布 Dataset。
+ * 2. 接口只创建 OPEN Intent，不直接注册 Manifest、执行 Validation 或发布 Dataset。
  * 3. 本接口仅供内部服务调用，不应暴露到公网或公共 Gateway 路由。
  * </pre>
  */

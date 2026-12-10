@@ -128,7 +128,7 @@ class WriteIntentServiceIntegrationTest {
         WriteIntentService.WriteIntentResult repeated = writeIntentService.create(command);
 
         assertThat(repeated).isEqualTo(first);
-        assertThat(first.status()).isEqualTo("READY_TO_PUBLISH");
+        assertThat(first.status()).isEqualTo("OPEN");
         assertThat(first.expectedPointerRevision()).isZero();
         assertThat(first.expectedDatasetVersionId()).isNull();
         assertThat(jdbcTemplate.queryForObject("""
@@ -137,7 +137,7 @@ class WriteIntentServiceIntegrationTest {
                   AND accepted_event_id = ?
                   AND worker_output_manifest_ref = ?
                   AND worker_result_digest = UNHEX(?)
-                  AND status = 'READY_TO_PUBLISH'
+                  AND status = 'OPEN'
                 """, Integer.class,
                 first.writeIntentId(), command.eventId(),
                 "manifest://worker/output/" + command.taskId(), RESULT_DIGEST)).isEqualTo(1);
@@ -146,7 +146,8 @@ class WriteIntentServiceIntegrationTest {
                 WHERE aggregate_type = 'WRITE_INTENT'
                   AND aggregate_id = ?
                   AND transition_no = 0
-                  AND to_state = 'READY_TO_PUBLISH'
+                  AND from_state IS NULL AND to_state = 'OPEN'
+                  AND reason_code = 'WRITE_INTENT_CREATED'
                 """, Integer.class, first.writeIntentId())).isEqualTo(1);
         assertThat(pointerRepository.findByDatasetId(datasetId)).isPresent();
         verify(taskControlClient, times(1)).findAccepted(

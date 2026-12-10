@@ -174,7 +174,7 @@ class ManifestRegistrationIntegrationTest {
         assertThat(jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM dataset_publication_state_transition
                 WHERE aggregate_type = 'WRITE_INTENT' AND aggregate_id = ?
-                  AND from_state = 'READY_TO_PUBLISH' AND to_state = 'OUTPUT_REGISTERED'
+                  AND from_state = 'OPEN' AND to_state = 'OUTPUT_REGISTERED'
                   AND reason_code = 'OUTPUT_MANIFEST_REGISTERED'
                 """, Integer.class, writeIntentId)).isEqualTo(1);
     }
@@ -190,7 +190,7 @@ class ManifestRegistrationIntegrationTest {
                 """, Integer.class, writeIntentId)).isZero();
         assertThat(jdbcTemplate.queryForObject("""
                 SELECT status FROM dataset_write_intent WHERE write_intent_id = ?
-                """, String.class, writeIntentId)).isEqualTo("READY_TO_PUBLISH");
+                """, String.class, writeIntentId)).isEqualTo("OPEN");
     }
 
     @Test
@@ -277,7 +277,7 @@ class ManifestRegistrationIntegrationTest {
         assertThat(jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM dataset_publication_state_transition
                 WHERE aggregate_type = 'WRITE_INTENT' AND aggregate_id = ?
-                  AND from_state = 'READY_TO_PUBLISH' AND to_state = 'OUTPUT_REGISTERED'
+                  AND from_state = 'OPEN' AND to_state = 'OUTPUT_REGISTERED'
                   AND reason_code = 'OUTPUT_MANIFEST_REGISTERED'
                 """, Integer.class, writeIntentId)).isEqualTo(1);
     }

@@ -43,7 +43,7 @@ import java.util.UUID;
 )
 public class ManifestRegistrationService {
 
-    private static final String READY_TO_PUBLISH = "READY_TO_PUBLISH";
+    private static final String OPEN = "OPEN";
     private static final String OUTPUT_REGISTERED = "OUTPUT_REGISTERED";
     private static final String SHA_256_PATTERN = "[0-9a-fA-F]{64}";
 
@@ -90,7 +90,7 @@ public class ManifestRegistrationService {
         IntentSnapshot intent = findIntent(command.writeIntentId())
                 .orElseThrow(() -> new WriteIntentNotFoundException(command.writeIntentId()));
 
-        if (!READY_TO_PUBLISH.equals(intent.status()) && !OUTPUT_REGISTERED.equals(intent.status())) {
+        if (!OPEN.equals(intent.status()) && !OUTPUT_REGISTERED.equals(intent.status())) {
             throw new WriteIntentStateConflictException(command.writeIntentId(), intent.status());
         }
         if (!intent.workerOutputManifestRef().equals(command.manifestRef())) {
@@ -146,7 +146,7 @@ public class ManifestRegistrationService {
      * 在本地事务中登记 Manifest 并推进 Intent
      * 用途：锁定 Intent 后复核预检快照，保证 Manifest 主记录、成员、审计和状态迁移原子提交。
      * 1. OUTPUT_REGISTERED 重试只在 Manifest 身份、引用、摘要、对象版本及成员数量一致时返回原记录。
-     * 2. 非 READY_TO_PUBLISH 状态不得首次登记，避免越过发布控制状态机。
+     * 2. 首次登记只允许 OPEN；其他状态不得越过发布控制状态机。
      * 3. 更新状态必须匹配读取到的 state_revision，且影响行数必须恰为一行。
      * </pre>
      */
@@ -167,7 +167,7 @@ public class ManifestRegistrationService {
                     lockedIntent, command, manifest, manifestDigest, objectVersion
             );
         }
-        if (!READY_TO_PUBLISH.equals(lockedIntent.status())) {
+        if (!OPEN.equals(lockedIntent.status())) {
             throw new WriteIntentStateConflictException(command.writeIntentId(), lockedIntent.status());
         }
         if (preflightIntent.stateRevision() != lockedIntent.stateRevision()) {
@@ -218,7 +218,7 @@ public class ManifestRegistrationService {
                 """,
                 OUTPUT_REGISTERED,
                 lockedIntent.writeIntentId(),
-                READY_TO_PUBLISH,
+                OPEN,
                 lockedIntent.stateRevision()
         );
         if (updated != 1) {
@@ -236,7 +236,7 @@ public class ManifestRegistrationService {
                 newId(),
                 lockedIntent.writeIntentId(),
                 lockedIntent.stateRevision() + 1,
-                READY_TO_PUBLISH,
+                OPEN,
                 OUTPUT_REGISTERED,
                 command.actorId(),
                 lockedIntent.taskId(),
