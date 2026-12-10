@@ -237,6 +237,57 @@ class TaskExecutionRequestedKafkaConsumerIntegrationTest {
     }
 
     @Test
+    void shouldRegisterConcurrentDeliveriesOfTheSameEventExactlyOnce() throws Exception {
+        var message = createMessage("concurrent-same-event");
+        var root = objectMapper.readTree(message.bytes());
+        TaskExecutionRequestedPayload payload = objectMapper.treeToValue(
+                root.path("payload"), TaskExecutionRequestedPayload.class);
+        int callers = 8;
+        var ready = new java.util.concurrent.CountDownLatch(callers);
+        var start = new java.util.concurrent.CountDownLatch(1);
+        var executor = java.util.concurrent.Executors.newFixedThreadPool(callers);
+        try {
+            var futures = new java.util.ArrayList<java.util.concurrent.Future<ExecutionRequestRegistrationService.RegistrationOutcome>>();
+            for (int i = 0; i < callers; i++) {
+                final int offset = i;
+                futures.add(executor.submit(() -> {
+                    ready.countDown();
+                    start.await();
+                    return registrations.register(
+                            message.eventId(), "task.execution.requested", 1, message.correlationId(),
+                            TOPIC, 0, offset, message.bytes(), payload);
+                }));
+            }
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            var outcomes = new java.util.ArrayList<ExecutionRequestRegistrationService.RegistrationOutcome>();
+            for (var future : futures) {
+                outcomes.add(future.get(15, TimeUnit.SECONDS));
+            }
+            assertThat(outcomes).containsExactlyInAnyOrder(
+                    ExecutionRequestRegistrationService.RegistrationOutcome.REGISTERED,
+                    ExecutionRequestRegistrationService.RegistrationOutcome.DUPLICATE,
+                    ExecutionRequestRegistrationService.RegistrationOutcome.DUPLICATE,
+                    ExecutionRequestRegistrationService.RegistrationOutcome.DUPLICATE,
+                    ExecutionRequestRegistrationService.RegistrationOutcome.DUPLICATE,
+                    ExecutionRequestRegistrationService.RegistrationOutcome.DUPLICATE,
+                    ExecutionRequestRegistrationService.RegistrationOutcome.DUPLICATE,
+                    ExecutionRequestRegistrationService.RegistrationOutcome.DUPLICATE);
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM worker_execution_request_inbox WHERE event_id = ?",
+                    Integer.class, message.eventId())).isEqualTo(1);
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM worker_execution_registration WHERE event_id = ?",
+                    Integer.class, message.eventId())).isEqualTo(1);
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM worker_execution_work_item WHERE task_id = ? AND attempt_id = ?",
+                    Integer.class, message.taskId(), message.attemptId())).isEqualTo(1);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
     void shouldRejectDuplicateEventWhenItsWorkItemIsMissing() throws Exception {
         var message = createMessage("missing-work-item-duplicate");
         var metadata = send(message);

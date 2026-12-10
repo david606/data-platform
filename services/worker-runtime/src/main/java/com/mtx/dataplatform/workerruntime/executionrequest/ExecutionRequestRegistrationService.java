@@ -2,6 +2,7 @@ package com.mtx.dataplatform.workerruntime.executionrequest;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mtx.dataplatform.contracts.TaskExecutionRequestedPayload;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -60,14 +61,35 @@ public class ExecutionRequestRegistrationService {
             throw new IllegalStateException("EXECUTION_CONTEXT_SERIALIZATION_FAILED", exception);
         }
 
-        jdbc.update("""
-                INSERT INTO worker_execution_request_inbox
-                    (event_id, event_type, schema_version, correlation_id, task_id, attempt_id,
-                     payload_sha256, raw_message, source_topic, source_partition, source_offset,
-                     received_at, processing_status)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), 'REGISTERED')
-                """, eventId, eventType, schemaVersion, correlationId, payload.taskId(),
-                payload.attemptId(), digest, rawMessage, topic, partition, offset);
+        try {
+            jdbc.update("""
+                    INSERT INTO worker_execution_request_inbox
+                        (event_id, event_type, schema_version, correlation_id, task_id, attempt_id,
+                         payload_sha256, raw_message, source_topic, source_partition, source_offset,
+                         received_at, processing_status)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), 'REGISTERED')
+                    """, eventId, eventType, schemaVersion, correlationId, payload.taskId(),
+                    payload.attemptId(), digest, rawMessage, topic, partition, offset);
+        } catch (DuplicateKeyException concurrentInsert) {
+            // Concurrent deliveries can both observe no inbox row before either inserts.
+            // The unique event_id constraint elects one winner; the loser may acknowledge
+            // only after verifying that the winner committed the complete registration.
+            var committedDigest = jdbc.query("""
+                    SELECT payload_sha256 FROM worker_execution_request_inbox WHERE event_id = ?
+                    """, rs -> rs.next() ? rs.getString(1) : null, eventId);
+            if (committedDigest == null) {
+                // A different unique constraint (for example, a task/attempt collision)
+                // is not an idempotent duplicate and must retain normal retry handling.
+                throw concurrentInsert;
+            }
+            if (!committedDigest.equals(digest)) {
+                quarantine(topic, partition, offset, eventId, "EVENT_ID_PAYLOAD_CONFLICT",
+                        rawMessage, digest);
+                return RegistrationOutcome.QUARANTINED;
+            }
+            verifyDuplicateRegistration(eventId, payload.taskId(), payload.attemptId());
+            return RegistrationOutcome.DUPLICATE;
+        }
 
         jdbc.update("""
                 INSERT INTO worker_execution_registration
