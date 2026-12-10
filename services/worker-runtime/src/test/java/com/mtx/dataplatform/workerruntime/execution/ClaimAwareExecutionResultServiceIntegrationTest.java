@@ -5,6 +5,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 
@@ -12,6 +13,11 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -86,6 +92,124 @@ class ClaimAwareExecutionResultServiceIntegrationTest {
     }
 
     @Test
+    void commitsFailedResultWithoutCreatingOutputArtifact() {
+        Fixture fixture = createRunningWork("claim-result-failed");
+        var request = new ExecutionResultRequest(7, "FAILED", null,
+                "EXECUTION_ERROR", "WORKER_FAILED", "correlation-failed", "cause-failed");
+
+        var result = results.submit(fixture.claim(), request);
+
+        assertThat(result.disposition()).isEqualTo("CREATED");
+        assertThat(result.outcome()).isEqualTo("FAILED");
+        assertThat(result.outputManifestRef()).isNull();
+        assertThat(result.resultDigest()).isNull();
+        assertThat(status(fixture.taskId())).isEqualTo("RESULT_REPORTED");
+        assertThat(jdbc.queryForObject("""
+                SELECT outcome FROM worker_execution_result WHERE task_id = ?
+                """, String.class, fixture.taskId())).isEqualTo("FAILED");
+        String event = jdbc.queryForObject("""
+                SELECT event_payload FROM worker_event_outbox WHERE task_id = ?
+                """, String.class, fixture.taskId());
+        assertThat(event).contains("task.execution.failed")
+                .contains("EXECUTION_ERROR").contains("WORKER_FAILED")
+                .doesNotContain("outputManifestRef");
+    }
+
+    @Test
+    void rejectsInvalidCorrelationAndCausationBeforeWritingAnyFacts() {
+        Fixture fixture = createRunningWork("claim-result-invalid-context");
+
+        assertThatThrownBy(() -> results.submit(fixture.claim(),
+                new ExecutionResultRequest(7, "FAILED", null,
+                        "EXECUTION_ERROR", "WORKER_FAILED", "invalid correlation", null)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("INVALID_CORRELATION_ID");
+        assertThatThrownBy(() -> results.submit(fixture.claim(),
+                new ExecutionResultRequest(7, "FAILED", null,
+                        "EXECUTION_ERROR", "WORKER_FAILED", "correlation-valid", "x".repeat(129))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("INVALID_CAUSATION_ID");
+        assertNoResultFacts(fixture.taskId());
+        assertThat(status(fixture.taskId())).isEqualTo("RUNNING");
+    }
+
+    @Test
+    void rollsBackResultAndWorkItemWhenOutboxInsertFails() {
+        Fixture fixture = createRunningWork("claim-result-outbox-fail");
+        jdbc.execute("""
+                ALTER TABLE worker_event_outbox
+                ADD CONSTRAINT chk_test_worker_outbox_task_guard
+                CHECK (task_id NOT LIKE 'claim-result-outbox-fail-%')
+                """);
+        try {
+            assertThatThrownBy(() -> results.submit(fixture.claim(),
+                    new ExecutionResultRequest(7, "FAILED", null,
+                            "EXECUTION_ERROR", "WORKER_FAILED", null, null)))
+                    .isInstanceOf(DataIntegrityViolationException.class);
+            assertNoResultFacts(fixture.taskId());
+            assertThat(status(fixture.taskId())).isEqualTo("RUNNING");
+        } finally {
+            jdbc.execute("ALTER TABLE worker_event_outbox DROP CHECK chk_test_worker_outbox_task_guard");
+        }
+    }
+
+    @Test
+    void rollsBackOutboxAndWorkItemWhenResultInsertFails() {
+        Fixture fixture = createRunningWork("claim-result-row-fail");
+        jdbc.execute("""
+                ALTER TABLE worker_execution_result
+                ADD CONSTRAINT chk_test_worker_result_task_guard
+                CHECK (task_id NOT LIKE 'claim-result-row-fail-%')
+                """);
+        try {
+            assertThatThrownBy(() -> results.submit(fixture.claim(),
+                    new ExecutionResultRequest(7, "FAILED", null,
+                            "EXECUTION_ERROR", "WORKER_FAILED", null, null)))
+                    .isInstanceOf(DataIntegrityViolationException.class);
+            assertNoResultFacts(fixture.taskId());
+            assertThat(status(fixture.taskId())).isEqualTo("RUNNING");
+        } finally {
+            jdbc.execute("ALTER TABLE worker_execution_result DROP CHECK chk_test_worker_result_task_guard");
+        }
+    }
+
+    @Test
+    void serializesConcurrentExactSubmissionsIntoOneCreatedAndOneDuplicate() throws Exception {
+        Fixture fixture = createRunningWork("claim-result-concurrent-same");
+        var request = new ExecutionResultRequest(7, "FAILED", null,
+                "EXECUTION_ERROR", "WORKER_FAILED", "correlation-same", "cause-same");
+        List<String> dispositions = runConcurrentSubmissions(fixture, request, request);
+
+        assertThat(dispositions).containsExactlyInAnyOrder("CREATED", "DUPLICATE");
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM worker_execution_result WHERE task_id = ?
+                """, Integer.class, fixture.taskId())).isEqualTo(1);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM worker_event_outbox WHERE task_id = ?
+                """, Integer.class, fixture.taskId())).isEqualTo(1);
+        assertThat(status(fixture.taskId())).isEqualTo("RESULT_REPORTED");
+    }
+
+    @Test
+    void serializesConcurrentConflictingSubmissionsWithOnlyOneCommittedResult() throws Exception {
+        Fixture fixture = createRunningWork("claim-result-concurrent-conflict");
+        var first = new ExecutionResultRequest(7, "FAILED", null,
+                "EXECUTION_ERROR", "WORKER_FAILED", "correlation-a", "cause-a");
+        var second = new ExecutionResultRequest(7, "FAILED", null,
+                "EXECUTION_TIMEOUT", "WORKER_TIMEOUT", "correlation-b", "cause-b");
+        List<String> outcomes = runConcurrentSubmissions(fixture, first, second);
+
+        assertThat(outcomes).containsExactlyInAnyOrder("CREATED", "CONFLICT");
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM worker_execution_result WHERE task_id = ?
+                """, Integer.class, fixture.taskId())).isEqualTo(1);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM worker_event_outbox WHERE task_id = ?
+                """, Integer.class, fixture.taskId())).isEqualTo(1);
+        assertThat(status(fixture.taskId())).isEqualTo("RESULT_REPORTED");
+    }
+
+    @Test
     void rejectsAStaleClaimWithoutWritingResultOrOutbox() {
         Fixture fixture = createRunningWork("claim-result-stale");
         var stale = new WorkerExecutionClaimRepository.Claim(
@@ -99,12 +223,7 @@ class ClaimAwareExecutionResultServiceIntegrationTest {
                 .isInstanceOf(WorkerExecutionClaimRepository.ClaimFencedException.class)
                 .hasMessage("WORKER_EXECUTION_CLAIM_FENCED");
         assertThat(status(fixture.taskId())).isEqualTo("RUNNING");
-        assertThat(jdbc.queryForObject("""
-                SELECT COUNT(*) FROM worker_execution_result WHERE task_id = ?
-                """, Integer.class, fixture.taskId())).isZero();
-        assertThat(jdbc.queryForObject("""
-                SELECT COUNT(*) FROM worker_event_outbox WHERE task_id = ?
-                """, Integer.class, fixture.taskId())).isZero();
+        assertNoResultFacts(fixture.taskId());
     }
 
     @Test
@@ -121,9 +240,48 @@ class ClaimAwareExecutionResultServiceIntegrationTest {
                         "WORKER_FAILED", null, null)))
                 .isInstanceOf(WorkerExecutionClaimRepository.ClaimFencedException.class);
         assertThat(status(fixture.taskId())).isEqualTo("RUNNING");
+        assertNoResultFacts(fixture.taskId());
+    }
+
+    private List<String> runConcurrentSubmissions(
+            Fixture fixture, ExecutionResultRequest first, ExecutionResultRequest second
+    ) throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            Future<String> a = pool.submit(() -> submitConcurrently(fixture, first, ready, start));
+            Future<String> b = pool.submit(() -> submitConcurrently(fixture, second, ready, start));
+            assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            return List.of(a.get(30, TimeUnit.SECONDS), b.get(30, TimeUnit.SECONDS));
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private String submitConcurrently(
+            Fixture fixture, ExecutionResultRequest request,
+            CountDownLatch ready, CountDownLatch start
+    ) throws Exception {
+        ready.countDown();
+        if (!start.await(10, TimeUnit.SECONDS)) {
+            throw new IllegalStateException("CONCURRENT_RESULT_TEST_START_TIMEOUT");
+        }
+        try {
+            return results.submit(fixture.claim(), request).disposition();
+        } catch (ExecutionResultService.ExecutionConflictException exception) {
+            return "CONFLICT";
+        }
+    }
+
+    private void assertNoResultFacts(String taskId) {
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM worker_execution_result WHERE task_id = ?
-                """, Integer.class, fixture.taskId())).isZero();
+                """, Integer.class, taskId)).isZero();
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM worker_event_outbox WHERE task_id = ?
+                """, Integer.class, taskId)).isZero();
     }
 
     private Fixture createRunningWork(String prefix) {

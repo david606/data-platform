@@ -223,6 +223,15 @@ public class ClaimAwareExecutionResultService {
                 || request.outcome() == null) {
             throw new IllegalArgumentException("INVALID_EXECUTION_RESULT");
         }
+        if (request.correlationId() != null && !request.correlationId().isBlank()
+                && !request.correlationId().matches("[A-Za-z0-9._:-]{1,128}")) {
+            throw new IllegalArgumentException("INVALID_CORRELATION_ID");
+        }
+        if (request.causationId() != null && !request.causationId().isBlank()
+                && request.causationId().length() > 128) {
+            throw new IllegalArgumentException("INVALID_CAUSATION_ID");
+        }
+
         String outcome = request.outcome().toUpperCase();
         if ("SUCCEEDED".equals(outcome)) {
             if (request.outputContent() == null || request.outputContent().isBlank()
