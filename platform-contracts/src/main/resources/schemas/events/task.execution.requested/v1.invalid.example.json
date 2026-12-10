@@ -1,0 +1,5 @@
+{
+  "taskId": "task-001", "attemptId": "attempt-001", "fencingToken": 0,
+  "taskType": "PIPELINE_EXECUTION", "pipelineId": "orders-hourly", "pipelineVersion": "latest",
+  "inputRefs": [], "resourceRefs": [], "unexpected": true
+}

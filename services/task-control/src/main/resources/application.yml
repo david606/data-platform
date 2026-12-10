@@ -63,3 +63,11 @@ task-control:
     retry:
       max-attempts: ${TASK_CONTROL_KAFKA_MAX_ATTEMPTS:5}
       lease-duration: ${TASK_CONTROL_KAFKA_LEASE_DURATION:2m}
+
+  outbox:
+    publisher:
+      enabled: ${TASK_CONTROL_OUTBOX_PUBLISHER_ENABLED:true}
+      poll-delay: ${TASK_CONTROL_OUTBOX_POLL_DELAY:1000}
+      lease-duration: ${TASK_CONTROL_OUTBOX_LEASE_DURATION:30s}
+      send-timeout: ${TASK_CONTROL_OUTBOX_SEND_TIMEOUT:10s}
+      batch-size: ${TASK_CONTROL_OUTBOX_BATCH_SIZE:20}

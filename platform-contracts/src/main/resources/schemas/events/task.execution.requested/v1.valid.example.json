@@ -1,0 +1,6 @@
+{
+  "taskId": "task-001", "attemptId": "attempt-001", "fencingToken": 1,
+  "taskType": "PIPELINE_EXECUTION", "pipelineId": "orders-hourly", "pipelineVersion": "v1",
+  "inputRefs": [{"ref": "ingestion-record/record-001", "version": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],
+  "resourceRefs": []
+}
