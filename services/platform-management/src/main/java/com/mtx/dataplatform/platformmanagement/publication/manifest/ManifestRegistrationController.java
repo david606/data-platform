@@ -107,6 +107,18 @@ public class ManifestRegistrationController {
                 ? "MANIFEST_DIGEST_MISMATCH"
                 : exception instanceof ManifestRegistrationService.ManifestImmutableConflictException
                 ? "MANIFEST_IMMUTABLE_CONFLICT"
+                : exception instanceof ManifestRegistrationService.ManifestReferenceMismatchException
+                ? "MANIFEST_REFERENCE_MISMATCH"
+                : exception instanceof ManifestRegistrationService.AcceptedExecutionResultNotFoundException
+                ? "EXECUTION_RESULT_NOT_ACCEPTED"
+                : exception instanceof ManifestRegistrationService.AcceptedExecutionResultMismatchException
+                ? "ACCEPTED_RESULT_MISMATCH"
+                : exception instanceof ManifestRegistrationService.ExecutionResultNotSucceededException
+                ? "EXECUTION_RESULT_NOT_SUCCEEDED"
+                : exception instanceof ManifestRegistrationService.WriteIntentStateConflictException
+                ? "WRITE_INTENT_STATE_CONFLICT"
+                : exception instanceof ManifestRegistrationService.WriteIntentChangedException
+                ? "WRITE_INTENT_CHANGED"
                 : exception instanceof OutputManifestParser.OutputManifestIdentityMismatchException
                 ? "MANIFEST_IDENTITY_MISMATCH"
                 : exception instanceof OutputManifestParser.OutputManifestParseException
