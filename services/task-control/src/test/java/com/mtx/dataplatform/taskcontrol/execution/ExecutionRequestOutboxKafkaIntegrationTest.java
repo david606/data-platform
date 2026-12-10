@@ -85,7 +85,7 @@ class ExecutionRequestOutboxKafkaIntegrationTest {
             }
             assertThat(consumer.assignment()).isNotEmpty();
 
-            var publisher = new ExecutionRequestOutboxPublisher(outboxStore, kafkaTemplate, true,
+            var publisher = new ExecutionRequestOutboxPublisher(outboxStore, kafkaTemplate, schemaRegistry, true,
                     Duration.ofSeconds(30), Duration.ofSeconds(10), 1);
             publisher.publishPending();
 
@@ -189,7 +189,7 @@ class ExecutionRequestOutboxKafkaIntegrationTest {
                     WHERE event_id = ?
                     """, assignment.eventId());
 
-            var retryPublisher = new ExecutionRequestOutboxPublisher(outboxStore, kafkaTemplate, true,
+            var retryPublisher = new ExecutionRequestOutboxPublisher(outboxStore, kafkaTemplate, schemaRegistry, true,
                     Duration.ofSeconds(30), Duration.ofSeconds(10), 1);
             retryPublisher.publishPending();
 
