@@ -54,6 +54,10 @@ info:
 worker-runtime:
   output:
     root: ${WORKER_OUTPUT_ROOT:/var/lib/data-platform/worker-output}
+  execution-result:
+    http:
+      # Legacy endpoint has no Worker Claim credential; enable only for isolated local simulation.
+      enabled: ${WORKER_RUNTIME_LEGACY_RESULT_HTTP_ENABLED:false}
   kafka:
     consumer:
       retry-backoff-ms: ${WORKER_RUNTIME_KAFKA_RETRY_BACKOFF_MS:1000}
