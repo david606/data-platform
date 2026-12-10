@@ -117,7 +117,7 @@ class WorkerExecutionRunnerTest {
         CountDownLatch releaseExecution = new CountDownLatch(1);
         CountDownLatch heartbeatRenewed = new CountDownLatch(1);
         when(claims.claimNext("runner-test", Duration.ofSeconds(1))).thenReturn(claim);
-        when(claims.renew(any(Claim.class), eq(Duration.ofMillis(20)))).thenAnswer(invocation -> {
+        when(claims.renew(any(Claim.class), eq(Duration.ofSeconds(1)))).thenAnswer(invocation -> {
             heartbeatRenewed.countDown();
             return renewedClaim;
         });
