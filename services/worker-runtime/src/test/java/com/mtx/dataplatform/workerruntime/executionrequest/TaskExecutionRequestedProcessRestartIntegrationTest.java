@@ -213,6 +213,15 @@ class TaskExecutionRequestedProcessRestartIntegrationTest {
         assertThat(count(sql, value)).isEqualTo(expected);
     }
 
+    private void awaitCount(String sql, Object first, Object second, int expected) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (System.nanoTime() < deadline) {
+            if (count(sql, first, second) == expected) return;
+            Thread.sleep(100L);
+        }
+        assertThat(count(sql, first, second)).isEqualTo(expected);
+    }
+
     private int count(String sql, Object first, Object second) {
         return jdbcTemplate.queryForObject(sql, Integer.class, first, second);
     }

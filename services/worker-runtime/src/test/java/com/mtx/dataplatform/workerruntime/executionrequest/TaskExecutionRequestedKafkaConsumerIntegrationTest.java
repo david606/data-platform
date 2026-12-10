@@ -69,12 +69,14 @@ class TaskExecutionRequestedKafkaConsumerIntegrationTest {
                     WHERE source_topic = ? AND source_partition = ? AND source_offset = ?
                     """, TOPIC, position.partition(), position.offset());
         }
+        // Work items reference registrations; remove dependent rows before their parents.
+        for (String taskId : taskIds) {
+            jdbcTemplate.update("DELETE FROM worker_execution_work_item WHERE task_id = ?", taskId);
+            jdbcTemplate.update("DELETE FROM worker_execution_registration WHERE task_id = ?", taskId);
+        }
         for (String eventId : eventIds) {
             jdbcTemplate.update("DELETE FROM worker_execution_registration WHERE event_id = ?", eventId);
             jdbcTemplate.update("DELETE FROM worker_execution_request_inbox WHERE event_id = ?", eventId);
-        }
-        for (String taskId : taskIds) {
-            jdbcTemplate.update("DELETE FROM worker_execution_registration WHERE task_id = ?", taskId);
         }
     }
 
@@ -301,6 +303,16 @@ class TaskExecutionRequestedKafkaConsumerIntegrationTest {
             Thread.sleep(50);
         }
         assertThat(jdbcTemplate.queryForObject(sql, Integer.class, value)).isEqualTo(expected);
+    }
+
+    private void awaitCount(String sql, Object first, Object second, int expected) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        while (System.nanoTime() < deadline) {
+            Integer count = jdbcTemplate.queryForObject(sql, Integer.class, first, second);
+            if (count != null && count == expected) return;
+            Thread.sleep(50);
+        }
+        assertThat(jdbcTemplate.queryForObject(sql, Integer.class, first, second)).isEqualTo(expected);
     }
 
     private void awaitCount(String sql, Object first, Object second, Object third, int expected) throws Exception {
