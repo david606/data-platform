@@ -1,0 +1,238 @@
+package com.mtx.dataplatform.workerruntime.executionrequest;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mtx.dataplatform.contracts.PlatformEventEnvelope;
+import com.mtx.dataplatform.contracts.TaskExecutionRequestedPayload;
+import org.apache.kafka.clients.admin.AdminClient;
+import org.apache.kafka.clients.admin.AdminClientConfig;
+import org.apache.kafka.clients.consumer.OffsetAndMetadata;
+import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.header.internals.RecordHeader;
+import org.apache.kafka.common.serialization.StringSerializer;
+import org.apache.kafka.common.serialization.ByteArraySerializer;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.test.context.ActiveProfiles;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Properties;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+
+/**
+ * Verifies the Worker Runtime request ingress against the Compose Kafka broker and MySQL test schema.
+ * These tests exercise the actual listener for broker-delivered records; the database-failure case
+ * invokes the same listener method directly so its acknowledgment boundary can be asserted precisely.
+ */
+@ActiveProfiles("test")
+@SpringBootTest(properties = {
+        "spring.kafka.listener.auto-startup=true",
+        "spring.kafka.listener.concurrency=1"
+})
+class TaskExecutionRequestedKafkaConsumerIntegrationTest {
+    private static final String TOPIC = "dp.task.execution-requested.v1";
+    private static final String GROUP = TaskExecutionRequestedKafkaConsumer.GROUP;
+    private static final String LISTENER_ID = "worker-runtime-task-execution-requested-listener";
+
+    @Autowired private KafkaTemplate<String, byte[]> kafkaTemplate;
+    @Autowired private ObjectMapper objectMapper;
+    @Autowired private JdbcTemplate jdbcTemplate;
+    @Autowired private TaskExecutionRequestedKafkaConsumer listener;
+    @Autowired private KafkaListenerEndpointRegistry listenerRegistry;
+    @Value("${spring.kafka.bootstrap-servers}") private String bootstrapServers;
+
+    private final List<String> eventIds = new java.util.ArrayList<>();
+    private final List<String> taskIds = new java.util.ArrayList<>();
+    private final List<Long> quarantineOffsets = new java.util.ArrayList<>();
+
+    @AfterEach
+    void cleanFixtures() {
+        for (Long offset : quarantineOffsets) {
+            jdbcTemplate.update("""
+                    DELETE FROM worker_execution_request_quarantine
+                    WHERE source_topic = ? AND source_partition = 0 AND source_offset = ?
+                    """, TOPIC, offset);
+        }
+        for (String eventId : eventIds) {
+            jdbcTemplate.update("DELETE FROM worker_execution_registration WHERE event_id = ?", eventId);
+            jdbcTemplate.update("DELETE FROM worker_execution_request_inbox WHERE event_id = ?", eventId);
+        }
+        for (String taskId : taskIds) {
+            jdbcTemplate.update("DELETE FROM worker_execution_registration WHERE task_id = ?", taskId);
+        }
+    }
+
+    @Test
+    void shouldPersistInboxAndRegistrationBeforeCommittingKafkaOffsetAndRetainThemAcrossListenerRestart()
+            throws Exception {
+        var message = createMessage("worker-ingress-success");
+        var metadata = send(message);
+
+        awaitCount("SELECT COUNT(*) FROM worker_execution_request_inbox WHERE event_id = ?",
+                message.eventId(), 1);
+        awaitCount("SELECT COUNT(*) FROM worker_execution_registration WHERE event_id = ?",
+                message.eventId(), 1);
+        awaitCommitted(metadata.topicPartition(), metadata.offset() + 1);
+
+        var container = listenerRegistry.getListenerContainer(LISTENER_ID);
+        assertThat(container).isNotNull();
+        container.stop();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM worker_execution_request_inbox WHERE event_id = ?",
+                Integer.class, message.eventId())).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM worker_execution_registration WHERE event_id = ?",
+                Integer.class, message.eventId())).isEqualTo(1);
+        container.start();
+    }
+
+    @Test
+    void shouldTreatSameEventAsDuplicateAndQuarantineSameEventIdWithDifferentPayload() throws Exception {
+        var original = createMessage("worker-ingress-duplicate");
+        var first = send(original);
+        awaitCount("SELECT COUNT(*) FROM worker_execution_registration WHERE event_id = ?",
+                original.eventId(), 1);
+        awaitCommitted(first.topicPartition(), first.offset() + 1);
+
+        var duplicate = send(original);
+        awaitCommitted(duplicate.topicPartition(), duplicate.offset() + 1);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM worker_execution_request_inbox WHERE event_id = ?",
+                Integer.class, original.eventId())).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM worker_execution_registration WHERE event_id = ?",
+                Integer.class, original.eventId())).isEqualTo(1);
+
+        var conflict = createMessageWithEventId(original.eventId(), "worker-ingress-conflict");
+        var conflictMetadata = send(conflict);
+        quarantineOffsets.add(conflictMetadata.offset());
+        awaitCount("""
+                SELECT COUNT(*) FROM worker_execution_request_quarantine
+                WHERE source_topic = ? AND source_partition = ? AND source_offset = ?
+                  AND error_code = 'EVENT_ID_PAYLOAD_CONFLICT'
+                """, TOPIC, conflictMetadata.partition(), conflictMetadata.offset(), 1);
+        awaitCommitted(conflictMetadata.topicPartition(), conflictMetadata.offset() + 1);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM worker_execution_registration WHERE task_id = ?",
+                Integer.class, conflict.taskId())).isZero();
+    }
+
+    @Test
+    void shouldNotAcknowledgeWhenInboxWriteFailsAndShouldRollbackRegistrationTransaction() throws Exception {
+        var message = createMessage("db-failure-worker-ingress");
+        String constraint = "chk_test_worker_inbox_reject";
+        jdbcTemplate.execute("""
+                ALTER TABLE worker_execution_request_inbox
+                ADD CONSTRAINT chk_test_worker_inbox_reject
+                CHECK (correlation_id NOT LIKE 'db-failure-%')
+                """);
+        try {
+            var record = new org.apache.kafka.clients.consumer.ConsumerRecord<>(
+                    TOPIC, 0, 999_999L, message.taskId(), message.bytes());
+            var acknowledgment = mock(org.springframework.kafka.support.Acknowledgment.class);
+
+            assertThatThrownBy(() -> listener.consume(record, acknowledgment))
+                    .isInstanceOf(RuntimeException.class);
+            verify(acknowledgment, never()).acknowledge();
+
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM worker_execution_request_inbox WHERE event_id = ?",
+                    Integer.class, message.eventId())).isZero();
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM worker_execution_registration WHERE task_id = ?",
+                    Integer.class, message.taskId())).isZero();
+        } finally {
+            jdbcTemplate.execute("ALTER TABLE worker_execution_request_inbox DROP CHECK " + constraint);
+        }
+    }
+
+    private Message createMessage(String prefix) throws Exception {
+        return createMessageWithEventId(UUID.randomUUID().toString(), prefix);
+    }
+
+    private Message createMessageWithEventId(String eventId, String prefix) throws Exception {
+        String taskId = prefix + "-" + UUID.randomUUID().toString().replace("-", "");
+        String attemptId = "attempt-" + UUID.randomUUID().toString().replace("-", "");
+        String correlationId = prefix + "-" + UUID.randomUUID();
+        var payload = new TaskExecutionRequestedPayload(
+                taskId, attemptId, 1L, "PIPELINE_EXECUTION",
+                "pipeline-" + prefix, "v1",
+                List.of(new TaskExecutionRequestedPayload.ImmutableReference("input/" + prefix, "v1")),
+                List.of());
+        var envelope = new PlatformEventEnvelope<>(
+                eventId, "task.execution.requested", 1,
+                Instant.now(), Instant.now(), "task-control", "task/" + taskId,
+                correlationId, null, payload);
+        byte[] bytes = objectMapper.writeValueAsBytes(envelope);
+        taskIds.add(taskId);
+        eventIds.add(eventId);
+        return new Message(eventId, taskId, correlationId, bytes);
+    }
+
+    private org.apache.kafka.clients.producer.RecordMetadata send(Message message) throws Exception {
+        var record = new ProducerRecord<String, byte[]>(TOPIC, message.taskId(), message.bytes());
+        record.headers().add(new RecordHeader("eventId", message.eventId().getBytes(StandardCharsets.UTF_8)));
+        record.headers().add(new RecordHeader("eventType", "task.execution.requested".getBytes(StandardCharsets.UTF_8)));
+        record.headers().add(new RecordHeader("schemaVersion", "1".getBytes(StandardCharsets.UTF_8)));
+        record.headers().add(new RecordHeader("correlationId", message.correlationId().getBytes(StandardCharsets.UTF_8)));
+        record.headers().add(new RecordHeader("content-type",
+                "application/json; charset=utf-8".getBytes(StandardCharsets.UTF_8)));
+        return kafkaTemplate.send(record).get(10, TimeUnit.SECONDS).getRecordMetadata();
+    }
+
+    private void awaitCount(String sql, Object value, int expected) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        while (System.nanoTime() < deadline) {
+            Integer count = jdbcTemplate.queryForObject(sql, Integer.class, value);
+            if (count != null && count == expected) return;
+            Thread.sleep(50);
+        }
+        assertThat(jdbcTemplate.queryForObject(sql, Integer.class, value)).isEqualTo(expected);
+    }
+
+    private void awaitCount(String sql, Object first, Object second, Object third, int expected) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        while (System.nanoTime() < deadline) {
+            Integer count = jdbcTemplate.queryForObject(sql, Integer.class, first, second, third);
+            if (count != null && count == expected) return;
+            Thread.sleep(50);
+        }
+        assertThat(jdbcTemplate.queryForObject(sql, Integer.class, first, second, third)).isEqualTo(expected);
+    }
+
+    private void awaitCommitted(TopicPartition partition, long expectedOffset) throws Exception {
+        Properties properties = new Properties();
+        properties.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
+        try (var admin = AdminClient.create(properties)) {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+            while (System.nanoTime() < deadline) {
+                Map<TopicPartition, OffsetAndMetadata> offsets =
+                        admin.listConsumerGroupOffsets(GROUP).partitionsToOffsetAndMetadata()
+                                .get(5, TimeUnit.SECONDS);
+                OffsetAndMetadata committed = offsets.get(partition);
+                if (committed != null && committed.offset() >= expectedOffset) return;
+                Thread.sleep(50);
+            }
+        }
+        throw new AssertionError("Kafka offset was not committed: " + partition + " >= " + expectedOffset);
+    }
+
+    private record Message(String eventId, String taskId, String correlationId, byte[] bytes) {}
+}

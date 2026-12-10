@@ -33,7 +33,8 @@ public class TaskExecutionRequestedKafkaConsumer {
         this.registrations = registrations;
     }
 
-    @KafkaListener(topics = TOPIC, groupId = GROUP,
+    @KafkaListener(id = "worker-runtime-task-execution-requested-listener",
+            topics = TOPIC, groupId = GROUP,
             containerFactory = "kafkaListenerContainerFactory")
     public void consume(ConsumerRecord<String, byte[]> record, Acknowledgment acknowledgment) {
         String eventId = extractEventId(record.value());
@@ -56,7 +57,7 @@ public class TaskExecutionRequestedKafkaConsumer {
             if (!("task/" + payload.taskId()).equals(event.subject())) {
                 throw new InvalidExecutionRequestException("EVENT_SUBJECT_TASK_ID_MISMATCH");
             }
-            var outcome = registrations.register(event.eventId(), event.eventType(),
+            registrations.register(event.eventId(), event.eventType(),
                     event.schemaVersion(), event.correlationId(), record.topic(),
                     record.partition(), record.offset(), record.value(), payload);
             // Registration/Inbox transaction has committed before this acknowledgment.

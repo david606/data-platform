@@ -59,9 +59,9 @@ jobs:
               echo "MySQL status: ${status}"
               return 1
             fi
-            count="$(docker compose exec -T mysql mysql --protocol=socket -uroot --password="$MYSQL_ROOT_PASSWORD" --batch --skip-column-names --silent -e "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME IN ('ingestion_db','task_control_db','task_control_test_db','worker_runtime_db','platform_management_db')" || true)"
+            count="$(docker compose exec -T mysql mysql --protocol=socket -uroot --password="$MYSQL_ROOT_PASSWORD" --batch --skip-column-names --silent -e "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME IN ('ingestion_db','task_control_db','task_control_test_db','worker_runtime_db','worker_runtime_test_db','platform_management_db')" || true)"
             count="$(tr -d '[:space:]' <<< "$count")"
-            if [ "$count" != "5" ]; then
+            if [ "$count" != "6" ]; then
               echo "MySQL is healthy but application databases are not ready"
               return 1
             fi
@@ -76,6 +76,7 @@ jobs:
               mysql --protocol=socket -utask_control_app --password="$TASK_CONTROL_DB_PASSWORD" -D task_control_db -e "SELECT 1" >/dev/null
               mysql --protocol=socket -utask_control_app --password="$TASK_CONTROL_DB_PASSWORD" -D task_control_test_db -e "SELECT 1" >/dev/null
               mysql --protocol=socket -uworker_runtime_app --password="$WORKER_RUNTIME_DB_PASSWORD" -D worker_runtime_db -e "SELECT 1" >/dev/null
+              mysql --protocol=socket -uworker_runtime_app --password="$WORKER_RUNTIME_DB_PASSWORD" -D worker_runtime_test_db -e "SELECT 1" >/dev/null
               mysql --protocol=socket -uplatform_management_app --password="$PLATFORM_MANAGEMENT_DB_PASSWORD" -D platform_management_db -e "SELECT 1" >/dev/null
             ' || return 1
           }
