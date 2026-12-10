@@ -2,7 +2,6 @@ package com.mtx.dataplatform.contracts;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.networknt.schema.InputFormat;
 import com.networknt.schema.JsonSchema;
 import com.networknt.schema.JsonSchemaFactory;
 import com.networknt.schema.SpecVersion;
@@ -88,12 +87,14 @@ class TaskExecutionRequestedSchemaTest {
 
         var latestReference = valid.deepCopy();
         ((com.fasterxml.jackson.databind.node.ObjectNode) latestReference)
-                .withArray("inputRefs").get(0).withObject("/").put("version", "latest");
+                .withArray("inputRefs").get(0).deepCopy();
+        ((com.fasterxml.jackson.databind.node.ObjectNode) latestReference.path("inputRefs").get(0))
+                .put("version", "latest");
         assertRejected(latestReference);
 
         var missingReferenceVersion = valid.deepCopy();
-        ((com.fasterxml.jackson.databind.node.ObjectNode) missingReferenceVersion)
-                .withArray("inputRefs").get(0).withObject("/").remove("version");
+        ((com.fasterxml.jackson.databind.node.ObjectNode) missingReferenceVersion.path("inputRefs").get(0))
+                .remove("version");
         assertRejected(missingReferenceVersion);
     }
 
@@ -103,7 +104,7 @@ class TaskExecutionRequestedSchemaTest {
     }
 
     private static Set<ValidationMessage> validate(JsonNode node) {
-        return schema.validate(node, InputFormat.JSON);
+        return schema.validate(node);
     }
 
     private static JsonNode readResource(String name) throws Exception {
