@@ -110,6 +110,47 @@ class LocalWorkerOutputWriterTest {
         Files.deleteIfExists(outside);
     }
 
+
+    @Test
+    void differentClaimGenerationsUseIsolatedNamespacesAndManifestIdentity() throws Exception {
+        LocalWorkerOutputWriter writer = new LocalWorkerOutputWriter(tempDir.toString(), mapper);
+
+        var first = writer.persistForClaim("task-1", "attempt-1", 7, 1, "generation-one");
+        var second = writer.persistForClaim("task-1", "attempt-1", 7, 2, "generation-two");
+
+        assertThat(first.outputManifestRef())
+                .isEqualTo("localmanifest://task-1/attempt-1/7/1/manifest.json");
+        assertThat(second.outputManifestRef())
+                .isEqualTo("localmanifest://task-1/attempt-1/7/2/manifest.json");
+        assertThat(Files.readString(tempDir.resolve("task-1/attempt-1/7/1/objects/output.json")))
+                .isEqualTo("generation-one");
+        assertThat(Files.readString(tempDir.resolve("task-1/attempt-1/7/2/objects/output.json")))
+                .isEqualTo("generation-two");
+
+        JsonNode firstManifest = mapper.readTree(Files.readAllBytes(
+                tempDir.resolve("task-1/attempt-1/7/1/manifest.json")));
+        JsonNode secondManifest = mapper.readTree(Files.readAllBytes(
+                tempDir.resolve("task-1/attempt-1/7/2/manifest.json")));
+        assertThat(firstManifest.path("claimGeneration").asLong()).isEqualTo(1);
+        assertThat(secondManifest.path("claimGeneration").asLong()).isEqualTo(2);
+        assertThat(firstManifest.path("manifestId").asText())
+                .isNotEqualTo(secondManifest.path("manifestId").asText());
+        assertThat(firstManifest.path("members").get(0).path("physicalLocator").asText())
+                .contains("/7/1/");
+        assertThat(secondManifest.path("members").get(0).path("physicalLocator").asText())
+                .contains("/7/2/");
+    }
+
+    @Test
+    void rejectsNonPositiveClaimGeneration() {
+        LocalWorkerOutputWriter writer = new LocalWorkerOutputWriter(tempDir.toString(), mapper);
+
+        assertThatThrownBy(() -> writer.persistForClaim("task-1", "attempt-1", 7, 0, "x"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> writer.persistForClaim("task-1", "attempt-1", 7, -1, "x"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
     private static String sha256(byte[] content) throws Exception {
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
     }

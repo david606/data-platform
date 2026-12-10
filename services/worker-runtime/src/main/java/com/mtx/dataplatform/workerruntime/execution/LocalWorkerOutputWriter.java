@@ -24,8 +24,9 @@ import java.util.Objects;
  * <pre>
  * Worker 本地不可变输出写入器
  * 用途：把模拟执行输出和 Manifest V1 正文写入 Worker 与 Publication Control 共享的受控目录。
- * 1. 输出引用由 Task/Attempt/Fencing Token 确定，不接受调用方指定路径或 URL。
- * 2. 输出对象先于 Manifest 持久化；两个文件均采用只创建、不覆盖语义，相同内容可幂等重试。
+ * 1. 新 Claim 输出引用由 Task/Attempt/Fencing Token/Claim Generation 确定，不接受调用方指定路径或 URL。
+ * 2. 旧版 persist 仅供现有非 Runner 联调入口兼容；Runner 必须使用 persistForClaim。
+ * 3. 输出对象先于 Manifest 持久化；两个文件均采用只创建、不覆盖语义，相同内容可幂等重试。
  * 3. Manifest 摘要针对最终写入的原始 JSON bytes 计算；Worker Result Digest 独立描述执行结果。
  * 4. 目录树拒绝符号链接和根目录逃逸；本组件不访问数据库、不发布 Dataset。
  * 5. 当前只生成一个 OBJECT 类型的模拟输出成员，后续真实 Executor 可复用相同写入边界。
@@ -79,6 +80,29 @@ public class LocalWorkerOutputWriter {
      * </pre>
      */
     public OutputArtifact persist(String taskId, String attemptId, long fencingToken, String outputContent) {
+        return persistInternal(taskId, attemptId, fencingToken, null, outputContent);
+    }
+
+    /**
+     * <pre>
+     * 持久化带 Worker Claim Generation 隔离的执行输出
+     * 用途：为同一 Task Attempt 的每次 Worker Claim 建立独立、不可覆盖的输出命名空间。
+     * Claim Generation 是 Worker 本地领取代次，不替代 Task Control Fencing Token；
+     * 本方法只负责物理隔离，是否仍持有 Claim 必须由结果提交事务再次核验。
+     * </pre>
+     */
+    public OutputArtifact persistForClaim(
+            String taskId, String attemptId, long fencingToken, long claimGeneration, String outputContent
+    ) {
+        if (claimGeneration < 1) {
+            throw new IllegalArgumentException("claimGeneration must be positive");
+        }
+        return persistInternal(taskId, attemptId, fencingToken, claimGeneration, outputContent);
+    }
+
+    private OutputArtifact persistInternal(
+            String taskId, String attemptId, long fencingToken, Long claimGeneration, String outputContent
+    ) {
         validateIdentity(taskId, attemptId, fencingToken);
         if (outputContent == null) {
             throw new IllegalArgumentException("outputContent must not be null for SUCCEEDED execution");
@@ -90,19 +114,23 @@ public class LocalWorkerOutputWriter {
         }
 
         String contentDigest = sha256Hex(outputBytes);
-        String manifestRef = "localmanifest://" + taskId + "/" + attemptId + "/"
-                + fencingToken + "/" + MANIFEST_FILE;
-        String physicalLocator = "localobject://" + taskId + "/" + attemptId + "/"
-                + fencingToken + "/objects/" + OUTPUT_FILE;
-        String manifestId = sha256Hex((taskId + "\n" + attemptId + "\n" + fencingToken)
-                .getBytes(StandardCharsets.UTF_8)).substring(0, 32);
+        String namespace = taskId + "/" + attemptId + "/" + fencingToken
+                + (claimGeneration == null ? "" : "/" + claimGeneration);
+        String manifestRef = "localmanifest://" + namespace + "/" + MANIFEST_FILE;
+        String physicalLocator = "localobject://" + namespace + "/objects/" + OUTPUT_FILE;
+        String identity = taskId + "\n" + attemptId + "\n" + fencingToken
+                + (claimGeneration == null ? "" : "\n" + claimGeneration);
+        String manifestId = sha256Hex(identity.getBytes(StandardCharsets.UTF_8)).substring(0, 32);
         String workerResultDigest = sha256Hex((
-                "worker-execution-result/v1\n" + taskId + "\n" + attemptId + "\n"
-                        + fencingToken + "\nSUCCEEDED\n" + contentDigest
+                "worker-execution-result/v1\n" + identity + "\nSUCCEEDED\n" + contentDigest
         ).getBytes(StandardCharsets.UTF_8));
 
         Path attemptDirectory = rootDirectory.resolve(taskId).resolve(attemptId)
-                .resolve(Long.toString(fencingToken)).normalize();
+                .resolve(Long.toString(fencingToken));
+        if (claimGeneration != null) {
+            attemptDirectory = attemptDirectory.resolve(Long.toString(claimGeneration));
+        }
+        attemptDirectory = attemptDirectory.normalize();
         ensureDirectory(attemptDirectory);
         Path objectDirectory = attemptDirectory.resolve("objects");
         ensureDirectory(objectDirectory);
@@ -112,7 +140,8 @@ public class LocalWorkerOutputWriter {
         try {
             writeImmutable(outputFile, outputBytes);
             byte[] manifestBytes = serializeManifest(
-                    manifestId, taskId, attemptId, fencingToken, physicalLocator, contentDigest, outputBytes.length
+                    manifestId, taskId, attemptId, fencingToken, claimGeneration,
+                    physicalLocator, contentDigest, outputBytes.length
             );
             writeImmutable(manifestFile, manifestBytes);
             return new OutputArtifact(manifestRef, workerResultDigest, sha256Hex(manifestBytes));
@@ -126,6 +155,7 @@ public class LocalWorkerOutputWriter {
             String taskId,
             String attemptId,
             long fencingToken,
+            Long claimGeneration,
             String physicalLocator,
             String contentDigest,
             long byteSize
@@ -146,6 +176,9 @@ public class LocalWorkerOutputWriter {
         manifest.put("taskId", taskId);
         manifest.put("attemptId", attemptId);
         manifest.put("fencingToken", fencingToken);
+        if (claimGeneration != null) {
+            manifest.put("claimGeneration", claimGeneration);
+        }
         manifest.put("members", List.of(member));
         try {
             return mapper.writeValueAsBytes(manifest);
