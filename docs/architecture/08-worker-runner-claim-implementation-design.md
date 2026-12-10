@@ -101,18 +101,35 @@ CREATE TABLE worker_execution_work_item (
 
     CONSTRAINT chk_worker_work_item_status
         CHECK (work_status IN ('READY', 'CLAIMED', 'RUNNING', 'RESULT_REPORTED')),
+    CONSTRAINT fk_worker_work_item_registration
+        FOREIGN KEY (registration_id)
+        REFERENCES worker_execution_registration (registration_id)
+        ON DELETE RESTRICT,
     CONSTRAINT chk_worker_work_item_claim_fields
         CHECK (
             (work_status = 'READY'
-                AND claim_token IS NULL AND runner_id IS NULL AND lease_until IS NULL)
+                AND claim_generation = 0 AND claim_token IS NULL
+                AND runner_id IS NULL AND claimed_at IS NULL AND lease_until IS NULL
+                AND execution_started_at IS NULL AND result_event_id IS NULL
+                AND result_reported_at IS NULL)
             OR
-            (work_status IN ('CLAIMED', 'RUNNING')
+            (work_status = 'CLAIMED'
                 AND claim_generation > 0 AND claim_token IS NOT NULL
-                AND runner_id IS NOT NULL AND lease_until IS NOT NULL)
+                AND runner_id IS NOT NULL AND claimed_at IS NOT NULL
+                AND lease_until IS NOT NULL AND execution_started_at IS NULL
+                AND result_event_id IS NULL AND result_reported_at IS NULL)
+            OR
+            (work_status = 'RUNNING'
+                AND claim_generation > 0 AND claim_token IS NOT NULL
+                AND runner_id IS NOT NULL AND claimed_at IS NOT NULL
+                AND lease_until IS NOT NULL AND execution_started_at IS NOT NULL
+                AND result_event_id IS NULL AND result_reported_at IS NULL)
             OR
             (work_status = 'RESULT_REPORTED'
-                AND claim_generation > 0 AND result_event_id IS NOT NULL
-                AND result_reported_at IS NOT NULL)
+                AND claim_generation > 0 AND claim_token IS NULL
+                AND runner_id IS NOT NULL AND claimed_at IS NOT NULL
+                AND lease_until IS NULL AND execution_started_at IS NOT NULL
+                AND result_event_id IS NOT NULL AND result_reported_at IS NOT NULL)
         )
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 ```
@@ -121,12 +138,11 @@ CREATE TABLE worker_execution_work_item (
 
 - `(task_id, attempt_id)` 唯一约束保证一个授权 Attempt 最多一个 Work Item。
 - `registration_id` 唯一约束保证一个 Registration 不会被重复挂接到多个 Work Item。
-- 不建议首期添加 Work Item 与 Registration 的跨表外键，除非项目现有 Migration 规范明确要求；Repository 必须在事务内验证 Registration 身份和引用。
+- 建议建立 `registration_id → worker_execution_registration.registration_id` 外键并使用 `ON DELETE RESTRICT`：两表属于同一 Worker Runtime 数据库，Registration 是执行授权快照，不应在 Work Item 存续期间被删除。Repository 仍须校验 Registration 的 task_id/attempt_id 与 Work Item 一致，因为单列外键不能约束这组业务身份。
 - `result_event_id` 唯一约束用于避免一个结果事件被多个 Work Item 绑定。MySQL 唯一索引允许多个 NULL。
 - `available_at` 首期登记时写 DB UTC 当前时间；不实现未来调度或退避，只保留可扩展字段。
 - `CLAIMED/RUNNING` 必须有完整 Claim 字段；`READY` 不得残留 Claim 字段。接管时直接替换 Claim 凭证，不先清空为 READY。
-- `RESULT_REPORTED` 保留最后一次 Generation/Token 诊断信息是否需要由实现决定。若保留 Token，调整 CHECK；若清空 Token，必须保留 Generation、runner_id 和结果事件引用以供审计。
-- `registration_id` 的真实关联键类型与 Registration Repository 的查询方式，实施时需确认是否需要唯一索引覆盖。
+- 明确建议：`RESULT_REPORTED` 清空 `claim_token` 与 `lease_until`，因为 Token 是短期持有凭证，不应作为长期审计字段；保留 `claim_generation`、`runner_id`、`claimed_at`、`execution_started_at`、`result_event_id` 和 `result_reported_at` 作为执行审计信息。DDL CHECK 应明确表达四种状态的字段组合。
 - 表结构不加入执行次数、重试次数、失败退避、取消状态、优先级或资源配额；这些不是首批决策。
 
 ## 4. Kafka 请求登记事务
@@ -137,16 +153,18 @@ CREATE TABLE worker_execution_work_item (
 
 1. 计算原始消息 SHA-256。
 2. 查询 eventId 是否已登记。
-3. 若 eventId 已存在且原始摘要相同：确认对应 Registration 和 Work Item 均存在后返回 DUPLICATE；若缺失则抛出本地数据完整性异常，不得 ACK 成功掩盖不变量破坏。
+3. 若 eventId 已存在且原始摘要相同：必须确认对应 Registration 与 Work Item 均存在，且 task_id/attempt_id/event_id 关联一致后才返回 DUPLICATE；若任一缺失或关联不一致，抛出本地数据完整性异常，不得 ACK 成功掩盖不变量破坏。
 4. 若 eventId 已存在但摘要不同：写 Quarantine，不创建 Work Item。
 5. 查询 `(task_id, attempt_id)` 是否已被其他 event 授权。
 6. 若 Attempt 已绑定其他 event：写 Quarantine，不创建 Work Item。
 7. 序列化不可变执行上下文快照。
 8. 插入 Inbox。
-9. 插入 Registration。
-10. 读取/获得 Registration 主键。
-11. 插入 `READY` Work Item，Generation=0，Claim 字段为空，`available_at=UTC_TIMESTAMP(6)`。
-12. 提交事务后 Listener 才 ACK。
+9. 插入 Registration 并取得 registration_id。
+10. 插入 `READY` Work Item，Generation=0，Claim 字段为空，`available_at=UTC_TIMESTAMP(6)`。
+11. 提交事务后 Listener 才 ACK。
+
+> 注：本列表中的插入顺序为 Inbox → Registration → Work Item；三者始终属于同一个数据库事务。
+
 
 Inbox、Registration、Work Item 必须同事务提交。任一插入失败，全部回滚。确定性契约冲突仍沿用现有 Quarantine 语义；数据库临时故障不得 ACK。
 
@@ -241,7 +259,7 @@ Runner 本地缓存的 Claim 对象只是凭证快照，不代表当前仍有效
 
 的不可变物理命名空间。
 
-- 每个 Generation 使用独立目录/对象前缀。
+- 每个 Generation 使用独立目录/对象前缀；Manifest 正文、Manifest ID、Manifest 引用和物理 Locator 都必须显式包含 Claim Generation，不能只把 Generation 隐含在文件路径中。
 - 输出对象和暂存 Manifest 使用只创建、不覆盖语义。
 - 旧 Generation 继续运行时，只能写自己的 Generation 前缀，不能覆盖新 Generation 对象。
 - Worker 数据库结果事务校验 Claim 失败时，旧 Generation 对象成为不可引用的孤儿，不得被写入有效结果事件。
@@ -251,14 +269,15 @@ Runner 本地缓存的 Claim 对象只是凭证快照，不代表当前仍有效
 
 Executor 返回结构化结果后，Runner 使用内部 Claim-aware 结果提交用例。事务至少完成：
 
-1. 条件锁定/更新 Work Item，验证 `RUNNING + claim_generation + claim_token + runner_id`，且 Claim 尚未过期。
-2. 检查该 `task_id + attempt_id` 是否已有 Execution Result；相同请求按既有幂等规则处理，不同内容按冲突处理。
-3. 插入 Worker Execution Result。
-4. 插入 Worker Event Outbox。
-5. 将 Work Item 更新为 `RESULT_REPORTED`，保存 result_event_id 和 result_reported_at。
-6. 提交事务。
+1. 通过 `SELECT ... FOR UPDATE` 锁定 Work Item，并读取当前状态、Generation、Token、runner_id 和 lease_until。
+2. 验证 `RUNNING + claim_generation + claim_token + runner_id` 匹配且租约未过期；不匹配立即失败，不写 Result/Outbox。
+3. 检查该 `task_id + attempt_id` 是否已有 Execution Result；相同请求按明确的重复提交语义处理，不同内容按冲突处理。Work Item 已是 `RESULT_REPORTED` 时，不得重新执行普通 RUNNING 提交路径。
+4. 插入 Worker Execution Result。
+5. 插入 Worker Event Outbox。
+6. 使用带状态、Generation、Token、runner_id 和 `lease_until > UTC_TIMESTAMP(6)` 条件的 UPDATE，将 Work Item 更新为 `RESULT_REPORTED`，写入 result_event_id/result_reported_at，并清空 claim_token/lease_until。更新行数必须为 1。
+7. 提交事务。若第 6 步失败，前面 Result/Outbox 插入必须随事务整体回滚。
 
-以上五个数据库事实必须原子提交。任一步失败，Execution Result、Outbox 和 Work Item 状态全部回滚。条件更新行数不是 1 时，不能插入 Result/Outbox。
+Work Item 状态、Execution Result 与 Outbox 三项数据库事实必须原子提交。初始 Claim 校验失败时不得插入 Result/Outbox；若最后的条件 UPDATE 不是 1 行，前序 Result/Outbox 插入必须随事务整体回滚。
 
 文件/对象存储暂存写入不属于 MySQL 事务；如果数据库提交失败，允许留下 Generation 隔离的孤儿对象。后续是否清理孤儿对象属于独立保留/清理策略，不影响正确性，不在首批实现自动删除。
 
@@ -268,7 +287,7 @@ Executor 返回结构化结果后，Runner 使用内部 Claim-aware 结果提交
 
 建议把结果处理拆为：
 - 内部 Claim-aware 方法：仅供 Runner 使用，接收 `ExecutionClaim`，在同一事务中完成 Work Item/Result/Outbox 原子提交。
-- 公共 HTTP Controller：首批 Runner 闭环不应依赖它作为执行提交入口；若保留现有端点，应明确它的授权与使用场景，不能作为 Runner 绕过 Claim 的后门。
+- 当前 `ExecutionResultController` 暴露 `POST /internal/executions/{taskId}/attempts/{attemptId}/result`，调用不接收 Claim 凭证的旧 `ExecutionResultService.submit`。建议首批 Runner 实施时将该端点限定在明确的本地联调/测试 Profile，生产 Profile 禁用；Runner 只能调用 Claim-aware 内部用例。若业务确需保留生产 HTTP 入口，必须另行定义可信身份认证、Claim 凭证传递和相同的数据库 fencing，不能仅凭路径中的 task/attempt ID 或请求体 fencingToken 授权。
 
 可复用现有 Envelope 序列化、摘要计算、Result/Outbox 写入逻辑，但最终写事务必须由 Claim-aware 用例统一拥有。
 
@@ -379,3 +398,47 @@ Heartbeat 调度与执行线程如何组织（独立线程、调度器或受控�
 - 本文是 ADR-0006 的实施细化，不取代 ADR-0006，也不自动使 ADR-0006/ADR-0004/ADR-0003 获批。
 - 评审通过后，才按 Batch 1A → 1D 顺序开始 Migration 与代码实现。
 - 本文档提交只表示设计草案已入库，不表示已完成实现或测试。
+
+
+## 13. 第二轮架构审查记录（2026-12-10）
+
+本轮基于分支 HEAD `3159f3ef38039c09fa0c616368d0826b726208ae` 审阅本设计草案及 Worker Runtime 当前 V1/V2 Migration、Registration Service、ExecutionResultController、ExecutionResultService、LocalWorkerOutputWriter 与 OutboxStore。审查结论为：设计方向可行，但原草案存在若干需要明确的数据库不变量与安全边界。以下修订已直接并入本文。
+
+### 13.1 审查确认项
+
+1. **Registration 主键类型已核实**：当前 V2 Migration 的 `registration_id` 为 `BIGINT UNSIGNED`，草案字段类型匹配。
+2. **Task/Attempt 身份长度已核实**：当前 Registration 与 Result 表均使用 `VARCHAR(64)`，Work Item 草案一致。
+3. **结果唯一性与 Work Item 粒度一致**：当前 Worker Result 对 `(task_id, attempt_id)` 唯一；Work Item 同样按该身份唯一，一个 Attempt 只允许一份 Worker 结果事实。
+4. **当前 Registration Service 的重复分支尚不检查 Registration/Work Item 完整性**：其 eventId + payload digest 命中后直接返回 DUPLICATE。新增 Work Item 后必须先验证三项持久化事实和身份关联完整，否则可能把历史不完整数据静默当成已成功登记。
+5. **当前 Output Writer 的 Manifest 身份未包含 Claim Generation**：仅将 Generation 放进目录路径还不够。Manifest ID、Manifest 正文、Manifest Ref 和 Physical Locator 均需包含 Generation，避免同一 Attempt 的不同 Claim 在逻辑身份层混淆。
+6. **当前 Result Controller 是独立 HTTP 入口**：控制器路径为 `POST /internal/executions/{taskId}/attempts/{attemptId}/result`，当前请求只携带 Task Control fencingToken，不携带 Worker Claim Generation/Token；该入口不能继续作为 Runner 的结果提交通道。
+
+### 13.2 本轮明确建议
+
+| 议题 | 本轮建议 | 理由 |
+|---|---|---|
+| RESULT_REPORTED 是否保留 Claim Token | **不保留**；清空 Token 和 Lease，保留 Generation、Runner ID、关键时间戳与 Result Event ID | Claim Token 是短期持有凭证，不需要长期保存；审计信息由 Generation/Runner/事件引用提供 |
+| Registration 外键 | **建立单列 FK**，`registration_id → worker_execution_registration.registration_id`，`ON DELETE RESTRICT` | 同一数据库内的授权快照应受引用完整性保护；另由 Repository 校验 task/attempt 身份一致 |
+| HTTP Result 入口 | **仅保留在本地联调/测试 Profile**；生产 Profile 禁用，除非另行设计认证与 Claim fencing | 当前端点没有 Worker Claim 凭证，不能绕过 Runner 的最终提交校验 |
+| Manifest Generation | **作为显式身份字段**，不仅是物理目录的一部分 | Manifest 是后续 Publication/Validation 的输入契约，逻辑身份必须可审计 |
+
+### 13.3 事务与异常语义补充
+
+- Registration 首次登记时，Inbox、Registration、Work Item 三者同事务；相同 Event ID + 相同摘要重投时，必须验证三者齐全且身份一致后才 ACK 为重复。
+- Registration 并发唯一键冲突不能在已标记 rollback-only 的原事务中继续写 Quarantine。应在事务边界外重新读取分类，或采用经测试证明正确的独立事务方案。
+- 结果事务先锁定 Work Item，再校验当前 Claim；Result、Outbox 插入后，最后以带租约有效条件的 UPDATE 将 Work Item 置为 RESULT_REPORTED 并清空 Claim Token/Lease。最终 UPDATE 不是 1 行时必须抛错并回滚前面插入。
+- 当前 OutboxStore 的 Claim/Token 机制可作为短事务模式参考，但不能直接复用为 Work Item Repository；Work Item 还要维护 Attempt 执行状态、Generation 和结果事务边界。
+- Claim Generation 必须进入 Manifest ID、Manifest 正文和所有可引用定位符。不同 Generation 的对象不可覆盖；旧 Generation 对象只允许成为不可引用的孤儿。
+
+### 13.4 本轮不批准项与实施门禁
+
+本轮只完善设计，不批准 ADR-0006，也不批准 Migration/Java 实施。开始 Batch 1A 前仍须完成以下确认：
+
+1. 对 V3 DDL 在项目实际 MySQL 版本上执行验证，重点检查 CHECK、外键、索引及 Migration 顺序。
+2. 明确 Registration/Work Item 是否采用外键级联删除；本轮建议 RESTRICT，禁止 CASCADE。
+3. 明确并测试并发登记唯一键冲突后的分类与 Quarantine 事务处理。
+4. 明确现有 HTTP 结果入口在生产 Profile 的禁用方式，并验证测试/本地联调不受影响。
+5. 对 Claim Result Commit 做真实 MySQL 事务故障注入，证明 Work Item、Result、Outbox 原子回滚。
+6. 对 Generation-aware Manifest 做兼容性评审，确保 Publication Control 消费方能保留并忽略/识别新增身份字段，而不是破坏既有 Manifest Schema。
+
+**结论：** 本轮已将草案从“原则性可实现”推进到“可据此编写 Batch 1A 详细任务”的程度；仍需负责人批准设计后才开始 Migration 和代码。
