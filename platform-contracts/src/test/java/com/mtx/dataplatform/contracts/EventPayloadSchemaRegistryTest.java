@@ -30,7 +30,7 @@ class EventPayloadSchemaRegistryTest {
 
     @Test
     void shouldRejectFractionalSchemaVersionInsteadOfTruncatingIt() {
-        String envelope = validEnvelope().replace("\\"schemaVersion\\":1", "\\"schemaVersion\\":1.5");
+        String envelope = validEnvelope().replace("\"schemaVersion\":1", "\"schemaVersion\":1.5");
         assertThatThrownBy(() -> registry.validate(envelope))
                 .isInstanceOf(EventPayloadSchemaRegistry.ContractValidationException.class)
                 .hasMessage("EVENT_ENVELOPE_INVALID");
