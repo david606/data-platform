@@ -310,6 +310,142 @@ class TaskExecutionRequestedKafkaConsumerIntegrationTest {
                 .hasMessage("EXECUTION_REQUEST_DUPLICATE_REGISTRATION_INCOMPLETE");
     }
 
+
+    @Test
+    void shouldEnforceWorkItemStateFieldChecksForEveryLifecycleState() {
+        // Positive rows prove that each documented state shape is accepted by real MySQL.
+        WorkItemFixture ready = createWorkItemFixture("constraint-ready");
+        insertWorkItem(ready, "READY", 0, null, null, null, null, null, null, null);
+
+        WorkItemFixture claimed = createWorkItemFixture("constraint-claimed");
+        insertWorkItem(claimed, "CLAIMED", 1, UUID.randomUUID().toString(), "runner-1",
+                dbTimestamp(), dbTimestamp(), null, null, null);
+
+        WorkItemFixture running = createWorkItemFixture("constraint-running");
+        insertWorkItem(running, "RUNNING", 1, UUID.randomUUID().toString(), "runner-2",
+                dbTimestamp(), dbTimestamp(), dbTimestamp(), null, null);
+
+        WorkItemFixture reported = createWorkItemFixture("constraint-reported");
+        insertWorkItem(reported, "RESULT_REPORTED", 1, null, "runner-3",
+                dbTimestamp(), null, dbTimestamp(), UUID.randomUUID().toString(), dbTimestamp());
+
+        // Each negative row changes one required field while keeping its registration FK valid.
+        WorkItemFixture invalidReady = createWorkItemFixture("constraint-invalid-ready");
+        assertThatThrownBy(() -> insertWorkItem(invalidReady, "READY", 1, null, null,
+                null, null, null, null, null))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+
+        WorkItemFixture invalidClaimed = createWorkItemFixture("constraint-invalid-claimed");
+        assertThatThrownBy(() -> insertWorkItem(invalidClaimed, "CLAIMED", 1,
+                UUID.randomUUID().toString(), "runner-invalid-claimed",
+                dbTimestamp(), null, null, null, null))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+
+        WorkItemFixture invalidRunning = createWorkItemFixture("constraint-invalid-running");
+        assertThatThrownBy(() -> insertWorkItem(invalidRunning, "RUNNING", 1,
+                UUID.randomUUID().toString(), "runner-invalid-running",
+                dbTimestamp(), dbTimestamp(), null, null, null))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+
+        WorkItemFixture invalidReported = createWorkItemFixture("constraint-invalid-reported");
+        assertThatThrownBy(() -> insertWorkItem(invalidReported, "RESULT_REPORTED", 1,
+                UUID.randomUUID().toString(), "runner-invalid-reported",
+                dbTimestamp(), null, dbTimestamp(), UUID.randomUUID().toString(), dbTimestamp()))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+
+        assertThat(countWorkItem(ready)).isEqualTo(1);
+        assertThat(countWorkItem(claimed)).isEqualTo(1);
+        assertThat(countWorkItem(running)).isEqualTo(1);
+        assertThat(countWorkItem(reported)).isEqualTo(1);
+        assertThat(countWorkItem(invalidReady)).isZero();
+        assertThat(countWorkItem(invalidClaimed)).isZero();
+        assertThat(countWorkItem(invalidRunning)).isZero();
+        assertThat(countWorkItem(invalidReported)).isZero();
+    }
+
+    @Test
+    void shouldEnforceWorkItemAttemptAndRegistrationUniqueness() {
+        WorkItemFixture first = createWorkItemFixture("constraint-unique-first");
+        insertWorkItem(first, "READY", 0, null, null, null, null, null, null, null);
+
+        WorkItemFixture second = createWorkItemFixture("constraint-unique-second");
+        // A distinct, valid Registration ID ensures this failure is the (task_id, attempt_id) key.
+        assertThatThrownBy(() -> insertWorkItemWithIdentity(
+                first.taskId(), first.attemptId(), second.registrationId(),
+                "READY", 0, null, null, null, null, null, null, null))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+
+        // A distinct task/attempt pair ensures this failure is the registration_id unique key.
+        assertThatThrownBy(() -> insertWorkItemWithIdentity(
+                second.taskId(), second.attemptId(), first.registrationId(),
+                "READY", 0, null, null, null, null, null, null, null))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+
+        assertThat(countWorkItem(first)).isEqualTo(1);
+        assertThat(countWorkItem(second)).isZero();
+    }
+
+    private WorkItemFixture createWorkItemFixture(String prefix) {
+        String taskId = prefix + "-" + UUID.randomUUID().toString().replace("-", "");
+        String attemptId = "attempt-" + UUID.randomUUID().toString().replace("-", "");
+        String eventId = UUID.randomUUID().toString();
+        taskIds.add(taskId);
+        eventIds.add(eventId);
+        jdbcTemplate.update("""
+                INSERT INTO worker_execution_registration
+                    (task_id, attempt_id, event_id, fencing_token, pipeline_id, pipeline_version,
+                     execution_context, registration_status, registered_at)
+                VALUES (?, ?, ?, 1, 'constraint-test-pipeline', 'v1',
+                        JSON_OBJECT(), 'REGISTERED', UTC_TIMESTAMP(6))
+                """, taskId, attemptId, eventId);
+        Long registrationId = jdbcTemplate.queryForObject("""
+                SELECT registration_id FROM worker_execution_registration
+                WHERE task_id = ? AND attempt_id = ? AND event_id = ?
+                """, Long.class, taskId, attemptId, eventId);
+        assertThat(registrationId).isNotNull();
+        return new WorkItemFixture(taskId, attemptId, registrationId);
+    }
+
+    private void insertWorkItem(
+            WorkItemFixture fixture, String status, long generation, String claimToken,
+            String runnerId, java.sql.Timestamp claimedAt, java.sql.Timestamp leaseUntil,
+            java.sql.Timestamp executionStartedAt, String resultEventId,
+            java.sql.Timestamp resultReportedAt) {
+        insertWorkItemWithIdentity(fixture.taskId(), fixture.attemptId(), fixture.registrationId(),
+                status, generation, claimToken, runnerId, claimedAt, leaseUntil,
+                executionStartedAt, resultEventId, resultReportedAt);
+    }
+
+    private void insertWorkItemWithIdentity(
+            String taskId, String attemptId, long registrationId, String status, long generation,
+            String claimToken, String runnerId, java.sql.Timestamp claimedAt,
+            java.sql.Timestamp leaseUntil, java.sql.Timestamp executionStartedAt,
+            String resultEventId, java.sql.Timestamp resultReportedAt) {
+        jdbcTemplate.update("""
+                INSERT INTO worker_execution_work_item
+                    (task_id, attempt_id, registration_id, work_status, available_at,
+                     claim_generation, claim_token, runner_id, claimed_at, lease_until,
+                     execution_started_at, result_event_id, result_reported_at,
+                     created_at, updated_at)
+                VALUES (?, ?, ?, ?, UTC_TIMESTAMP(6), ?, ?, ?, ?, ?, ?, ?, ?,
+                        UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
+                """, taskId, attemptId, registrationId, status, generation, claimToken,
+                runnerId, claimedAt, leaseUntil, executionStartedAt, resultEventId, resultReportedAt);
+    }
+
+    private int countWorkItem(WorkItemFixture fixture) {
+        return jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM worker_execution_work_item
+                WHERE task_id = ? AND attempt_id = ?
+                """, Integer.class, fixture.taskId(), fixture.attemptId());
+    }
+
+    private static java.sql.Timestamp dbTimestamp() {
+        return java.sql.Timestamp.from(Instant.now());
+    }
+
+    private record WorkItemFixture(String taskId, String attemptId, long registrationId) {}
+
     private Message createMessage(String prefix) throws Exception {
         return createMessageWithEventId(UUID.randomUUID().toString(), prefix);
     }
