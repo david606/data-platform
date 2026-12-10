@@ -133,6 +133,40 @@ class TaskExecutionRequestedKafkaConsumerIntegrationTest {
     }
 
     @Test
+    void shouldKeepKafkaOffsetPendingUntilTransientDatabaseFailureRecovers() throws Exception {
+        var message = createMessage("db-retry-worker-ingress");
+        String constraint = "chk_test_worker_inbox_retry";
+        jdbcTemplate.execute("""
+                ALTER TABLE worker_execution_request_inbox
+                ADD CONSTRAINT chk_test_worker_inbox_retry
+                CHECK (correlation_id NOT LIKE 'db-retry-%')
+                """);
+        org.apache.kafka.clients.producer.RecordMetadata metadata;
+        try {
+            metadata = send(message);
+            // Leave the database failure in place long enough for the listener to attempt delivery.
+            Thread.sleep(2_500L);
+            TopicPartition partition = new TopicPartition(metadata.topic(), metadata.partition());
+            assertThat(committedOffset(partition)).isLessThanOrEqualTo(metadata.offset());
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM worker_execution_request_inbox WHERE event_id = ?",
+                    Integer.class, message.eventId())).isZero();
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM worker_execution_registration WHERE task_id = ?",
+                    Integer.class, message.taskId())).isZero();
+        } finally {
+            jdbcTemplate.execute("ALTER TABLE worker_execution_request_inbox DROP CHECK " + constraint);
+        }
+
+        // Once MySQL recovers, the same uncommitted Kafka record must be retried and registered.
+        awaitCount("SELECT COUNT(*) FROM worker_execution_request_inbox WHERE event_id = ?",
+                message.eventId(), 1);
+        awaitCount("SELECT COUNT(*) FROM worker_execution_registration WHERE event_id = ?",
+                message.eventId(), 1);
+        awaitCommitted(metadata, metadata.offset() + 1);
+    }
+
+    @Test
     void shouldNotAcknowledgeWhenInboxWriteFailsAndShouldRollbackRegistrationTransaction() throws Exception {
         var message = createMessage("db-failure-worker-ingress");
         String constraint = "chk_test_worker_inbox_reject";
@@ -218,6 +252,18 @@ class TaskExecutionRequestedKafkaConsumerIntegrationTest {
             Thread.sleep(50);
         }
         assertThat(jdbcTemplate.queryForObject(sql, Integer.class, first, second, third)).isEqualTo(expected);
+    }
+
+    private long committedOffset(TopicPartition partition) throws Exception {
+        Properties properties = new Properties();
+        properties.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
+        try (var admin = AdminClient.create(properties)) {
+            Map<TopicPartition, OffsetAndMetadata> offsets =
+                    admin.listConsumerGroupOffsets(GROUP).partitionsToOffsetAndMetadata()
+                            .get(5, TimeUnit.SECONDS);
+            OffsetAndMetadata committed = offsets.get(partition);
+            return committed == null ? -1L : committed.offset();
+        }
     }
 
     private void awaitCommitted(org.apache.kafka.clients.producer.RecordMetadata metadata, long expectedOffset) throws Exception {

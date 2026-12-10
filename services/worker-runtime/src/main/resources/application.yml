@@ -54,6 +54,9 @@ info:
 worker-runtime:
   output:
     root: ${WORKER_OUTPUT_ROOT:/var/lib/data-platform/worker-output}
+  kafka:
+    consumer:
+      retry-backoff-ms: ${WORKER_RUNTIME_KAFKA_RETRY_BACKOFF_MS:1000}
   outbox:
     publisher:
       enabled: ${WORKER_OUTBOX_PUBLISHER_ENABLED:true}
