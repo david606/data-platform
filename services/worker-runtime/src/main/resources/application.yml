@@ -9,6 +9,16 @@ spring:
     name: worker-runtime
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:127.0.0.1:19092}
+    consumer:
+      enable-auto-commit: false
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.ByteArrayDeserializer
+      properties:
+        isolation.level: read_committed
+    listener:
+      ack-mode: manual
+      concurrency: ${WORKER_RUNTIME_KAFKA_LISTENER_CONCURRENCY:3}
     producer:
       acks: all
       key-serializer: org.apache.kafka.common.serialization.StringSerializer

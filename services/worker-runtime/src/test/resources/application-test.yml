@@ -5,13 +5,15 @@ spring:
     password: ${WORKER_RUNTIME_DB_PASSWORD}
   flyway:
     enabled: false
+  kafka:
+    listener:
+      auto-startup: false
   cloud:
     nacos:
       discovery:
         enabled: false
 worker-runtime:
   output:
-    # 测试环境使用 JVM 临时目录，避免本机测试依赖生产容器目录权限。
     root: ${java.io.tmpdir}/data-platform-worker-output-test
   outbox:
     publisher:
