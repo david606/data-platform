@@ -11,6 +11,10 @@ spring:
       discovery:
         enabled: false
 worker-runtime:
+  executor:
+    mock:
+      # Test simulations opt in explicitly; production defaults must never execute mock work.
+      enabled: true
   output:
     root: ${java.io.tmpdir}/data-platform-worker-output-test
   outbox:

@@ -14,7 +14,7 @@ import org.springframework.stereotype.Component;
         prefix = "worker-runtime.executor.mock",
         name = "enabled",
         havingValue = "true",
-        matchIfMissing = true)
+        matchIfMissing = false)
 public class MockWorkerExecutor implements WorkerExecutor {
 
     private final Mode mode;

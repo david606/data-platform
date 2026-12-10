@@ -63,7 +63,7 @@ worker-runtime:
       retry-backoff-ms: ${WORKER_RUNTIME_KAFKA_RETRY_BACKOFF_MS:1000}
   executor:
     mock:
-      enabled: ${WORKER_RUNTIME_MOCK_EXECUTOR_ENABLED:true}
+      enabled: ${WORKER_RUNTIME_MOCK_EXECUTOR_ENABLED:false}
       mode: ${WORKER_RUNTIME_MOCK_EXECUTOR_MODE:SUCCEEDED}
       output-content: ${WORKER_RUNTIME_MOCK_EXECUTOR_OUTPUT:mock-executor-output}
       failure-category: ${WORKER_RUNTIME_MOCK_EXECUTOR_FAILURE_CATEGORY:MOCK_EXECUTOR_FAILURE}
