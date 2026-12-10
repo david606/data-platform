@@ -81,6 +81,34 @@ class WorkerExecutionClaimRepositoryIntegrationTest {
     }
 
     @Test
+    void shouldRejectExpiredClaimAndKeepItOutOfReadyQueue() {
+        Fixture fixture = createReadyWork("claim-expired");
+        var claim = claims.claimNext("runner-expired", Duration.ofSeconds(30));
+        assertThat(claim).isNotNull();
+        assertThat(claim.workItemId()).isEqualTo(fixture.workItemId());
+
+        // Move the lease into the past using the database clock; no sleeps or host-clock assumptions.
+        jdbc.update("""
+                UPDATE worker_execution_work_item
+                SET lease_until = TIMESTAMP('2000-01-01 00:00:00'),
+                    updated_at = UTC_TIMESTAMP(6)
+                WHERE work_item_id = ? AND work_status = 'CLAIMED'
+                """, fixture.workItemId());
+
+        assertThatThrownBy(() -> claims.markRunning(claim))
+                .isInstanceOf(WorkerExecutionClaimRepository.ClaimFencedException.class)
+                .hasMessage("WORKER_EXECUTION_CLAIM_FENCED");
+        assertThat(status(fixture)).isEqualTo("CLAIMED");
+
+        // Expiry alone does not authorize takeover: this repository only selects READY rows.
+        var anotherClaim = claims.claimNext("runner-after-expiry", Duration.ofSeconds(30));
+        if (anotherClaim != null) {
+            assertThat(anotherClaim.workItemId()).isNotEqualTo(fixture.workItemId());
+        }
+        assertThat(status(fixture)).isEqualTo("CLAIMED");
+    }
+
+    @Test
     void shouldRejectStaleClaimTokenAndGeneration() {
         Fixture fixture = createReadyWork("claim-stale");
         var claim = claims.claimNext("runner-current", Duration.ofSeconds(30));
