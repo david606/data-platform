@@ -11,3 +11,8 @@ spring:
   kafka:
     listener:
       auto-startup: false
+
+task-control:
+  outbox:
+    publisher:
+      enabled: false
