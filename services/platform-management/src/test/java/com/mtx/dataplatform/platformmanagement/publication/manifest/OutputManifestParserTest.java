@@ -1,0 +1,193 @@
+package com.mtx.dataplatform.platformmanagement.publication.manifest;
+
+import org.junit.jupiter.api.Test;
+
+import java.nio.charset.StandardCharsets;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * <pre>
+ * Output Manifest V1 解析器单元测试
+ * 用途：验证正文结构、字段边界、执行身份、成员唯一性和物理定位策略的失败关闭行为。
+ * 1. 测试使用显式策略桩，不提供生产默认定位符协议。
+ * 2. 覆盖重复 JSON 字段和重复 objectKey，避免解析歧义及成员覆盖。
+ * 3. 验证解析器只返回语义模型，不改变输入原始字节。
+ * </pre>
+ */
+class OutputManifestParserTest {
+
+    private static final OutputManifestParser.ExpectedIdentity IDENTITY =
+            new OutputManifestParser.ExpectedIdentity("task-1", "attempt-1", 7);
+
+    private static final String VALID_MANIFEST = """
+            {
+              "manifestId": "manifest-1",
+              "manifestVersion": "1",
+              "taskId": "task-1",
+              "attemptId": "attempt-1",
+              "fencingToken": 7,
+              "members": [
+                {
+                  "objectKey": "orders",
+                  "logicalObjectId": "orders-table",
+                  "objectKind": "TABLE",
+                  "physicalLocator": "teststore://task-1/attempt-1/7/orders",
+                  "physicalObjectVersion": "version-1",
+                  "schemaDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "contentDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                  "rowCount": 12,
+                  "byteSize": 4096
+                }
+              ]
+            }
+            """;
+
+    private final OutputManifestParser parser = new OutputManifestParser(
+            (locator, taskId, attemptId, fencingToken) ->
+                    locator.startsWith("teststore://" + taskId + "/" + attemptId + "/" + fencingToken + "/")
+    );
+
+    @Test
+    void shouldParseManifestV1AndPreserveOptionalMemberEvidence() {
+        byte[] raw = VALID_MANIFEST.getBytes(StandardCharsets.UTF_8);
+
+        OutputManifest manifest = parser.parse(raw, IDENTITY);
+
+        assertThat(manifest.manifestId()).isEqualTo("manifest-1");
+        assertThat(manifest.manifestVersion()).isEqualTo("1");
+        assertThat(manifest.taskId()).isEqualTo("task-1");
+        assertThat(manifest.attemptId()).isEqualTo("attempt-1");
+        assertThat(manifest.fencingToken()).isEqualTo(7);
+        assertThat(manifest.members()).hasSize(1);
+        assertThat(manifest.members().getFirst().objectKind()).isEqualTo(OutputManifest.ObjectKind.TABLE);
+        assertThat(manifest.members().getFirst().schemaDigest())
+                .isEqualTo("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        assertThat(manifest.members().getFirst().rowCount()).isEqualTo(12L);
+        assertThat(manifest.members().getFirst().byteSize()).isEqualTo(4096L);
+        assertThat(new String(raw, StandardCharsets.UTF_8)).isEqualTo(VALID_MANIFEST);
+    }
+
+    @Test
+    void shouldAcceptAllV1ObjectKinds() {
+        for (String objectKind : new String[]{"TABLE", "PARTITION", "OBJECT"}) {
+            OutputManifest manifest = parser.parse(
+                    VALID_MANIFEST.replace("\"TABLE\"", "\"" + objectKind + "\"")
+                            .getBytes(StandardCharsets.UTF_8),
+                    IDENTITY
+            );
+            assertThat(manifest.members().getFirst().objectKind().name()).isEqualTo(objectKind);
+        }
+    }
+
+    @Test
+    void shouldRejectUnsupportedObjectKind() {
+        assertThatThrownBy(() -> parser.parse(
+                VALID_MANIFEST.replace("\"TABLE\"", "\"DORIS_TABLE\"")
+                        .getBytes(StandardCharsets.UTF_8),
+                IDENTITY
+        )).isInstanceOf(OutputManifestParser.OutputManifestParseException.class)
+                .hasMessageContaining("Unsupported objectKind");
+    }
+
+    @Test
+    void shouldRejectManifestExecutionIdentityMismatch() {
+        OutputManifestParser.ExpectedIdentity otherAttempt =
+                new OutputManifestParser.ExpectedIdentity("task-1", "attempt-2", 7);
+
+        assertThatThrownBy(() -> parser.parse(
+                VALID_MANIFEST.getBytes(StandardCharsets.UTF_8), otherAttempt
+        )).isInstanceOf(OutputManifestParser.OutputManifestIdentityMismatchException.class);
+    }
+
+    @Test
+    void shouldRejectDuplicateObjectKeys() {
+        String duplicateMembers = VALID_MANIFEST.replace(
+                "\"members\": [",
+                "\"members\": ["
+                        + """
+                          {
+                            "objectKey": "orders",
+                            "logicalObjectId": "orders-table-2",
+                            "objectKind": "OBJECT",
+                            "physicalLocator": "teststore://task-1/attempt-1/7/orders-copy",
+                            "physicalObjectVersion": "version-2",
+                            "schemaDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+                          },
+                        """
+        );
+
+        assertThatThrownBy(() -> parser.parse(
+                duplicateMembers.getBytes(StandardCharsets.UTF_8), IDENTITY
+        )).isInstanceOf(OutputManifestParser.OutputManifestParseException.class)
+                .hasMessageContaining("Duplicate objectKey");
+    }
+
+    @Test
+    void shouldRejectDuplicateJsonProperties() {
+        String duplicateIdentity = VALID_MANIFEST.replace(
+                "\"manifestId\": \"manifest-1\",",
+                "\"manifestId\": \"manifest-1\", \"manifestId\": \"manifest-2\","
+        );
+
+        assertThatThrownBy(() -> parser.parse(
+                duplicateIdentity.getBytes(StandardCharsets.UTF_8), IDENTITY
+        )).isInstanceOf(OutputManifestParser.OutputManifestParseException.class)
+                .hasMessageContaining("valid UTF-8 JSON");
+    }
+
+    @Test
+    void shouldRejectInvalidDigestAndNegativeCounts() {
+        String invalidDigest = VALID_MANIFEST.replace(
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "not-a-digest"
+        );
+        assertThatThrownBy(() -> parser.parse(
+                invalidDigest.getBytes(StandardCharsets.UTF_8), IDENTITY
+        )).isInstanceOf(OutputManifestParser.OutputManifestParseException.class)
+                .hasMessageContaining("SHA-256");
+
+        String negativeCount = VALID_MANIFEST.replace("\"rowCount\": 12", "\"rowCount\": -1");
+        assertThatThrownBy(() -> parser.parse(
+                negativeCount.getBytes(StandardCharsets.UTF_8), IDENTITY
+        )).isInstanceOf(OutputManifestParser.OutputManifestParseException.class)
+                .hasMessageContaining("rowCount");
+    }
+
+    @Test
+    void shouldRejectLocatorOutsideAttemptNamespace() {
+        String outsideNamespace = VALID_MANIFEST.replace(
+                "teststore://task-1/attempt-1/7/orders",
+                "https://untrusted.example/orders"
+        );
+
+        assertThatThrownBy(() -> parser.parse(
+                outsideNamespace.getBytes(StandardCharsets.UTF_8), IDENTITY
+        )).isInstanceOf(OutputManifestParser.OutputManifestParseException.class)
+                .hasMessageContaining("physicalLocator is not allowed");
+    }
+
+    @Test
+    void shouldRejectEmptyMembersAndMalformedUtf8() {
+        String emptyMembers = VALID_MANIFEST.replace(
+                VALID_MANIFEST.substring(VALID_MANIFEST.indexOf("\"members\"")),
+                "\"members\": []\n}"
+        );
+        assertThatThrownBy(() -> parser.parse(
+                emptyMembers.getBytes(StandardCharsets.UTF_8), IDENTITY
+        )).isInstanceOf(OutputManifestParser.OutputManifestParseException.class)
+                .hasMessageContaining("non-empty array");
+
+        assertThatThrownBy(() -> parser.parse(new byte[]{(byte) 0xC3, (byte) 0x28}, IDENTITY))
+                .isInstanceOf(OutputManifestParser.OutputManifestParseException.class)
+                .hasMessageContaining("UTF-8 JSON");
+    }
+
+    @Test
+    void shouldRequireExplicitPhysicalLocatorPolicy() {
+        assertThatThrownBy(() -> new OutputManifestParser(null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("must be configured");
+    }
+}
