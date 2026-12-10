@@ -2,6 +2,9 @@ package com.mtx.dataplatform.taskcontrol.execution;
 
 import com.mtx.dataplatform.contracts.TaskExecutionRequestedPayload;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.producer.ProducerRecord;
+import org.springframework.kafka.support.SendResult;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.common.header.Header;
 import org.apache.kafka.common.serialization.ByteArrayDeserializer;
@@ -22,8 +25,13 @@ import java.util.List;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeoutException;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * Sends a persisted outbox record through the real Kafka broker and verifies its wire identity.
@@ -107,6 +115,98 @@ class ExecutionRequestOutboxKafkaIntegrationTest {
             }
             assertThat(found).as("execution request should arrive from the real Kafka broker").isTrue();
         }
+    }
+
+
+    @Test
+    void shouldRepublishSameEventWhenBrokerAcceptedButAcknowledgementWasNotObserved() throws Exception {
+        String correlationId = "outbox-ack-uncertain-" + UUID.randomUUID();
+        var assignment = taskExecutionService.createTask(new TaskExecutionService.TaskCreationCommand(
+                "PIPELINE_EXECUTION", "outbox-ack-uncertain-test", "v1",
+                List.of(new TaskExecutionRequestedPayload.ImmutableReference("input/ack-uncertain", "v1")),
+                List.of(), correlationId));
+        taskIds.add(assignment.taskId());
+
+        try (var consumer = new KafkaConsumer<String, byte[]>(consumerProperties())) {
+            consumer.subscribe(List.of(TOPIC));
+            long assignmentDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (consumer.assignment().isEmpty() && System.nanoTime() < assignmentDeadline) {
+                consumer.poll(Duration.ofMillis(200));
+            }
+            assertThat(consumer.assignment()).isNotEmpty();
+
+            // The delegate waits for the real broker append to be acknowledged, then the
+            // injected adapter hides that acknowledgement from the publisher. This models
+            // the ambiguous outcome where Kafka has the record but the publisher must retry.
+            @SuppressWarnings("unchecked")
+            KafkaTemplate<String, byte[]> acknowledgementLostKafka = mock(KafkaTemplate.class);
+            when(acknowledgementLostKafka.send(any(ProducerRecord.class))).thenAnswer(invocation -> {
+                ProducerRecord<String, byte[]> record = invocation.getArgument(0);
+                kafkaTemplate.send(record).get(10, TimeUnit.SECONDS);
+                CompletableFuture<SendResult<String, byte[]>> lostAcknowledgement = new CompletableFuture<>();
+                lostAcknowledgement.completeExceptionally(
+                        new TimeoutException("simulated acknowledgement loss after broker append"));
+                return lostAcknowledgement;
+            });
+
+            var firstPublisher = new ExecutionRequestOutboxPublisher(outboxStore, acknowledgementLostKafka, true,
+                    Duration.ofSeconds(30), Duration.ofSeconds(10), 1);
+            firstPublisher.publishPending();
+
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT delivery_status FROM task_execution_request_outbox WHERE event_id = ?
+                    """, String.class, assignment.eventId())).isEqualTo("PENDING");
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT attempt_count FROM task_execution_request_outbox WHERE event_id = ?
+                    """, Integer.class, assignment.eventId())).isEqualTo(1);
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT last_error_code FROM task_execution_request_outbox WHERE event_id = ?
+                    """, String.class, assignment.eventId())).isEqualTo("TIMEOUTEXCEPTION");
+
+            var firstRecord = pollEvent(consumer, assignment.eventId());
+
+            // Make the durable retry immediately eligible; production backoff remains unchanged.
+            jdbcTemplate.update("""
+                    UPDATE task_execution_request_outbox
+                    SET next_attempt_at = UTC_TIMESTAMP(6)
+                    WHERE event_id = ?
+                    """, assignment.eventId());
+
+            var retryPublisher = new ExecutionRequestOutboxPublisher(outboxStore, kafkaTemplate, true,
+                    Duration.ofSeconds(30), Duration.ofSeconds(10), 1);
+            retryPublisher.publishPending();
+
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT delivery_status FROM task_execution_request_outbox WHERE event_id = ?
+                    """, String.class, assignment.eventId())).isEqualTo("PUBLISHED");
+            var secondRecord = pollEvent(consumer, assignment.eventId());
+
+            assertThat(firstRecord.key()).isEqualTo(assignment.taskId());
+            assertThat(secondRecord.key()).isEqualTo(assignment.taskId());
+            assertThat(firstRecord.partition()).isEqualTo(secondRecord.partition());
+            assertThat(firstRecord.offset()).isNotEqualTo(secondRecord.offset());
+            assertThat(header(firstRecord.headers().lastHeader("eventId"))).isEqualTo(assignment.eventId());
+            assertThat(header(secondRecord.headers().lastHeader("eventId"))).isEqualTo(assignment.eventId());
+            assertThat(new String(firstRecord.value(), StandardCharsets.UTF_8))
+                    .isEqualTo(new String(secondRecord.value(), StandardCharsets.UTF_8));
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT broker_offset FROM task_execution_request_outbox WHERE event_id = ?
+                    """, Long.class, assignment.eventId())).isEqualTo(secondRecord.offset());
+        }
+    }
+
+    private static ConsumerRecord<String, byte[]> pollEvent(
+            KafkaConsumer<String, byte[]> consumer, String eventId) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        while (System.nanoTime() < deadline) {
+            for (var record : consumer.poll(Duration.ofMillis(250))) {
+                var header = record.headers().lastHeader("eventId");
+                if (header != null && eventId.equals(new String(header.value(), StandardCharsets.UTF_8))) {
+                    return record;
+                }
+            }
+        }
+        throw new AssertionError("Timed out waiting for Kafka event " + eventId);
     }
 
     private Properties consumerProperties() {
