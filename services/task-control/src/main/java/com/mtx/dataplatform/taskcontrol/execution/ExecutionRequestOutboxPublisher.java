@@ -1,11 +1,13 @@
 package com.mtx.dataplatform.taskcontrol.execution;
 
+import com.mtx.dataplatform.contracts.EventPayloadSchemaRegistry;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.header.internals.RecordHeader;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.concurrent.TimeUnit;
@@ -16,20 +18,26 @@ import java.util.concurrent.TimeUnit;
  */
 @Component
 public class ExecutionRequestOutboxPublisher {
+    private static final String EXECUTION_REQUEST_EVENT_TYPE = "task.execution.requested";
+    private static final String EXECUTION_REQUEST_TOPIC = "dp.task.execution-requested.v1";
+
     private final ExecutionRequestOutboxStore store;
     private final KafkaTemplate<String, byte[]> kafka;
+    private final EventPayloadSchemaRegistry schemaRegistry;
     private final boolean enabled;
     private final Duration leaseDuration;
     private final Duration sendTimeout;
     private final int batchSize;
 
     public ExecutionRequestOutboxPublisher(ExecutionRequestOutboxStore store, KafkaTemplate<String, byte[]> kafka,
+            EventPayloadSchemaRegistry schemaRegistry,
             @Value("${task-control.outbox.publisher.enabled:true}") boolean enabled,
             @Value("${task-control.outbox.publisher.lease-duration:30s}") Duration leaseDuration,
             @Value("${task-control.outbox.publisher.send-timeout:10s}") Duration sendTimeout,
             @Value("${task-control.outbox.publisher.batch-size:20}") int batchSize) {
         this.store = store;
         this.kafka = kafka;
+        this.schemaRegistry = schemaRegistry;
         this.enabled = enabled;
         this.leaseDuration = leaseDuration;
         this.sendTimeout = sendTimeout;
@@ -44,16 +52,32 @@ public class ExecutionRequestOutboxPublisher {
             ExecutionRequestOutboxStore.Claim claim = store.claimNext(leaseDuration);
             if (claim == null) return;
             try {
+                EventPayloadSchemaRegistry.ValidatedEvent event = schemaRegistry.validate(claim.eventPayload());
+                String payloadTaskId = event.payload().path("taskId").asText();
+                if (!EXECUTION_REQUEST_EVENT_TYPE.equals(event.eventType())
+                        || !EXECUTION_REQUEST_TOPIC.equals(claim.topic())
+                        || !claim.eventId().equals(event.eventId())
+                        || !claim.correlationId().equals(event.correlationId())
+                        || !claim.kafkaKey().equals(payloadTaskId)
+                        || !("task/" + payloadTaskId).equals(event.subject())) {
+                    throw new EventPayloadSchemaRegistry.ContractValidationException(
+                            "EVENT_OUTBOX_IDENTITY_OR_ROUTE_MISMATCH");
+                }
+
                 ProducerRecord<String, byte[]> record = new ProducerRecord<>(claim.topic(), claim.kafkaKey(),
                         claim.eventPayload().getBytes(StandardCharsets.UTF_8));
-                add(record, "eventId", claim.eventId());
-                add(record, "eventType", "task.execution.requested");
-                add(record, "schemaVersion", "1");
-                add(record, "correlationId", claim.correlationId());
+                add(record, "eventId", event.eventId());
+                add(record, "eventType", event.eventType());
+                add(record, "schemaVersion", Integer.toString(event.schemaVersion()));
+                add(record, "correlationId", event.correlationId());
                 add(record, "content-type", "application/json; charset=utf-8");
                 var metadata = kafka.send(record).get(sendTimeout.toMillis(), TimeUnit.MILLISECONDS).getRecordMetadata();
                 store.markPublished(claim, metadata.partition(), metadata.offset());
+            } catch (EventPayloadSchemaRegistry.ContractValidationException exception) {
+                // Deterministic contract failures are quarantined, not retried forever.
+                store.markQuarantined(claim, exception.errorCode());
             } catch (Exception exception) {
+                // Registry I/O and Kafka failures remain retryable; no message is marked published.
                 store.markRetry(claim, safeErrorCode(exception));
             }
         }

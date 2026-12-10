@@ -2,7 +2,9 @@ package com.mtx.dataplatform.taskcontrol.execution;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mtx.dataplatform.contracts.EventPayloadSchemaRegistry;
 import com.mtx.dataplatform.contracts.TaskExecutionRequestedPayload;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.ProducerRecord;
@@ -34,6 +36,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 /**
  * Sends a persisted outbox record through the real Kafka broker and verifies its wire identity.
@@ -46,6 +49,7 @@ class ExecutionRequestOutboxKafkaIntegrationTest {
 
     @Autowired private TaskExecutionService taskExecutionService;
     @Autowired private ObjectMapper objectMapper;
+    @Autowired private EventPayloadSchemaRegistry schemaRegistry;
     @Autowired private ExecutionRequestOutboxStore outboxStore;
     @Autowired private KafkaTemplate<String, byte[]> kafkaTemplate;
     @Autowired private JdbcTemplate jdbcTemplate;
@@ -162,7 +166,7 @@ class ExecutionRequestOutboxKafkaIntegrationTest {
                 return lostAcknowledgement;
             });
 
-            var firstPublisher = new ExecutionRequestOutboxPublisher(outboxStore, acknowledgementLostKafka, true,
+            var firstPublisher = new ExecutionRequestOutboxPublisher(outboxStore, acknowledgementLostKafka, schemaRegistry, true,
                     Duration.ofSeconds(30), Duration.ofSeconds(10), 1);
             firstPublisher.publishPending();
 
@@ -206,6 +210,67 @@ class ExecutionRequestOutboxKafkaIntegrationTest {
                     SELECT broker_offset FROM task_execution_request_outbox WHERE event_id = ?
                     """, Long.class, assignment.eventId())).isEqualTo(secondRecord.offset());
         }
+    }
+
+    @Test
+    void shouldQuarantinePayloadSchemaViolationWithoutSendingToKafka() throws Exception {
+        var assignment = createTask("outbox-invalid-payload");
+        String json = jdbcTemplate.queryForObject(
+                "SELECT event_payload FROM task_execution_request_outbox WHERE event_id = ?",
+                String.class, assignment.eventId());
+        ObjectNode envelope = (ObjectNode) objectMapper.readTree(json);
+        ((ObjectNode) envelope.path("payload")).put("unexpectedField", true);
+        jdbcTemplate.update("UPDATE task_execution_request_outbox SET event_payload = ? WHERE event_id = ?",
+                objectMapper.writeValueAsString(envelope), assignment.eventId());
+
+        @SuppressWarnings("unchecked")
+        KafkaTemplate<String, byte[]> kafkaMock = mock(KafkaTemplate.class);
+        var publisher = new ExecutionRequestOutboxPublisher(outboxStore, kafkaMock, schemaRegistry, true,
+                Duration.ofSeconds(30), Duration.ofSeconds(10), 1);
+        publisher.publishPending();
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT delivery_status FROM task_execution_request_outbox WHERE event_id = ?",
+                String.class, assignment.eventId())).isEqualTo("QUARANTINED");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT last_error_code FROM task_execution_request_outbox WHERE event_id = ?",
+                String.class, assignment.eventId())).isEqualTo("EVENT_PAYLOAD_SCHEMA_INVALID");
+        verifyNoInteractions(kafkaMock);
+    }
+
+    @Test
+    void shouldQuarantineUnknownSchemaVersionWithoutSendingToKafka() throws Exception {
+        var assignment = createTask("outbox-unknown-schema");
+        String json = jdbcTemplate.queryForObject(
+                "SELECT event_payload FROM task_execution_request_outbox WHERE event_id = ?",
+                String.class, assignment.eventId());
+        ObjectNode envelope = (ObjectNode) objectMapper.readTree(json);
+        envelope.put("schemaVersion", 2);
+        jdbcTemplate.update("UPDATE task_execution_request_outbox SET event_payload = ? WHERE event_id = ?",
+                objectMapper.writeValueAsString(envelope), assignment.eventId());
+
+        @SuppressWarnings("unchecked")
+        KafkaTemplate<String, byte[]> kafkaMock = mock(KafkaTemplate.class);
+        var publisher = new ExecutionRequestOutboxPublisher(outboxStore, kafkaMock, schemaRegistry, true,
+                Duration.ofSeconds(30), Duration.ofSeconds(10), 1);
+        publisher.publishPending();
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT delivery_status FROM task_execution_request_outbox WHERE event_id = ?",
+                String.class, assignment.eventId())).isEqualTo("QUARANTINED");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT last_error_code FROM task_execution_request_outbox WHERE event_id = ?",
+                String.class, assignment.eventId())).isEqualTo("EVENT_SCHEMA_NOT_FOUND");
+        verifyNoInteractions(kafkaMock);
+    }
+
+    private TaskExecutionService.TaskAssignment createTask(String prefix) {
+        var assignment = taskExecutionService.createTask(new TaskExecutionService.TaskCreationCommand(
+                "PIPELINE_EXECUTION", prefix, "v1",
+                List.of(new TaskExecutionRequestedPayload.ImmutableReference("input/" + prefix, "v1")),
+                List.of(), prefix + "-" + UUID.randomUUID()));
+        taskIds.add(assignment.taskId());
+        return assignment;
     }
 
     private static ConsumerRecord<String, byte[]> pollEvent(

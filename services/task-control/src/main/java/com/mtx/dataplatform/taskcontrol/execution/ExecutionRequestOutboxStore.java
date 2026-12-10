@@ -62,6 +62,15 @@ public class ExecutionRequestOutboxStore {
         if (count != 1) throw new IllegalStateException("EXECUTION_REQUEST_OUTBOX_CLAIM_FENCED");
     }
 
+    public void markQuarantined(Claim claim, String errorCode) {
+        int count = jdbc.update("""
+                UPDATE task_execution_request_outbox SET delivery_status = 'QUARANTINED',
+                    last_error_code = ?, claim_token = NULL, lease_until = NULL, updated_at = UTC_TIMESTAMP(6)
+                WHERE outbox_id = ? AND delivery_status = 'IN_FLIGHT' AND claim_token = ?
+                """, errorCode, claim.id(), claim.claimToken());
+        if (count != 1) throw new IllegalStateException("EXECUTION_REQUEST_OUTBOX_CLAIM_FENCED");
+    }
+
     private record Candidate(long id, String eventId, String topic, String kafkaKey,
                               String eventPayload, String correlationId) {}
     public record Claim(long id, String eventId, String topic, String kafkaKey, String eventPayload,
