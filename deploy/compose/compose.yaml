@@ -68,6 +68,10 @@ services:
       PLATFORM_MANAGEMENT_DB_USERNAME: platform_management_app
       PLATFORM_MANAGEMENT_DB_PASSWORD: ${PLATFORM_MANAGEMENT_DB_PASSWORD:?PLATFORM_MANAGEMENT_DB_PASSWORD is required}
       TASK_CONTROL_BASE_URL: http://task-control:8087
+      PLATFORM_MANIFEST_REGISTRATION_ENABLED: ${PLATFORM_MANIFEST_REGISTRATION_ENABLED:-true}
+      PLATFORM_MANIFEST_ROOT: /var/lib/data-platform/worker-output
+    volumes:
+      - worker-output-data:/var/lib/data-platform/worker-output
     ports: ["127.0.0.1:8083:8083"]
   ingestion:
     <<: *app-defaults
@@ -139,6 +143,8 @@ services:
       WORKER_RUNTIME_DB_USERNAME: worker_runtime_app
       WORKER_RUNTIME_DB_PASSWORD: ${WORKER_RUNTIME_DB_PASSWORD:?WORKER_RUNTIME_DB_PASSWORD is required}
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    volumes:
+      - worker-output-data:/var/lib/data-platform/worker-output
     ports: ["127.0.0.1:8088:8088"]
   data-service:
     <<: *app-defaults
@@ -155,3 +161,4 @@ networks:
 
 volumes:
   nacos-data:
+  worker-output-data:

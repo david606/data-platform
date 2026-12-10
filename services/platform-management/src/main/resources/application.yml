@@ -19,6 +19,11 @@ platform:
   integrations:
     task-control:
       base-url: ${TASK_CONTROL_BASE_URL:http://127.0.0.1:8087}
+  publication:
+    manifest-registration:
+      enabled: ${PLATFORM_MANIFEST_REGISTRATION_ENABLED:false}
+      local:
+        root: ${PLATFORM_MANIFEST_ROOT:/var/lib/data-platform/worker-output}
 server:
   port: ${SERVER_PORT:8083}
 management:
