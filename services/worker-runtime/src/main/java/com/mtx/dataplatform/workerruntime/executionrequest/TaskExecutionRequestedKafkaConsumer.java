@@ -36,18 +36,14 @@ public class TaskExecutionRequestedKafkaConsumer {
     @KafkaListener(topics = TOPIC, groupId = GROUP,
             containerFactory = "kafkaListenerContainerFactory")
     public void consume(ConsumerRecord<String, byte[]> record, Acknowledgment acknowledgment) {
-        String eventId = null;
+        String eventId = extractEventId(record.value());
         try {
             var event = schemas.validate(new String(record.value(), StandardCharsets.UTF_8));
             eventId = event.eventId();
             validateHeaders(record, event.eventId(), event.eventType(),
                     event.schemaVersion(), event.correlationId());
-            if (!"task.execution.requested".equals(event.eventType())
-                    || !"task-control".equals(readText(event.payload(), "producer-placeholder", false))) {
-                // Producer ownership is checked against the Envelope below; payload has no producer field.
-                if (!"task.execution.requested".equals(event.eventType())) {
-                    throw new InvalidExecutionRequestException("UNEXPECTED_EVENT_TYPE");
-                }
+            if (!"task.execution.requested".equals(event.eventType())) {
+                throw new InvalidExecutionRequestException("UNEXPECTED_EVENT_TYPE");
             }
             if (!"task-control".equals(readEnvelopeProducer(record.value()))) {
                 throw new InvalidExecutionRequestException("UNEXPECTED_EVENT_PRODUCER");
@@ -108,8 +104,14 @@ public class TaskExecutionRequestedKafkaConsumer {
         }
     }
 
-    private static String readText(com.fasterxml.jackson.databind.JsonNode node, String field, boolean required) {
-        return node.path(field).asText();
+    private String extractEventId(byte[] bytes) {
+        try {
+            var root = objectMapper.readTree(bytes);
+            return root != null && root.path("eventId").isTextual()
+                    ? root.path("eventId").asText() : null;
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     private static String safeCode(RuntimeException exception) {
