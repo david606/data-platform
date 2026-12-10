@@ -50,15 +50,17 @@ class ExecutionRequestOutboxReliabilityIntegrationTest {
         String taskType = "OUTBOX_ATOMICITY_TEST";
         String pipelineId = "atomicity-" + suffix;
         String correlationId = "outbox-atomicity-" + suffix;
-        String triggerName = "trg_test_execution_request_outbox_failure";
+        String constraintName = "chk_test_outbox_reject_atomicity";
+        boolean constraintCreated = false;
 
-        jdbcTemplate.execute("DROP TRIGGER IF EXISTS " + triggerName);
+        // A narrowly scoped CHECK constraint injects a deterministic failure at the final
+        // Outbox insert without requiring elevated MySQL privileges or changing server settings.
         jdbcTemplate.execute("""
-                CREATE TRIGGER trg_test_execution_request_outbox_failure
-                BEFORE INSERT ON task_execution_request_outbox
-                FOR EACH ROW
-                SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'forced outbox insert failure'
+                ALTER TABLE task_execution_request_outbox
+                ADD CONSTRAINT chk_test_outbox_reject_atomicity
+                CHECK (correlation_id NOT LIKE 'outbox-atomicity-%')
                 """);
+        constraintCreated = true;
         try {
             assertThatThrownBy(() -> taskExecutionService.createTask(new TaskExecutionService.TaskCreationCommand(
                     taskType, pipelineId, "v1",
@@ -80,7 +82,9 @@ class ExecutionRequestOutboxReliabilityIntegrationTest {
                     "SELECT COUNT(*) FROM task_execution_request_outbox WHERE correlation_id = ?",
                     Integer.class, correlationId)).isZero();
         } finally {
-            jdbcTemplate.execute("DROP TRIGGER IF EXISTS " + triggerName);
+            if (constraintCreated) {
+                jdbcTemplate.execute("ALTER TABLE task_execution_request_outbox DROP CHECK " + constraintName);
+            }
             List<String> leftovers = jdbcTemplate.query(
                     "SELECT task_id FROM task_instance WHERE task_type = ?",
                     (rs, rowNum) -> rs.getString(1), taskType);
