@@ -61,6 +61,7 @@ public final class EventPayloadSchemaRegistry {
 
         if (!EVENT_TYPE.matcher(eventType).matches()
                 || !CORRELATION_ID.matcher(correlationId).matches()
+                || !envelope.path("schemaVersion").isIntegralNumber()
                 || !envelope.path("schemaVersion").canConvertToInt()
                 || envelope.path("schemaVersion").asInt() < 1
                 || !envelope.path("payload").isObject()) {
