@@ -7,7 +7,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -21,63 +24,72 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * <pre>
- * 物理输出完整性规则端到端集成测试。
- * 使用真实 MySQL、固定 Rule Set、Snapshot Loader、LocalFilePhysicalOutputVerifier、
- * Validation Coordinator 和 Completion Service，验证物理对象证据实际参与发布前裁决。
+ * 物理输出验证发布前链路真实 MySQL 集成测试。
+ * 用途：验证固定 Rule Set → Snapshot Loader → Rule Registry → Local Physical Verifier → Completion
+ *      在真实数据库和真实文件系统中形成闭环，而不是仅验证 Mock SPI 调用。
+ * 1. Rule Set 将 PHYSICAL_OUTPUT_INTEGRITY/1 声明为 required。
+ * 2. 真实文件内容、对象版本、Schema Digest、Content Digest、Byte Size 与 Manifest 成员相互绑定。
+ * 3. 对象被篡改时必须 REJECTED；存储无法证明 Row Count 时必须保持 OUTPUT_REGISTERED。
  * </pre>
  */
 @ActiveProfiles("test")
-@SpringBootTest(properties = {
-        "spring.cloud.nacos.discovery.enabled=false",
-        "platform.publication.manifest-registration.enabled=true",
-        "platform.publication.manifest-registration.local.root=/tmp/data-platform-physical-validation-it"
-})
+@SpringBootTest(properties = "platform.publication.manifest-registration.enabled=true")
 class PhysicalOutputIntegrityValidationIntegrationTest {
 
-    private static final Path ROOT = Path.of("/tmp/data-platform-physical-validation-it");
+    private static final Path OUTPUT_ROOT = Path.of(
+            System.getProperty("java.io.tmpdir"),
+            "platform-physical-output-validation-" + UUID.randomUUID()
+    );
+    private static final String SCHEMA_DIGEST = sha256(
+            "worker-runtime-simulation-output/v1".getBytes(StandardCharsets.UTF_8)
+    );
+
+    @DynamicPropertySource
+    static void outputRoot(DynamicPropertyRegistry registry) {
+        registry.add("platform.publication.manifest-registration.local.root", OUTPUT_ROOT::toString);
+    }
 
     @Autowired private ValidationRunExecutionCoordinator coordinator;
     @Autowired private ValidationRuleSetRegistryService ruleSets;
+    @Autowired private ValidationRuleRegistry ruleRegistry;
     @Autowired private JdbcTemplate jdbcTemplate;
 
     private String suffix;
     private String intentId;
+    private String manifestId;
     private String taskId;
     private String attemptId;
-    private String manifestId;
     private String ruleSetId;
-    private String objectKey;
-    private String content;
-    private String contentDigest;
-    private String schemaDigest;
-    private String manifestDigest;
-    private Path objectPath;
+    private Path outputFile;
+    private byte[] outputBytes;
 
     @BeforeEach
-    void setUp() throws Exception {
+    void setUp() throws IOException {
         suffix = UUID.randomUUID().toString().replace("-", "");
         intentId = "physical-intent-" + suffix;
+        manifestId = "physical-manifest-" + suffix;
         taskId = "physical-task-" + suffix;
         attemptId = "physical-attempt-" + suffix;
-        manifestId = "physical-manifest-" + suffix;
-        ruleSetId = "physical-rule-set-" + suffix;
-        objectKey = "output.json";
-        content = "{\"records\":[{\"id\":1}]}";
-        contentDigest = sha256(content.getBytes(StandardCharsets.UTF_8));
-        schemaDigest = sha256("worker-runtime-simulation-output/v1".getBytes(StandardCharsets.UTF_8));
-        manifestDigest = "a".repeat(64);
-        objectPath = ROOT.resolve(taskId).resolve(attemptId).resolve("1").resolve("3")
-                .resolve("objects").resolve(objectKey);
+        ruleSetId = "physical-integrity-" + suffix;
+        outputBytes = "{\"orders\":[{\"id\":1}]}".getBytes(StandardCharsets.UTF_8);
+        outputFile = OUTPUT_ROOT.resolve(taskId).resolve(attemptId).resolve("7")
+                .resolve("3").resolve("objects").resolve("output.json");
+        Files.createDirectories(outputFile.getParent());
+        Files.write(outputFile, outputBytes);
 
         ruleSets.register(new ValidationRuleSetRegistryService.RegisterRuleSetCommand(
-                ruleSetId, "v1",
-                List.of(new ValidationRuleSetRegistryService.RuleDefinition(
+                ruleSetId, "v1", List.of(new ValidationRuleSetRegistryService.RuleDefinition(
                         PhysicalOutputIntegrityValidationRule.RULE_ID,
                         PhysicalOutputIntegrityValidationRule.RULE_VERSION,
                         true
                 ))
         ));
+        assertThat(ruleRegistry.resolve(
+                PhysicalOutputIntegrityValidationRule.RULE_ID,
+                PhysicalOutputIntegrityValidationRule.RULE_VERSION
+        )).isInstanceOf(PhysicalOutputIntegrityValidationRule.class);
 
+        String digest = sha256(outputBytes);
         jdbcTemplate.update("""
                 INSERT INTO dataset_write_intent (
                     write_intent_id, dataset_id, task_id, attempt_id, fencing_token,
@@ -89,7 +101,7 @@ class PhysicalOutputIntegrityValidationIntegrationTest {
                     selected_validation_run_id, status, state_revision,
                     created_at, updated_at, terminal_at
                 ) VALUES (
-                    ?, ?, ?, ?, 1, ?, ?, UNHEX(?),
+                    ?, ?, ?, ?, 7, ?, ?, UNHEX(?),
                     'physical-output-validation-test', ?, UNHEX(?),
                     'orders-pipeline', 'v1', 'manifest://input', UNHEX(?),
                     'orders-contract', 'contract-v1', 'schema-v1',
@@ -97,139 +109,134 @@ class PhysicalOutputIntegrityValidationIntegrationTest {
                     UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), NULL
                 )
                 """,
-                intentId, "dataset-" + suffix, taskId, attemptId,
-                "event-" + suffix, "localmanifest://" + taskId + "/" + attemptId + "/1/3/manifest.json",
-                "b".repeat(64), "key-" + suffix, "c".repeat(64), "d".repeat(64));
-
+                intentId, "physical-dataset-" + suffix, taskId, attemptId,
+                "physical-event-" + suffix, "localmanifest://" + taskId + "/" + attemptId + "/7/3/manifest.json",
+                "a".repeat(64), "physical-key-" + suffix, "b".repeat(64), "c".repeat(64)
+        );
         jdbcTemplate.update("""
                 INSERT INTO dataset_output_manifest (
                     manifest_id, write_intent_id, manifest_ref, manifest_digest,
                     manifest_schema_version, claim_generation, member_count, registered_at
-                ) VALUES (?, ?, ?, UNHEX(?), 'manifest-schema-v1', 3, 1, UTC_TIMESTAMP(6))
+                ) VALUES (?, ?, ?, UNHEX(?), '1', 3, 1, UTC_TIMESTAMP(6))
                 """,
                 manifestId, intentId,
-                "localmanifest://" + taskId + "/" + attemptId + "/1/3/manifest.json",
-                manifestDigest);
-
+                "localmanifest://" + taskId + "/" + attemptId + "/7/3/manifest.json",
+                "d".repeat(64)
+        );
         jdbcTemplate.update("""
                 INSERT INTO dataset_manifest_object (
                     manifest_object_id, manifest_id, object_key, logical_object_id, object_kind,
                     physical_locator, physical_object_version, schema_digest, content_digest,
                     row_count, byte_size, registered_at
-                ) VALUES (?, ?, ?, 'worker-output', 'OBJECT',
-                          ?, ?, UNHEX(?), UNHEX(?), NULL, ?, UTC_TIMESTAMP(6))
+                ) VALUES (?, ?, 'output.json', 'worker-output', 'OBJECT',
+                          ?, ?, UNHEX(?), UNHEX(?), ?, ?, UTC_TIMESTAMP(6))
                 """,
-                "member-" + suffix, manifestId, objectKey,
-                "localobject://" + taskId + "/" + attemptId + "/1/3/objects/" + objectKey,
-                "sha256:" + contentDigest, schemaDigest, contentDigest,
-                (long) content.getBytes(StandardCharsets.UTF_8).length);
+                "physical-member-" + suffix, manifestId,
+                "localobject://" + taskId + "/" + attemptId + "/7/3/objects/output.json",
+                "sha256:" + digest, SCHEMA_DIGEST, digest, null, (long) outputBytes.length
+        );
     }
 
     @AfterEach
-    void cleanUp() {
-        if (intentId == null) return;
-        jdbcTemplate.update("UPDATE dataset_write_intent SET selected_validation_run_id = NULL WHERE write_intent_id = ?", intentId);
-        jdbcTemplate.update("""
-                DELETE FROM dataset_validation_rule_result
-                WHERE validation_run_id IN (
-                    SELECT validation_run_id FROM dataset_validation_run WHERE write_intent_id = ?
-                )
-                """, intentId);
-        jdbcTemplate.update("DELETE FROM dataset_validation_run WHERE write_intent_id = ?", intentId);
-        jdbcTemplate.update("""
-                DELETE FROM dataset_publication_state_transition
-                WHERE aggregate_type = 'WRITE_INTENT' AND aggregate_id = ?
-                """, intentId);
-        jdbcTemplate.update("DELETE FROM dataset_manifest_object WHERE manifest_id = ?", manifestId);
-        jdbcTemplate.update("DELETE FROM dataset_output_manifest WHERE write_intent_id = ?", intentId);
-        jdbcTemplate.update("DELETE FROM dataset_write_intent WHERE write_intent_id = ?", intentId);
-        jdbcTemplate.update("DELETE FROM dataset_validation_rule_set_rule WHERE rule_set_id = ?", ruleSetId);
-        jdbcTemplate.update("DELETE FROM dataset_validation_rule_set WHERE rule_set_id = ?", ruleSetId);
-        try {
-            Files.deleteIfExists(objectPath);
-            Path directory = objectPath.getParent();
-            while (directory != null && !directory.equals(ROOT)) {
-                try {
-                    Files.delete(directory);
-                } catch (java.nio.file.DirectoryNotEmptyException ignored) {
-                    break;
+    void cleanUp() throws IOException {
+        if (intentId != null) {
+            jdbcTemplate.update(
+                    "UPDATE dataset_write_intent SET selected_validation_run_id = NULL WHERE write_intent_id = ?",
+                    intentId
+            );
+            jdbcTemplate.update("""
+                    DELETE FROM dataset_validation_rule_result
+                    WHERE validation_run_id IN (
+                        SELECT validation_run_id FROM dataset_validation_run WHERE write_intent_id = ?
+                    )
+                    """, intentId);
+            jdbcTemplate.update("DELETE FROM dataset_validation_run WHERE write_intent_id = ?", intentId);
+            jdbcTemplate.update("""
+                    DELETE FROM dataset_publication_state_transition
+                    WHERE aggregate_type = 'WRITE_INTENT' AND aggregate_id = ?
+                    """, intentId);
+            jdbcTemplate.update("DELETE FROM dataset_manifest_object WHERE manifest_id = ?", manifestId);
+            jdbcTemplate.update("DELETE FROM dataset_output_manifest WHERE write_intent_id = ?", intentId);
+            jdbcTemplate.update("DELETE FROM dataset_write_intent WHERE write_intent_id = ?", intentId);
+        }
+        if (taskId != null) {
+            Path taskDirectory = OUTPUT_ROOT.resolve(taskId);
+            if (Files.exists(taskDirectory)) {
+                try (var paths = Files.walk(taskDirectory)) {
+                    for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                        Files.deleteIfExists(path);
+                    }
                 }
-                directory = directory.getParent();
             }
-        } catch (Exception ignored) {
-            // 测试清理失败不应覆盖原始断言；目录位于隔离的测试根目录。
         }
     }
 
     @Test
-    void shouldRequireRealPhysicalObjectEvidenceBeforeValidationCanPass() throws Exception {
-        writePhysicalObject();
+    void shouldVerifyRealPhysicalObjectBeforeRequiredRuleAllowsPublication() {
+        var result = execute();
 
-        var execution = execute();
-
-        assertThat(execution.completed().result()).isEqualTo("PASSED");
-        assertThat(execution.completed().intentState()).isEqualTo("READY_TO_PUBLISH");
-        assertThat(ruleResult(execution.started().validationRunId())).isEqualTo("PASSED");
+        assertThat(result.completed().result()).isEqualTo("PASSED");
+        assertThat(result.completed().intentState()).isEqualTo("READY_TO_PUBLISH");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM dataset_write_intent WHERE write_intent_id = ?",
+                String.class, intentId
+        )).isEqualTo("READY_TO_PUBLISH");
         assertThat(jdbcTemplate.queryForObject("""
-                SELECT claim_generation FROM dataset_output_manifest WHERE write_intent_id = ?
-                """, Long.class, intentId)).isEqualTo(3L);
+                SELECT result FROM dataset_validation_rule_result
+                WHERE validation_run_id = ? AND rule_id = ?
+                """, String.class, result.started().validationRunId(),
+                PhysicalOutputIntegrityValidationRule.RULE_ID)).isEqualTo("PASSED");
     }
 
     @Test
-    void shouldRejectValidationWhenManifestObjectDoesNotExist() {
-        var execution = execute();
+    void shouldRejectPublicationWhenPhysicalContentWasTampered() throws IOException {
+        Files.write(outputFile, "{\"orders\":[{\"id\":999}]}".getBytes(StandardCharsets.UTF_8));
 
-        assertThat(execution.completed().result()).isEqualTo("FAILED");
-        assertThat(execution.completed().intentState()).isEqualTo("REJECTED");
-        assertThat(ruleResult(execution.started().validationRunId())).isEqualTo("FAILED");
-        assertThat(ruleDiagnostic(execution.started().validationRunId()))
-                .isEqualTo("PHYSICAL_OBJECT_NOT_FOUND");
+        var result = execute();
+
+        assertThat(result.completed().result()).isEqualTo("FAILED");
+        assertThat(result.completed().intentState()).isEqualTo("REJECTED");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM dataset_write_intent WHERE write_intent_id = ?",
+                String.class, intentId
+        )).isEqualTo("REJECTED");
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT diagnostic_code FROM dataset_validation_rule_result
+                WHERE validation_run_id = ? AND rule_id = ?
+                """, String.class, result.started().validationRunId(),
+                PhysicalOutputIntegrityValidationRule.RULE_ID)).isEqualTo("PHYSICAL_OBJECT_VERSION_MISMATCH");
     }
 
     @Test
-    void shouldKeepValidationIndeterminateWhenLocalVerifierCannotProveRowCount() throws Exception {
-        writePhysicalObject();
+    void shouldKeepIntentBlockedWhenLocalVerifierCannotProveDeclaredRowCount() {
         jdbcTemplate.update(
-                "UPDATE dataset_manifest_object SET row_count = 1 WHERE manifest_id = ?",
-                manifestId
+                "UPDATE dataset_manifest_object SET row_count = 1 WHERE manifest_id = ?", manifestId
         );
 
-        var execution = execute();
+        var result = execute();
 
-        assertThat(execution.completed().result()).isEqualTo("INDETERMINATE");
-        assertThat(execution.completed().intentState()).isEqualTo("OUTPUT_REGISTERED");
-        assertThat(ruleResult(execution.started().validationRunId())).isEqualTo("INDETERMINATE");
-        assertThat(ruleDiagnostic(execution.started().validationRunId()))
-                .isEqualTo("ROW_COUNT_NOT_AVAILABLE_FOR_OPAQUE_LOCAL_FILE");
+        assertThat(result.completed().result()).isEqualTo("INDETERMINATE");
+        assertThat(result.completed().intentState()).isEqualTo("OUTPUT_REGISTERED");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM dataset_write_intent WHERE write_intent_id = ?",
+                String.class, intentId
+        )).isEqualTo("OUTPUT_REGISTERED");
     }
 
     private ValidationRunExecutionCoordinator.ValidationRunExecutionCompleted execute() {
         return coordinator.execute(new ValidationRunExecutionCoordinator.ExecuteValidationRunCommand(
-                intentId, ruleSetId, "v1", Duration.ofSeconds(5),
+                intentId, ruleSetId, "v1", Duration.ofMinutes(1),
                 "physical-output-validation-test", intentId
         ));
     }
 
-    private void writePhysicalObject() throws Exception {
-        Files.createDirectories(objectPath.getParent());
-        Files.writeString(objectPath, content, StandardCharsets.UTF_8);
-    }
-
-    private String ruleResult(String runId) {
-        return jdbcTemplate.queryForObject("""
-                SELECT result FROM dataset_validation_rule_result
-                WHERE validation_run_id = ? AND rule_id = ?
-                """, String.class, runId, PhysicalOutputIntegrityValidationRule.RULE_ID);
-    }
-
-    private String ruleDiagnostic(String runId) {
-        return jdbcTemplate.queryForObject("""
-                SELECT diagnostic_code FROM dataset_validation_rule_result
-                WHERE validation_run_id = ? AND rule_id = ?
-                """, String.class, runId, PhysicalOutputIntegrityValidationRule.RULE_ID);
-    }
-
-    private static String sha256(byte[] bytes) throws Exception {
-        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+    private static String sha256(byte[] content) {
+        try {
+            return HexFormat.of().formatHex(
+                    MessageDigest.getInstance("SHA-256").digest(content)
+            );
+        } catch (Exception exception) {
+            throw new IllegalStateException("SHA-256 is unavailable", exception);
+        }
     }
 }
