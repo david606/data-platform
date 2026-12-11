@@ -115,6 +115,99 @@ class LocalFileOutputManifestStoreTest {
     }
 
     @Test
+    void shouldVerifyLocalObjectDigestVersionSchemaAndByteSize() throws IOException {
+        LocalFileOutputManifestStore store = new LocalFileOutputManifestStore(tempDir.toString());
+        byte[] content = "{\"orders\":[1,2]}".getBytes(StandardCharsets.UTF_8);
+        String digest = sha256(content);
+        Path object = tempDir.resolve("task-1/attempt-1/7/3/objects/output.json");
+        Files.createDirectories(object.getParent());
+        Files.write(object, content);
+        OutputManifest.Member member = new OutputManifest.Member(
+                "output.json", "worker-output", OutputManifest.ObjectKind.OBJECT,
+                "localobject://task-1/attempt-1/7/3/objects/output.json", "sha256:" + digest,
+                sha256("worker-runtime-simulation-output/v1".getBytes(StandardCharsets.UTF_8)),
+                digest, null, (long) content.length
+        );
+        PhysicalOutputVerifier.VerificationResult result = store.verify(localRequest(member));
+        assertThat(result.status()).isEqualTo(PhysicalOutputVerifier.Status.VERIFIED);
+        assertThat(result.observedContentDigest()).isEqualTo(digest);
+        assertThat(result.observedByteSize()).isEqualTo((long) content.length);
+        assertThat(result.observedObjectVersion()).isEqualTo("sha256:" + digest);
+    }
+
+    @Test
+    void shouldClassifyMissingObjectAndTamperedContentSeparately() throws IOException {
+        LocalFileOutputManifestStore store = new LocalFileOutputManifestStore(tempDir.toString());
+        byte[] content = "actual".getBytes(StandardCharsets.UTF_8);
+        Path object = tempDir.resolve("task-1/attempt-1/7/3/objects/output.json");
+        Files.createDirectories(object.getParent());
+        Files.write(object, content);
+        OutputManifest.Member member = localMember(
+                "localobject://task-1/attempt-1/7/3/objects/output.json", "expected"
+        );
+        PhysicalOutputVerifier.VerificationRequest request = localRequest(member);
+        assertThat(store.verify(request).status()).isEqualTo(PhysicalOutputVerifier.Status.MISMATCH);
+        Files.delete(object);
+        assertThat(store.verify(request).status()).isEqualTo(PhysicalOutputVerifier.Status.NOT_FOUND);
+    }
+
+    @Test
+    void shouldRejectObjectFromAnotherClaimGeneration() {
+        LocalFileOutputManifestStore store = new LocalFileOutputManifestStore(tempDir.toString());
+        OutputManifest.Member member = localMember(
+                "localobject://task-1/attempt-1/7/4/objects/output.json", "unused"
+        );
+        PhysicalOutputVerifier.VerificationResult result = store.verify(localRequest(member));
+        assertThat(result.status()).isEqualTo(PhysicalOutputVerifier.Status.MISMATCH);
+        assertThat(result.diagnosticCode()).isEqualTo("EXECUTION_IDENTITY_MISMATCH");
+    }
+
+    @Test
+    void shouldRemainIndeterminateWhenOpaqueFileCannotProveRowCount() throws IOException {
+        LocalFileOutputManifestStore store = new LocalFileOutputManifestStore(tempDir.toString());
+        byte[] content = "actual".getBytes(StandardCharsets.UTF_8);
+        String digest = sha256(content);
+        Path object = tempDir.resolve("task-1/attempt-1/7/3/objects/output.json");
+        Files.createDirectories(object.getParent());
+        Files.write(object, content);
+        OutputManifest.Member member = new OutputManifest.Member(
+                "output.json", "worker-output", OutputManifest.ObjectKind.OBJECT,
+                "localobject://task-1/attempt-1/7/3/objects/output.json", "sha256:" + digest,
+                sha256("worker-runtime-simulation-output/v1".getBytes(StandardCharsets.UTF_8)),
+                digest, 2L, (long) content.length
+        );
+        PhysicalOutputVerifier.VerificationResult result = store.verify(localRequest(member));
+        assertThat(result.status()).isEqualTo(PhysicalOutputVerifier.Status.INDETERMINATE);
+        assertThat(result.diagnosticCode()).isEqualTo("ROW_COUNT_NOT_AVAILABLE_FOR_OPAQUE_LOCAL_FILE");
+    }
+
+    private OutputManifest.Member localMember(String locator, String expectedContent) {
+        byte[] content = expectedContent.getBytes(StandardCharsets.UTF_8);
+        String digest = sha256(content);
+        return new OutputManifest.Member(
+                "output.json", "worker-output", OutputManifest.ObjectKind.OBJECT, locator,
+                "sha256:" + digest,
+                sha256("worker-runtime-simulation-output/v1".getBytes(StandardCharsets.UTF_8)),
+                digest, null, (long) content.length
+        );
+    }
+
+    private PhysicalOutputVerifier.VerificationRequest localRequest(OutputManifest.Member member) {
+        return new PhysicalOutputVerifier.VerificationRequest(
+                "task-1", "attempt-1", 7, 3L, "manifest-1", "a".repeat(64), member
+        );
+    }
+
+    private String sha256(byte[] content) {
+        try {
+            return java.util.HexFormat.of().formatHex(
+                    java.security.MessageDigest.getInstance("SHA-256").digest(content)
+            );
+        } catch (java.security.NoSuchAlgorithmException exception) {
+            throw new IllegalStateException(exception);
+        }
+    }
+    @Test
     void shouldRejectSymbolicLinkThatEscapesTheConfiguredRoot() throws IOException {
         LocalFileOutputManifestStore store = new LocalFileOutputManifestStore(tempDir.toString());
         Path outside = tempDir.getParent().resolve("outside-manifest-" + System.nanoTime());
