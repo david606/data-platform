@@ -238,7 +238,7 @@ public class ValidationRunLifecycleService {
                     leaseMicros, command.validationRunId(), command.executionToken()
             );
             if (updated != 1) {
-                throw new ValidationExecutionFencedException(command.validationRunId());
+                throw new ValidationRunCompletionService.ValidationExecutionFencedException(command.validationRunId());
             }
 
             LocalDateTime expiresAt = jdbcTemplate.queryForObject("""
