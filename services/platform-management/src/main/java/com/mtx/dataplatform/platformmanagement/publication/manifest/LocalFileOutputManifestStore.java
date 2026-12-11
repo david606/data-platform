@@ -109,7 +109,7 @@ public final class LocalFileOutputManifestStore
             if (!sameFileVersion(before, after) || content.length != after.size()) {
                 throw new IOException("Manifest file changed while it was being read");
             }
-            return new ResolvedOutputManifest(content, versionOf(after));
+            return new ResolvedOutputManifest(content, versionOf(after), location.claimGeneration());
         } catch (IOException | SecurityException exception) {
             throw new ManifestReadException("Cannot safely read local Manifest", exception);
         }

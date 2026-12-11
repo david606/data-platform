@@ -92,7 +92,7 @@ public final class OutputManifestParser {
         if (fencingToken == 0) {
             throw invalid("fencingToken must be positive");
         }
-        if (!expectedIdentity.matches(taskId, attemptId, fencingToken)) {
+        if (!expectedIdentity.matches(taskId, attemptId, fencingToken, claimGeneration)) {
             throw new OutputManifestIdentityMismatchException(
                     "Manifest task/attempt/fencingToken does not match the fixed Write Intent identity"
             );
@@ -284,22 +284,39 @@ public final class OutputManifestParser {
     /**
      * <pre>
      * Write Intent 固定执行身份
-     * 用途：提供解析时必须匹配的 taskId、attemptId 和 fencingToken。
+     * 用途：提供解析时必须匹配的 taskId、attemptId、fencingToken 和 Manifest 引用 Claim Generation。
      * </pre>
      */
-    public record ExpectedIdentity(String taskId, String attemptId, long fencingToken) {
+    public record ExpectedIdentity(
+            String taskId,
+            String attemptId,
+            long fencingToken,
+            Long claimGeneration
+    ) {
         public ExpectedIdentity {
             if (taskId == null || taskId.isBlank()
                     || attemptId == null || attemptId.isBlank()
-                    || fencingToken <= 0) {
+                    || fencingToken <= 0
+                    || (claimGeneration != null && claimGeneration < 1)) {
                 throw new IllegalArgumentException("Expected execution identity is invalid");
             }
         }
 
-        boolean matches(String manifestTaskId, String manifestAttemptId, long manifestFencingToken) {
+        /** 兼容旧版无代次执行身份。 */
+        public ExpectedIdentity(String taskId, String attemptId, long fencingToken) {
+            this(taskId, attemptId, fencingToken, null);
+        }
+
+        boolean matches(
+                String manifestTaskId,
+                String manifestAttemptId,
+                long manifestFencingToken,
+                Long manifestClaimGeneration
+        ) {
             return taskId.equals(manifestTaskId)
                     && attemptId.equals(manifestAttemptId)
-                    && fencingToken == manifestFencingToken;
+                    && fencingToken == manifestFencingToken
+                    && Objects.equals(claimGeneration, manifestClaimGeneration);
         }
     }
 

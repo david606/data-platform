@@ -20,6 +20,8 @@ class OutputManifestParserTest {
 
     private static final OutputManifestParser.ExpectedIdentity IDENTITY =
             new OutputManifestParser.ExpectedIdentity("task-1", "attempt-1", 7);
+    private static final OutputManifestParser.ExpectedIdentity CLAIM_IDENTITY =
+            new OutputManifestParser.ExpectedIdentity("task-1", "attempt-1", 7, 3L);
 
     private static final String VALID_MANIFEST = """
             {
@@ -81,7 +83,7 @@ class OutputManifestParserTest {
                         "teststore://task-1/attempt-1/7/3/orders");
 
         OutputManifest manifest = parser.parse(
-                claimManifest.getBytes(StandardCharsets.UTF_8), IDENTITY
+                claimManifest.getBytes(StandardCharsets.UTF_8), CLAIM_IDENTITY
         );
 
         assertThat(manifest.claimGeneration()).isEqualTo(3L);
@@ -95,9 +97,24 @@ class OutputManifestParserTest {
                         "teststore://task-1/attempt-1/7/4/orders");
 
         assertThatThrownBy(() -> parser.parse(
-                wrongGeneration.getBytes(StandardCharsets.UTF_8), IDENTITY
+                wrongGeneration.getBytes(StandardCharsets.UTF_8), CLAIM_IDENTITY
         )).isInstanceOf(OutputManifestParser.OutputManifestParseException.class)
                 .hasMessageContaining("physicalLocator is not allowed");
+    }
+
+    @Test
+    void shouldRequireManifestClaimGenerationToMatchTheResolvedReferenceIdentity() {
+        assertThatThrownBy(() -> parser.parse(
+                VALID_MANIFEST.getBytes(StandardCharsets.UTF_8), CLAIM_IDENTITY
+        )).isInstanceOf(OutputManifestParser.OutputManifestIdentityMismatchException.class);
+
+        String differentGeneration = VALID_MANIFEST
+                .replace("\\"fencingToken\\": 7,", "\\"fencingToken\\": 7,\\n  \\"claimGeneration\\": 4,")
+                .replace("teststore://task-1/attempt-1/7/orders",
+                        "teststore://task-1/attempt-1/7/4/orders");
+        assertThatThrownBy(() -> parser.parse(
+                differentGeneration.getBytes(StandardCharsets.UTF_8), CLAIM_IDENTITY
+        )).isInstanceOf(OutputManifestParser.OutputManifestIdentityMismatchException.class);
     }
 
     @Test

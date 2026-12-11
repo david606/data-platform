@@ -181,6 +181,29 @@ class ManifestRegistrationIntegrationTest {
     }
 
     @Test
+    void shouldRejectManifestBodyGenerationDifferentFromResolvedManifestReference() {
+        String generationThreeBody = body
+                .replace("\\"fencingToken\\": 1,", "\\"fencingToken\\": 1,\\n  \\"claimGeneration\\": 3,")
+                .replace("teststore://" + intentCommand.taskId() + "/" + intentCommand.attemptId() + "/1/orders",
+                        "teststore://" + intentCommand.taskId() + "/" + intentCommand.attemptId() + "/1/3/orders");
+        when(manifestResolver.resolve(manifestRef)).thenReturn(
+                new ResolvedOutputManifest(
+                        generationThreeBody.getBytes(StandardCharsets.UTF_8), "generation-17", 4L
+                )
+        );
+
+        assertThatThrownBy(() -> registrationService.register(registrationCommand(sha256(generationThreeBody))))
+                .isInstanceOf(OutputManifestParser.OutputManifestIdentityMismatchException.class);
+
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM dataset_output_manifest WHERE write_intent_id = ?
+                """, Integer.class, writeIntentId)).isZero();
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT status FROM dataset_write_intent WHERE write_intent_id = ?
+                """, String.class, writeIntentId)).isEqualTo("OPEN");
+    }
+
+    @Test
     void shouldRejectDigestMismatchWithoutPersistingManifest() {
         assertThatThrownBy(() -> registrationService.register(registrationCommand(
                 "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"

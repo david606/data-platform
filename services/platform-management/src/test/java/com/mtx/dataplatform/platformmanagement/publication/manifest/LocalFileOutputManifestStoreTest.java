@@ -35,6 +35,7 @@ class LocalFileOutputManifestStoreTest {
 
         assertThat(resolved.content()).containsExactly(expected);
         assertThat(resolved.objectVersion()).startsWith("localfs:v1:");
+        assertThat(resolved.claimGeneration()).isNull();
     }
 
     @Test
@@ -50,6 +51,7 @@ class LocalFileOutputManifestStoreTest {
 
         assertThat(resolved.content()).containsExactly(expected);
         assertThat(resolved.objectVersion()).startsWith("localfs:v1:");
+        assertThat(resolved.claimGeneration()).isEqualTo(3L);
     }
 
     @Test

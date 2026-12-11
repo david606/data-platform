@@ -32,7 +32,7 @@ public interface OutputManifestResolver {
      * 2. objectVersion 在底层存储不提供版本标识时允许为空；此时由不可变 manifestRef 保证引用稳定性。
      * </pre>
      */
-    record ResolvedOutputManifest(byte[] content, String objectVersion) {
+    record ResolvedOutputManifest(byte[] content, String objectVersion, Long claimGeneration) {
         public ResolvedOutputManifest {
             if (content == null || content.length == 0) {
                 throw new IllegalArgumentException("Manifest content must not be empty");
@@ -41,6 +41,14 @@ public interface OutputManifestResolver {
             if (objectVersion != null && objectVersion.isBlank()) {
                 throw new IllegalArgumentException("objectVersion must be null or non-blank");
             }
+            if (claimGeneration != null && claimGeneration < 1) {
+                throw new IllegalArgumentException("claimGeneration must be positive when present");
+            }
+        }
+
+        /** 兼容不携带 Claim Generation 元数据的旧版 Resolver 与测试替身。 */
+        public ResolvedOutputManifest(byte[] content, String objectVersion) {
+            this(content, objectVersion, null);
         }
 
         @Override
