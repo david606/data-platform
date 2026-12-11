@@ -36,7 +36,7 @@ import java.util.Objects;
         havingValue = "true"
 )
 public final class LocalFileOutputManifestStore
-        implements OutputManifestResolver, AttemptPhysicalLocatorValidator, PhysicalOutputVerifier {
+        implements OutputManifestResolver, AttemptPhysicalLocatorValidator {
 
     private static final String MANIFEST_SCHEME = "localmanifest";
     private static final String OBJECT_SCHEME = "localobject";
@@ -115,75 +115,6 @@ public final class LocalFileOutputManifestStore
         }
     }
 
-    /**
-     * <pre>
-     * 验证本地物理输出对象
-     * 用途：在受控根目录内真实读取对象，并核验当前模拟输出格式能够提供的物理证据。
-     * 1. 复用 Manifest locator 的同一解析与路径安全规则，绑定 Task/Attempt/Fencing Token/Claim Generation。
-     * 2. 对文件执行前后属性核对，计算实际 SHA-256，并校验对象版本、Content Digest 和 Byte Size。
-     * 3. 首期本地 Worker 只声明固定模拟 Schema 指纹；其他 Schema 必须由专用适配器/Schema Catalog 验证。
-     * 4. 本地文件不包含可证明的行数元数据；Manifest 声明 rowCount 时返回 INDETERMINATE，不猜测。
-     * </pre>
-     */
-    @Override
-    public VerificationResult verify(VerificationRequest request) {
-        Objects.requireNonNull(request, "request must not be null");
-        OutputManifest.Member member = request.member();
-        final ParsedLocation location;
-        try {
-            location = parseLocation(member.physicalLocator(), OBJECT_SCHEME, false);
-        } catch (RuntimeException exception) {
-            return VerificationResult.mismatch("PHYSICAL_LOCATOR_INVALID", null, null, null, null, null);
-        }
-        if (!request.taskId().equals(location.taskId())
-                || !request.attemptId().equals(location.attemptId())
-                || request.fencingToken() != location.fencingToken()
-                || !Objects.equals(request.claimGeneration(), location.claimGeneration())) {
-            return VerificationResult.mismatch("EXECUTION_IDENTITY_MISMATCH", null, null, null, null, null);
-        }
-        Path file;
-        try {
-            file = resolvePath(location, List.of());
-            rejectSymbolicLinks(file);
-        } catch (IOException | RuntimeException exception) {
-            return VerificationResult.mismatch("PHYSICAL_LOCATOR_UNSAFE", null, null, null, null, null);
-        }
-        try {
-            BasicFileAttributes before = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-            if (!before.isRegularFile()) {
-                return VerificationResult.indeterminate("PHYSICAL_OBJECT_NOT_REGULAR_FILE");
-            }
-            byte[] content = Files.readAllBytes(file);
-            BasicFileAttributes after = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-            if (!sameFileVersion(before, after) || content.length != after.size()) {
-                return VerificationResult.indeterminate("PHYSICAL_OBJECT_CHANGED_DURING_READ");
-            }
-            String contentDigest = sha256Hex(content);
-            String objectVersion = "sha256:" + contentDigest;
-            Long byteSize = (long) content.length;
-            if (!member.physicalObjectVersion().equals(objectVersion)) {
-                return VerificationResult.mismatch("PHYSICAL_OBJECT_VERSION_MISMATCH", objectVersion, null, contentDigest, null, byteSize);
-            }
-            if (member.contentDigest() != null && !member.contentDigest().equalsIgnoreCase(contentDigest)) {
-                return VerificationResult.mismatch("CONTENT_DIGEST_MISMATCH", objectVersion, null, contentDigest, null, byteSize);
-            }
-            if (member.byteSize() != null && !member.byteSize().equals(byteSize)) {
-                return VerificationResult.mismatch("BYTE_SIZE_MISMATCH", objectVersion, null, contentDigest, null, byteSize);
-            }
-            String schemaDigest = sha256Hex("worker-runtime-simulation-output/v1");
-            if (!schemaDigest.equalsIgnoreCase(member.schemaDigest())) {
-                return VerificationResult.mismatch("SCHEMA_DIGEST_UNSUPPORTED_OR_MISMATCH", objectVersion, schemaDigest, contentDigest, null, byteSize);
-            }
-            if (member.rowCount() != null) {
-                return VerificationResult.indeterminate("ROW_COUNT_NOT_AVAILABLE_FOR_OPAQUE_LOCAL_FILE");
-            }
-            return VerificationResult.verified(objectVersion, schemaDigest, contentDigest, null, byteSize);
-        } catch (NoSuchFileException exception) {
-            return VerificationResult.notFound("PHYSICAL_OBJECT_NOT_FOUND");
-        } catch (IOException | SecurityException exception) {
-            return VerificationResult.indeterminate("PHYSICAL_OBJECT_READ_UNAVAILABLE");
-        }
-    }
     /**
      * <pre>
      * 校验物理对象定位符及 Attempt 归属
@@ -352,12 +283,10 @@ public final class LocalFileOutputManifestStore
     }
 
     private String sha256Hex(String value) {
-        return sha256Hex(value.getBytes(StandardCharsets.UTF_8));
-    }
-
-    private String sha256Hex(byte[] value) {
         try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value));
+            return HexFormat.of().formatHex(
+                    MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8))
+            );
         } catch (NoSuchAlgorithmException exception) {
             throw new IllegalStateException("SHA-256 is unavailable", exception);
         }

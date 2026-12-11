@@ -116,7 +116,7 @@ class LocalFileOutputManifestStoreTest {
 
     @Test
     void shouldVerifyLocalObjectDigestVersionSchemaAndByteSize() throws IOException {
-        LocalFileOutputManifestStore store = new LocalFileOutputManifestStore(tempDir.toString());
+        LocalFilePhysicalOutputVerifier verifier = new LocalFilePhysicalOutputVerifier(tempDir.toString());
         byte[] content = "{\"orders\":[1,2]}".getBytes(StandardCharsets.UTF_8);
         String digest = sha256(content);
         Path object = tempDir.resolve("task-1/attempt-1/7/3/objects/output.json");
@@ -128,7 +128,7 @@ class LocalFileOutputManifestStoreTest {
                 sha256("worker-runtime-simulation-output/v1".getBytes(StandardCharsets.UTF_8)),
                 digest, null, (long) content.length
         );
-        PhysicalOutputVerifier.VerificationResult result = store.verify(localRequest(member));
+        PhysicalOutputVerifier.VerificationResult result = verifier.verify(localRequest(member));
         assertThat(result.status()).isEqualTo(PhysicalOutputVerifier.Status.VERIFIED);
         assertThat(result.observedContentDigest()).isEqualTo(digest);
         assertThat(result.observedByteSize()).isEqualTo((long) content.length);
@@ -137,7 +137,7 @@ class LocalFileOutputManifestStoreTest {
 
     @Test
     void shouldClassifyMissingObjectAndTamperedContentSeparately() throws IOException {
-        LocalFileOutputManifestStore store = new LocalFileOutputManifestStore(tempDir.toString());
+        LocalFilePhysicalOutputVerifier verifier = new LocalFilePhysicalOutputVerifier(tempDir.toString());
         byte[] content = "actual".getBytes(StandardCharsets.UTF_8);
         Path object = tempDir.resolve("task-1/attempt-1/7/3/objects/output.json");
         Files.createDirectories(object.getParent());
@@ -146,25 +146,25 @@ class LocalFileOutputManifestStoreTest {
                 "localobject://task-1/attempt-1/7/3/objects/output.json", "expected"
         );
         PhysicalOutputVerifier.VerificationRequest request = localRequest(member);
-        assertThat(store.verify(request).status()).isEqualTo(PhysicalOutputVerifier.Status.MISMATCH);
+        assertThat(verifier.verify(request).status()).isEqualTo(PhysicalOutputVerifier.Status.MISMATCH);
         Files.delete(object);
-        assertThat(store.verify(request).status()).isEqualTo(PhysicalOutputVerifier.Status.NOT_FOUND);
+        assertThat(verifier.verify(request).status()).isEqualTo(PhysicalOutputVerifier.Status.NOT_FOUND);
     }
 
     @Test
     void shouldRejectObjectFromAnotherClaimGeneration() {
-        LocalFileOutputManifestStore store = new LocalFileOutputManifestStore(tempDir.toString());
+        LocalFilePhysicalOutputVerifier verifier = new LocalFilePhysicalOutputVerifier(tempDir.toString());
         OutputManifest.Member member = localMember(
                 "localobject://task-1/attempt-1/7/4/objects/output.json", "unused"
         );
-        PhysicalOutputVerifier.VerificationResult result = store.verify(localRequest(member));
+        PhysicalOutputVerifier.VerificationResult result = verifier.verify(localRequest(member));
         assertThat(result.status()).isEqualTo(PhysicalOutputVerifier.Status.MISMATCH);
         assertThat(result.diagnosticCode()).isEqualTo("EXECUTION_IDENTITY_MISMATCH");
     }
 
     @Test
     void shouldRemainIndeterminateWhenOpaqueFileCannotProveRowCount() throws IOException {
-        LocalFileOutputManifestStore store = new LocalFileOutputManifestStore(tempDir.toString());
+        LocalFilePhysicalOutputVerifier verifier = new LocalFilePhysicalOutputVerifier(tempDir.toString());
         byte[] content = "actual".getBytes(StandardCharsets.UTF_8);
         String digest = sha256(content);
         Path object = tempDir.resolve("task-1/attempt-1/7/3/objects/output.json");
@@ -176,7 +176,7 @@ class LocalFileOutputManifestStoreTest {
                 sha256("worker-runtime-simulation-output/v1".getBytes(StandardCharsets.UTF_8)),
                 digest, 2L, (long) content.length
         );
-        PhysicalOutputVerifier.VerificationResult result = store.verify(localRequest(member));
+        PhysicalOutputVerifier.VerificationResult result = verifier.verify(localRequest(member));
         assertThat(result.status()).isEqualTo(PhysicalOutputVerifier.Status.INDETERMINATE);
         assertThat(result.diagnosticCode()).isEqualTo("ROW_COUNT_NOT_AVAILABLE_FOR_OPAQUE_LOCAL_FILE");
     }
