@@ -10,7 +10,7 @@ import java.time.LocalDateTime;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;\nimport static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -70,6 +70,29 @@ class DatasetPublicationControllerTest {
 
      */
 
+
+    @Test
+    void shouldReturnPersistedPublicationStatusWithoutTriggeringPublish() throws Exception {
+        when(publicationService.getStatus("publication-1")).thenReturn(
+                new DatasetPublicationService.PublicationStatus(
+                        "publication-1", "dataset-1", "PUBLISH", "version-2",
+                        6, "PREPARED", 0, "PUBLISHING", 6L,
+                        "version-1", "publication-previous", null,
+                        LocalDateTime.parse("2026-12-11T10:00:00")
+                )
+        );
+
+        mockMvc.perform(get("/internal/publications/publication-1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.publicationId").value("publication-1"))
+                .andExpect(jsonPath("$.publicationStatus").value("PREPARED"))
+                .andExpect(jsonPath("$.intentStatus").value("PUBLISHING"))
+                .andExpect(jsonPath("$.expectedPointerRevision").value(6))
+                .andExpect(jsonPath("$.currentPointerRevision").value(6))
+                .andExpect(jsonPath("$.currentPublicationId").value("publication-previous"));
+
+        verify(publicationService).getStatus("publication-1");
+    }
 
     @Test
     void shouldPublishAndReturnCommittedVersionAndPointerRevision() throws Exception {

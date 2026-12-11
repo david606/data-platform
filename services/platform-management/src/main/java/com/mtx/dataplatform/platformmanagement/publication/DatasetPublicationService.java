@@ -52,6 +52,76 @@ public class DatasetPublicationService {
 
     /**
      * <pre>
+     * 查询 Publication 当前控制面事实
+     * 用途：为调用方在请求超时或进程重启后核对真实提交结果，返回 Publication、Intent 与 Pointer 的一致性快照。
+     * 该查询只读，不触发发布、不修复状态，也不把 PREPARED 推断为失败。
+     * </pre>
+     */
+    public PublicationStatus getStatus(String publicationId) {
+        requireText(publicationId, "publicationId");
+        return jdbcTemplate.query("""
+                SELECT p.publication_id, p.dataset_id, p.publication_type,
+                       p.target_dataset_version_id, p.expected_pointer_revision,
+                       p.status AS publication_status, p.state_revision,
+                       p.committed_at, p.updated_at,
+                       wi.status AS intent_status,
+                       pointer.pointer_revision AS current_pointer_revision,
+                       pointer.current_dataset_version_id,
+                       pointer.current_publication_id
+                FROM dataset_publication p
+                LEFT JOIN dataset_write_intent wi
+                    ON wi.write_intent_id = p.write_intent_id
+                LEFT JOIN dataset_published_pointer pointer
+                    ON pointer.dataset_id = p.dataset_id
+                WHERE p.publication_id = ?
+                """,
+                (rs, rowNum) -> new PublicationStatus(
+                        rs.getString("publication_id"),
+                        rs.getString("dataset_id"),
+                        rs.getString("publication_type"),
+                        rs.getString("target_dataset_version_id"),
+                        rs.getLong("expected_pointer_revision"),
+                        rs.getString("publication_status"),
+                        rs.getLong("state_revision"),
+                        rs.getString("intent_status"),
+                        rs.getObject("current_pointer_revision") == null
+                                ? null : rs.getLong("current_pointer_revision"),
+                        rs.getString("current_dataset_version_id"),
+                        rs.getString("current_publication_id"),
+                        rs.getTimestamp("committed_at") == null
+                                ? null : rs.getTimestamp("committed_at").toLocalDateTime(),
+                        rs.getTimestamp("updated_at").toLocalDateTime()
+                ),
+                publicationId
+        ).stream().findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Publication not found"));
+    }
+
+    /**
+     * <pre>
+     * Publication 状态核对快照
+     * 用途：表达数据库当前持久化的 Publication、Intent 与 Published Pointer 事实，不推断下一步动作。
+     * </pre>
+     */
+    public record PublicationStatus(
+            String publicationId,
+            String datasetId,
+            String publicationType,
+            String targetDatasetVersionId,
+            long expectedPointerRevision,
+            String publicationStatus,
+            long stateRevision,
+            String intentStatus,
+            Long currentPointerRevision,
+            String currentDatasetVersionId,
+            String currentPublicationId,
+            LocalDateTime committedAt,
+            LocalDateTime updatedAt
+    ) {
+    }
+
+    /**
+     * <pre>
      * 提交已准备好的 Publication。
      * 用途：执行已准备 Publication 的最终提交，并保证 Pointer、版本、Publication、Intent 与审计在同一事务中原子完成。
      * 1. 同一个 publicationId 重复提交时返回原 COMMITTED 事实。

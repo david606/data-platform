@@ -245,6 +245,20 @@ class DatasetPublicationServiceIntegrationTest {
 
 
     @Test
+    void shouldReadPersistedPublicationAndPointerFactsBeforeCommit() {
+        DatasetPublicationService.PublicationStatus status = publicationService.getStatus(publicationId);
+
+        assertThat(status.publicationId()).isEqualTo(publicationId);
+        assertThat(status.publicationStatus()).isEqualTo("PREPARED");
+        assertThat(status.intentStatus()).isEqualTo("PUBLISHING");
+        assertThat(status.expectedPointerRevision()).isZero();
+        assertThat(status.currentPointerRevision()).isZero();
+        assertThat(status.currentDatasetVersionId()).isNull();
+        assertThat(status.currentPublicationId()).isNull();
+        assertThat(status.committedAt()).isNull();
+    }
+
+    @Test
     void shouldPublishAtomicallyAndReturnSameResultForRetry() {
         DatasetPublicationService.PublishResult first = publicationService.publish(publicationId);
         DatasetPublicationService.PublishResult repeated = publicationService.publish(publicationId);

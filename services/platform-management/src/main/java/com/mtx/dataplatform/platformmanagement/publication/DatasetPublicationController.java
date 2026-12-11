@@ -41,6 +41,18 @@ public class DatasetPublicationController {
      * 2. 控制器不创建 Manifest、Validation 或 Dataset Version。
      * </pre>
      */
+    /**
+     * <pre>
+     * 查询 Publication 提交事实
+     * 用途：允许调用方在提交请求超时后按 publicationId 查询数据库中的持久化状态。
+     * 该接口只读，不会自动重试发布或改变状态。
+     * </pre>
+     */
+    @org.springframework.web.bind.annotation.GetMapping("/{publicationId}")
+    public DatasetPublicationService.PublicationStatus getStatus(@PathVariable String publicationId) {
+        return publicationService.getStatus(publicationId);
+    }
+
     @PostMapping("/{publicationId}/publish")
     public PublishResponse publish(@PathVariable String publicationId) {
         DatasetPublicationService.PublishResult result = publicationService.publish(publicationId);
