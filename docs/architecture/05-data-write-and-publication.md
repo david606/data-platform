@@ -320,3 +320,31 @@ MySQL 控制状态逻辑模型、发布事务边界、Doris 物理版本隔离�
 |---|---|---|
 | V1.0 | Proposed / 未实现 | 建立写入隔离、Manifest、发布门禁、版本指针、回滚和 Doris 验证边界 |
 | V1.1 | Proposed / 未实现 | 补充与持久化模型、Doris 物理版本隔离候选及验证矩阵的关联 |
+
+
+## 19. 当前工程实现状态（2026-12-11）
+
+本节用于同步本文逻辑方案与代码实现的差距，不改变本文及 ADR-0005 的 Proposed 状态，也不将未验证的 Doris 能力写成已支持。
+
+### 19.1 已实现并有 CI 证据的控制面能力
+
+- Task Control → Worker Runtime 的执行请求、Worker Inbox/Work Item、Claim/Lease/Fencing、结果 Outbox 与 Task Control Accepted Result 已形成跨服务 Smoke 闭环；当前 Worker Executor 仍是显式启用的 Mock Executor。
+- Dataset Publication Control 已实现 Manifest 登记、Validation Run 生命周期与完成裁决、规则 SPI/Registry/执行协调、Preparation、Publication 提交、Published Pointer CAS、状态查询及只读 Reconciliation。
+- Publication Preparation/Publish 的真实 MySQL 集成测试覆盖幂等、并发竞争、Pointer 冲突及事务回滚。
+- Reconciliation 目前是只读诊断，不修改状态、不调用远程 Task Control、不自动发布。已覆盖 ALREADY_COMMITTED、RECOVERY_BLOCKED、CONFLICT_CANDIDATE、CONTROL_FACTS_MISMATCH、INVARIANT_VIOLATION 等分类的真实 MySQL 测试。
+- Worker Runner 输出按 Task、Attempt、Fencing Token、Claim Generation 隔离；本地 Manifest Resolver 已兼容带 Claim Generation 的 Runner Manifest 引用。修复提交：[b0d7fe3](https://github.com/david606/data-platform/commit/b0d7fe32c0ef6a68fa6d4d57aa33271b63ac98fc)，CI：[Run 48750174715](https://github.com/david606/data-platform/actions/runs/48750174715)。
+
+### 19.2 尚未实现或验证的物理数据能力
+
+- 当前 Worker Writer 仍是本地文件模拟输出，不是 Doris Writer；Manifest 中的模拟物理版本不能当作 Doris 导入完成证明。
+- 当前 Manifest Resolver 只读取 Manifest 原文；Attempt Locator Validator 只校验受控命名空间，不验证 Doris 对象存在性、内容完整性、Schema 或行数。
+- Validation Rule SPI/Registry 已有，但 Doris Physical Output Verifier 和真实数据质量规则尚未实现。
+- Data Service 尚未实现 Published Pointer 解析、Dataset Version 固定、Manifest 成员解析和 Doris 查询。
+- 当前 Compose/CI 未启动 Doris，也没有真实 Doris 导入、并发可见性、回滚、清理或故障恢复验收。
+- PREPARED Publication 自动恢复仍禁止启用；必须先具备 Accepted Result 重新核验和物理对象完整性验证能力。
+
+### 19.3 下一阶段实施边界
+
+下一阶段先固定三个独立契约：Worker Dataset Output Writer、Platform Management Physical Output Verifier、Data Service Published Dataset Reader。随后建立隔离 Doris 测试环境，完成 DORIS-01 基线核验，再实现单 Dataset、单成员的最小 Doris 写入/验证/查询闭环。物理版本布局、写入协议和权限模型必须以目标 Doris 版本的可重复测试结果为依据，不从历史生产环境推断。
+
+本节维护触发条件：Writer、Verifier、Reader 任一端口或 Doris 验收能力发生实质变化时更新；只读调查细节和原始日志不进入本文。
