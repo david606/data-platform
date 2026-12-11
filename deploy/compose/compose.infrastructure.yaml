@@ -55,7 +55,8 @@ services:
         for topic in \
           dp.task.execution-requested.v1 \
           dp.task.execution-succeeded.v1 \
-          dp.task.execution-failed.v1; do
+          dp.task.execution-failed.v1 \
+          dp.task.execution-dead-letter.v1; do
           /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists \
             --topic "$$topic" \
             --partitions "$$TASK_EXECUTION_REQUEST_TOPIC_PARTITIONS" \

@@ -107,7 +107,7 @@ jobs:
           exit 1
       - name: Verify idempotent Platform Management database provisioning
         run: docker compose exec -T mysql bash /opt/data-platform/mysql-upgrade/01-provision-platform-management.sh
-      - name: Start Kafka and provision Task Execution Request topic
+      - name: Start Kafka and provision Task Execution topics
         shell: bash
         run: |
           set -euo pipefail
