@@ -36,6 +36,9 @@ class DatasetPublicationPreparationServiceIntegrationTest {
     private DatasetPublicationPreparationService preparationService;
 
     @Autowired
+    private DatasetPublicationService publicationService;
+
+    @Autowired
     private PublishedPointerRepository pointerRepository;
 
     @Autowired
@@ -280,6 +283,77 @@ class DatasetPublicationPreparationServiceIntegrationTest {
         assertThat(jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM dataset_version WHERE write_intent_id = ?
                 """, Integer.class, intentId)).isZero();
+    }
+
+
+    @Test
+    void shouldPrepareAndPublishDatasetVersionThroughTheCompleteControlFlow() {
+        var prepared = preparationService.prepare(intentId, "preparation-test");
+
+        assertThat(prepared.status()).isEqualTo("PREPARED");
+        assertThat(status("dataset_write_intent", "write_intent_id", intentId)).isEqualTo("PUBLISHING");
+
+        var repeatedPreparation = preparationService.prepare(intentId, "preparation-test");
+        assertThat(repeatedPreparation).isEqualTo(prepared);
+
+        var published = publicationService.publish(prepared.publicationId());
+        var repeatedPublication = publicationService.publish(prepared.publicationId());
+
+        assertThat(repeatedPublication).isEqualTo(published);
+        assertThat(published.datasetVersionId()).isEqualTo(prepared.datasetVersionId());
+        assertThat(published.pointerRevision()).isEqualTo(1L);
+        assertThat(status("dataset_write_intent", "write_intent_id", intentId)).isEqualTo("PUBLISHED");
+        assertThat(status("dataset_publication", "publication_id", prepared.publicationId()))
+                .isEqualTo("COMMITTED");
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT content_state FROM dataset_version WHERE dataset_version_id = ?
+                """, String.class, prepared.datasetVersionId())).isEqualTo("AVAILABLE");
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT current_dataset_version_id = ?
+                   AND current_publication_id = ?
+                   AND pointer_revision = 1
+                FROM dataset_published_pointer WHERE dataset_id = ?
+                """, Boolean.class, prepared.datasetVersionId(), prepared.publicationId(), datasetId))
+                .isTrue();
+    }
+
+    @Test
+    void shouldSerializeConcurrentPublishRequestsAfterPreparation() throws Exception {
+        var prepared = preparationService.prepare(intentId, "preparation-test");
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            Future<DatasetPublicationService.PublishResult> first = executor.submit(() -> {
+                ready.countDown();
+                start.await();
+                return publicationService.publish(prepared.publicationId());
+            });
+            Future<DatasetPublicationService.PublishResult> second = executor.submit(() -> {
+                ready.countDown();
+                start.await();
+                return publicationService.publish(prepared.publicationId());
+            });
+            ready.await();
+            start.countDown();
+
+            var firstResult = first.get();
+            var secondResult = second.get();
+            assertThat(firstResult).isEqualTo(secondResult);
+            assertThat(firstResult.pointerRevision()).isEqualTo(1L);
+            assertThat(status("dataset_publication", "publication_id", prepared.publicationId()))
+                    .isEqualTo("COMMITTED");
+            assertThat(status("dataset_write_intent", "write_intent_id", intentId)).isEqualTo("PUBLISHED");
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT pointer_revision FROM dataset_published_pointer WHERE dataset_id = ?
+                    """, Long.class, datasetId)).isEqualTo(1L);
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT COUNT(*) FROM dataset_publication_state_transition
+                    WHERE aggregate_type = 'POINTER' AND aggregate_id = ? AND transition_no = 1
+                    """, Integer.class, datasetId)).isEqualTo(1);
+        } finally {
+            executor.shutdownNow();
+        }
     }
 
     private String status(String table, String keyColumn, String key) {
