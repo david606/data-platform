@@ -100,13 +100,15 @@ Write Intent 创建后的唯一初始状态是 `OPEN`。禁止在创建时写入
 
 ### 3.2 Validation Result
 
-Validation Result 是不可变记录，不复用同一记录覆盖新结果：
+Validation Run 的执行生命周期与验证结果分离。执行状态为 `RUNNING` 或 `COMPLETED`；只有 `COMPLETED` Run 才具有最终结果。最终结果是不可变事实，不复用同一记录覆盖新结果：
 
 - `PASSED`：该次 Validation Run 的全部必需规则通过。
 - `FAILED`：至少一条必需规则失败。
-- `INDETERMINATE`：依赖服务不可用、超时或无法确认对象状态；不等价于通过，也不应直接判定数据内容错误。
+- `INDETERMINATE`：依赖服务不可用、超时、执行租约过期或无法确认对象状态；不等价于通过，也不应直接判定数据内容错误。
 
-`INDETERMINATE` 可以通过新的 Validation Run 重试；每次重试生成新的 `validationRunId`，并固定同一 Manifest Digest、Dataset Contract Version 和规则集版本。进入 `READY_TO_PUBLISH` 前，Publication Control 必须在 Intent 上显式固定一个 `selected_validation_run_id`；该 Run 必须属于当前 Intent、结果为 `PASSED`，且 Manifest Digest、Contract Version、Rule Set ID/Version 与 Intent 固定值完全一致。不得以“最新一条”查询结果隐式决定发布资格；后续验证重试若要替换选定结果，必须通过明确状态机命令重新选择并留下审计。
+开始验证时，Publication Control 在一个短事务中创建带执行令牌和到期时间的 `RUNNING` Run，并将 Intent 从 `OUTPUT_REGISTERED` 推进到 `VALIDATING`；规则执行在事务外进行。完成时，必须在一个本地事务中校验执行令牌仍有效，写入全部逐规则结果、固定最终结果和完成时间，并裁决 Intent 状态。过期执行不得提交结果；恢复流程将其完成为 `INDETERMINATE`，并使 Intent 回到 `OUTPUT_REGISTERED`。执行租约时长由运行配置提供，不在此冻结具体数值。
+
+`INDETERMINATE` 可以通过新的 Validation Run 重试；每次重试生成新的 `validationRunId`，并固定同一 Manifest Digest、Dataset Contract Version 和规则集版本。进入 `READY_TO_PUBLISH` 前，Publication Control 必须在 Intent 上显式固定一个 `selected_validation_run_id`；该 Run 必须属于当前 Intent、执行状态为 `COMPLETED`、结果为 `PASSED`，且 Manifest Digest、Contract Version、Rule Set ID/Version 与 Intent 固定值完全一致。不得以“最新一条”查询结果隐式决定发布资格；后续验证重试若要替换选定结果，必须通过明确状态机命令重新选择并留下审计。
 
 ### 3.3 Publication 状态
 

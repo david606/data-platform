@@ -190,13 +190,16 @@ erDiagram
 | contract_version | VARCHAR(128) ASCII | NOT NULL | — | 固定 Dataset Contract 版本 |
 | rule_set_id | VARCHAR(64) ASCII | NOT NULL | — | 规则集身份 |
 | rule_set_version | VARCHAR(128) ASCII | NOT NULL | — | 不可变规则集版本 |
-| result | VARCHAR(24) ASCII | NOT NULL | IDX | PASSED/FAILED/INDETERMINATE |
+| run_status | VARCHAR(16) ASCII | NOT NULL | IDX | RUNNING/COMPLETED；执行生命周期，与最终结果分离 |
+| result | VARCHAR(24) ASCII | NULL | IDX | RUNNING 时为 NULL；COMPLETED 时为 PASSED/FAILED/INDETERMINATE |
+| execution_token | VARCHAR(64) ASCII | NULL | — | RUNNING 执行令牌；最终完成时清空，用于拒绝过期执行者提交 |
+| lease_expires_at | DATETIME(6) | NULL | IDX | RUNNING 执行租约到期时间；最终完成时清空 |
 | required_rule_count | INT UNSIGNED | NOT NULL | — | 必需规则数 |
 | passed_rule_count | INT UNSIGNED | NOT NULL | — | 通过数 |
 | failed_rule_count | INT UNSIGNED | NOT NULL | — | 失败数 |
 | indeterminate_rule_count | INT UNSIGNED | NOT NULL | — | 不确定数 |
 | started_at | DATETIME(6) | NOT NULL | — | 验证开始时间 |
-| completed_at | DATETIME(6) | NULL | IDX | 完成时间 |
+| completed_at | DATETIME(6) | NULL | IDX | 完成时间；仅 RUNNING 时为空 |
 | created_at | DATETIME(6) | NOT NULL | — | 登记时间 |
 
 约束与索引：
@@ -204,11 +207,13 @@ erDiagram
 - UQ：uq_validation_intent_run(write_intent_id, validation_run_id)，供 Intent 固定选定 Run。
 - IDX：idx_validation_intent_created(write_intent_id, created_at)。
 - IDX：idx_validation_intent_result(write_intent_id, result, completed_at)。
+- IDX：idx_validation_run_lease(run_status, lease_expires_at)，供过期执行恢复扫描。
 - FK：write_intent_id -> dataset_write_intent，RESTRICT。
 - FK（建表后补齐）：(write_intent_id, manifest_id) -> dataset_output_manifest(write_intent_id, manifest_id)，确保 Run 引用的 Manifest 属于同一 Intent。
+- RUNNING 必须 result/completed_at 为空且 execution_token/lease_expires_at 非空；COMPLETED 必须有最终 result/completed_at 且执行令牌/租约为空。
 - 计数必须非负；PASSED 必须无失败/不确定的必需规则。
 
-验证结果不可覆盖；重试必须新建 Validation Run。进入 READY_TO_PUBLISH 时，Intent.selected_validation_run_id 必须指向一个明确的 PASSED Run，且其 Manifest Digest、Contract Version 和 Rule Set Version 与 Intent 固定值一致。该列在本设计中作为 Intent 的正式字段；因 Intent 与 Validation Run 互相引用，FK 在两张表创建后通过 ALTER TABLE 补齐，禁止以查询“最新一条”代替显式选择。
+Validation Run 的执行状态可以从 RUNNING 单向转为 COMPLETED；完成后的结果和规则明细不可覆盖。执行令牌用于 fencing 迟到的规则执行者；过期 RUNNING Run 必须由恢复流程以 INDETERMINATE 完成，不能被同一 Run 重新执行。验证重试必须新建 Validation Run。进入 READY_TO_PUBLISH 时，Intent.selected_validation_run_id 必须指向一个明确的 COMPLETED/PASSED Run，且其 Manifest Digest、Contract Version 和 Rule Set Version 与 Intent 固定值一致。该列在本设计中作为 Intent 的正式字段；因 Intent 与 Validation Run 互相引用，FK 在两张表创建后通过 ALTER TABLE 补齐，禁止以查询“最新一条”代替显式选择。
 
 ### 4.5 dataset_validation_rule_result
 
