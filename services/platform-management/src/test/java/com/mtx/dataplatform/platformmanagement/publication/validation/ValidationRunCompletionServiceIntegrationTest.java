@@ -78,6 +78,12 @@ class ValidationRunCompletionServiceIntegrationTest {
     @AfterEach
     void cleanUp() {
         if (intentId == null) return;
+        // Release the composite selected-run FK before deleting the referenced Run rows.
+        jdbcTemplate.update("""
+                UPDATE dataset_write_intent
+                SET selected_validation_run_id = NULL
+                WHERE write_intent_id = ?
+                """, intentId);
         jdbcTemplate.update("""
                 DELETE FROM dataset_validation_rule_result
                 WHERE validation_run_id IN (
