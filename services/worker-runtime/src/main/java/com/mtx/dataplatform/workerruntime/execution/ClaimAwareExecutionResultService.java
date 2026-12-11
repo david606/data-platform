@@ -27,13 +27,13 @@ public class ClaimAwareExecutionResultService {
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transactions;
     private final ObjectMapper mapper;
-    private final LocalWorkerOutputWriter outputWriter;
+    private final WorkerOutputWriter outputWriter;
 
     public ClaimAwareExecutionResultService(
             JdbcTemplate jdbc,
             TransactionTemplate transactions,
             ObjectMapper mapper,
-            LocalWorkerOutputWriter outputWriter
+            WorkerOutputWriter outputWriter
     ) {
         this.jdbc = jdbc;
         this.transactions = transactions;
@@ -98,7 +98,7 @@ public class ClaimAwareExecutionResultService {
                     // Recreate/verify the immutable artifact only after the stored request
                     // digest proves this is an exact retry; conflicting content must not
                     // reach the filesystem writer.
-                    LocalWorkerOutputWriter.OutputArtifact duplicateArtifact = "SUCCEEDED".equals(outcome)
+                    WorkerOutputWriter.OutputArtifact duplicateArtifact = "SUCCEEDED".equals(outcome)
                             ? outputWriter.persistForClaim(claim.taskId(), claim.attemptId(),
                                 claim.fencingToken(), claim.claimGeneration(), request.outputContent())
                             : null;

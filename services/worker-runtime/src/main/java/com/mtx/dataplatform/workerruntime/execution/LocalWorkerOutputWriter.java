@@ -33,7 +33,7 @@ import java.util.Objects;
  * </pre>
  */
 @Component
-public class LocalWorkerOutputWriter {
+public class LocalWorkerOutputWriter implements WorkerOutputWriter {
 
     private static final String SAFE_SEGMENT = "[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}";
     private static final int MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
@@ -91,6 +91,7 @@ public class LocalWorkerOutputWriter {
      * 本方法只负责物理隔离，是否仍持有 Claim 必须由结果提交事务再次核验。
      * </pre>
      */
+    @Override
     public OutputArtifact persistForClaim(
             String taskId, String attemptId, long fencingToken, long claimGeneration, String outputContent
     ) {
@@ -267,9 +268,6 @@ public class LocalWorkerOutputWriter {
         } catch (NoSuchAlgorithmException exception) {
             throw new IllegalStateException("SHA-256 is unavailable", exception);
         }
-    }
-
-    public record OutputArtifact(String outputManifestRef, String resultDigest, String manifestDigest) {
     }
 
     public static class OutputConflictException extends RuntimeException {
