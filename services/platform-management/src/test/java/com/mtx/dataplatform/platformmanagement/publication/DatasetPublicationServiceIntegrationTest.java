@@ -293,6 +293,42 @@ class DatasetPublicationServiceIntegrationTest {
                 """, String.class, datasetId)).isEqualTo(competingPublicationId);
     }
 
+    /**
+     * <pre>
+     * 验证 PREPARED Publication 已被 Pointer 引用时报告不变量违例
+     * 用途：覆盖 Pointer 已指向本 Publication、但 Publication 仍未提交的异常组合。
+     * 对账只能报告持久化事实，不得自动补写 COMMITTED 或推进其他状态。
+     * </pre>
+     */
+    @Test
+    void shouldReportInvariantViolationWhenPreparedPublicationIsAlreadyReferencedByPointer() {
+        jdbcTemplate.update("""
+                UPDATE dataset_published_pointer
+                SET current_dataset_version_id = ?,
+                    current_publication_id = ?,
+                    pointer_revision = 1,
+                    updated_at = UTC_TIMESTAMP(6)
+                WHERE dataset_id = ?
+                """, versionId, publicationId, datasetId);
+
+        DatasetPublicationService.PublicationReconciliation result = publicationService.reconcile(publicationId);
+
+        assertThat(result.classification()).isEqualTo("INVARIANT_VIOLATION");
+        assertThat(result.publicationStatus()).isEqualTo("PREPARED");
+        assertThat(result.currentPointerRevision()).isEqualTo(1L);
+        assertThat(result.currentDatasetVersionId()).isEqualTo(versionId);
+        assertThat(result.currentPublicationId()).isEqualTo(publicationId);
+        assertThat(result.reason()).contains("already referenced");
+
+        // 诊断不得把不完整的控制面状态自动修复成已提交状态。
+        assertThat(status("dataset_publication", "publication_id", publicationId)).isEqualTo("PREPARED");
+        assertThat(status("dataset_write_intent", "write_intent_id", intentId)).isEqualTo("PUBLISHING");
+        assertThat(contentState()).isEqualTo("PREPARED");
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT pointer_revision FROM dataset_published_pointer WHERE dataset_id = ?
+                """, Long.class, datasetId)).isEqualTo(1L);
+    }
+
     @Test
     void shouldReadPersistedPublicationAndPointerFactsBeforeCommit() {
         DatasetPublicationService.PublicationStatus status = publicationService.getStatus(publicationId);
