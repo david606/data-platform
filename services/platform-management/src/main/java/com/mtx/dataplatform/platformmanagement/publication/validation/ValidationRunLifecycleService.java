@@ -200,13 +200,13 @@ public class ValidationRunLifecycleService {
                     ),
                     command.validationRunId()
             ).stream().findFirst().orElseThrow(
-                    () -> new ValidationRunNotFoundException(command.validationRunId())
+                    () -> new ValidationRunCompletionService.ValidationRunNotFoundException(command.validationRunId())
             );
 
             if (!RUNNING.equals(run.runStatus())
                     || !command.executionToken().equals(run.executionToken())
                     || run.leaseExpiresAt() == null) {
-                throw new ValidationExecutionFencedException(command.validationRunId());
+                throw new ValidationRunCompletionService.ValidationExecutionFencedException(command.validationRunId());
             }
 
             IntentSnapshot intent = jdbcTemplate.query("""
@@ -226,7 +226,7 @@ public class ValidationRunLifecycleService {
                     () -> new IllegalStateException("Validation Run references a missing Write Intent")
             );
             if (!VALIDATING.equals(intent.status())) {
-                throw new ValidationIntentStateConflictException(intent.writeIntentId(), intent.status());
+                throw new ValidationRunCompletionService.ValidationIntentStateConflictException(intent.writeIntentId(), intent.status());
             }
 
             int updated = jdbcTemplate.update("""
