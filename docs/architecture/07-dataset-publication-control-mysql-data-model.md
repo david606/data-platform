@@ -739,7 +739,7 @@ COMMIT;
 - 本文仍是待冻结的数据模型设计；ADR-0005 保持 Proposed。
 - `V1__create_dataset_publication_control_tables.sql` 已在当前工程中用于创建九张核心表。Publication Preparation/Publish、Validation 生命周期与完成裁决等集成测试使用真实 MySQL，CI Run 48740713741 为 SUCCESS。
 - 上述测试证明被覆盖的表结构、约束和事务路径可在 CI MySQL 环境运行；不代表生产账号最小权限、触发器保护、备份恢复或目标生产 MySQL 配置已完成验收。
-- 本地物理验证器与必需 Validation Rule 已通过真实 MySQL 集成测试；CI Run [48765541319](https://github.com/david606/data-platform/actions/runs/48765541319) SUCCESS，新增端到端测试 3 项均通过。该测试只证明本地模拟对象路径与规则裁决，不代表 Doris 验收。
+- 本地物理验证器与必需 Validation Rule 已通过真实 MySQL 集成测试；CI Run [48777497829](https://github.com/david606/data-platform/actions/runs/48777497829) SUCCESS，新增端到端测试 3 项均通过。该测试只证明本地模拟对象路径与规则裁决，不代表 Doris 验收。
 - Doris 目标版本、物理布局、真实 Writer/Verifier/Adapter、查询版本解析和物理隔离能力仍未验证。
 - PREPARED 崩溃恢复、历史状态对账、回滚与清理流程尚未实现完整闭环。
 
