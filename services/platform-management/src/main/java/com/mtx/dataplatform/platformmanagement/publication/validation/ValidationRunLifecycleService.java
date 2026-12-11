@@ -71,15 +71,15 @@ public class ValidationRunLifecycleService {
             throw new WriteIntentStateConflictException(command.writeIntentId(), intent.status());
         }
 
-        Integer registeredRuleCount = jdbcTemplate.query("""
+        List<Integer> registeredRuleCounts = jdbcTemplate.query("""
                 SELECT rule_count FROM dataset_validation_rule_set
                 WHERE rule_set_id = ? AND rule_set_version = ?
                 """,
-                Integer.class,
+                (rs, rowNum) -> rs.getInt("rule_count"),
                 command.ruleSetId(),
                 command.ruleSetVersion()
         );
-        if (registeredRuleCount == null || registeredRuleCount < 1) {
+        if (registeredRuleCounts.isEmpty() || registeredRuleCounts.getFirst() < 1) {
             throw new RuleSetNotFoundException(command.ruleSetId(), command.ruleSetVersion());
         }
 
