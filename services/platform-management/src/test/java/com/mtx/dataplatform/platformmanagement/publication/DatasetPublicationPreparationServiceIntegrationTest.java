@@ -48,6 +48,9 @@ class DatasetPublicationPreparationServiceIntegrationTest {
     private String intentId;
     private String manifestId;
     private String validationRunId;
+    private String competingIntentId;
+    private String competingManifestId;
+    private String competingValidationRunId;
 
     @BeforeEach
     void createReadyIntent() {
@@ -154,6 +157,16 @@ class DatasetPublicationPreparationServiceIntegrationTest {
         jdbcTemplate.update("DELETE FROM dataset_validation_run WHERE validation_run_id = ?", validationRunId);
         jdbcTemplate.update("DELETE FROM dataset_manifest_object WHERE manifest_id = ?", manifestId);
         jdbcTemplate.update("DELETE FROM dataset_output_manifest WHERE manifest_id = ?", manifestId);
+        jdbcTemplate.update("DELETE FROM dataset_publication_state_transition WHERE aggregate_type = 'WRITE_INTENT' AND aggregate_id = ?", competingIntentId);
+        jdbcTemplate.update("DELETE FROM dataset_publication_state_transition WHERE aggregate_type = 'PUBLICATION' AND aggregate_id IN (SELECT publication_id FROM dataset_publication WHERE write_intent_id = ?)", competingIntentId);
+        jdbcTemplate.update("DELETE FROM dataset_publication WHERE write_intent_id = ?", competingIntentId);
+        jdbcTemplate.update("DELETE FROM dataset_version WHERE write_intent_id = ?", competingIntentId);
+        jdbcTemplate.update("UPDATE dataset_write_intent SET selected_validation_run_id = NULL WHERE write_intent_id = ?", competingIntentId);
+        jdbcTemplate.update("DELETE FROM dataset_validation_rule_result WHERE validation_run_id = ?", competingValidationRunId);
+        jdbcTemplate.update("DELETE FROM dataset_validation_run WHERE validation_run_id = ?", competingValidationRunId);
+        jdbcTemplate.update("DELETE FROM dataset_manifest_object WHERE manifest_id = ?", competingManifestId);
+        jdbcTemplate.update("DELETE FROM dataset_output_manifest WHERE manifest_id = ?", competingManifestId);
+        jdbcTemplate.update("DELETE FROM dataset_write_intent WHERE write_intent_id = ?", competingIntentId);
         jdbcTemplate.update("DELETE FROM dataset_write_intent WHERE write_intent_id = ?", intentId);
     }
 
@@ -409,6 +422,154 @@ class DatasetPublicationPreparationServiceIntegrationTest {
         assertThat(jdbcTemplate.queryForObject("""
                 SELECT content_state FROM dataset_version WHERE dataset_version_id = ?
                 """, String.class, prepared.datasetVersionId())).isEqualTo("PREPARED");
+    }
+
+    @Test
+    void shouldAllowOnlyOneOfTwoPublicationsToWinTheSamePointerRevision() throws Exception {
+        createCompetingReadyIntent();
+        var firstPrepared = preparationService.prepare(intentId, "preparation-test");
+        var secondPrepared = preparationService.prepare(competingIntentId, "preparation-test");
+
+        assertThat(firstPrepared.status()).isEqualTo("PREPARED");
+        assertThat(secondPrepared.status()).isEqualTo("PREPARED");
+        assertThat(firstPrepared.publicationId()).isNotEqualTo(secondPrepared.publicationId());
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            Future<PublishAttempt> first = executor.submit(() ->
+                    publishAfterBarrier(firstPrepared.publicationId(), ready, start));
+            Future<PublishAttempt> second = executor.submit(() ->
+                    publishAfterBarrier(secondPrepared.publicationId(), ready, start));
+            ready.await();
+            start.countDown();
+
+            PublishAttempt firstAttempt = first.get();
+            PublishAttempt secondAttempt = second.get();
+            assertThat((firstAttempt.conflict() ? 1 : 0) + (secondAttempt.conflict() ? 1 : 0)).isEqualTo(1);
+            assertThat((firstAttempt.result() == null ? 0 : 1) + (secondAttempt.result() == null ? 0 : 1)).isEqualTo(1);
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT pointer_revision FROM dataset_published_pointer WHERE dataset_id = ?
+                    """, Long.class, datasetId)).isEqualTo(1L);
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT COUNT(*) FROM dataset_publication
+                    WHERE write_intent_id IN (?, ?) AND status = 'COMMITTED'
+                    """, Integer.class, intentId, competingIntentId)).isEqualTo(1);
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT COUNT(*) FROM dataset_publication
+                    WHERE write_intent_id IN (?, ?) AND status = 'CONFLICTED'
+                    """, Integer.class, intentId, competingIntentId)).isEqualTo(1);
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT COUNT(*) FROM dataset_write_intent
+                    WHERE write_intent_id IN (?, ?) AND status = 'PUBLISHED'
+                    """, Integer.class, intentId, competingIntentId)).isEqualTo(1);
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT COUNT(*) FROM dataset_write_intent
+                    WHERE write_intent_id IN (?, ?) AND status = 'CONFLICTED'
+                    """, Integer.class, intentId, competingIntentId)).isEqualTo(1);
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT COUNT(*) FROM dataset_version
+                    WHERE write_intent_id IN (?, ?) AND content_state = 'AVAILABLE'
+                    """, Integer.class, intentId, competingIntentId)).isEqualTo(1);
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT COUNT(*) FROM dataset_version
+                    WHERE write_intent_id IN (?, ?) AND content_state = 'PREPARED'
+                    """, Integer.class, intentId, competingIntentId)).isEqualTo(1);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private PublishAttempt publishAfterBarrier(
+            String publicationId,
+            CountDownLatch ready,
+            CountDownLatch start
+    ) throws InterruptedException {
+        ready.countDown();
+        start.await();
+        try {
+            return new PublishAttempt(publicationService.publish(publicationId), false);
+        } catch (DatasetPublicationService.PointerRevisionConflictException conflict) {
+            return new PublishAttempt(null, true);
+        }
+    }
+
+    private void createCompetingReadyIntent() {
+        String suffix = UUID.randomUUID().toString().replace("-", "");
+        competingIntentId = datasetId + "-intent-" + suffix;
+        competingManifestId = datasetId + "-manifest-" + suffix;
+        competingValidationRunId = datasetId + "-validation-" + suffix;
+
+        jdbcTemplate.update("""
+                INSERT INTO dataset_write_intent (
+                    write_intent_id, dataset_id, task_id, attempt_id, fencing_token,
+                    caller_scope, idempotency_key, request_hash,
+                    pipeline_id, pipeline_version, input_manifest_ref, input_manifest_digest,
+                    contract_id, contract_version, output_schema_version,
+                    expected_pointer_revision, expected_dataset_version_id,
+                    selected_validation_run_id, status, state_revision, created_at, updated_at
+                ) VALUES (
+                    ?, ?, ?, ?, 1,
+                    'publication-preparation-test', ?, ?, 'pipeline', 'v1',
+                    'input-manifest', ?, 'contract', 'contract-v1', 'schema-v1',
+                    0, NULL, NULL, 'READY_TO_PUBLISH', 3, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6)
+                )
+                """,
+                competingIntentId, datasetId, competingIntentId + "-task", competingIntentId + "-attempt",
+                competingIntentId, HASH, HASH);
+
+        jdbcTemplate.update("""
+                INSERT INTO dataset_output_manifest (
+                    manifest_id, write_intent_id, manifest_ref, manifest_digest,
+                    manifest_schema_version, member_count, registered_at
+                ) VALUES (?, ?, 'manifest-ref-2', ?, 'manifest-v1', 1, UTC_TIMESTAMP(6))
+                """, competingManifestId, competingIntentId, HASH);
+        jdbcTemplate.update("""
+                INSERT INTO dataset_manifest_object (
+                    manifest_object_id, manifest_id, object_key, logical_object_id,
+                    object_kind, physical_locator, physical_object_version, schema_digest,
+                    content_digest, row_count, byte_size, registered_at
+                ) VALUES (?, ?, 'object-2', 'orders', 'TABLE',
+                          'doris://staging/orders-2', 'object-v2', ?, ?, 1, 128, UTC_TIMESTAMP(6))
+                """, competingIntentId + "-object", competingManifestId, HASH, HASH);
+        jdbcTemplate.update("""
+                INSERT INTO dataset_validation_run (
+                    validation_run_id, write_intent_id, manifest_id, manifest_digest,
+                    contract_version, rule_set_id, rule_set_version, run_status, result,
+                    execution_token, lease_expires_at,
+                    required_rule_count, passed_rule_count, failed_rule_count,
+                    indeterminate_rule_count, started_at, completed_at, created_at
+                ) VALUES (?, ?, ?, ?, 'contract-v1', 'rules', 'v1', 'COMPLETED', 'PASSED',
+                          NULL, NULL, 1, 1, 0, 0,
+                          UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
+                """, competingValidationRunId, competingIntentId, competingManifestId, HASH);
+        jdbcTemplate.update("""
+                UPDATE dataset_write_intent
+                SET selected_validation_run_id = ?
+                WHERE write_intent_id = ?
+                """, competingValidationRunId, competingIntentId);
+
+        String[][] transitions = {
+                {null, "OPEN", "WRITE_INTENT_CREATED"},
+                {"OPEN", "OUTPUT_REGISTERED", "OUTPUT_MANIFEST_REGISTERED"},
+                {"OUTPUT_REGISTERED", "VALIDATING", "VALIDATION_STARTED"},
+                {"VALIDATING", "READY_TO_PUBLISH", "REQUIRED_VALIDATION_PASSED"}
+        };
+        for (int i = 0; i < transitions.length; i++) {
+            String[] transition = transitions[i];
+            jdbcTemplate.update("""
+                    INSERT INTO dataset_publication_state_transition (
+                        transition_id, aggregate_type, aggregate_id, transition_no,
+                        from_state, to_state, reason_code, actor_id, occurred_at
+                    ) VALUES (?, 'WRITE_INTENT', ?, ?, ?, ?, ?, 'preparation-test', UTC_TIMESTAMP(6))
+                    """,
+                    competingIntentId + "-audit-" + i, competingIntentId, i,
+                    transition[0], transition[1], transition[2]);
+        }
+    }
+
+    private record PublishAttempt(DatasetPublicationService.PublishResult result, boolean conflict) {
     }
 
     private String status(String table, String keyColumn, String key) {
