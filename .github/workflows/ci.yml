@@ -235,12 +235,13 @@ jobs:
             echo "Worker reported work items: ${work_count:-0}"
             echo "Worker SENT outbox events: ${worker_outbox_count:-0}"
             echo "Task Control PUBLISHED request events: ${request_outbox_count:-0}"
+            event_id="$(task_control_sql "SELECT event_id FROM task_execution_request_outbox WHERE task_id = '$task_id'")"
             echo "Task Control request outbox broker position and error:"
             task_control_sql "SELECT event_id, delivery_status, broker_partition, broker_offset, last_error_code FROM task_execution_request_outbox WHERE task_id = '$task_id'\\G" || true
             echo "Worker inbox registrations for task:"
             worker_sql "SELECT event_id, task_id, attempt_id, source_topic, source_partition, source_offset, processing_status FROM worker_execution_request_inbox WHERE task_id = '$task_id'\\G" || true
             echo "Worker quarantined request records for task:"
-            worker_sql "SELECT event_id, source_topic, source_partition, source_offset, error_code FROM worker_execution_request_quarantine WHERE event_id IN (SELECT event_id FROM task_execution_request_outbox WHERE task_id = '$task_id')\\G" || true
+            worker_sql "SELECT event_id, source_topic, source_partition, source_offset, error_code FROM worker_execution_request_quarantine WHERE event_id = '$event_id'\\G" || true
             echo "Worker Work Item states for task:"
             worker_sql "SELECT task_id, attempt_id, work_status, claim_generation, runner_id FROM worker_execution_work_item WHERE task_id = '$task_id'\\G" || true
             echo "Kafka Worker Runtime consumer-group offsets:"
