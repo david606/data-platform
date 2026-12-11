@@ -39,6 +39,9 @@ class DatasetPublicationPreparationServiceIntegrationTest {
     private DatasetPublicationService publicationService;
 
     @Autowired
+    private com.mtx.dataplatform.platformmanagement.publication.pointer.PublishedDatasetVersionResolver publishedDatasetResolver;
+
+    @Autowired
     private PublishedPointerRepository pointerRepository;
 
     @Autowired
@@ -298,6 +301,25 @@ class DatasetPublicationPreparationServiceIntegrationTest {
                 """, Integer.class, intentId)).isZero();
     }
 
+
+    @Test
+    void shouldResolveOnlyTheCommittedPublishedVersionAndItsManifestMembers() {
+        var prepared = preparationService.prepare(new DatasetPublicationPreparationService.PreparePublicationCommand(
+                intentId, "publication-read-resolution-test", "publication-read-resolution-correlation"
+        ));
+        publicationService.publish(prepared.publicationId());
+
+        var snapshot = publishedDatasetResolver.resolve(datasetId);
+
+        assertThat(snapshot.datasetId()).isEqualTo(datasetId);
+        assertThat(snapshot.datasetVersionId()).isEqualTo(prepared.datasetVersionId());
+        assertThat(snapshot.publicationId()).isEqualTo(prepared.publicationId());
+        assertThat(snapshot.pointerRevision()).isEqualTo(1L);
+        assertThat(snapshot.manifestId()).isEqualTo(manifestId);
+        assertThat(snapshot.memberCount()).isEqualTo(1);
+        assertThat(snapshot.members()).hasSize(1);
+        assertThat(snapshot.members().getFirst().physicalLocator()).isEqualTo("doris://staging/orders");
+    }
 
     @Test
     void shouldPrepareAndPublishDatasetVersionThroughTheCompleteControlFlow() {
