@@ -203,7 +203,7 @@ public class DatasetPublicationService {
         );
 
         Timestamp committedAt = jdbcTemplate.queryForObject(
-                "SELECT committed_at FROM dataset_publication WHERE publication_id = ?",
+                "SELECT committed_at FROM dataset_publication WHERE publication_id = ? FOR UPDATE",
                 Timestamp.class,
                 publicationId
         );
