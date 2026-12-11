@@ -258,11 +258,13 @@ public class DatasetPublicationPreparationService {
 
     private ExistingPublication findExistingPublication(String writeIntentId) {
         return jdbcTemplate.query("""
-                SELECT publication_id, target_dataset_version_id, request_hash, status,
-                       (SELECT dataset_version FROM dataset_version
-                        WHERE dataset_version_id = dataset_publication.target_dataset_version_id) AS dataset_version
-                FROM dataset_publication
-                WHERE write_intent_id = ?
+                SELECT publication.publication_id, publication.target_dataset_version_id,
+                       publication.request_hash, publication.status, version.dataset_version
+                FROM dataset_publication publication
+                INNER JOIN dataset_version version
+                    ON version.dataset_version_id = publication.target_dataset_version_id
+                WHERE publication.write_intent_id = ?
+                FOR UPDATE
                 """, (rs, rowNum) -> new ExistingPublication(
                 rs.getString("publication_id"),
                 rs.getString("target_dataset_version_id"),
