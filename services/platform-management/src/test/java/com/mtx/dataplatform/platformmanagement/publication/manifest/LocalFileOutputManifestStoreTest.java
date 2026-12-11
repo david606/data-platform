@@ -38,6 +38,34 @@ class LocalFileOutputManifestStoreTest {
     }
 
     @Test
+    void shouldReadManifestFromClaimGenerationNamespace() throws IOException {
+        LocalFileOutputManifestStore store = new LocalFileOutputManifestStore(tempDir.toString());
+        byte[] expected = "{ \"manifestId\" : \"m-claim-3\" }\n".getBytes(StandardCharsets.UTF_8);
+        Path manifest = tempDir.resolve("task-1/attempt-1/7/3/manifest.json");
+        Files.createDirectories(manifest.getParent());
+        Files.write(manifest, expected);
+
+        OutputManifestResolver.ResolvedOutputManifest resolved =
+                store.resolve("localmanifest://task-1/attempt-1/7/3/manifest.json");
+
+        assertThat(resolved.content()).containsExactly(expected);
+        assertThat(resolved.objectVersion()).startsWith("localfs:v1:");
+    }
+
+    @Test
+    void shouldRejectInvalidClaimGenerationInManifestReference() {
+        LocalFileOutputManifestStore store = new LocalFileOutputManifestStore(tempDir.toString());
+
+        assertThatThrownBy(() ->
+                store.resolve("localmanifest://task-1/attempt-1/7/0/manifest.json"))
+                .isInstanceOf(OutputManifestResolver.ManifestReferenceInvalidException.class);
+
+        assertThatThrownBy(() ->
+                store.resolve("localmanifest://task-1/attempt-1/7/not-a-generation/manifest.json"))
+                .isInstanceOf(OutputManifestResolver.ManifestReferenceInvalidException.class);
+    }
+
+    @Test
     void shouldDistinguishMissingManifestFromReadFailure() {
         LocalFileOutputManifestStore store = new LocalFileOutputManifestStore(tempDir.toString());
 

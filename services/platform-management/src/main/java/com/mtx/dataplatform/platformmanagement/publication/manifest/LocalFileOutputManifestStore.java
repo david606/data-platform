@@ -185,16 +185,27 @@ public final class LocalFileOutputManifestStore
         }
 
         List<String> objectSegments = List.of(segments).subList(2, segments.length);
+        Long claimGeneration = null;
         if (manifest) {
-            if (objectSegments.size() != 1 || !MANIFEST_FILE_NAME.equals(objectSegments.getFirst())) {
-                throw new IllegalArgumentException("Manifest reference must end with manifest.json");
+            // Runner 输出引用包含 Claim Generation；兼容早期不带代次的本地引用。
+            if (objectSegments.size() == 2
+                    && objectSegments.get(0).matches(POSITIVE_INTEGER)
+                    && MANIFEST_FILE_NAME.equals(objectSegments.get(1))) {
+                try {
+                    claimGeneration = Long.parseLong(objectSegments.get(0));
+                } catch (NumberFormatException exception) {
+                    throw new IllegalArgumentException("Manifest claim generation is out of range", exception);
+                }
+            } else if (objectSegments.size() != 1
+                    || !MANIFEST_FILE_NAME.equals(objectSegments.getFirst())) {
+                throw new IllegalArgumentException("Manifest reference must end with [claimGeneration/]manifest.json");
             }
             objectSegments = List.of();
         } else if (objectSegments.isEmpty()) {
             throw new IllegalArgumentException("Physical object reference must identify an object path");
         }
 
-        return new ParsedLocation(uri.getRawAuthority(), attemptId, token, objectSegments);
+        return new ParsedLocation(uri.getRawAuthority(), attemptId, token, claimGeneration, objectSegments);
     }
 
     private Path resolvePath(ParsedLocation location, List<String> suffix) {
@@ -202,6 +213,9 @@ public final class LocalFileOutputManifestStore
                 .resolve(location.taskId())
                 .resolve(location.attemptId())
                 .resolve(Long.toString(location.fencingToken()));
+        if (location.claimGeneration() != null) {
+            candidate = candidate.resolve(Long.toString(location.claimGeneration()));
+        }
         for (String segment : location.objectSegments()) {
             candidate = candidate.resolve(segment);
         }
@@ -265,6 +279,7 @@ public final class LocalFileOutputManifestStore
             String taskId,
             String attemptId,
             long fencingToken,
+            Long claimGeneration,
             List<String> objectSegments
     ) {
     }
