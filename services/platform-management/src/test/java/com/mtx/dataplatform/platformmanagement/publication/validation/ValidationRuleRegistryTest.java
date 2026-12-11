@@ -35,15 +35,17 @@ class ValidationRuleRegistryTest {
     void shouldRequireImmutableContextAndSha256ManifestDigest() {
         var context = new ValidationRuleContext(
                 "run-1", "intent-1", "contract-v1", "manifest-1", "a".repeat(64),
-                "quality", "v1", Map.of("format", "json")
+                "quality", "v1", List.of(member()), Map.of("format", "json")
         );
         assertThat(context.attributes()).containsEntry("format", "json");
         assertThatThrownBy(() -> context.attributes().put("new", "value"))
                 .isInstanceOf(UnsupportedOperationException.class);
         assertThatThrownBy(() -> new ValidationRuleContext(
                 "run-1", "intent-1", "contract-v1", "manifest-1", "not-a-digest",
-                "quality", "v1", Map.of()
+                "quality", "v1", List.of(member()), Map.of()
         )).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> context.manifestMembers().clear())
+                .isInstanceOf(UnsupportedOperationException.class);
     }
 
     @Test
@@ -54,6 +56,13 @@ class ValidationRuleRegistryTest {
         assertThatThrownBy(() -> new ValidationRuleResult(
                 "row-count", "1", "FAILED", null, null, 1L, 2L
         )).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    private static ValidationRuleContext.ManifestMember member() {
+        return new ValidationRuleContext.ManifestMember(
+                "orders", "orders", "TABLE", "doris://db/orders", "v1",
+                "b".repeat(64), null, 10L, 1024L
+        );
     }
 
     private static ValidationRule rule(String id, String version) {
