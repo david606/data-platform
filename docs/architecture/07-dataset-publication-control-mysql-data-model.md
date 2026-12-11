@@ -710,9 +710,11 @@ COMMIT;
 5. 本地物理验证器已实现对象存在性、执行身份、对象版本、Schema Digest、Content Digest 和 Byte Size 核验；不透明文件 Row Count 无法证明时返回 INDETERMINATE。真实 MySQL 端到端测试覆盖 PASSED/FAILED/INDETERMINATE 三种结果。
 6. Publication Preparation 与 Publish 的原子事务、Pointer CAS、幂等、冲突裁决、并发和事务回滚测试。
 
+7. Data Service 的版本解析边界已实现：Platform Management 在只读 REPEATABLE READ 快照中验证 Published Pointer → COMMITTED Publication → AVAILABLE Dataset Version → Manifest，并返回完整成员快照；Data Service 通过 HTTP 客户端调用，不直连 Publication Control 数据库。真实 MySQL Publication 集成测试和 Data Service HTTP Client 测试由 CI Run [48779898200](https://github.com/david606/data-platform/actions/runs/48779898200) 验证。该接口尚不执行 Doris 查询，也不代表业务数据读取闭环完成。
+
 剩余实施顺序：
-1. 定义 Writer SPI 和真实 Doris Writer/Verifier 契约，接入目标 Doris 版本并验证物理版本隔离；本地 Verifier 不能替代 Doris 验收。
-2. 实现 Data Service 按 Published Pointer 固定 Dataset Version 的读取路径。
+1. 定义 Doris Writer/Verifier 的输出契约、物理版本隔离与 Manifest 生成边界，接入目标 Doris 版本并验证；本地 Verifier 不能替代 Doris 验收。
+2. 实现 Data Service Doris Reader/Query Adapter，消费固定 Dataset Version 与 Manifest 成员并返回业务数据。
 3. 补齐 PREPARED Publication 崩溃恢复、状态对账和按 publicationId 查询历史事实；恢复必须重新核验 Accepted Result 与物理对象，不得自动放行未经验证的 PREPARED。
 4. 完成回滚 Publication、清理/保留策略、权限隔离和目标 Doris 部署拓扑验证。
 5. ADR-0005 在完整端到端链路和 Doris 验收前保持 Proposed。
@@ -739,7 +741,7 @@ COMMIT;
 - 本文仍是待冻结的数据模型设计；ADR-0005 保持 Proposed。
 - `V1__create_dataset_publication_control_tables.sql` 已在当前工程中用于创建九张核心表。Publication Preparation/Publish、Validation 生命周期与完成裁决等集成测试使用真实 MySQL，CI Run 48740713741 为 SUCCESS。
 - 上述测试证明被覆盖的表结构、约束和事务路径可在 CI MySQL 环境运行；不代表生产账号最小权限、触发器保护、备份恢复或目标生产 MySQL 配置已完成验收。
-- 本地物理验证器与必需 Validation Rule 已通过真实 MySQL 集成测试；CI Run [48777497829](https://github.com/david606/data-platform/actions/runs/48777497829) SUCCESS，新增端到端测试 3 项均通过。该测试只证明本地模拟对象路径与规则裁决，不代表 Doris 验收。
+- 本地物理验证器与必需 Validation Rule 已通过真实 MySQL 集成测试；CI Run [48777497829](https://github.com/david606/data-platform/actions/runs/48777497829) SUCCESS，新增物理验证集成测试 3 项均通过。该测试只证明本地模拟对象路径与规则裁决，不代表 Doris 验收。
 - Doris 目标版本、物理布局、真实 Writer/Verifier/Adapter、查询版本解析和物理隔离能力仍未验证。
 - PREPARED 崩溃恢复、历史状态对账、回滚与清理流程尚未实现完整闭环。
 

@@ -472,15 +472,16 @@ PREPARED 记录必须可恢复：进程重启后按 publicationId 查询其状�
 7. 物理输出验证已形成首个可执行闭环：Manifest Resolver 返回的 Claim Generation 与正文身份一致性校验已实现；V8 将 Claim Generation 持久化到 `dataset_output_manifest`，Validation Snapshot Loader 在同一 MySQL 一致性快照中读取并提供给规则上下文。
 8. `PhysicalOutputVerifier` SPI、`LocalFilePhysicalOutputVerifier` 本地适配器及必需规则 `PHYSICAL_OUTPUT_INTEGRITY/1` 已实现。规则由固定 Rule Set 精确选择，经 Rule Registry、Execution Service、Coordinator 和 Completion Service 执行；真实 MySQL 集成测试覆盖物理对象存在且证据匹配时 PASSED、对象缺失时 FAILED、Row Count 无法证明时 INDETERMINATE。CI Run [48777497829](https://github.com/david606/data-platform/actions/runs/48777497829) SUCCESS，新增集成测试 3 项均通过。
 9. 本地验证器目前只支持 Worker Runtime 模拟输出使用的 `localobject://` 文件对象和固定 Schema 指纹；对于不透明文件声明 Row Count 时明确返回 INDETERMINATE。该实现不是 Doris Adapter，也不证明 Doris 物理对象完整性。
-10. 当前仍未完成：真实 Doris Adapter/Writer/Verifier/Reader、Data Service 按 Published Pointer 固定 Dataset Version 查询、Publication PREPARED 崩溃恢复/自动恢复、回滚 Publication、生产级权限/运维告警与 Doris 故障矩阵验证。PREPARED 自动恢复仍必须保持关闭。
+10. Data Service 的 Published Pointer 解析边界已实现：Platform Management 通过 `GET /internal/datasets/{datasetId}/published-version` 在只读 REPEATABLE READ 快照内核对 Pointer、COMMITTED Publication、AVAILABLE Dataset Version、Manifest Digest 和成员数量；Data Service 通过独立 HTTP Client 获取共享契约快照，并提供内部 `GET /internal/datasets/{datasetId}/read-resolution`。真实 MySQL Publication 集成测试和 Data Service HTTP Client 测试通过 CI Run [48779898200](https://github.com/david606/data-platform/actions/runs/48779898200)。
+11. 当前仍未完成：真实 Doris Adapter/Writer/Verifier/Reader、Data Service 基于固定快照执行 Doris 查询并返回业务数据、Publication PREPARED 崩溃恢复/自动恢复、回滚 Publication、生产级权限/运维告警与 Doris 故障矩阵验证。当前 Read Resolution 只返回不可变版本和 Manifest 成员，不执行 Doris SQL。PREPARED 自动恢复仍必须保持关闭。
 
 下一阶段建议顺序：
-1. 先完成 Publication 状态机与恢复语义的文档/实现差异核对，并补齐 PREPARED 恢复与历史 Publication 查询路径；不能把普通重复调用等同于完整崩溃恢复。
-2. 明确 Writer SPI 的输出契约、物理隔离与 Manifest 生成边界，再实现真实 Doris Adapter；不以 Mock 或 MySQL 测试替代 Doris 验证。
-3. 实现 Data Service 的 Published Pointer 解析和查询版本固定，形成从 Worker 输出到已发布数据可查询的真实闭环。
+1. 明确 Doris Writer/Verifier 的输出契约、物理版本隔离、完成证明和 Manifest 生成边界，再实现真实 Doris Adapter；不以 Mock 或 MySQL 测试替代 Doris 验证。
+2. 实现 Data Service Doris Reader/Query Adapter，消费 Read Resolution 固定的 Dataset Version 和 Manifest 成员；查询期间不得重新解析 Pointer，也不得接受调用方任意表名/SQL。
+3. 补齐 PREPARED 崩溃恢复与历史 Publication 诊断路径；恢复前必须重新核验 Accepted Result 和物理对象，不得自动放行。
 4. 最后执行目标 Doris 版本/拓扑下的并发、可见性、故障恢复、回滚与清理验证，并据此评审 ADR-0005。
 
-以上状态依据本分支代码与 CI Run 48740713741 核验；未连接用户本地环境或生产数据库。
+以上状态依据本分支代码与 CI Run 48779898200 核验；未连接用户本地环境或生产数据库。
 
 ## 13. 版本记录
 | V1.1 | Proposed / 未实现 | 增加 MySQL 逻辑持久化模型、事务边界、Doris 物理版本隔离候选与验证矩阵 |
