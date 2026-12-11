@@ -205,3 +205,71 @@ Map rows using fixed schema + emit audit
 - Apache Doris 4.x Transactions（Label 保留、事务隔离、Stream Load 2PC）：<https://doris.apache.org/docs/4.x/data-operate/transaction/>
 - 生产环境只读证据：`docs/investigation/production-evidence/13-doris-production-data-inventory.md`
 - V2 Publication 契约：`docs/architecture/06-dataset-publication-control-contract.md`
+
+### 6.6 Dataset Read Contract V1（提议，待权威来源确认）
+
+当前代码只有 Published Snapshot 中的 `contractVersion`、`schemaVersion` 和 Manifest Member 的 `logicalObjectId/schemaDigest`。它们能够标识已发布输出所声明的版本与成员摘要，但不能反推出字段清单、字段类型、逻辑主键、可过滤/排序能力或物理列映射。因此不得把 `schemaDigest` 当成可查询 Schema，也不得从 Doris 元数据动态猜测业务字段。
+
+首期 Read Contract 建议作为独立于 Published Snapshot 的、不可变且可按版本寻址的契约。它不是新的发布状态，也不改变现有 Manifest V1。每个可读 Dataset 必须能以 Snapshot 中固定的 `contractVersion + schemaVersion` 唯一解析到一份契约；解析不到、出现多份或摘要不匹配时拒绝查询。
+
+建议契约最小结构：
+
+| 部分 | 必需内容 | 约束 |
+|---|---|---|
+| Contract Identity | datasetId、contractVersion、schemaVersion、contractDigest、状态 | 已发布版本引用的契约不可原地修改；修订必须产生新版本和新摘要 |
+| Logical Object | logicalObjectId、对象类型、逻辑对象版本 | 必须与 Manifest Member.logicalObjectId 精确匹配；一个逻辑对象不能模糊映射到多个成员 |
+| Field Definition | fieldId、逻辑名称、类型、nullable、精度/长度、语义标签 | fieldId 是稳定标识；名称仅用于展示/请求解析，不作为物理列身份 |
+| Physical Mapping | logicalObjectId、schemaDigest、物理列映射版本及列标识 | 必须与选中的 Manifest Member.schemaDigest 相符；标识符仅由受信任服务端映射产生 |
+| Query Capability | 可投影、可过滤、可排序的字段及允许操作符 | 默认拒绝；只有显式列入能力集的字段/操作符才可使用 |
+| Compatibility | 兼容级别、转换器标识/版本（如有） | 首期不做隐式转换；未明确声明兼容的版本不允许读取 |
+
+**权威来源选择尚未批准。** 实施前需要在 Dataset Contract Registry 与现有 Contract 管理能力之间确定唯一权威存储/解析服务。不能把 Data Service 本地 YAML、Doris `information_schema`、Manifest 的摘要字段或调用方请求作为权威来源。无论最终采用何种存储，解析结果必须按 Dataset ID、Contract Version、Schema Version 返回不可变定义和 Digest，并支持按精确版本读取；禁止 latest/fallback 解析。
+
+### 6.7 Query Definition 与查询能力边界
+
+Read Contract 描述“数据是什么、有哪些字段以及允许哪些基本操作”；Query Definition 描述“业务可调用哪些受治理查询”。两者不能混为一谈。
+
+首期建议 Query Definition 独立版本化，至少包含 queryId、queryVersion、datasetId、依赖的 contractVersion/schemaVersion、允许的逻辑对象、输出字段、参数定义、过滤表达式模板、排序规则和分页策略。查询定义发布后不可变；执行时必须按精确 queryVersion 解析，不得自动升级到最新版本。未经登记的自由组合查询首期不开放。
+
+结构化请求只携带 queryId/queryVersion 和有类型的参数值，不接收 SQL、表名、列名、物理 Locator、Dataset Version 或 Pointer Revision。逻辑投影/过滤/排序能力由 Query Definition 与 Read Contract 的交集决定，不能由客户端扩大。
+
+首期能力建议：
+- 投影：仅允许 Query Definition 声明的输出字段。
+- 过滤：仅允许字段能力集中声明的比较/集合/范围操作符；类型检查和 NULL 语义必须明确。
+- 排序：仅允许声明的排序字段，并为稳定分页追加契约定义的唯一稳定排序键；无法证明稳定顺序时不开放游标分页。
+- 分页：限制最大 page size；跨请求游标绑定 Dataset ID、Snapshot 身份、queryId/queryVersion、Contract/Schema 版本和规范化参数摘要。
+- JOIN、聚合、子查询、CTE、窗口函数：首期默认不开放。后续按明确查询模型、授权传播和资源成本规则逐项启用，不以任意 SQL 作为扩展方式。
+
+### 6.8 授权边界与执行上下文
+
+当前 Data Service 尚未形成可供 Read API 使用的 Dataset/Field/Row Policy 授权入口。不得用“内部接口”或 Doris 只读账号代替业务授权，也不得临时把所有请求视为可信。
+
+建议在查询计划生成前调用独立 Authorization Port，输入调用主体的可信身份上下文、Dataset ID、queryId/queryVersion、请求字段和过滤范围，输出明确的 ALLOW/DENY 决策及可审计的策略版本。调用主体身份必须来自已认证的服务端安全上下文，不接受请求体自报 userId/role。授权服务不可用、策略版本无法固定或决策不确定时失败关闭。
+
+行级策略若未来参与查询，必须由可信服务端转成结构化谓词并绑定参数；不得允许调用方覆盖或删除。字段级拒绝应在物理计划生成前发生，不能仅在返回结果时隐藏字段。审计只记录主体标识、策略版本、固定 Snapshot、查询定义版本、计划摘要和结果状态，不记录明文敏感参数。
+
+### 6.9 逻辑查询计划的不可变绑定
+
+通过解析与授权后，Data Service 才能生成内部不可变计划。计划至少绑定：
+- datasetId、datasetVersionId、pointerRevision、publicationId；
+- manifestId、manifestDigest、完整成员身份；
+- contractVersion、schemaVersion、contractDigest；
+- queryId、queryVersion；
+- 已解析逻辑字段到物理成员/列的映射；
+- 已授权的结构化谓词及类型化参数；
+- 排序/分页定义、资源限制和计划摘要。
+
+计划不接受调用方直接构造；Reader Adapter 只消费该计划和受控参数，不再访问 Pointer、Contract Registry 或授权服务，也不自行推断物理身份。执行前再次检查计划中的 Snapshot/Manifest 成员绑定完整性；任一绑定缺失或摘要不一致即拒绝执行。
+
+### 6.10 首期实施顺序与验收
+
+1. **先确定权威来源**：盘点现有 Contract/Schema 管理代码和数据模型；如确实不存在，再提出最小 Registry 设计，不先建平行注册中心。
+2. **定义只读契约解析 Port**：精确版本输入、不可变定义输出、Digest 校验；不实现 Doris 连接。
+3. **定义 Query Definition 契约**：精确版本解析、参数类型检查、能力集交集验证。
+4. **定义 Authorization Port**：先建立明确的 ALLOW/DENY/INDETERMINATE 语义；未接入可信身份/策略服务前，业务查询 API 保持关闭。
+5. **定义 Immutable Logical Query Plan**：所有 Snapshot、Manifest、Contract、Query Definition、授权决策版本固定在同一计划。
+6. **纯单元/契约测试**：覆盖版本缺失/歧义、Digest 不匹配、未知字段、未允许操作符、类型不匹配、越权字段、策略服务不可用、计划篡改、Snapshot 切换和游标跨版本复用。
+7. **之后再实现 SQL 方言编译器**：编译器只接受已验证计划，所有值参数化；真实 Doris 集成测试继续受 Gate 0 控制。
+
+验收必须证明：同一请求在固定 Snapshot/Contract/Query Definition/授权版本下生成确定性计划；任何缺失或不确定依赖均拒绝；请求无法指定物理身份或绕过版本谓词。以上均为 Proposed 设计输入，不代表现有代码已具备这些能力。
+
