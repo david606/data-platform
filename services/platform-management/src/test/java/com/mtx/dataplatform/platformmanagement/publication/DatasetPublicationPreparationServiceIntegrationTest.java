@@ -369,7 +369,7 @@ class DatasetPublicationPreparationServiceIntegrationTest {
                 """, prepared.publicationId());
 
         assertThatThrownBy(() -> publicationService.publish(prepared.publicationId()))
-                .isInstanceOf(PointerRevisionConflictException.class);
+                .isInstanceOf(DatasetPublicationService.PointerRevisionConflictException.class);
 
         assertThat(status("dataset_publication", "publication_id", prepared.publicationId()))
                 .isEqualTo("CONFLICTED");
