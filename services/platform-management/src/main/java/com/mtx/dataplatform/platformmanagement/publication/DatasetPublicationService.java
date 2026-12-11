@@ -99,6 +99,164 @@ public class DatasetPublicationService {
 
     /**
      * <pre>
+     * 对账 Publication 的控制面持久化事实
+     * 用途：只读核对 Publication、Intent、Dataset Version、Validation、Manifest 和 Pointer 的一致性。
+     * 该方法只产生诊断分类，不修复状态、不推进 Pointer，也不触发物理写入或发布。
+     * </pre>
+     */
+    public PublicationReconciliation reconcile(String publicationId) {
+        requireText(publicationId, "publicationId");
+        ReconciliationFacts facts = jdbcTemplate.query("""
+                SELECT p.publication_id, p.dataset_id, p.publication_type, p.status AS publication_status,
+                       p.target_dataset_version_id, p.previous_dataset_version_id,
+                       p.expected_pointer_revision, p.committed_at,
+                       wi.status AS intent_status, wi.selected_validation_run_id,
+                       wi.expected_dataset_version_id, wi.contract_version,
+                       version.content_state AS version_content_state,
+                       version.manifest_id AS version_manifest_id,
+                       version.manifest_digest AS version_manifest_digest,
+                       vr.run_status, vr.result AS validation_result,
+                       vr.manifest_id AS validation_manifest_id,
+                       vr.manifest_digest AS validation_manifest_digest,
+                       vr.contract_version AS validation_contract_version,
+                       manifest.manifest_id AS registered_manifest_id,
+                       manifest.manifest_digest AS registered_manifest_digest,
+                       manifest.member_count,
+                       (SELECT COUNT(*) FROM dataset_manifest_object mo
+                        WHERE mo.manifest_id = manifest.manifest_id) AS actual_member_count,
+                       pointer.pointer_revision AS current_pointer_revision,
+                       pointer.current_dataset_version_id,
+                       pointer.current_publication_id
+                FROM dataset_publication p
+                LEFT JOIN dataset_write_intent wi
+                    ON wi.write_intent_id = p.write_intent_id
+                LEFT JOIN dataset_version version
+                    ON version.dataset_id = p.dataset_id
+                   AND version.dataset_version_id = p.target_dataset_version_id
+                LEFT JOIN dataset_validation_run vr
+                    ON vr.write_intent_id = wi.write_intent_id
+                   AND vr.validation_run_id = wi.selected_validation_run_id
+                LEFT JOIN dataset_output_manifest manifest
+                    ON manifest.write_intent_id = wi.write_intent_id
+                   AND manifest.manifest_id = version.manifest_id
+                LEFT JOIN dataset_published_pointer pointer
+                    ON pointer.dataset_id = p.dataset_id
+                WHERE p.publication_id = ?
+                """, (rs, rowNum) -> new ReconciliationFacts(
+                rs.getString("publication_id"), rs.getString("dataset_id"),
+                rs.getString("publication_type"), rs.getString("publication_status"),
+                rs.getString("target_dataset_version_id"), rs.getString("previous_dataset_version_id"),
+                rs.getLong("expected_pointer_revision"),
+                rs.getTimestamp("committed_at") == null ? null : rs.getTimestamp("committed_at").toLocalDateTime(),
+                rs.getString("intent_status"), rs.getString("selected_validation_run_id"),
+                rs.getString("expected_dataset_version_id"), rs.getString("contract_version"),
+                rs.getString("version_content_state"), rs.getString("version_manifest_id"),
+                rs.getBytes("version_manifest_digest"), rs.getString("run_status"),
+                rs.getString("validation_result"), rs.getString("validation_manifest_id"),
+                rs.getBytes("validation_manifest_digest"), rs.getString("validation_contract_version"),
+                rs.getString("registered_manifest_id"), rs.getBytes("registered_manifest_digest"),
+                (Integer) rs.getObject("member_count"),
+                rs.getObject("actual_member_count") == null ? null : rs.getLong("actual_member_count"),
+                rs.getObject("current_pointer_revision") == null ? null : rs.getLong("current_pointer_revision"),
+                rs.getString("current_dataset_version_id"), rs.getString("current_publication_id")
+        ), publicationId).stream().findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Publication not found"));
+
+        String classification;
+        String reason;
+        if (!"PUBLISH".equals(facts.publicationType())) {
+            classification = "NOT_APPLICABLE";
+            reason = "Only PUBLISH Publication reconciliation is supported";
+        } else if ("COMMITTED".equals(facts.publicationStatus())) {
+            if (facts.committedAt() == null || !"PUBLISHED".equals(facts.intentStatus())
+                    || !"AVAILABLE".equals(facts.versionContentState())) {
+                classification = "INVARIANT_VIOLATION";
+                reason = "COMMITTED Publication is missing committed_at, PUBLISHED Intent, or AVAILABLE Dataset Version";
+            } else {
+                classification = "ALREADY_COMMITTED";
+                reason = "Publication commit is durable; the current Pointer may have advanced later";
+            }
+        } else if ("PREPARED".equals(facts.publicationStatus())) {
+            boolean validationConsistent = facts.selectedValidationRunId() != null
+                    && "PUBLISHING".equals(facts.intentStatus())
+                    && "PREPARED".equals(facts.versionContentState())
+                    && "COMPLETED".equals(facts.validationRunStatus())
+                    && "PASSED".equals(facts.validationResult())
+                    && facts.versionManifestId() != null
+                    && facts.versionManifestId().equals(facts.validationManifestId())
+                    && facts.versionManifestId().equals(facts.registeredManifestId())
+                    && facts.contractVersion() != null
+                    && facts.contractVersion().equals(facts.validationContractVersion())
+                    && facts.versionManifestDigest() != null
+                    && Arrays.equals(facts.versionManifestDigest(), facts.validationManifestDigest())
+                    && Arrays.equals(facts.versionManifestDigest(), facts.registeredManifestDigest())
+                    && facts.memberCount() != null && facts.memberCount() > 0
+                    && facts.actualMemberCount() != null
+                    && facts.memberCount().longValue() == facts.actualMemberCount();
+            if (!validationConsistent) {
+                classification = "CONTROL_FACTS_MISMATCH";
+                reason = "Intent, Version, selected Validation Run, Manifest digest, or Manifest member count is inconsistent";
+            } else if (facts.currentPointerRevision() == null) {
+                classification = "CONTROL_FACTS_MISMATCH";
+                reason = "Published Pointer row is missing";
+            } else if (facts.publicationId().equals(facts.currentPublicationId())) {
+                classification = "INVARIANT_VIOLATION";
+                reason = "PREPARED Publication is already referenced by the Published Pointer";
+            } else if (facts.currentPointerRevision() == facts.expectedPointerRevision()
+                    && Objects.equals(facts.currentDatasetVersionId(), facts.previousDatasetVersionId())
+                    && Objects.equals(facts.currentDatasetVersionId(), facts.expectedDatasetVersionId())) {
+                classification = "RECOVERY_BLOCKED";
+                reason = "Control-plane facts are consistent, but physical output verification is unavailable";
+            } else if (facts.currentPointerRevision() > facts.expectedPointerRevision()
+                    && !facts.publicationId().equals(facts.currentPublicationId())) {
+                classification = "CONFLICT_CANDIDATE";
+                reason = "Published Pointer advanced beyond this Publication expected revision";
+            } else {
+                classification = "CONTROL_FACTS_MISMATCH";
+                reason = "Published Pointer revision or previous Dataset Version differs from the Publication snapshot";
+            }
+        } else {
+            classification = "TERMINAL_STATE";
+            reason = "Publication is not PREPARED or COMMITTED; this check never reopens terminal states";
+        }
+
+        return new PublicationReconciliation(
+                facts.publicationId(), facts.datasetId(), facts.publicationType(), facts.publicationStatus(),
+                facts.targetDatasetVersionId(), facts.expectedPointerRevision(), facts.intentStatus(),
+                facts.versionContentState(), facts.validationRunStatus(), facts.validationResult(),
+                facts.memberCount(), facts.actualMemberCount(), facts.currentPointerRevision(),
+                facts.currentDatasetVersionId(), facts.currentPublicationId(), classification, reason
+        );
+    }
+
+    private record ReconciliationFacts(
+            String publicationId, String datasetId, String publicationType, String publicationStatus,
+            String targetDatasetVersionId, String previousDatasetVersionId, long expectedPointerRevision,
+            LocalDateTime committedAt, String intentStatus, String selectedValidationRunId,
+            String expectedDatasetVersionId, String contractVersion, String versionContentState,
+            String versionManifestId, byte[] versionManifestDigest, String validationRunStatus,
+            String validationResult, String validationManifestId, byte[] validationManifestDigest,
+            String validationContractVersion, String registeredManifestId, byte[] registeredManifestDigest,
+            Integer memberCount, Long actualMemberCount, Long currentPointerRevision,
+            String currentDatasetVersionId, String currentPublicationId
+    ) { }
+
+    /**
+     * <pre>
+     * Publication 对账结果
+     * 用途：返回持久化事实和诊断分类；classification 不是业务状态迁移。
+     * </pre>
+     */
+    public record PublicationReconciliation(
+            String publicationId, String datasetId, String publicationType, String publicationStatus,
+            String targetDatasetVersionId, long expectedPointerRevision, String intentStatus,
+            String versionContentState, String validationRunStatus, String validationResult,
+            Integer manifestMemberCount, Long actualManifestMemberCount, Long currentPointerRevision,
+            String currentDatasetVersionId, String currentPublicationId, String classification, String reason
+    ) { }
+
+    /**
+     * <pre>
      * Publication 状态核对快照
      * 用途：表达数据库当前持久化的 Publication、Intent 与 Published Pointer 事实，不推断下一步动作。
      * </pre>

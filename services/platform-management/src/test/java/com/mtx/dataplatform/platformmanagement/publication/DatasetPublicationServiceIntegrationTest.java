@@ -259,6 +259,43 @@ class DatasetPublicationServiceIntegrationTest {
     }
 
     @Test
+    void shouldClassifyPreparedPublicationAsRecoveryBlockedWhenControlFactsAreConsistent() {
+        DatasetPublicationService.PublicationReconciliation result = publicationService.reconcile(publicationId);
+        assertThat(result.classification()).isEqualTo("RECOVERY_BLOCKED");
+        assertThat(result.publicationStatus()).isEqualTo("PREPARED");
+        assertThat(result.intentStatus()).isEqualTo("PUBLISHING");
+        assertThat(result.versionContentState()).isEqualTo("PREPARED");
+        assertThat(result.validationRunStatus()).isEqualTo("COMPLETED");
+        assertThat(result.validationResult()).isEqualTo("PASSED");
+        assertThat(result.manifestMemberCount()).isEqualTo(1);
+        assertThat(result.actualManifestMemberCount()).isEqualTo(1L);
+        assertThat(result.currentPointerRevision()).isZero();
+        assertThat(result.reason()).contains("physical output verification");
+    }
+
+    @Test
+    void shouldClassifyCommittedPublicationAsAlreadyCommitted() {
+        publicationService.publish(publicationId);
+        DatasetPublicationService.PublicationReconciliation result = publicationService.reconcile(publicationId);
+        assertThat(result.classification()).isEqualTo("ALREADY_COMMITTED");
+        assertThat(result.publicationStatus()).isEqualTo("COMMITTED");
+        assertThat(result.intentStatus()).isEqualTo("PUBLISHED");
+        assertThat(result.versionContentState()).isEqualTo("AVAILABLE");
+    }
+
+    @Test
+    void shouldReportControlFactsMismatchWhenPreparedIntentIsNoLongerPublishing() {
+        jdbcTemplate.update("UPDATE dataset_write_intent SET status = 'FAILED_FINAL' WHERE write_intent_id = ?", intentId);
+        DatasetPublicationService.PublicationReconciliation result = publicationService.reconcile(publicationId);
+        assertThat(result.classification()).isEqualTo("CONTROL_FACTS_MISMATCH");
+        assertThat(result.reason()).contains("inconsistent");
+        assertThat(status("dataset_publication", "publication_id", publicationId)).isEqualTo("PREPARED");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT pointer_revision FROM dataset_published_pointer WHERE dataset_id = ?",
+                Long.class, datasetId)).isZero();
+    }
+
+    @Test
     void shouldPublishAtomicallyAndReturnSameResultForRetry() {
         DatasetPublicationService.PublishResult first = publicationService.publish(publicationId);
         DatasetPublicationService.PublishResult repeated = publicationService.publish(publicationId);

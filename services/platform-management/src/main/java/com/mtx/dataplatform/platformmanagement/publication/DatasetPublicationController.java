@@ -53,6 +53,17 @@ public class DatasetPublicationController {
         return publicationService.getStatus(publicationId);
     }
 
+    /**
+     * <pre>
+     * 只读对账 Publication 持久化事实
+     * 用途：提供崩溃恢复诊断，不触发恢复或状态迁移。
+     * </pre>
+     */
+    @org.springframework.web.bind.annotation.GetMapping("/{publicationId}/reconciliation")
+    public DatasetPublicationService.PublicationReconciliation reconcile(@PathVariable String publicationId) {
+        return publicationService.reconcile(publicationId);
+    }
+
     @PostMapping("/{publicationId}/publish")
     public PublishResponse publish(@PathVariable String publicationId) {
         DatasetPublicationService.PublishResult result = publicationService.publish(publicationId);

@@ -96,6 +96,25 @@ class DatasetPublicationControllerTest {
     }
 
     @Test
+    void shouldExposeReadOnlyPublicationReconciliation() throws Exception {
+        when(publicationService.reconcile("publication-1")).thenReturn(
+                new DatasetPublicationService.PublicationReconciliation(
+                        "publication-1", "dataset-1", "PUBLISH", "PREPARED", "version-2",
+                        6, "PUBLISHING", "PREPARED", "COMPLETED", "PASSED",
+                        2, 2L, 6L, "version-1", "publication-previous",
+                        "RECOVERY_BLOCKED", "physical output verification is unavailable"
+                )
+        );
+        mockMvc.perform(get("/internal/publications/publication-1/reconciliation"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.classification").value("RECOVERY_BLOCKED"))
+                .andExpect(jsonPath("$.publicationStatus").value("PREPARED"))
+                .andExpect(jsonPath("$.actualManifestMemberCount").value(2))
+                .andExpect(jsonPath("$.currentPointerRevision").value(6));
+        verify(publicationService).reconcile("publication-1");
+    }
+
+    @Test
     void shouldPublishAndReturnCommittedVersionAndPointerRevision() throws Exception {
         when(publicationService.publish("publication-1")).thenReturn(
                 new DatasetPublicationService.PublishResult(
