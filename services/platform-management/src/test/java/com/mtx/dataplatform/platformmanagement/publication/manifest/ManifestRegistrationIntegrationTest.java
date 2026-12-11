@@ -116,7 +116,8 @@ class ManifestRegistrationIntegrationTest {
                 org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.eq(intentCommand.taskId()),
                 org.mockito.ArgumentMatchers.eq(intentCommand.attemptId()),
-                org.mockito.ArgumentMatchers.eq(intentCommand.fencingToken())
+                org.mockito.ArgumentMatchers.eq(intentCommand.fencingToken()),
+                org.mockito.ArgumentMatchers.isNull()
         )).thenReturn(true);
         when(manifestResolver.resolve(manifestRef)).thenReturn(
                 new ResolvedOutputManifest(body.getBytes(StandardCharsets.UTF_8), "generation-17")

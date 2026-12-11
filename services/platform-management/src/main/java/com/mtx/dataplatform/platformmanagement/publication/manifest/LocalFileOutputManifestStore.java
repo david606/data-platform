@@ -127,7 +127,8 @@ public final class LocalFileOutputManifestStore
             String physicalLocator,
             String taskId,
             String attemptId,
-            long fencingToken
+            long fencingToken,
+            Long claimGeneration
     ) {
         if (taskId == null || attemptId == null || fencingToken <= 0) {
             return false;
@@ -136,7 +137,8 @@ public final class LocalFileOutputManifestStore
             ParsedLocation location = parseLocation(physicalLocator, OBJECT_SCHEME, false);
             return taskId.equals(location.taskId())
                     && attemptId.equals(location.attemptId())
-                    && fencingToken == location.fencingToken();
+                    && fencingToken == location.fencingToken()
+                    && Objects.equals(claimGeneration, location.claimGeneration());
         } catch (RuntimeException exception) {
             return false;
         }
@@ -201,8 +203,23 @@ public final class LocalFileOutputManifestStore
                 throw new IllegalArgumentException("Manifest reference must end with [claimGeneration/]manifest.json");
             }
             objectSegments = List.of();
-        } else if (objectSegments.isEmpty()) {
-            throw new IllegalArgumentException("Physical object reference must identify an object path");
+        } else {
+            if (objectSegments.isEmpty()) {
+                throw new IllegalArgumentException("Physical object reference must identify an object path");
+            }
+            // 新版 Worker 对象路径为 <claimGeneration>/objects/<file>；
+            // 旧版路径直接从 objects/ 开始。仅在后续段明确为 objects 时识别代次，
+            // 避免把旧版业务对象名恰好为数字的首段误判成 Claim Generation。
+            if (objectSegments.size() >= 2
+                    && objectSegments.get(0).matches(POSITIVE_INTEGER)
+                    && "objects".equals(objectSegments.get(1))) {
+                try {
+                    claimGeneration = Long.parseLong(objectSegments.get(0));
+                } catch (NumberFormatException exception) {
+                    throw new IllegalArgumentException("Physical object claim generation is out of range", exception);
+                }
+                objectSegments = objectSegments.subList(1, objectSegments.size());
+            }
         }
 
         return new ParsedLocation(uri.getRawAuthority(), attemptId, token, claimGeneration, objectSegments);

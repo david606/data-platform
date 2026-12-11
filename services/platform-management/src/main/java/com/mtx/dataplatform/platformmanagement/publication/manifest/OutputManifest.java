@@ -17,9 +17,13 @@ public record OutputManifest(
         String taskId,
         String attemptId,
         long fencingToken,
+        Long claimGeneration,
         List<Member> members
 ) {
     public OutputManifest {
+        if (claimGeneration != null && claimGeneration < 1) {
+            throw new IllegalArgumentException("claimGeneration must be positive when present");
+        }
         members = List.copyOf(members);
     }
 

@@ -92,13 +92,23 @@ class LocalFileOutputManifestStoreTest {
         LocalFileOutputManifestStore store = new LocalFileOutputManifestStore(tempDir.toString());
         String locator = "localobject://task-1/attempt-1/7/part-0001.parquet";
 
-        assertThat(store.isAllowedForAttempt(locator, "task-1", "attempt-1", 7)).isTrue();
-        assertThat(store.isAllowedForAttempt(locator, "task-2", "attempt-1", 7)).isFalse();
-        assertThat(store.isAllowedForAttempt(locator, "task-1", "attempt-2", 7)).isFalse();
-        assertThat(store.isAllowedForAttempt(locator, "task-1", "attempt-1", 8)).isFalse();
-        assertThat(store.isAllowedForAttempt("https://example.com/object", "task-1", "attempt-1", 7)).isFalse();
+        assertThat(store.isAllowedForAttempt(locator, "task-1", "attempt-1", 7, null)).isTrue();
+        assertThat(store.isAllowedForAttempt(locator, "task-1", "attempt-1", 7, 3L)).isFalse();
         assertThat(store.isAllowedForAttempt(
-                "localobject://task-1/attempt-1/7/../other.parquet", "task-1", "attempt-1", 7
+                "localobject://task-1/attempt-1/7/3/objects/output.json", "task-1", "attempt-1", 7, 3L
+        )).isTrue();
+        assertThat(store.isAllowedForAttempt(
+                "localobject://task-1/attempt-1/7/4/objects/output.json", "task-1", "attempt-1", 7, 3L
+        )).isFalse();
+        assertThat(store.isAllowedForAttempt(
+                "localobject://task-1/attempt-1/7/3/objects/output.json", "task-1", "attempt-1", 7, null
+        )).isFalse();
+        assertThat(store.isAllowedForAttempt(locator, "task-2", "attempt-1", 7, null)).isFalse();
+        assertThat(store.isAllowedForAttempt(locator, "task-1", "attempt-2", 7, null)).isFalse();
+        assertThat(store.isAllowedForAttempt(locator, "task-1", "attempt-1", 8, null)).isFalse();
+        assertThat(store.isAllowedForAttempt("https://example.com/object", "task-1", "attempt-1", 7, null)).isFalse();
+        assertThat(store.isAllowedForAttempt(
+                "localobject://task-1/attempt-1/7/../other.parquet", "task-1", "attempt-1", 7, null
         )).isFalse();
     }
 

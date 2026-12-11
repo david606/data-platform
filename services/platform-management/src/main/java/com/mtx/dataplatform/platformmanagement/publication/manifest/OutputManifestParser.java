@@ -87,6 +87,7 @@ public final class OutputManifestParser {
         String taskId = requiredText(root, "taskId", 64);
         String attemptId = requiredText(root, "attemptId", 64);
         long fencingToken = requiredNonNegativeLong(root, "fencingToken", false);
+        Long claimGeneration = optionalPositiveLong(root, "claimGeneration");
 
         if (fencingToken == 0) {
             throw invalid("fencingToken must be positive");
@@ -124,7 +125,7 @@ public final class OutputManifestParser {
             Long byteSize = optionalNonNegativeLong(memberNode, "byteSize");
 
             if (!physicalLocatorValidator.isAllowedForAttempt(
-                    physicalLocator, taskId, attemptId, fencingToken
+                    physicalLocator, taskId, attemptId, fencingToken, claimGeneration
             )) {
                 throw new OutputManifestParseException(
                         "physicalLocator is not allowed for the fixed Attempt: " + objectKey
@@ -145,7 +146,7 @@ public final class OutputManifestParser {
         }
 
         return new OutputManifest(
-                manifestId, manifestVersion, taskId, attemptId, fencingToken, members
+                manifestId, manifestVersion, taskId, attemptId, fencingToken, claimGeneration, members
         );
     }
 
@@ -231,6 +232,21 @@ public final class OutputManifestParser {
             throw invalid(field + (allowZero ? " must not be negative" : " must be positive"));
         }
         return number;
+    }
+
+    /**
+     * <pre>
+     * 读取可选正整数 Claim Generation
+     * 用途：兼容早期没有 Claim Generation 的 Manifest，同时严格拒绝零、负数、字符串及溢出值。
+     * 缺失或显式 null 表示旧版无代次格式；一旦提供，必须是正整数。
+     * </pre>
+     */
+    private Long optionalPositiveLong(JsonNode object, String field) {
+        JsonNode value = object.get(field);
+        if (value == null || value.isNull()) {
+            return null;
+        }
+        return requiredNonNegativeLong(object, field, false);
     }
 
     /**

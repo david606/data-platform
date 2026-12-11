@@ -45,8 +45,11 @@ class OutputManifestParserTest {
             """;
 
     private final OutputManifestParser parser = new OutputManifestParser(
-            (locator, taskId, attemptId, fencingToken) ->
-                    locator.startsWith("teststore://" + taskId + "/" + attemptId + "/" + fencingToken + "/")
+            (locator, taskId, attemptId, fencingToken, claimGeneration) -> {
+                String prefix = "teststore://" + taskId + "/" + attemptId + "/" + fencingToken + "/";
+                String expectedPrefix = claimGeneration == null ? prefix : prefix + claimGeneration + "/";
+                return locator.startsWith(expectedPrefix);
+            }
     );
 
     @Test
@@ -60,6 +63,7 @@ class OutputManifestParserTest {
         assertThat(manifest.taskId()).isEqualTo("task-1");
         assertThat(manifest.attemptId()).isEqualTo("attempt-1");
         assertThat(manifest.fencingToken()).isEqualTo(7);
+        assertThat(manifest.claimGeneration()).isNull();
         assertThat(manifest.members()).hasSize(1);
         assertThat(manifest.members().getFirst().objectKind()).isEqualTo(OutputManifest.ObjectKind.TABLE);
         assertThat(manifest.members().getFirst().schemaDigest())
@@ -67,6 +71,46 @@ class OutputManifestParserTest {
         assertThat(manifest.members().getFirst().rowCount()).isEqualTo(12L);
         assertThat(manifest.members().getFirst().byteSize()).isEqualTo(4096L);
         assertThat(new String(raw, StandardCharsets.UTF_8)).isEqualTo(VALID_MANIFEST);
+    }
+
+    @Test
+    void shouldParseClaimGenerationAndRequireMatchingPhysicalNamespace() {
+        String claimManifest = VALID_MANIFEST
+                .replace("\"fencingToken\": 7,", "\"fencingToken\": 7,\n  \"claimGeneration\": 3,")
+                .replace("teststore://task-1/attempt-1/7/orders",
+                        "teststore://task-1/attempt-1/7/3/orders");
+
+        OutputManifest manifest = parser.parse(
+                claimManifest.getBytes(StandardCharsets.UTF_8), IDENTITY
+        );
+
+        assertThat(manifest.claimGeneration()).isEqualTo(3L);
+    }
+
+    @Test
+    void shouldRejectClaimGenerationThatDoesNotMatchPhysicalNamespace() {
+        String wrongGeneration = VALID_MANIFEST
+                .replace("\"fencingToken\": 7,", "\"fencingToken\": 7,\n  \"claimGeneration\": 3,")
+                .replace("teststore://task-1/attempt-1/7/orders",
+                        "teststore://task-1/attempt-1/7/4/orders");
+
+        assertThatThrownBy(() -> parser.parse(
+                wrongGeneration.getBytes(StandardCharsets.UTF_8), IDENTITY
+        )).isInstanceOf(OutputManifestParser.OutputManifestParseException.class)
+                .hasMessageContaining("physicalLocator is not allowed");
+    }
+
+    @Test
+    void shouldRejectInvalidClaimGenerationValues() {
+        for (String value : new String[]{"0", "-1", "\"3\"", "1.5", "9223372036854775808"}) {
+            String invalid = VALID_MANIFEST.replace(
+                    "\"fencingToken\": 7,", "\"fencingToken\": 7,\n  \"claimGeneration\": " + value + ","
+            );
+            assertThatThrownBy(() -> parser.parse(
+                    invalid.getBytes(StandardCharsets.UTF_8), IDENTITY
+            )).isInstanceOf(OutputManifestParser.OutputManifestParseException.class)
+                    .hasMessageContaining("claimGeneration");
+        }
     }
 
     @Test
