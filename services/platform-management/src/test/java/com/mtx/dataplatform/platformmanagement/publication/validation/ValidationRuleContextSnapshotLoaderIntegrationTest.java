@@ -70,8 +70,8 @@ class ValidationRuleContextSnapshotLoaderIntegrationTest {
         jdbcTemplate.update("""
                 INSERT INTO dataset_output_manifest (
                     manifest_id, write_intent_id, manifest_ref, manifest_digest,
-                    manifest_schema_version, member_count, registered_at
-                ) VALUES (?, ?, ?, UNHEX(?), 'manifest-schema-v1', 1, UTC_TIMESTAMP(6))
+                    manifest_schema_version, claim_generation, member_count, registered_at
+                ) VALUES (?, ?, ?, UNHEX(?), 'manifest-schema-v1', 3, 1, UTC_TIMESTAMP(6))
                 """,
                 manifestId, intentId, "manifest://worker/" + suffix, "d".repeat(64)
         );
@@ -136,7 +136,8 @@ class ValidationRuleContextSnapshotLoaderIntegrationTest {
                 });
         assertThat(snapshot.context().attributes())
                 .containsEntry("manifestSchemaVersion", "manifest-schema-v1")
-                .containsEntry("manifestMemberCount", "1");
+                .containsEntry("manifestMemberCount", "1")
+                .containsEntry("claimGeneration", "3");
         assertThat(snapshot.ruleDefinitions()).containsExactly(
                 new ValidationRuleSetRegistryService.RuleDefinition("row-count", "2", false),
                 new ValidationRuleSetRegistryService.RuleDefinition("schema-valid", "1", true)

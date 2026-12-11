@@ -181,6 +181,26 @@ class ManifestRegistrationIntegrationTest {
     }
 
     @Test
+    void shouldPersistResolverBoundClaimGenerationForValidationSnapshot() {
+        String generationBody = body
+                .replace("\\\"fencingToken\\\": 1,", "\\\"fencingToken\\\": 1,\\n  \\\"claimGeneration\\\": 3,")
+                .replace("teststore://" + intentCommand.taskId() + "/" + intentCommand.attemptId() + "/1/orders",
+                        "teststore://" + intentCommand.taskId() + "/" + intentCommand.attemptId() + "/1/3/orders");
+        when(manifestResolver.resolve(manifestRef)).thenReturn(new ResolvedOutputManifest(
+                generationBody.getBytes(StandardCharsets.UTF_8), "generation-17", 3L
+        ));
+        ManifestRegistrationService.RegisterManifestCommand command = registrationCommand(sha256(generationBody));
+
+        ManifestRegistrationService.ManifestRegistrationResult first = registrationService.register(command);
+        ManifestRegistrationService.ManifestRegistrationResult repeated = registrationService.register(command);
+
+        assertThat(repeated).isEqualTo(first);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT claim_generation FROM dataset_output_manifest WHERE write_intent_id = ?",
+                Long.class, writeIntentId
+        )).isEqualTo(3L);
+    }
+    @Test
     void shouldRejectManifestBodyGenerationDifferentFromResolvedManifestReference() {
         String generationThreeBody = body
                 .replace("\"fencingToken\": 1,", "\"fencingToken\": 1,\n  \"claimGeneration\": 3,")
