@@ -5,6 +5,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
@@ -255,6 +256,29 @@ class DatasetPublicationPreparationServiceIntegrationTest {
                 .isEqualTo("READY_TO_PUBLISH");
         assertThat(jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM dataset_publication WHERE write_intent_id = ?
+                """, Integer.class, intentId)).isZero();
+    }
+
+    @Test
+    void shouldRollbackCandidateVersionPublicationAndIntentWhenAuditInsertFails() {
+        jdbcTemplate.update("""
+                INSERT INTO dataset_publication_state_transition (
+                    transition_id, aggregate_type, aggregate_id, transition_no,
+                    from_state, to_state, reason_code, actor_id, occurred_at
+                ) VALUES (?, 'WRITE_INTENT', ?, 4, 'READY_TO_PUBLISH', 'CONFLICTED',
+                          'test-collision', 'preparation-test', UTC_TIMESTAMP(6))
+                """, datasetId + "-audit-collision", intentId);
+
+        assertThatThrownBy(() -> preparationService.prepare(intentId, "preparation-test"))
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        assertThat(status("dataset_write_intent", "write_intent_id", intentId))
+                .isEqualTo("READY_TO_PUBLISH");
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM dataset_publication WHERE write_intent_id = ?
+                """, Integer.class, intentId)).isZero();
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM dataset_version WHERE write_intent_id = ?
                 """, Integer.class, intentId)).isZero();
     }
 

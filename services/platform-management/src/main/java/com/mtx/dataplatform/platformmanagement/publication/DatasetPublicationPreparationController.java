@@ -45,6 +45,12 @@ public class DatasetPublicationPreparationController {
                 .body(new ApiError("INVALID_PUBLICATION_PREPARATION", exception.getMessage()));
     }
 
+    @ExceptionHandler(IllegalStateException.class)
+    public ResponseEntity<ApiError> handlePreparationConflict(IllegalStateException exception) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(new ApiError("PUBLICATION_PRECONDITION_FAILED", exception.getMessage()));
+    }
+
     public record PreparePublicationRequest(String actorId) { }
 
     public record ApiError(String code, String message) { }
