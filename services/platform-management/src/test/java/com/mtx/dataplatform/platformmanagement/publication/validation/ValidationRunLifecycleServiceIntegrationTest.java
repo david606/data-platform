@@ -154,6 +154,40 @@ class ValidationRunLifecycleServiceIntegrationTest {
     }
 
     @Test
+    void shouldRenewLeaseOnlyWhileCurrentExecutionTokenIsUnexpired() {
+        ValidationRunLifecycleService.ValidationRunStarted started = service.start(command());
+
+        ValidationRunLifecycleService.ValidationRunLeaseRenewed renewed = service.renewLease(
+                new ValidationRunLifecycleService.RenewValidationRunLeaseCommand(
+                        started.validationRunId(), started.executionToken(), Duration.ofMinutes(3)
+                )
+        );
+
+        assertThat(renewed.leaseExpiresAt()).isAfter(
+                jdbcTemplate.queryForObject("""
+                        SELECT started_at FROM dataset_validation_run WHERE validation_run_id = ?
+                        """, java.time.LocalDateTime.class, started.validationRunId())
+        );
+        assertThatThrownBy(() -> service.renewLease(
+                new ValidationRunLifecycleService.RenewValidationRunLeaseCommand(
+                        started.validationRunId(), "stale-execution-token", Duration.ofMinutes(3)
+                )
+        )).isInstanceOf(ValidationRunCompletionService.ValidationExecutionFencedException.class);
+
+        jdbcTemplate.update("""
+                UPDATE dataset_validation_run
+                SET lease_expires_at = DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 1 SECOND)
+                WHERE validation_run_id = ?
+                """, started.validationRunId());
+        assertThatThrownBy(() -> service.renewLease(
+                new ValidationRunLifecycleService.RenewValidationRunLeaseCommand(
+                        started.validationRunId(), started.executionToken(), Duration.ofMinutes(3)
+                )
+        )).isInstanceOf(ValidationRunCompletionService.ValidationExecutionFencedException.class);
+        assertThat(service.recoverExpiredRuns(10, "validation-recovery")).isEqualTo(1);
+    }
+
+    @Test
     void shouldRecoverExpiredRunAsIndeterminateAndReturnIntentToOutputRegistered() {
         ValidationRunLifecycleService.ValidationRunStarted started = service.start(command());
         jdbcTemplate.update("""

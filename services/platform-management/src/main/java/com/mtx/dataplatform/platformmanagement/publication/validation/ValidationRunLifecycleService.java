@@ -167,6 +167,90 @@ public class ValidationRunLifecycleService {
     }
 
     /**
+     * 续租当前 Validation Run。续租只允许原执行令牌在租约尚未过期时进行；
+     * 过期令牌不能复活，避免与到期恢复流程争夺执行权。
+     */
+    public ValidationRunLeaseRenewed renewLease(RenewValidationRunLeaseCommand command) {
+        Objects.requireNonNull(command, "command");
+        requireText(command.validationRunId(), "validationRunId");
+        requireText(command.executionToken(), "executionToken");
+        Objects.requireNonNull(command.leaseDuration(), "leaseDuration");
+        if (command.leaseDuration().isNegative()
+                || command.leaseDuration().isZero()
+                || command.leaseDuration().toNanos() < 1_000L) {
+            throw new IllegalArgumentException("leaseDuration must be at least one microsecond");
+        }
+        long leaseMicros = command.leaseDuration().toNanos() / 1_000L;
+
+        ValidationRunLeaseRenewed renewed = transactionTemplate.execute(status -> {
+            RunLeaseSnapshot run = jdbcTemplate.query("""
+                    SELECT validation_run_id, write_intent_id, run_status, execution_token,
+                           lease_expires_at
+                    FROM dataset_validation_run
+                    WHERE validation_run_id = ?
+                    FOR UPDATE
+                    """,
+                    (rs, rowNum) -> new RunLeaseSnapshot(
+                            rs.getString("validation_run_id"),
+                            rs.getString("write_intent_id"),
+                            rs.getString("run_status"),
+                            rs.getString("execution_token"),
+                            rs.getTimestamp("lease_expires_at") == null
+                                    ? null : rs.getTimestamp("lease_expires_at").toLocalDateTime()
+                    ),
+                    command.validationRunId()
+            ).stream().findFirst().orElseThrow(
+                    () -> new ValidationRunNotFoundException(command.validationRunId())
+            );
+
+            if (!RUNNING.equals(run.runStatus())
+                    || !command.executionToken().equals(run.executionToken())
+                    || run.leaseExpiresAt() == null) {
+                throw new ValidationExecutionFencedException(command.validationRunId());
+            }
+
+            IntentSnapshot intent = jdbcTemplate.query("""
+                    SELECT write_intent_id, status, state_revision, contract_version
+                    FROM dataset_write_intent
+                    WHERE write_intent_id = ?
+                    FOR UPDATE
+                    """,
+                    (rs, rowNum) -> new IntentSnapshot(
+                            rs.getString("write_intent_id"),
+                            rs.getString("status"),
+                            rs.getLong("state_revision"),
+                            rs.getString("contract_version")
+                    ),
+                    run.writeIntentId()
+            ).stream().findFirst().orElseThrow(
+                    () -> new IllegalStateException("Validation Run references a missing Write Intent")
+            );
+            if (!VALIDATING.equals(intent.status())) {
+                throw new ValidationIntentStateConflictException(intent.writeIntentId(), intent.status());
+            }
+
+            int updated = jdbcTemplate.update("""
+                    UPDATE dataset_validation_run
+                    SET lease_expires_at = DATE_ADD(UTC_TIMESTAMP(6), INTERVAL ? MICROSECOND)
+                    WHERE validation_run_id = ? AND run_status = 'RUNNING'
+                      AND execution_token = ? AND lease_expires_at > UTC_TIMESTAMP(6)
+                    """,
+                    leaseMicros, command.validationRunId(), command.executionToken()
+            );
+            if (updated != 1) {
+                throw new ValidationExecutionFencedException(command.validationRunId());
+            }
+
+            LocalDateTime expiresAt = jdbcTemplate.queryForObject("""
+                    SELECT lease_expires_at FROM dataset_validation_run
+                    WHERE validation_run_id = ?
+                    """, LocalDateTime.class, command.validationRunId());
+            return new ValidationRunLeaseRenewed(command.validationRunId(), expiresAt);
+        });
+        return Objects.requireNonNull(renewed, "Validation Run lease renewal transaction returned no result");
+    }
+
+    /**
      * 将到期的 RUNNING Run 完成为 INDETERMINATE，并将对应 Intent 退回 OUTPUT_REGISTERED。
      * 使用短事务、行锁和 SKIP LOCKED，允许多个恢复实例并行扫描而不重复处理同一 Run。
      */
@@ -309,6 +393,12 @@ public class ValidationRunLifecycleService {
         return UUID.randomUUID().toString().replace("-", "");
     }
 
+    public record RenewValidationRunLeaseCommand(
+            String validationRunId, String executionToken, Duration leaseDuration
+    ) { }
+
+    public record ValidationRunLeaseRenewed(String validationRunId, LocalDateTime leaseExpiresAt) { }
+
     public record StartValidationRunCommand(
             String writeIntentId,
             String ruleSetId,
@@ -328,6 +418,10 @@ public class ValidationRunLifecycleService {
             LocalDateTime startedAt
     ) { }
 
+    private record RunLeaseSnapshot(
+            String validationRunId, String writeIntentId, String runStatus,
+            String executionToken, LocalDateTime leaseExpiresAt
+    ) { }
     private record IntentSnapshot(String writeIntentId, String status, long stateRevision, String contractVersion) { }
     private record ManifestSnapshot(String manifestId, byte[] manifestDigest) { }
     private record ExpiredRun(String validationRunId, String writeIntentId, String executionToken) { }
