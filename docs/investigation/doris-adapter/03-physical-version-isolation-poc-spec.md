@@ -1,0 +1,236 @@
+# Doris 物理版本隔离 POC 规格
+
+> 文档类型：V2 工程实施前 POC 规格
+> 状态：Proposed / Not Executed；不是 ADR，不代表目标 Doris 已验证
+> 日期：2026-12-11
+> 前置调查：`01-stream-load-and-publication-boundary.md`、`02-physical-version-isolation-options.md`
+
+## 1. POC 目标
+
+本 POC 只验证物理模型是否能满足 Dataset Version 的隔离与不可变发布契约，不测生产容量，不连接生产集群，不使用旧系统业务表。
+
+验证两个互补的数据语义：
+
+- **订单事件明细（append-only）**：每条订单事件必须保留，不允许 Doris 去重或聚合。
+- **订单当前状态（mutable-by-business-key）**：同一订单在候选版本构建期间允许按业务主键更新，但已发布版本必须冻结。
+
+POC 最重要的判定不是单条 SQL 是否能运行，而是：一个 Dataset Version 在发布后能否代表一份不可变、可重复读取、不会被后续版本写入改变的完整逻辑内容。
+
+## 2. 首要待验证问题：Dataset Version 是完整快照还是增量片段
+
+当前 Publication 契约把 Dataset Version 定义为不可变内容版本，Data Service 按一个 Published Pointer 解析一个 Dataset Version；但当前 Manifest 契约尚未明确一个版本是否必须物理包含完整 Dataset，还是允许引用多个历史不可变成员形成逻辑快照。
+
+这对两类数据尤其关键：
+
+1. 对追加型订单事件，如果每个新版本只写新增事件，那么新版本本身并不是完整数据集。若 Reader 只读取当前版本行，历史事件将不可见。
+2. 对订单当前状态，如果同一共享 Unique Key 表直接更新已发布版本中的行，旧 Dataset Version 的内容会被改变，违反不可变版本要求。
+
+POC 必须分别验证以下两种语义，不得混为一谈：
+
+- **完整快照模式**：每个 Dataset Version 对应完整可读的数据集；新版本可能复制/重建全部逻辑数据。模型直观，但写放大和存储成本可能较高。
+- **不可变片段组合模式**：每个 Dataset Version 的 Manifest 引用一个确定的不可变成员集合（可含此前版本已产生且仍保留的片段），Reader 根据固定 Manifest 读取该集合。该模式需要明确成员复用授权、快照成员集合、删除/更正语义、查询合并规则和引用保留机制；当前代码/契约尚不能视为已支持。
+
+**POC 初始测试以完整快照模式为基准。** 片段组合只做设计评估，不擅自扩展现有 Manifest 语义。若完整快照成本不可接受，必须另立 ADR/契约变更后再实现增量片段模式。
+
+## 3. POC 数据模型 A：订单事件明细（Duplicate Key）
+
+### 3.1 业务语义
+
+每一行表示一条不可变订单事件，例如订单创建、支付确认、配送状态变化或退款事件。相同 `order_id` 可以出现多行；事件唯一性由上游稳定的 `event_id` 及来源身份表达，不依赖 Doris Duplicate Key 去重。
+
+建议逻辑列：
+
+| 列 | 类型建议 | 约束/用途 |
+|---|---|---|
+| `dataset_version_id` | VARCHAR | 平台注入的版本隔离列，非 Worker 可覆盖字段 |
+| `event_date` | DATE | 事件业务日期；用于时间过滤/候选分区键 |
+| `event_id` | VARCHAR | 上游事件稳定身份 |
+| `order_id` | VARCHAR | 订单业务标识 |
+| `store_id` | VARCHAR | 门店维度 |
+| `source_system` | VARCHAR | 来源系统 |
+| `event_type` | VARCHAR | 事件类型 |
+| `event_time` | DATETIME | 事件发生时间 |
+| `payload_digest` | CHAR/VARCHAR | 规范化事件内容摘要/审计辅助 |
+
+### 3.2 表模型与布局候选
+
+- 表模型：Duplicate Key；保留重复记录，不承担业务去重。
+- 排序 Key 候选：`(dataset_version_id, event_date, order_id, event_id)`。这是排序选择，不是唯一性约束。
+- 分区候选：按 `event_date` 做 RANGE 月分区；是否启用 Auto Partition 由目标版本兼容性及分区生命周期测试决定。
+- 分桶候选：按高基数且查询常用的 `order_id` 或 `event_id` HASH；通过 EXPLAIN 和负载样本比较，不在本规格预设桶数。
+- 版本列必须出现在每次写入记录中，Writer 对输入数据做列映射时注入固定版本值；拒绝输入数据携带同名冲突列。
+
+### 3.3 关键验证
+
+1. 同一 Dataset 的 V1、V2 有相同 `order_id`，但不同 `dataset_version_id`，两者均可独立查询。
+2. 同一事件重复输入是否按业务规则保留；Duplicate Key 不得被误认为幂等账本。
+3. V2 写入期间读取 V1，结果行数与摘要不变。
+4. Reader 缺少版本谓词时，查询构造层拒绝生成/执行 SQL。
+5. 事件日期跨月、迟到事件及分区不存在时，写入行为符合显式分区策略。
+6. 如果采用完整快照，V2 必须包含 V1 的历史事件加新增事件；只写增量后不能宣称 V2 是完整快照。
+
+## 4. POC 数据模型 B：订单当前状态（Unique Key）
+
+### 4.1 业务语义
+
+每一行表示一个订单在 Dataset Version 构建完成时的当前状态。构建候选版本时，同一订单可以出现多次更新，最终读取每个订单在该候选版本中的最后状态；但发布后该版本禁止继续写入。
+
+建议逻辑列：
+
+| 列 | 类型建议 | 约束/用途 |
+|---|---|---|
+| `dataset_version_id` | VARCHAR | 版本隔离列，必须属于 Unique Key |
+| `order_date` | DATE | 订单创建日期；若用作分区键，也必须属于 Unique Key |
+| `order_id` | VARCHAR | 订单业务主键 |
+| `store_id` | VARCHAR | 门店维度 |
+| `order_status` | VARCHAR | 当前订单状态 |
+| `paid_amount` | DECIMAL | 标准化金额 |
+| `source_updated_at` | DATETIME | 来源更新时间 |
+| `record_revision` | BIGINT | 来源或平台定义的单调修订序号，用于避免乱序覆盖 |
+
+### 4.2 表模型与布局候选
+
+- 表模型：Unique Key + Merge-on-Write，适合按业务主键更新的当前状态语义。
+- Unique Key 候选：`(dataset_version_id, order_id)`。
+- 如果按 `order_date` 分区，候选 Key 必须包含 `order_date`，例如 `(dataset_version_id, order_date, order_id)`；前提是订单日期不可变且它确实属于业务唯一身份。若该前提不成立，不得为分区而扭曲业务主键，应先评估不分区或其他布局。
+- 分桶候选：按 `order_id` 或 `(store_id, order_id)` HASH；以实际过滤与 JOIN 方式评估，桶数由 POC 数据量/BE 拓扑测算。
+- `dataset_version_id` 必须进入 Unique Key，否则不同版本相同 `order_id` 的写入会互相覆盖。
+- `record_revision` 的乱序防护语义必须通过目标 Doris 版本支持的写入机制验证；不能假设简单的 Stream Load 会自动按该列选择最大修订值。若无法证明乱序安全，Writer 必须在写入前按固定输入快照排序/归并，或拒绝不确定输入。
+
+### 4.3 发布冻结规则
+
+- 候选版本写入期间允许对该版本进行 UPSERT。
+- 在物理验证和 Publication 准备前，Writer 必须关闭该版本的写入窗口，并记录最终 Load/写入账本。
+- Dataset Version 进入 READY_TO_PUBLISH 之前，验证器要证明该版本已停止写入，且所有必需 Load 均达到可查询状态。
+- Dataset Version 发布后，不允许再对该版本执行 UPSERT、DELETE、覆盖式 Stream Load 或改变其 Schema/物理成员。
+- 新版本必须使用新的 `dataset_version_id`。如果 V2 是完整快照，则需要把仍有效订单状态完整物化到 V2，而不是只写本轮变更。
+- 若未来需要“发布后持续更新的当前状态表”，它不符合本期不可变 Dataset Version 语义，必须另设在线状态服务或版本化快照/片段协议，不能复用已发布版本表。
+
+### 4.4 关键验证
+
+1. 同一版本内相同业务主键的连续 UPSERT 产生预期最终状态。
+2. 相同订单在 V1、V2 同时存在且互不覆盖。
+3. V1 发布后尝试写入 V1 必须被控制面/Writer 拒绝；不能只依赖调用方约定。
+4. 同一版本写入乱序时，较旧 revision 不得覆盖较新 revision；若目标引擎/写入协议不能提供证明，必须在 Adapter 侧预处理或拒绝。
+5. 分区键属于 Unique Key 的约束得到目标 Doris 版本验证。
+6. 对 V2 完整快照进行读取时，不得遗漏 V1 中仍有效但本轮没有变化的订单。
+
+## 5. SQL/查询契约（逻辑示例，不是可执行 DDL）
+
+以下仅展示必须成立的逻辑条件，不冻结字段长度、索引、分区语法、Bucket 数或 Doris Properties。
+
+### 5.1 写入目标解析
+
+Writer 不接受外部传入的 Database/Table/Partition/列清单。它接收 Dataset/Version/Intent/Attempt 身份，向受信任的目标解析器请求已登记的目标描述。目标解析器返回：
+
+- Doris Cluster Identity；
+- Catalog/Database/Table；
+- Schema Generation/Digest；
+- Dataset Version ID；
+- 允许写入的列映射和版本列注入规则；
+- 写入状态/关闭状态；
+- 固定的 Load Label 命名空间与幂等请求身份。
+
+同一个物理写入请求的所有重试必须先查 V2 持久化写入账本，不得仅依赖 Doris Label 的短期去重窗口。
+
+### 5.2 Reader 查询约束
+
+事件明细：
+
+```sql
+SELECT event_date, event_id, order_id, store_id, event_type, event_time
+FROM <server-resolved-table>
+WHERE dataset_version_id = ?
+  AND event_date >= ?
+  AND event_date < ?;
+```
+
+订单状态：
+
+```sql
+SELECT order_date, order_id, store_id, order_status, paid_amount
+FROM <server-resolved-table>
+WHERE dataset_version_id = ?
+  AND order_date >= ?
+  AND order_date < ?;
+```
+
+- 版本参数来自 Published Dataset Snapshot，不来自客户端输入。
+- 表标识符来自服务端登记的 Manifest/Schema 映射；SQL 参数只能绑定值，不能将客户端字符串拼接为表名。
+- JOIN、子查询、CTE 和多成员读取中的每个物理输入都必须绑定同一 Snapshot 中对应的版本成员。
+- 单次查询启动后固定 Snapshot；Pointer 后续变化不改变当前查询版本。
+- 查询构造器必须拒绝缺失/冲突的版本约束，不能通过默认值补齐。
+
+## 6. 物理成员和 Manifest 证据
+
+每个成员至少应能证明：
+
+- 逻辑 Dataset/对象 ID 与 Dataset Version 的映射；
+- Doris Cluster/Database/Table/Partition 身份；
+- Schema Generation 和 Schema Digest；
+- Dataset Version ID 与物理行版本隔离方式；
+- 每个 Load 的 Label、TxnId、请求摘要、响应状态及总/加载/过滤行数；
+- 最终可查询状态证据；
+- Row Count、Byte Size 以及内容摘要的计算口径；
+- Task/Attempt/Fencing Token/Claim Generation/Write Intent 身份绑定；
+- 候选版本写入已封闭的证据。
+
+源文件 SHA-256 不等于 Doris 表逻辑行内容摘要。POC 必须选定可重复的行规范化规则（列顺序、NULL、Decimal、时间时区、字符编码、排序和重复行处理），否则不能宣称已验证内容摘要。
+
+## 7. POC 测试用例与通过标准
+
+| ID | 场景 | 通过标准 |
+|---|---|---|
+| POC-01 | 事件明细 V1/V2 相同订单 ID | 两个版本均可独立完整读取 |
+| POC-02 | 事件明细重复 event_id | 结果符合明确的上游去重策略，不误用 Duplicate Key 去重 |
+| POC-03 | 事件明细 V2 仅写增量 | 若被标为完整快照必须失败；不能漏掉历史事件 |
+| POC-04 | 订单状态同版本多次 UPSERT | 候选版本返回预期最终状态 |
+| POC-05 | 订单状态 V1/V2 相同 order_id | 两版本值互不覆盖 |
+| POC-06 | 发布后继续写 V1 | Adapter/控制面拒绝写入，V1 查询结果保持不变 |
+| POC-07 | UPSERT 乱序 | 旧 revision 不得覆盖新 revision，或系统明确拒绝不确定批次 |
+| POC-08 | Unique Key + 分区键 | 目标 Doris 构建验证 Key/Partition 约束 |
+| POC-09 | Reader 缺少版本谓词 | 查询构造器在发送 SQL 前拒绝 |
+| POC-10 | JOIN/CTE/子查询 | 每个物理输入绑定同一 Snapshot 的正确版本 |
+| POC-11 | V2 写入期间读取 V1 | V1 行数和规范化摘要保持不变 |
+| POC-12 | 多成员部分 Load 成功 | 整个 Dataset Version 不可进入 READY_TO_PUBLISH |
+| POC-13 | Pointer CAS 冲突 | 候选版本仍不可见，前一 Pointer 保持有效 |
+| POC-14 | 长查询跨 Pointer 切换 | 当前查询继续读取启动时固定的版本 |
+| POC-15 | Schema 兼容/不兼容演进 | 兼容版本按 Generation 规则读取，不兼容版本使用新 Generation |
+| POC-16 | 多版本保留/清理 | 不删除当前 Pointer、回滚保留版本或运行查询引用的物理成员 |
+
+所有用例至少记录：Doris 精确版本/build、部署形态、DDL、样本数据规模、请求参数、响应证据、查询结果、EXPLAIN、执行时间和结论。只在开发者本机 Mock 或 H2 上通过，不算 Doris POC 通过。
+
+## 8. 测试环境与样本规模
+
+- 使用隔离的 Doris 测试集群/命名空间和 V2 专用账号。
+- 不连接生产集群，不使用旧系统数据库、账号或表。
+- 样本数据先使用可复现的小数据集验证正确性，再按容量计划逐步扩大；不在缺少集群拓扑时预设固定桶数。
+- 至少构造两个 Dataset Version、两个 Attempt、一个 Pointer 冲突、一个部分成员失败和一个跨 Pointer 切换长查询。
+- 测试结束保留 DDL、数据生成种子、Manifest 样例、Load 账本、EXPLAIN、查询输出和清理审计。
+
+## 9. 决策门槛
+
+POC 结束后按以下规则形成决策建议：
+
+1. 如果共享表 + 版本列无法证明所有查询路径强制过滤，或发布后版本仍可被后续写入修改，则该方案不通过；该 Dataset 采用独立物理表，或先补足查询治理/写入封闭能力。
+2. 如果完整快照模式在目标数据量下的写放大/存储成本不可接受，暂停 Doris Writer 实施，先设计不可变片段组合协议并更新 Manifest、Snapshot 和 Reader 契约。
+3. 如果 Unique Key 需要把不稳定字段加入 Key 才能满足分区约束，不得牺牲业务唯一性；评估不分区或改用独立物理表。
+4. 如果多成员写入无法在 Publication 前证明全部可查询，则不得进入 READY_TO_PUBLISH。
+5. 只有 POC 证据完整、设计决策获批准后，才能将 Doris Writer/Verifier/Reader 的实现拆分为代码任务。
+
+## 10. 官方依据
+
+- Apache Doris 4.x [Duplicate Key Model](https://doris.apache.org/docs/4.x/table-design/data-model/duplicate/)：追加保留语义。
+- Apache Doris 4.x [Unique Key Model](https://doris.apache.org/docs/4.x/table-design/data-model/unique/)：主键更新语义、Merge-on-Write 和分区键必须属于 Key 列的约束。
+- Apache Doris 4.x [Partitioning and Bucketing](https://doris.apache.org/docs/4.x/key-features/partitioning-and-bucketing/)：分区裁剪、Bucket/Tablet 与布局选择。
+- Apache Doris 4.x [Table Design POC Guide](https://doris.apache.org/docs/4.x/getting-started/before-you-start-the-poc/)：模型、排序、分区、分桶与数据导入验证。
+- V2 物理版本隔离方案比较：[`02-physical-version-isolation-options.md`](02-physical-version-isolation-options.md)
+- V2 发布契约：[`06-dataset-publication-control-contract.md`](../../architecture/06-dataset-publication-control-contract.md)
+
+## 11. 本轮状态
+
+- 已形成两个数据语义的 POC 规格。
+- 已明确 Dataset Version 完整快照与增量片段组合之间的关键契约缺口。
+- 未执行 Doris SQL、DDL、Stream Load 或生产连接。
+- 未冻结表名、列类型长度、分区周期、Bucket 数、Key 模型最终定义或版本隔离 ADR。
+- 下一步应先评审“完整快照 vs 不可变片段组合”的产品/数据契约，再在隔离 Doris 测试环境执行 POC。
