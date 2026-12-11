@@ -304,9 +304,7 @@ class DatasetPublicationPreparationServiceIntegrationTest {
 
     @Test
     void shouldResolveOnlyTheCommittedPublishedVersionAndItsManifestMembers() {
-        var prepared = preparationService.prepare(new DatasetPublicationPreparationService.PreparePublicationCommand(
-                intentId, "publication-read-resolution-test", "publication-read-resolution-correlation"
-        ));
+        var prepared = preparationService.prepare(intentId, "publication-read-resolution-test");
         publicationService.publish(prepared.publicationId());
 
         var snapshot = publishedDatasetResolver.resolve(datasetId);
