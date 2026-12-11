@@ -1,12 +1,12 @@
 # Dataset Publication Control 接口与状态机契约 V1.4
 
 > 文档类型：架构接口契约提议  
-> 状态：Proposed（待评审；未实现）  
+> 状态：Proposed（ADR-0005 尚未批准）；工程实现：控制面主链路已部分实现并通过 CI，Doris 物理链路与恢复能力未完成  
 > 适用工程：`david606/data-platform`  
 > 上位依据：[应用架构](02-application-architecture.md)、[数据写入与数据集发布架构专项](05-data-write-and-publication.md)  
 > 相关决策：[ADR-0004：任务执行权与结果裁决](../decisions/ADR-0004-task-execution-authority-and-result-fencing.md)、[ADR-0005：数据集写入与发布协议](../decisions/ADR-0005-dataset-write-and-publication-protocol.md)
 
-本文把 Dataset Publication Control 的逻辑状态、状态迁移、内部接口和并发语义收敛为可实现契约。它不代表接口、数据库表、事件或 Doris Adapter 已经实现，也不替代 ADR-0005 的批准。
+本文定义 Dataset Publication Control 的逻辑状态、状态迁移、内部接口和并发语义。当前分支已实现部分控制面代码与 MySQL 集成测试；文中仍有未实现的能力，不得据此认定 ADR-0005 已获批准或 Doris 物理发布链路已验收。
 
 ## 1. 设计边界
 
@@ -461,27 +461,29 @@ PREPARED 记录必须可恢复：进程重启后按 publicationId 查询其状�
 
 ## 12. 当前工程证据与实施前置项
 
-截至本分支静态检查：
+截至 2026-12-11，本分支的工程证据如下：
 
-1. deploy/compose/compose.infrastructure.yaml 已定义 MySQL 8.0.46、命名持久化卷、健康检查和初始化脚本；CI 通过 COMPOSE_FILE 合并基础设施与应用 Compose，并检查数据库及三个应用账号。
-2. 本轮已为 Platform Management 增加独立 platform_management_db、platform_management_app、DataSource 和 Flyway 依赖；这只建立持久化连接基础，不代表发布控制业务表已迁移。init 脚本负责全新数据卷初始化，upgrade 脚本用于已有数据卷的显式幂等补齐。
-3. MySQL 初始化脚本通过环境变量注入账号密码，并限制为本地允许字符集；CI 使用一次性凭证验证账号连接。
-4. Redis、Doris 尚未加入当前开发 Compose；当前仓库没有在本专项证据中确认 Doris 精确目标版本或运行实例。
-5. Dataset Publication Control 的 V1 核心表、Write Intent 创建和 Published Pointer 最小发布接口已进入工程实现；Output Manifest V1 Parser、Resolver 端口及 Manifest Registration 服务/内部接口已提交代码，尚待本地 Maven 验证和集成验收。真实存储 Resolver 与 Attempt 物理定位策略尚未接入；Manifest Registration 默认关闭，启用时必须提供两项真实适配 Bean，否则应用装配失败。Doris Adapter、Validation、Dataset Version 创建和完整端到端发布仍未实现。
+1. Platform Management 已接入独立 MySQL Schema、DataSource 和 Flyway；`V1__create_dataset_publication_control_tables.sql` 建立九张 Publication Control 核心表。CI 使用真实 MySQL 启动服务并执行相关集成测试，不再将这些表描述为“尚未创建/未验证”。
+2. Write Intent 创建链路已实现：事务外向 Task Control 查询精确 Accepted Execution Result，校验成功结果后，在本地事务中锁定/初始化 Published Pointer、固定预期 Revision 与前一版本、创建 OPEN Intent 并写初始审计；相同幂等请求返回原 Intent。
+3. Output Manifest Parser、Resolver/Store 端口和 Manifest Registration 服务/内部接口已有实现及测试。生产存储 Resolver、Attempt 物理定位适配仍未形成真实 Doris/对象存储闭环；Manifest Registration 仍受显式配置和适配 Bean 条件约束。
+4. Validation 控制面已实现：Run 生命周期、执行租约、Spring 管理的 Heartbeat、过期恢复、固定 Context Snapshot、版本精确的 Rule SPI/Registry、规则执行协调与完成裁决。真实 MySQL 集成测试覆盖正常完成、租约续期、过期恢复、并发恢复和续租/恢复竞态。当前只有规则执行框架，尚不能据此声称业务质量规则集合已经齐备。
+5. Publication 控制面已实现 Preparation 与最终 Publish：Preparation 在同一事务创建 PREPARED Dataset Version/Publication 并将 Intent 推进 PUBLISHING；最终 Publish 通过 Pointer CAS，在同一事务更新 Pointer、Dataset Version、Publication、Intent 和审计。已覆盖幂等重试、事务回滚、同一 Publication 并发请求、不同 Publication 争抢同一 Pointer 的并发胜者/冲突者裁决。
+6. CI Run [48740713741](https://github.com/david606/data-platform/actions/runs/48740713741) 为 SUCCESS；`DatasetPublicationPreparationServiceIntegrationTest` 实际执行 11 项，0 failures、0 errors、0 skipped。该 Run 同时验证 Maven Reactor、Compose 构建、MySQL/Kafka、服务启动、Nacos 注册/注销及 Task Control → Worker Runtime 跨服务 Smoke。此证据不等同于 Doris 物理写入或查询可见性验收。
+7. 当前仍未完成：真实 Doris Adapter/Writer、物理暂存与不可变对象定位、Manifest 由真实 Writer 生成、Data Service 按 Published Pointer 固定 Dataset Version 查询、Publication PREPARED 崩溃恢复/对账、回滚 Publication、生产级权限/运维告警与 Doris 故障矩阵验证。Publication 代码当前不应被描述为覆盖了这些能力。
 
-因此下一阶段实施前置顺序为：
-1. 使用 Compose 显式 upgrade 脚本为已有 MySQL 数据卷补齐 U03 Schema/账号（全新数据卷由 init 脚本初始化）；由 CI 验证初始化和 upgrade 幂等性、账号连接及服务启动。
-2. 按本节逻辑表模型形成 Flyway 版本化 DDL，评审唯一约束、索引、CAS 事务与恢复行为。
-3. 建立可重复的 Doris 验证环境，先确认精确版本与拓扑，再执行 DORIS-01 至 DORIS-12。
-4. 验证通过后冻结 Doris 物理布局与 Data Service 版本解析契约，再进入发布控制业务代码实现。
+下一阶段建议顺序：
+1. 先完成 Publication 状态机与恢复语义的文档/实现差异核对，并补齐 PREPARED 恢复与历史 Publication 查询路径；不能把普通重复调用等同于完整崩溃恢复。
+2. 明确 Writer SPI 的输出契约、物理隔离与 Manifest 生成边界，再实现真实 Doris Adapter；不以 Mock 或 MySQL 测试替代 Doris 验证。
+3. 实现 Data Service 的 Published Pointer 解析和查询版本固定，形成从 Worker 输出到已发布数据可查询的真实闭环。
+4. 最后执行目标 Doris 版本/拓扑下的并发、可见性、故障恢复、回滚与清理验证，并据此评审 ADR-0005。
 
-以上是基于当前分支可见文件的静态核对；本轮未连接用户本地环境或生产数据库，没有执行 SQL、Compose、构建或测试。
+以上状态依据本分支代码与 CI Run 48740713741 核验；未连接用户本地环境或生产数据库。
 
 ## 13. 版本记录
 | V1.1 | Proposed / 未实现 | 增加 MySQL 逻辑持久化模型、事务边界、Doris 物理版本隔离候选与验证矩阵 |
 | V1.2 | Partially implemented | 接入 U03 独立 MySQL Schema/账号、DataSource、Flyway 与新旧数据卷初始化/升级路径 |
 | V1.3 | Implementation submitted / pending verification | Output Manifest V1 Parser、Manifest Registration 内部接口、事务内原子登记、不可变幂等和存储对象版本持久化 |
-| V1.4 | Proposed / state-machine alignment | 明确 OPEN 为唯一初始状态、Manifest 登记前置状态和唯一状态迁移表；READY_TO_PUBLISH 仅表示必需 Validation 通过 |
+| V1.4 | Proposed / state-machine alignment; control-plane implementation partially verified | 明确 OPEN 为唯一初始状态；当前分支已实现 Validation、Preparation、Publish 的主要控制面路径，真实 Doris Writer、查询解析与 PREPARED 恢复仍未完成 |
 
 
 | 版本 | 状态 | 说明 |

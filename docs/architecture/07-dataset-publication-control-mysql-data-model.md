@@ -1,13 +1,13 @@
 # Dataset Publication Control MySQL 数据模型详细设计 V1.3
 
 > 文档类型：架构数据模型设计提议  
-> 状态：Proposed（待评审；未冻结、未实施）  
+> 状态：Proposed（数据模型与 ADR-0005 尚未冻结）；工程实现：九张核心表及部分事务服务已实现并经 CI 真实 MySQL 测试  
 > 适用工程：david606/data-platform  
 > 目标数据库：MySQL 8.0.46 / InnoDB  
 > 上位依据：[Dataset Publication Control 接口与状态机契约](06-dataset-publication-control-contract.md)、[数据写入与数据集发布架构专项](05-data-write-and-publication.md)  
 > 相关决策：[ADR-0004](../decisions/ADR-0004-task-execution-authority-and-result-fencing.md)、[ADR-0005](../decisions/ADR-0005-dataset-write-and-publication-protocol.md)
 
-本文将接口契约中的九张逻辑表细化为可评审的 MySQL 关系模型。字段、索引、约束和事务均为设计提议，不代表已创建 DDL、已批准 ADR 或已完成 Doris 验证。Write Intent 状态集合、迁移顺序与 reason code 以接口契约第 3.1、3.1.1 节为唯一权威；本文只说明状态字段持久化、事务和审计写入，不另行定义第二套状态机。正式 Flyway Migration 必须在本设计评审后另行生成并验证。
+本文定义九张核心表的 MySQL 关系模型。字段、索引、约束和事务仍须以实际 Flyway Migration 与集成测试为准；当前分支已提交 `V1__create_dataset_publication_control_tables.sql`，并通过 CI 中真实 MySQL 的 Publication/Validation 集成测试验证相关路径，但这不代表数据模型已正式冻结、ADR-0005 已批准或 Doris 物理发布已验收。Write Intent 状态集合、迁移顺序与 reason code 以接口契约第 3.1、3.1.1 节为唯一权威；本文只说明状态字段持久化、事务和审计写入，不另行定义第二套状态机。
 
 ## 1. 设计目标与边界
 
@@ -698,13 +698,21 @@ COMMIT;
 | DB-21 | 死锁/超时 | 并发发布和重试 | 有界重试，不重复发布 |
 | DB-22 | 时区 | 连接会话时区非 UTC | 启动/健康检查发现配置错误或强制 UTC |
 
-## 12. 实施顺序建议
+## 12. 当前实施状态与剩余顺序
 
-1. 在本地 MySQL 8.0.46 执行 V1 Flyway Migration，确认九张表、外键和索引真实创建。
-2. 迁移成功后，实现最小 Repository/事务服务，先打通 Intent -> Manifest -> Validation -> Publication -> Pointer。
-3. 用本地 MySQL 集成测试验证幂等、CAS 和事务回滚；暂不扩展复杂恢复与清理功能。
-4. 再接入 Doris Adapter，验证暂存写入与已发布版本隔离；不能用 MySQL 测试替代 Doris 验证。
-5. ADR-0005 在端到端链路验收前保持 Proposed。
+已实现并经 CI 真实 MySQL 集成测试覆盖的部分：
+1. 九张核心表的 Flyway Migration、U03 独立 MySQL DataSource 与服务启动迁移。
+2. Write Intent 创建、Task Control Accepted Result 核验、Pointer 快照固定、幂等和初始审计。
+3. Manifest Parser/Registration 控制面及相关测试；真实生产存储 Resolver 和 Writer 生成 Manifest 尚未闭环。
+4. Validation Run 生命周期、租约/Heartbeat、固定 Context Snapshot、Rule SPI/Registry、Execution Coordinator 与 Completion 裁决。
+5. Publication Preparation 与 Publish 的原子事务、Pointer CAS、幂等、冲突裁决、并发和事务回滚测试。
+
+剩余实施顺序：
+1. 补齐 PREPARED Publication 崩溃恢复、状态对账和按 publicationId 查询历史事实；明确恢复时重新核验 Accepted Result/物理对象的策略。
+2. 定义 Writer SPI 和 Manifest 生成契约，接入真实 Doris Adapter 与物理版本隔离。
+3. 实现 Data Service 按 Published Pointer 固定 Dataset Version 的读取路径。
+4. 完成回滚 Publication、清理/保留策略、权限隔离和目标 Doris 部署拓扑验证。
+5. ADR-0005 在完整端到端链路和 Doris 验收前保持 Proposed。
 
 ## 13. 尚未冻结的问题
 
@@ -725,16 +733,15 @@ COMMIT;
 
 ## 14. 当前状态与版本记录
 
-- 本文是详细数据模型提议，不是批准后的数据库契约。
-- V1.1 修正 Intent -> Validation Run 的复合外键归属，并明确 Dataset Version 仅在 Pointer 发布事务成功时由 PREPARED 转为 AVAILABLE。
-- 已新增首个 Flyway Migration：`V1__create_dataset_publication_control_tables.sql`，包含九张表；当前只完成 GitHub 文件提交和静态结构核对，尚未在本地 MySQL 执行，九张表尚不能认定已创建。
-- U03 MySQL 连接与 Flyway 基础依赖已通过本地验证，但这不代表本文模型已验证。
-- ADR-0005 保持 Proposed。
-- Doris 目标版本和物理隔离能力仍未验证。
+- 本文仍是待冻结的数据模型设计；ADR-0005 保持 Proposed。
+- `V1__create_dataset_publication_control_tables.sql` 已在当前工程中用于创建九张核心表。Publication Preparation/Publish、Validation 生命周期与完成裁决等集成测试使用真实 MySQL，CI Run 48740713741 为 SUCCESS。
+- 上述测试证明被覆盖的表结构、约束和事务路径可在 CI MySQL 环境运行；不代表生产账号最小权限、触发器保护、备份恢复或目标生产 MySQL 配置已完成验收。
+- Doris 目标版本、物理布局、真实 Writer/Adapter、查询版本解析和物理隔离能力仍未验证。
+- PREPARED 崩溃恢复、历史状态对账、回滚与清理流程尚未实现完整闭环。
 
 | 版本 | 状态 | 说明 |
 |---|---|---|
 | V1.0 | Proposed / 待评审 | 首次细化九张逻辑表、唯一约束、事务/CAS、幂等、Flyway 方案和验收矩阵 |
 | V1.1 | Proposed / 待评审 | 评审修正：选定 Validation Run 的复合归属外键、提交时 Dataset Version 可见状态切换、回滚目标资格约束 |
 | V1.2 | Proposed / 未验证 | 生成九张表的首个 Flyway Migration；待本地 MySQL 8.0.46 执行验证 |
-| V1.3 | Proposed / 契约对齐 | 明确状态迁移定义唯一引用接口契约 V1.4；数据模型的 Intent 初始状态 OPEN、Manifest 前置状态 OPEN 与状态审计语义保持一致 |
+| V1.3 | Proposed / 契约对齐；MySQL 集成验证部分完成 | 明确状态迁移定义唯一引用接口契约 V1.4；当前代码已覆盖 Validation/Publication 主事务路径，恢复、Doris 物理链路和查询可见性仍待实现 |
