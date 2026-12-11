@@ -123,7 +123,7 @@ public class ManifestRegistrationService {
         OutputManifest manifest = manifestParser.parse(
                 rawContent,
                 new OutputManifestParser.ExpectedIdentity(
-                        intent.taskId(), intent.attemptId(), intent.fencingToken()
+                        intent.taskId(), intent.attemptId(), intent.fencingToken(), resolved.claimGeneration()
                 )
         );
 
@@ -177,8 +177,8 @@ public class ManifestRegistrationService {
         jdbcTemplate.update("""
                 INSERT INTO dataset_output_manifest (
                     manifest_id, write_intent_id, manifest_ref, storage_object_version, manifest_digest,
-                    manifest_schema_version, member_count, registered_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6))
+                    manifest_schema_version, claim_generation, member_count, registered_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6))
                 """,
                 manifest.manifestId(),
                 lockedIntent.writeIntentId(),
@@ -186,6 +186,7 @@ public class ManifestRegistrationService {
                 objectVersion,
                 manifestDigest,
                 manifest.manifestVersion(),
+                manifest.claimGeneration(),
                 manifest.members().size()
         );
 
@@ -280,7 +281,7 @@ public class ManifestRegistrationService {
     ) {
         List<StoredManifest> rows = jdbcTemplate.query("""
                 SELECT manifest_id, manifest_ref, storage_object_version, manifest_digest,
-                       manifest_schema_version, member_count, registered_at
+                       manifest_schema_version, claim_generation, member_count, registered_at
                 FROM dataset_output_manifest
                 WHERE write_intent_id = ?
                 """,
@@ -290,6 +291,7 @@ public class ManifestRegistrationService {
                         rs.getString("storage_object_version"),
                         rs.getBytes("manifest_digest"),
                         rs.getString("manifest_schema_version"),
+                        rs.getObject("claim_generation") == null ? null : rs.getLong("claim_generation"),
                         rs.getInt("member_count"),
                         rs.getTimestamp("registered_at").toLocalDateTime()
                 ),
@@ -304,6 +306,7 @@ public class ManifestRegistrationService {
                 && Objects.equals(stored.storageObjectVersion(), objectVersion)
                 && MessageDigest.isEqual(stored.manifestDigest(), manifestDigest)
                 && stored.schemaVersion().equals(manifest.manifestVersion())
+                && Objects.equals(stored.claimGeneration(), manifest.claimGeneration())
                 && stored.memberCount() == manifest.members().size();
         if (!same) {
             throw new ManifestImmutableConflictException(intent.writeIntentId());
@@ -520,6 +523,7 @@ public class ManifestRegistrationService {
             String storageObjectVersion,
             byte[] manifestDigest,
             String schemaVersion,
+            Long claimGeneration,
             int memberCount,
             LocalDateTime registeredAt
     ) {

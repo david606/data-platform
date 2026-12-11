@@ -102,7 +102,7 @@ public class ValidationRuleContextSnapshotLoader {
         }
 
         ManifestSnapshot manifest = jdbcTemplate.query("""
-                SELECT manifest_id, manifest_ref, manifest_digest, manifest_schema_version, member_count
+                SELECT manifest_id, manifest_ref, manifest_digest, manifest_schema_version, claim_generation, member_count
                 FROM dataset_output_manifest
                 WHERE write_intent_id = ?
                 """,
@@ -111,6 +111,7 @@ public class ValidationRuleContextSnapshotLoader {
                         rs.getString("manifest_ref"),
                         rs.getBytes("manifest_digest"),
                         rs.getString("manifest_schema_version"),
+                        rs.getObject("claim_generation") == null ? null : rs.getLong("claim_generation"),
                         rs.getInt("member_count")
                 ),
                 run.writeIntentId()
@@ -172,6 +173,9 @@ public class ValidationRuleContextSnapshotLoader {
         attributes.put("fencingToken", Long.toString(intent.fencingToken()));
         attributes.put("manifestRef", manifest.manifestRef());
         attributes.put("manifestSchemaVersion", manifest.manifestSchemaVersion());
+        if (manifest.claimGeneration() != null) {
+            attributes.put("claimGeneration", Long.toString(manifest.claimGeneration()));
+        }
         attributes.put("manifestMemberCount", Integer.toString(manifest.memberCount()));
         ValidationRuleContext context = new ValidationRuleContext(
                 run.validationRunId(), run.writeIntentId(), run.contractVersion(),
@@ -209,6 +213,6 @@ public class ValidationRuleContextSnapshotLoader {
 
     private record ManifestSnapshot(
             String manifestId, String manifestRef, byte[] manifestDigest,
-            String manifestSchemaVersion, int memberCount
+            String manifestSchemaVersion, Long claimGeneration, int memberCount
     ) { }
 }
