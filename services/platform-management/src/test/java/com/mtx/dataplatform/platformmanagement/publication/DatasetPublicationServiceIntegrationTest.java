@@ -85,19 +85,19 @@ class DatasetPublicationServiceIntegrationTest {
                     write_intent_id, dataset_id, task_id, attempt_id, fencing_token,
                     caller_scope, idempotency_key, request_hash,
                     pipeline_id, pipeline_version, input_manifest_ref, input_manifest_digest,
-                    contract_id, contract_version, output_schema_version,
+                    contract_id, contract_version, output_schema_version, contract_digest,
                     expected_pointer_revision, expected_dataset_version_id,
                     selected_validation_run_id, status, state_revision, created_at, updated_at
                 ) VALUES (
                     ?, ?, ?, ?, 1,
                     'publication-service-test', ?, ?,
                     'pipeline', 'v1', 'input-manifest', ?,
-                    'contract', 'v1', 'schema-v1',
+                    'contract', 'v1', 'schema-v1', ?,
                     0, NULL, NULL, 'PUBLISHING', 4, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6)
                 )
                 """,
                 intentId, datasetId, datasetId + "-task", datasetId + "-attempt",
-                intentId, HASH, HASH
+                intentId, HASH, HASH, HASH
         );
 
         jdbcTemplate.update("""
@@ -140,10 +140,10 @@ class DatasetPublicationServiceIntegrationTest {
         jdbcTemplate.update("""
                 INSERT INTO dataset_version (
                     dataset_version_id, dataset_id, dataset_version, write_intent_id,
-                    manifest_id, manifest_digest, schema_version, contract_version,
-                    created_at, content_state
-                ) VALUES (?, ?, 'v1', ?, ?, ?, 'schema-v1', 'v1', UTC_TIMESTAMP(6), 'PREPARED')
-                """, versionId, datasetId, intentId, manifestId, HASH);
+                    manifest_id, manifest_digest, schema_version, contract_id, contract_version,
+                    contract_digest, created_at, content_state
+                ) VALUES (?, ?, 'v1', ?, ?, ?, 'schema-v1', 'contract', 'v1', ?, UTC_TIMESTAMP(6), 'PREPARED')
+                """, versionId, datasetId, intentId, manifestId, HASH, HASH);
 
         jdbcTemplate.update("""
                 INSERT INTO dataset_publication (
@@ -378,6 +378,42 @@ class DatasetPublicationServiceIntegrationTest {
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT pointer_revision FROM dataset_published_pointer WHERE dataset_id = ?",
                 Long.class, datasetId)).isZero();
+    }
+
+    @Test
+    void shouldReportControlFactsMismatchWhenDatasetVersionContractIdentityDiffersFromIntent() {
+        jdbcTemplate.update("""
+                UPDATE dataset_version
+                SET contract_id = 'different-contract'
+                WHERE dataset_version_id = ?
+                """, versionId);
+
+        DatasetPublicationService.PublicationReconciliation result = publicationService.reconcile(publicationId);
+
+        assertThat(result.classification()).isEqualTo("CONTROL_FACTS_MISMATCH");
+        assertThat(result.reason()).contains("Contract identity");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT pointer_revision FROM dataset_published_pointer WHERE dataset_id = ?",
+                Long.class, datasetId)).isZero();
+    }
+
+    @Test
+    void shouldRejectCommitWhenDatasetVersionContractDigestDiffersFromIntent() {
+        byte[] differentDigest = new byte[32];
+        differentDigest[0] = 1;
+        jdbcTemplate.update("""
+                UPDATE dataset_version
+                SET contract_digest = ?
+                WHERE dataset_version_id = ?
+                """, differentDigest, versionId);
+
+        assertThatThrownBy(() -> publicationService.publish(publicationId))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("target Dataset Version");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT pointer_revision FROM dataset_published_pointer WHERE dataset_id = ?",
+                Long.class, datasetId)).isZero();
+        assertThat(status("dataset_publication", "publication_id", publicationId)).isEqualTo("PREPARED");
     }
 
     @Test

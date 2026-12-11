@@ -111,7 +111,15 @@ public class DatasetPublicationService {
                        p.target_dataset_version_id, p.previous_dataset_version_id,
                        p.expected_pointer_revision, p.committed_at,
                        wi.status AS intent_status, wi.selected_validation_run_id,
-                       wi.expected_dataset_version_id, wi.contract_version,
+                       wi.expected_dataset_version_id,
+                       wi.contract_id AS intent_contract_id,
+                       wi.contract_version,
+                       wi.output_schema_version AS intent_schema_version,
+                       wi.contract_digest AS intent_contract_digest,
+                       version.contract_id AS version_contract_id,
+                       version.contract_version AS version_contract_version,
+                       version.schema_version AS version_schema_version,
+                       version.contract_digest AS version_contract_digest,
                        version.content_state AS version_content_state,
                        version.manifest_id AS version_manifest_id,
                        version.manifest_digest AS version_manifest_digest,
@@ -149,7 +157,11 @@ public class DatasetPublicationService {
                 rs.getLong("expected_pointer_revision"),
                 rs.getTimestamp("committed_at") == null ? null : rs.getTimestamp("committed_at").toLocalDateTime(),
                 rs.getString("intent_status"), rs.getString("selected_validation_run_id"),
-                rs.getString("expected_dataset_version_id"), rs.getString("contract_version"),
+                rs.getString("expected_dataset_version_id"),
+                rs.getString("intent_contract_id"), rs.getString("contract_version"),
+                rs.getString("intent_schema_version"), rs.getBytes("intent_contract_digest"),
+                rs.getString("version_contract_id"), rs.getString("version_contract_version"),
+                rs.getString("version_schema_version"), rs.getBytes("version_contract_digest"),
                 rs.getString("version_content_state"), rs.getString("version_manifest_id"),
                 rs.getBytes("version_manifest_digest"), rs.getString("run_status"),
                 rs.getString("validation_result"), rs.getString("validation_manifest_id"),
@@ -185,7 +197,14 @@ public class DatasetPublicationService {
                     && facts.versionManifestId() != null
                     && facts.versionManifestId().equals(facts.validationManifestId())
                     && facts.versionManifestId().equals(facts.registeredManifestId())
+                    && facts.intentContractId() != null
                     && facts.contractVersion() != null
+                    && facts.intentSchemaVersion() != null
+                    && facts.intentContractDigest() != null && facts.intentContractDigest().length == 32
+                    && Objects.equals(facts.intentContractId(), facts.versionContractId())
+                    && Objects.equals(facts.contractVersion(), facts.versionContractVersion())
+                    && Objects.equals(facts.intentSchemaVersion(), facts.versionSchemaVersion())
+                    && Arrays.equals(facts.intentContractDigest(), facts.versionContractDigest())
                     && facts.contractVersion().equals(facts.validationContractVersion())
                     && facts.versionManifestDigest() != null
                     && Arrays.equals(facts.versionManifestDigest(), facts.validationManifestDigest())
@@ -195,7 +214,7 @@ public class DatasetPublicationService {
                     && facts.memberCount().longValue() == facts.actualMemberCount();
             if (!validationConsistent) {
                 classification = "CONTROL_FACTS_MISMATCH";
-                reason = "Intent, Version, selected Validation Run, Manifest digest, or Manifest member count is inconsistent";
+                reason = "Intent, Version Contract identity, selected Validation Run, Manifest digest, or Manifest member count is inconsistent";
             } else if (facts.currentPointerRevision() == null) {
                 classification = "CONTROL_FACTS_MISMATCH";
                 reason = "Published Pointer row is missing";
@@ -233,7 +252,10 @@ public class DatasetPublicationService {
             String publicationId, String datasetId, String publicationType, String publicationStatus,
             String targetDatasetVersionId, String previousDatasetVersionId, long expectedPointerRevision,
             LocalDateTime committedAt, String intentStatus, String selectedValidationRunId,
-            String expectedDatasetVersionId, String contractVersion, String versionContentState,
+            String expectedDatasetVersionId, String intentContractId, String contractVersion,
+            String intentSchemaVersion, byte[] intentContractDigest,
+            String versionContractId, String versionContractVersion, String versionSchemaVersion,
+            byte[] versionContractDigest, String versionContentState,
             String versionManifestId, byte[] versionManifestDigest, String validationRunStatus,
             String validationResult, String validationManifestId, byte[] validationManifestDigest,
             String validationContractVersion, String registeredManifestId, byte[] registeredManifestDigest,
@@ -354,7 +376,11 @@ public class DatasetPublicationService {
                 || !Objects.equals(version.datasetVersionId(), publication.targetDatasetVersionId())
                 || !"PREPARED".equals(version.contentState())
                 || !Objects.equals(version.schemaVersion(), intent.outputSchemaVersion())
-                || !Objects.equals(version.contractVersion(), intent.contractVersion())) {
+                || !Objects.equals(version.contractId(), intent.contractId())
+                || !Objects.equals(version.contractVersion(), intent.contractVersion())
+                || intent.contractId() == null || intent.contractId().isBlank()
+                || intent.contractDigest() == null || intent.contractDigest().length != 32
+                || !Arrays.equals(version.contractDigest(), intent.contractDigest())) {
             throw new IllegalStateException("target Dataset Version does not match the prepared Intent");
         }
 
@@ -569,7 +595,8 @@ public class DatasetPublicationService {
         return jdbcTemplate.query("""
                 SELECT write_intent_id, status, state_revision,
                        expected_pointer_revision, expected_dataset_version_id,
-                       selected_validation_run_id, contract_version, output_schema_version
+                       selected_validation_run_id, contract_id, contract_version,
+                       output_schema_version, contract_digest
                 FROM dataset_write_intent
                 WHERE write_intent_id = ?
                 FOR UPDATE
@@ -581,8 +608,10 @@ public class DatasetPublicationService {
                         rs.getLong("expected_pointer_revision"),
                         rs.getString("expected_dataset_version_id"),
                         rs.getString("selected_validation_run_id"),
+                        rs.getString("contract_id"),
                         rs.getString("contract_version"),
-                        rs.getString("output_schema_version")
+                        rs.getString("output_schema_version"),
+                        rs.getBytes("contract_digest")
                 ),
                 writeIntentId
         ).stream().findFirst().orElseThrow(
@@ -635,7 +664,8 @@ public class DatasetPublicationService {
     private DatasetVersion lockDatasetVersion(String datasetVersionId) {
         return jdbcTemplate.query("""
                 SELECT dataset_version_id, dataset_id, write_intent_id, manifest_id,
-                       manifest_digest, schema_version, contract_version, content_state
+                       manifest_digest, schema_version, contract_id, contract_version,
+                       contract_digest, content_state
                 FROM dataset_version
                 WHERE dataset_version_id = ?
                 FOR UPDATE
@@ -647,7 +677,9 @@ public class DatasetPublicationService {
                         rs.getString("manifest_id"),
                         rs.getBytes("manifest_digest"),
                         rs.getString("schema_version"),
+                        rs.getString("contract_id"),
                         rs.getString("contract_version"),
+                        rs.getBytes("contract_digest"),
                         rs.getString("content_state")
                 ),
                 datasetVersionId
@@ -837,8 +869,10 @@ public class DatasetPublicationService {
             long expectedPointerRevision,
             String expectedDatasetVersionId,
             String selectedValidationRunId,
+            String contractId,
             String contractVersion,
-            String outputSchemaVersion
+            String outputSchemaVersion,
+            byte[] contractDigest
     ) {
     }
 
@@ -876,7 +910,9 @@ public class DatasetPublicationService {
             String manifestId,
             byte[] manifestDigest,
             String schemaVersion,
+            String contractId,
             String contractVersion,
+            byte[] contractDigest,
             String contentState
     ) {
     }

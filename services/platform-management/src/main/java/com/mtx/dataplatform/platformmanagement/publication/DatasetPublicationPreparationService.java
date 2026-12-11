@@ -84,6 +84,7 @@ public class DatasetPublicationPreparationService {
         if (!"READY_TO_PUBLISH".equals(intent.status())) {
             throw new IllegalStateException("Write Intent is not READY_TO_PUBLISH");
         }
+        requireCompleteContractIdentity(intent);
 
         Validation validation = lockSelectedValidation(intent);
         if (!"COMPLETED".equals(validation.runStatus())
@@ -110,13 +111,14 @@ public class DatasetPublicationPreparationService {
         jdbcTemplate.update("""
                 INSERT INTO dataset_version (
                     dataset_version_id, dataset_id, dataset_version, write_intent_id,
-                    manifest_id, manifest_digest, schema_version, contract_version,
-                    created_at, content_state
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), 'PREPARED')
+                    manifest_id, manifest_digest, schema_version, contract_id, contract_version,
+                    contract_digest, created_at, content_state
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), 'PREPARED')
                 """,
                 versionId, intent.datasetId(), versionName, writeIntentId,
                 validation.manifestId(), validation.registeredDigest(),
-                intent.outputSchemaVersion(), intent.contractVersion()
+                intent.outputSchemaVersion(), intent.contractId(), intent.contractVersion(),
+                intent.contractDigest()
         );
 
         jdbcTemplate.update("""
@@ -195,7 +197,8 @@ public class DatasetPublicationPreparationService {
         return jdbcTemplate.query("""
                 SELECT write_intent_id, dataset_id, status, state_revision,
                        expected_pointer_revision, expected_dataset_version_id,
-                       selected_validation_run_id, contract_version, output_schema_version
+                       selected_validation_run_id, contract_id, contract_version,
+                       output_schema_version, contract_digest
                 FROM dataset_write_intent
                 WHERE write_intent_id = ?
                 FOR UPDATE
@@ -207,8 +210,10 @@ public class DatasetPublicationPreparationService {
                 rs.getLong("expected_pointer_revision"),
                 rs.getString("expected_dataset_version_id"),
                 rs.getString("selected_validation_run_id"),
+                rs.getString("contract_id"),
                 rs.getString("contract_version"),
-                rs.getString("output_schema_version")
+                rs.getString("output_schema_version"),
+                rs.getBytes("contract_digest")
         ), writeIntentId).stream().findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("Write Intent not found"));
     }
@@ -313,13 +318,26 @@ public class DatasetPublicationPreparationService {
     private static byte[] requestHash(
             Intent intent, String versionId, String publicationId, String actorId
     ) {
-        String canonical = String.join("|",
+        String legacyCanonical = String.join("|",
                 intent.writeIntentId(), intent.datasetId(), versionId, publicationId,
                 Long.toString(intent.expectedPointerRevision()),
                 Objects.toString(intent.expectedDatasetVersionId(), ""),
                 intent.selectedValidationRunId(), actorId
         );
+        // Preserve the pre-V10 hash for historical intents whose contract digest is intentionally NULL.
+        String canonical = intent.contractDigest() == null ? legacyCanonical
+                : legacyCanonical + "|" + intent.contractId() + "|" + intent.contractVersion()
+                + "|" + intent.outputSchemaVersion() + "|" + HexFormat.of().formatHex(intent.contractDigest());
         return sha256(canonical);
+    }
+
+    private static void requireCompleteContractIdentity(Intent intent) {
+        if (intent.contractId() == null || intent.contractId().isBlank()
+                || intent.contractVersion() == null || intent.contractVersion().isBlank()
+                || intent.outputSchemaVersion() == null || intent.outputSchemaVersion().isBlank()
+                || intent.contractDigest() == null || intent.contractDigest().length != 32) {
+            throw new IllegalStateException("Write Intent has an incomplete Dataset Read Contract identity");
+        }
     }
 
     private static String stableId(String prefix, String source) {
@@ -361,7 +379,8 @@ public class DatasetPublicationPreparationService {
     private record Intent(
             String writeIntentId, String datasetId, String status, long stateRevision,
             long expectedPointerRevision, String expectedDatasetVersionId,
-            String selectedValidationRunId, String contractVersion, String outputSchemaVersion
+            String selectedValidationRunId, String contractId, String contractVersion,
+            String outputSchemaVersion, byte[] contractDigest
     ) { }
 
     private record Validation(

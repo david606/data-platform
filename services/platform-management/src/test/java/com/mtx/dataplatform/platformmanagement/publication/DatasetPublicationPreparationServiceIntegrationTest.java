@@ -69,18 +69,18 @@ class DatasetPublicationPreparationServiceIntegrationTest {
                     write_intent_id, dataset_id, task_id, attempt_id, fencing_token,
                     caller_scope, idempotency_key, request_hash,
                     pipeline_id, pipeline_version, input_manifest_ref, input_manifest_digest,
-                    contract_id, contract_version, output_schema_version,
+                    contract_id, contract_version, output_schema_version, contract_digest,
                     expected_pointer_revision, expected_dataset_version_id,
                     selected_validation_run_id, status, state_revision, created_at, updated_at
                 ) VALUES (
                     ?, ?, ?, ?, 1,
                     'publication-preparation-test', ?, ?, 'pipeline', 'v1',
-                    'input-manifest', ?, 'contract', 'contract-v1', 'schema-v1',
+                    'input-manifest', ?, 'contract', 'contract-v1', 'schema-v1', ?,
                     0, NULL, NULL, 'READY_TO_PUBLISH', 3, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6)
                 )
                 """,
                 intentId, datasetId, datasetId + "-task", datasetId + "-attempt",
-                intentId, HASH, HASH
+                intentId, HASH, HASH, HASH
         );
 
         jdbcTemplate.update("""
@@ -185,6 +185,11 @@ class DatasetPublicationPreparationServiceIntegrationTest {
         assertThat(jdbcTemplate.queryForObject("""
                 SELECT content_state FROM dataset_version WHERE dataset_version_id = ?
                 """, String.class, result.datasetVersionId())).isEqualTo("PREPARED");
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT contract_id = 'contract' AND contract_version = 'contract-v1'
+                   AND schema_version = 'schema-v1' AND contract_digest = ?
+                FROM dataset_version WHERE dataset_version_id = ?
+                """, Boolean.class, HASH, result.datasetVersionId())).isTrue();
         assertThat(jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM dataset_publication_state_transition
                 WHERE (aggregate_type = 'WRITE_INTENT' AND aggregate_id = ? AND transition_no = 4
@@ -527,18 +532,18 @@ class DatasetPublicationPreparationServiceIntegrationTest {
                     write_intent_id, dataset_id, task_id, attempt_id, fencing_token,
                     caller_scope, idempotency_key, request_hash,
                     pipeline_id, pipeline_version, input_manifest_ref, input_manifest_digest,
-                    contract_id, contract_version, output_schema_version,
+                    contract_id, contract_version, output_schema_version, contract_digest,
                     expected_pointer_revision, expected_dataset_version_id,
                     selected_validation_run_id, status, state_revision, created_at, updated_at
                 ) VALUES (
                     ?, ?, ?, ?, 1,
                     'publication-preparation-test', ?, ?, 'pipeline', 'v1',
-                    'input-manifest', ?, 'contract', 'contract-v1', 'schema-v1',
+                    'input-manifest', ?, 'contract', 'contract-v1', 'schema-v1', ?,
                     0, NULL, NULL, 'READY_TO_PUBLISH', 3, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6)
                 )
                 """,
                 competingIntentId, datasetId, competingIntentId + "-task", competingIntentId + "-attempt",
-                competingIntentId, HASH, HASH);
+                competingIntentId, HASH, HASH, HASH);
 
         jdbcTemplate.update("""
                 INSERT INTO dataset_output_manifest (
