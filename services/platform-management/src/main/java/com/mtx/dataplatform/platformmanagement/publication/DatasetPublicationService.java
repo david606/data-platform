@@ -155,7 +155,7 @@ public class DatasetPublicationService {
                 rs.getString("validation_result"), rs.getString("validation_manifest_id"),
                 rs.getBytes("validation_manifest_digest"), rs.getString("validation_contract_version"),
                 rs.getString("registered_manifest_id"), rs.getBytes("registered_manifest_digest"),
-                (Integer) rs.getObject("member_count"),
+                rs.getObject("member_count") == null ? null : ((Number) rs.getObject("member_count")).intValue(),
                 rs.getObject("actual_member_count") == null ? null : rs.getLong("actual_member_count"),
                 rs.getObject("current_pointer_revision") == null ? null : rs.getLong("current_pointer_revision"),
                 rs.getString("current_dataset_version_id"), rs.getString("current_publication_id")
