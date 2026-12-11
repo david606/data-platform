@@ -44,7 +44,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
  * The Compose topic-init service must provision the declared topic before this test suite runs.
  */
 @ActiveProfiles("test")
-@SpringBootTest
+@SpringBootTest(properties = "task-control.outbox.publisher.enabled=false")
 class ExecutionRequestOutboxKafkaIntegrationTest {
     private static final String TOPIC = "dp.task.execution-requested.v1";
 

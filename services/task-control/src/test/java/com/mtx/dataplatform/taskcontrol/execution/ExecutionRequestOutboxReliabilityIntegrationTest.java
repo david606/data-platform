@@ -25,7 +25,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * remain owned by ExecutionRequestOutboxStore.
  */
 @ActiveProfiles("test")
-@SpringBootTest
+@SpringBootTest(properties = "task-control.outbox.publisher.enabled=false")
 class ExecutionRequestOutboxReliabilityIntegrationTest {
     @Autowired private TaskExecutionService taskExecutionService;
     @Autowired private ExecutionRequestOutboxStore outboxStore;
