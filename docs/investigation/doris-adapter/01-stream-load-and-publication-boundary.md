@@ -273,3 +273,41 @@ Read Contract 描述“数据是什么、有哪些字段以及允许哪些基本
 
 验收必须证明：同一请求在固定 Snapshot/Contract/Query Definition/授权版本下生成确定性计划；任何缺失或不确定依赖均拒绝；请求无法指定物理身份或绕过版本谓词。以上均为 Proposed 设计输入，不代表现有代码已具备这些能力。
 
+### 6.11 工程现状核验结果（2026-12-11，只读调查）
+
+本节基于分支 `architecture/data-write-publication-v1` 的当前 HEAD 进行仓库代码、模块依赖、配置和目录结构核验。调查未修改应用代码、数据库或 Doris 环境。
+
+#### 6.11.1 能力矩阵
+
+| 核验项 | 工程现状 | 结论 |
+|---|---|---|
+| 事件 Contract / Schema | `platform-contracts` 有 `EventPayloadSchemaRegistry`，从 classpath 的 `schemas/events/{eventType}/v{schemaVersion}.schema.json` 按精确事件类型和版本加载 JSON Schema；当前资源是 Task Execution 事件 | **已存在，但不可复用为 Dataset Read Contract Registry**。它解决事件 Payload 校验，不承载 Dataset、Logical Object、字段语义和物理列映射 |
+| Published Dataset Snapshot | `PublishedDatasetSnapshot` 包含 `contractVersion`、`schemaVersion`、Manifest Member 的 `logicalObjectId` 与 `schemaDigest`；Publication Resolver 在只读 REPEATABLE READ 事务中解析 Pointer/Publication/Version/Manifest | **已存在**。它固定已发布物理输出身份，但不包含字段定义、列映射或查询能力 |
+| Dataset Contract Registry / Schema Definition | 在当前仓库模块、资源和服务目录中未发现 Dataset Contract 的持久化模型、精确版本解析服务或字段 Schema Registry | **缺失**。不能从 Snapshot 的版本字符串或 Digest 反推出完整 Schema |
+| Query Definition Registry | 未发现 queryId/queryVersion、参数定义、输出字段和查询模板的权威模型或解析服务 | **缺失**。不能开放自由组合查询或通用 SQL |
+| Identity / IAM | `services/identity` 目前只有 Spring Boot 启动类、基础配置和测试骨架；模块依赖没有 Spring Security/OAuth2 资源服务器等认证授权组件，也未发现用户、角色、策略或会话模型 | **仅有服务骨架**，不代表身份认证或授权已实现 |
+| Gateway | `services/gateway` 目前只有启动类、基础配置和测试骨架；未发现路由、安全过滤器或认证上下文建立配置 | **仅有服务骨架**，不能作为已接通的认证入口 |
+| Data Service 认证与授权 | Data Service 当前依赖 Web MVC/Actuator，没有安全依赖或可见的 Security Filter Chain；Read Resolution Controller 是普通内部 Controller，未见授权注解或主体解析 | **缺失**。当前内部路径不能据此视为已认证或已授权 |
+| 服务间身份传播 | Data Service 的 Platform Management 客户端使用普通 `RestClient` 调用内部只读接口；当前配置未见服务凭证、令牌传播或 mTLS 身份绑定 | **缺失/未证实**。网络内部可达不等于调用方身份可信 |
+| Doris Reader / Query Adapter | 当前只有 Published Snapshot 解析，没有真实 Doris Reader、结构化查询编译器或授权后的查询计划 | **缺失**，且仍受 Doris POC Gate 0 阻塞 |
+
+#### 6.11.2 关键边界判断
+
+1. `EventPayloadSchemaRegistry` 是当前唯一明确存在的 Schema Registry 类，但它按事件类型和事件 Schema Version 读取静态资源。把它扩展成 Dataset Registry 会混淆事件契约与数据集语义契约，不建议复用其职责或资源目录。
+2. `PublishedDatasetSnapshot.contractVersion/schemaVersion` 是已发布版本对契约版本的引用；`Member.schemaDigest` 是物理成员 Schema 摘要。它们都不是可供查询编译器使用的字段定义文档。
+3. Publication Control 已有权威的发布快照解析，但没有证据表明它拥有 Dataset Contract 的定义生命周期。不能把 Publication 数据表当成 Contract Registry。
+4. Identity 与 Gateway 当前只是启动骨架；Data Service 也没有可见的认证授权链。不得接受请求体自报 userId、role 或 tenant 来替代可信主体。
+5. 当前 `/internal/datasets/{datasetId}/read-resolution` 只返回快照元数据，不返回业务数据。它不应被误判为已经安全开放的业务 Read API。
+
+#### 6.11.3 最小后续实施建议
+
+由于本轮没有发现可作为 Dataset Read Contract 权威来源的现有能力，下一步不应直接实现 Doris Reader，也不应把事件 Schema Registry 改造成多用途注册中心。建议按以下顺序推进：
+
+1. **先冻结权威边界决策**：确定 Dataset Contract 的定义/审核/发布责任归属，以及 Contract Definition 与已发布 Dataset Version 的绑定规则。可由 Platform Management 管理发布引用，但不应默认把 Publication Control 表兼作定义仓库。
+2. **先做纯契约层**：在 `platform-contracts` 定义不可变 Dataset Read Contract、Logical Object、Field Definition、Physical Mapping、Query Capability 的类型约束和 Digest 规范；不引入数据库、Doris 依赖或 Spring 组件。
+3. **再实现最小 Registry Port 与解析适配器**：精确输入 Dataset ID + Contract Version + Schema Version，输出唯一不可变定义；缺失、歧义、状态不允许或 Digest 不匹配均失败关闭。持久化实现应在权威边界决策后单独确定。
+4. **Query Definition 暂缓落地**：先完成 Contract 语义和测试，再定义独立的 Query Definition 契约，避免把数据 Schema 与业务查询模板耦合。
+5. **Authorization Port 可先定义接口语义，但业务查询继续关闭**：认证主体必须由后续真实 Identity/Gateway 安全链提供；在可信身份和策略来源接通前，不得以默认 ALLOW 或内部网络身份放行。
+6. **Doris Reader 继续后置**：只有 Contract、Query Definition、授权和不可变查询计划具备可验证测试后，才进入 SQL 编译器；真实 Doris 集成仍须先解除 Gate 0。
+
+本轮结论是：**事件契约基础设施可复用其“精确版本、不可变资源、失败关闭”的设计原则，但不能复用其业务模型；Dataset Read Contract Registry、Query Definition Registry、可信认证授权链均尚未在当前工程中落地。** 本节为仓库静态调查结论，不代表运行态安全测试或生产环境验证。
