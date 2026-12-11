@@ -1,6 +1,7 @@
 package com.mtx.dataplatform.platformmanagement.publication.manifest;
 
 import com.mtx.dataplatform.contracts.AcceptedExecutionResult;
+import com.mtx.dataplatform.platformmanagement.metadata.DatasetReadContractRegistryService;
 import com.mtx.dataplatform.platformmanagement.publication.WriteIntentService;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.OutputManifestResolver.ResolvedOutputManifest;
 import com.mtx.dataplatform.platformmanagement.taskcontrol.TaskControlAcceptedExecutionResultClient;
@@ -68,6 +69,10 @@ class ManifestRegistrationIntegrationTest {
     @MockitoBean
     private TaskControlAcceptedExecutionResultClient taskControlClient;
 
+    // Manifest tests isolate registry behavior; exact binding is covered by WriteIntentServiceIntegrationTest.
+    @MockitoBean
+    private DatasetReadContractRegistryService contractRegistry;
+
     @MockitoBean
     private OutputManifestResolver manifestResolver;
 
@@ -99,6 +104,7 @@ class ManifestRegistrationIntegrationTest {
                 "orders-contract",
                 "contract-v1",
                 "orders-schema-v1",
+                "c".repeat(64),
                 "manifest-integration-test"
         );
 
