@@ -311,3 +311,76 @@ Read Contract 描述“数据是什么、有哪些字段以及允许哪些基本
 6. **Doris Reader 继续后置**：只有 Contract、Query Definition、授权和不可变查询计划具备可验证测试后，才进入 SQL 编译器；真实 Doris 集成仍须先解除 Gate 0。
 
 本轮结论是：**事件契约基础设施可复用其“精确版本、不可变资源、失败关闭”的设计原则，但不能复用其业务模型；Dataset Read Contract Registry、Query Definition Registry、可信认证授权链均尚未在当前工程中落地。** 本节为仓库静态调查结论，不代表运行态安全测试或生产环境验证。
+
+### 6.12 Dataset Read Contract 权威归属与版本绑定决策（2026-12-11）
+
+本节将现有应用架构中 Metadata 的目录元数据所有权细化到 Dataset Read Contract，并明确它与 Dataset Publication Control、Data Service 的职责分界。该边界与 `docs/architecture/02-application-architecture.md` 已定义的 Metadata / Publication / Data Service 分工一致；不新增逻辑服务或部署单元。
+
+#### 6.12.1 唯一权威归属
+
+| 能力 | 唯一权威方 | 职责 | 明确不负责 |
+|---|---|---|---|
+| Dataset Read Contract Registry | U03 Platform Management 内的 Metadata 模块 | Contract 身份、不可变版本、生命周期、Logical Object、Field Definition、Physical Mapping、字段级基础 Query Capability；精确版本解析 | Published Pointer、Dataset Version 发布状态、查询执行、用户访问授权 |
+| Dataset Publication Control | U03 Platform Management 内独立模块 | Write Intent、Validation、Publication、Dataset Version、Published Pointer；固定某次发布所引用的 Contract 身份 | 创建/编辑 Contract 定义、维护字段目录、查询模板 |
+| Query Definition | Data Service | 受治理查询 ID/版本、参数、输出字段、过滤/排序/分页模板与资源限制 | 重新定义字段语义、物理列映射或修改 Contract |
+| Event Payload Schema Registry | `platform-contracts` 事件契约基础设施 | 按 eventType + schemaVersion 精确加载和校验事件 Payload | Dataset Schema、字段语义、Doris 物理映射 |
+
+Metadata 首期与 Platform Management 共部署，但必须保持独立模块、Repository、迁移责任和公开接口；不得因共部署让 Publication Control 直接读写 Metadata 表。若未来拆分 Metadata 服务，调用契约不变。
+
+#### 6.12.2 Contract 身份与不可变版本
+
+Dataset Read Contract 使用以下精确身份：
+
+- `datasetId`：平台 Dataset 稳定身份。
+- `contractId`：该 Dataset 的 Contract 稳定身份；同一 Dataset 不允许出现多个未声明关系的并行权威 Contract。
+- `contractVersion`：不可变 Contract 定义版本。
+- `schemaVersion`：该 Contract 版本引用的逻辑/物理 Schema 版本。
+- `contractDigest`：Contract 语义正文的 SHA-256 摘要。
+
+精确解析键为 `datasetId + contractId + contractVersion + schemaVersion`。Registry 不提供 latest/fallback 作为执行解析方式；缺失、歧义、状态不允许或摘要不一致必须失败关闭。
+
+Contract 正文至少包含 Logical Object、Field Definition、Physical Mapping、基础 Query Capability 和兼容性声明。字段以稳定 `fieldId` 标识；显示名称不作为物理列身份。每个 Logical Object 必须与 Manifest Member.logicalObjectId 唯一匹配；其物理映射声明的 `schemaDigest` 必须与该成员的 `schemaDigest` 精确相等。首期不做隐式字段重命名、类型转换或兼容推断。
+
+Contract 内容一经发布不可原地修改。修订必须产生新 `contractVersion` 和新 Digest。建议生命周期为 DRAFT、PUBLISHED、DEPRECATED、RETIRED：只有 PUBLISHED 版本可供新执行上下文绑定；DEPRECATED/RETIRED 禁止新绑定，但已被任务或已发布 Dataset Version 引用的历史版本必须继续支持精确只读解析，直至相关数据保留期限和引用关系允许回收。不得因状态变化删除已发布版本定义。
+
+#### 6.12.3 Digest 规范
+
+`contractDigest` 必须覆盖影响语义解释和查询计划的全部 Contract 正文，包括身份版本、Logical Object、字段类型/可空性/精度、物理列映射、成员 Schema Digest、Query Capability 与兼容性声明；排除创建时间、更新时间、操作者、审批记录等非语义审计元数据。
+
+建议以 RFC 8785 JSON Canonicalization Scheme 对 Contract 语义文档规范化，按 UTF-8 编码后计算 SHA-256。实现前必须建立跨实现黄金测试向量，覆盖属性顺序、Unicode、数字表示、空值/缺省、数组顺序和非法输入。若最终采用其他规范化方式，必须先版本化 Digest Profile，不得静默改变既有摘要算法。
+
+#### 6.12.4 发布绑定与现有模型差距
+
+Contract 正文只由 Metadata 保存；Publication Control 在 Write Intent 创建时核验任务固定的精确 Contract 身份，并将不可变绑定写入自己的权威记录。Dataset Version 必须复制并固定同一组身份，确保后续查询不依赖“当前生效版本”。
+
+绑定至少包括：
+
+`contractId + contractVersion + schemaVersion + contractDigest`
+
+现有模型已在 `dataset_write_intent` 保存 `contract_id`、`contract_version`、`output_schema_version`，Dataset Version 保存 `contract_version` 和 `schema_version`；但当前缺少持久化的 `contract_digest`，Dataset Version 也没有显式保存 `contract_id`。当前 `PublishedDatasetSnapshot` 仅返回 `contractVersion`、`schemaVersion`，没有返回 `contractId`、`contractDigest`。
+
+因此，后续数据库演进应通过**新增 Flyway migration**补齐 Write Intent/Dataset Version 的完整绑定，并让 Published Snapshot 返回完整身份。不得修改既有 V1 migration。新增列、索引和外键需在具体实现批次另行设计，不能在本轮文档决策中假设已落库。
+
+Worker 的不可变 Execution Context 必须固定同一 Contract 身份；Publication Control 登记 Manifest 时验证 Intent、Accepted Result 与执行上下文的 Contract 身份一致。Manifest V1 不因本决策被追溯修改；Manifest Member 的 `schemaDigest` 继续作为物理成员 Schema 证据，不替代 `contractDigest`。
+
+#### 6.12.5 读取路径与一致性
+
+1. Data Service 从 Publication Control 取得一次 Published Snapshot，固定 Dataset Version、Pointer Revision、Manifest 与完整 Contract 身份。
+2. Data Service 通过 Metadata 的公开只读接口，按精确身份读取不可变 Contract Definition。
+3. Data Service 校验返回的身份和 `contractDigest`，并将 Contract 内容与 Snapshot 中 Manifest Members 逐一匹配；任何成员缺失、重复、逻辑对象不匹配或 `schemaDigest` 不匹配均拒绝查询。
+4. Query Definition 由 Data Service 自己按精确 queryId/queryVersion 解析，并验证其引用的 Contract/Schema 版本与 Snapshot 一致。
+5. 完成可信身份授权后才生成 Immutable Logical Query Plan；Reader 不再自行解析 Contract 或 Published Pointer。
+
+Contract 发布后不可变，因此 Metadata 的精确读取可在 Publication Snapshot 事务之外完成，不需要跨服务分布式事务。Data Service 缓存只能以完整精确身份和 Digest 为键，不得以 datasetId 或 latest 作为缓存键；缓存命中仍需确保摘要与 Snapshot 匹配。
+
+#### 6.12.6 本决策不代表已实现
+
+当前仓库尚无 Metadata Contract Registry、Query Definition Registry、完整 Contract Digest 持久化或可信授权链。本节冻结的是建议的职责边界和数据绑定要求，不表示相应代码、API、数据库迁移或运行态能力已完成。后续实现顺序：
+
+1. 在 `platform-contracts` 实现纯 Java 不可变 Contract 模型及 Digest 规范/黄金测试。
+2. 定义 Metadata 的精确版本只读解析 Port 和唯一写入生命周期命令。
+3. 为 Publication Control 设计新的增量 migration，补齐 Contract Digest 与 Dataset Version Contract ID 绑定。
+4. 扩展 Published Snapshot 契约并增加跨模块契约测试。
+5. 再实现 Query Definition 与 Authorization Port；可信身份/授权链未就绪前，业务查询 API 保持关闭。
+6. 最后才实现 Doris SQL 编译与 Reader；Doris POC Gate 0 仍是独立前置条件。
+

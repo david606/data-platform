@@ -44,6 +44,7 @@
 - Worker 可以持有执行尝试记录和本地状态，但任务实例的全局状态只能由 Task Control 决定。
 - Resource 的连接凭证应使用受控密钥/配置机制保存或引用，不得明文写入普通配置表、日志或事件。
 - Metadata 的首期模块归属不改变其逻辑边界；达到独立查询、写入或发布节奏后再拆分。
+- Metadata 模块是 Dataset Read Contract 定义的唯一权威写入方，负责 Contract 身份、不可变版本、字段/逻辑对象定义、物理映射、查询基础能力声明及精确版本解析；该职责属于 Metadata 目录元数据边界，不归 Dataset Publication Control 或 Event Schema Registry。
 - Dataset Publication Control 提议首期作为 U03 Platform Management 内的独立模块，不与 Metadata 的目录元数据模块合并；它是 Dataset Version、Publication Record 和 Published Pointer 的唯一写入权威。该模块与 Metadata 共部署不代表共享 Repository 或跨模块直接写表。
 - Data Service 通过发布控制模块的公开查询契约解析 Published Pointer，并在每次查询开始时固定 Dataset Version；不得自行推断最新分区/attempt，也不得绕过发布状态查询暂存数据。
 
@@ -73,6 +74,7 @@
 - 共用 MySQL 实例不等于共享数据库所有权。服务不得直接读写其他服务的表。
 - Doris 中各数仓层及数据集的写入责任按数据模型和 Pipeline/Worker 的处理契约划分；Data Service 原则上只读查询，不直接修改数仓事实数据。
 - 按 ADR-0005 提议，Dataset Publication Control 在 U03 内独占发布控制状态的写权限；Metadata 维护 Dataset/字段/表/血缘目录，Data Service 维护查询授权、查询治理与访问审计。三者通过公开契约协作，不共享权威表写入权。
+- Dataset Read Contract 由 Metadata 维护定义及不可变版本；Dataset Publication Control 只在 Write Intent/Dataset Version 中固定 `contractId + contractVersion + schemaVersion + contractDigest` 引用，不复制 Contract 正文；Data Service 按该精确身份读取并校验定义。Query Definition 属于 Data Service 的查询治理定义，必须精确引用 Contract 版本。
 - 首期受治理的数据集只通过 Data Service 对外查询；未经单独安全与架构评审，不开放 BI/报表客户端绕过 Data Service 直连 Doris 的受治理数据集访问路径。
 - Redis Key 必须带服务/业务域命名空间、定义 TTL 和所有者；禁止将 Redis 当作跨服务无契约共享状态库。
 - Kafka Topic 的生产者、消费者、Schema/事件版本、保留策略和敏感字段规则必须登记；Topic 设计在 Kafka 专项中冻结。
@@ -283,3 +285,4 @@ flowchart TB
 |---|---|---|
 | V1.0 | 当前基线 | 建立 12 个逻辑服务边界、首期部署建议、数据所有权、通信原则和首期业务链路 |
 | V1.0 澄清 | 当前基线 | 明确执行结果走 Kafka、控制操作走 REST，并重申 Task Control 的状态权威和 Outbox/Inbox 事务边界。不批准 Kafka 专项中的 Topic 与重试参数 |
+| V1.0 Read Contract 边界澄清 | 当前基线补充 | 明确 Metadata 对 Dataset Read Contract 的定义权威、Publication Control 的版本绑定职责，以及 Data Service 对 Query Definition 的治理职责 |
