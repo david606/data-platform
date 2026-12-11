@@ -289,6 +289,79 @@ class ValidationRunLifecycleServiceIntegrationTest {
     }
 
     @Test
+    void shouldFenceRenewalAndEventuallyRecoverWhenLeaseExpiresDuringConcurrentRace() throws Exception {
+        ValidationRunLifecycleService.ValidationRunStarted started = service.start(command());
+        jdbcTemplate.update("""
+                UPDATE dataset_validation_run
+                SET lease_expires_at = DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 1 SECOND)
+                WHERE validation_run_id = ?
+                """, started.validationRunId());
+
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService workers = Executors.newFixedThreadPool(2);
+        int recovered;
+        boolean renewalSucceeded;
+        try {
+            Future<Boolean> renewal = workers.submit(() -> {
+                ready.countDown();
+                if (!start.await(3, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("Lease race workers were not released");
+                }
+                try {
+                    service.renewLease(new ValidationRunLifecycleService.RenewValidationRunLeaseCommand(
+                            started.validationRunId(), started.executionToken(), Duration.ofMinutes(3)
+                    ));
+                    return true;
+                } catch (ValidationRunCompletionService.ValidationExecutionFencedException expected) {
+                    return false;
+                }
+            });
+            Future<Integer> recovery = workers.submit(() -> {
+                ready.countDown();
+                if (!start.await(3, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("Lease race workers were not released");
+                }
+                return service.recoverExpiredRuns(10, "lease-race-recovery");
+            });
+
+            assertThat(ready.await(3, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            renewalSucceeded = renewal.get(5, TimeUnit.SECONDS);
+            recovered = recovery.get(5, TimeUnit.SECONDS);
+        } finally {
+            start.countDown();
+            workers.shutdownNow();
+            assertThat(workers.awaitTermination(3, TimeUnit.SECONDS)).isTrue();
+        }
+
+        // An already-expired lease can never be revived. SKIP LOCKED may defer recovery
+        // when the renewal transaction briefly owns the Run row, so retry after both racers exit.
+        assertThat(renewalSucceeded).isFalse();
+        if (recovered == 0) {
+            recovered = service.recoverExpiredRuns(10, "lease-race-recovery-retry");
+        }
+        assertThat(recovered).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForMap("""
+                SELECT run_status, result, execution_token, lease_expires_at
+                FROM dataset_validation_run WHERE validation_run_id = ?
+                """, started.validationRunId()))
+                .containsEntry("run_status", "COMPLETED")
+                .containsEntry("result", "INDETERMINATE")
+                .containsEntry("execution_token", null)
+                .containsEntry("lease_expires_at", null);
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT status FROM dataset_write_intent WHERE write_intent_id = ?
+                """, String.class, writeIntentId)).isEqualTo("OUTPUT_REGISTERED");
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM dataset_publication_state_transition
+                WHERE aggregate_type = 'WRITE_INTENT' AND aggregate_id = ?
+                  AND reason_code = 'VALIDATION_LEASE_EXPIRED'
+                """, Integer.class, writeIntentId)).isEqualTo(1);
+        assertThat(service.recoverExpiredRuns(10, "lease-race-recovery-final")).isZero();
+    }
+
+    @Test
     void shouldRejectStartingValidationWhenRuleSetVersionIsNotRegistered() {
         assertThatThrownBy(() -> service.start(new ValidationRunLifecycleService.StartValidationRunCommand(
                 writeIntentId, "missing-quality-set", "v1", Duration.ofMinutes(2),
