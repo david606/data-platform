@@ -183,7 +183,7 @@ class ManifestRegistrationIntegrationTest {
     @Test
     void shouldRejectManifestBodyGenerationDifferentFromResolvedManifestReference() {
         String generationThreeBody = body
-                .replace("\\"fencingToken\\": 1,", "\\"fencingToken\\": 1,\\n  \\"claimGeneration\\": 3,")
+                .replace("\"fencingToken\": 1,", "\"fencingToken\": 1,\n  \"claimGeneration\": 3,")
                 .replace("teststore://" + intentCommand.taskId() + "/" + intentCommand.attemptId() + "/1/orders",
                         "teststore://" + intentCommand.taskId() + "/" + intentCommand.attemptId() + "/1/3/orders");
         when(manifestResolver.resolve(manifestRef)).thenReturn(

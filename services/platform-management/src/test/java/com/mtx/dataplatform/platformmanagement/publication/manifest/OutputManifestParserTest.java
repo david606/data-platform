@@ -109,7 +109,7 @@ class OutputManifestParserTest {
         )).isInstanceOf(OutputManifestParser.OutputManifestIdentityMismatchException.class);
 
         String differentGeneration = VALID_MANIFEST
-                .replace("\\"fencingToken\\": 7,", "\\"fencingToken\\": 7,\\n  \\"claimGeneration\\": 4,")
+                .replace("\"fencingToken\": 7,", "\"fencingToken\": 7,\n  \"claimGeneration\": 4,")
                 .replace("teststore://task-1/attempt-1/7/orders",
                         "teststore://task-1/attempt-1/7/4/orders");
         assertThatThrownBy(() -> parser.parse(
