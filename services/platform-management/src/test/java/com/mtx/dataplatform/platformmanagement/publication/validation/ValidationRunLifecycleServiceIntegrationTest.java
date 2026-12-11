@@ -10,6 +10,11 @@ import org.springframework.test.context.ActiveProfiles;
 
 import java.time.Duration;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -223,6 +228,64 @@ class ValidationRunLifecycleServiceIntegrationTest {
                         started.validationRunId(), started.executionToken(), Duration.ofMinutes(3)
                 )
         )).isInstanceOf(ValidationRunCompletionService.ValidationExecutionFencedException.class);
+    }
+
+    @Test
+    void shouldAllowConcurrentRecoveryWorkersToRecoverAnExpiredRunOnlyOnce() throws Exception {
+        ValidationRunLifecycleService.ValidationRunStarted started = service.start(command());
+        jdbcTemplate.update("""
+                UPDATE dataset_validation_run
+                SET lease_expires_at = DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 1 SECOND)
+                WHERE validation_run_id = ?
+                """, started.validationRunId());
+
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService workers = Executors.newFixedThreadPool(2);
+        try {
+            Future<Integer> first = workers.submit(() -> {
+                ready.countDown();
+                if (!start.await(3, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("Recovery workers were not released");
+                }
+                return service.recoverExpiredRuns(10, "recovery-worker-1");
+            });
+            Future<Integer> second = workers.submit(() -> {
+                ready.countDown();
+                if (!start.await(3, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("Recovery workers were not released");
+                }
+                return service.recoverExpiredRuns(10, "recovery-worker-2");
+            });
+
+            assertThat(ready.await(3, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            int recoveredByFirst = first.get(5, TimeUnit.SECONDS);
+            int recoveredBySecond = second.get(5, TimeUnit.SECONDS);
+
+            assertThat(recoveredByFirst + recoveredBySecond).isEqualTo(1);
+        } finally {
+            start.countDown();
+            workers.shutdownNow();
+            assertThat(workers.awaitTermination(3, TimeUnit.SECONDS)).isTrue();
+        }
+
+        assertThat(jdbcTemplate.queryForMap("""
+                SELECT run_status, result, execution_token, lease_expires_at
+                FROM dataset_validation_run WHERE validation_run_id = ?
+                """, started.validationRunId()))
+                .containsEntry("run_status", "COMPLETED")
+                .containsEntry("result", "INDETERMINATE")
+                .containsEntry("execution_token", null)
+                .containsEntry("lease_expires_at", null);
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM dataset_publication_state_transition
+                WHERE aggregate_type = 'WRITE_INTENT' AND aggregate_id = ?
+                  AND reason_code = 'VALIDATION_LEASE_EXPIRED'
+                """, Integer.class, writeIntentId)).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT status FROM dataset_write_intent WHERE write_intent_id = ?
+                """, String.class, writeIntentId)).isEqualTo("OUTPUT_REGISTERED");
     }
 
     @Test
