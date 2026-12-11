@@ -39,13 +39,17 @@ public class ValidationRuleContextSnapshotLoader {
     }
 
     public ValidationRuleContext load(String validationRunId, String executionToken) {
-        requireText(validationRunId, "validationRunId");
-        requireText(executionToken, "executionToken");
-        ValidationRuleContext context = readTransaction.execute(status -> loadInSnapshot(validationRunId, executionToken));
-        return Objects.requireNonNull(context, "Validation context snapshot transaction returned no result");
+        return loadSnapshot(validationRunId, executionToken).context();
     }
 
-    private ValidationRuleContext loadInSnapshot(String validationRunId, String executionToken) {
+    public LoadedSnapshot loadSnapshot(String validationRunId, String executionToken) {
+        requireText(validationRunId, "validationRunId");
+        requireText(executionToken, "executionToken");
+        LoadedSnapshot snapshot = readTransaction.execute(status -> loadInSnapshot(validationRunId, executionToken));
+        return Objects.requireNonNull(snapshot, "Validation context snapshot transaction returned no result");
+    }
+
+    private LoadedSnapshot loadInSnapshot(String validationRunId, String executionToken) {
         RunSnapshot run = jdbcTemplate.query("""
                 SELECT validation_run_id, write_intent_id, manifest_id, manifest_digest,
                        contract_version, rule_set_id, rule_set_version
@@ -169,16 +173,27 @@ public class ValidationRuleContextSnapshotLoader {
         attributes.put("manifestRef", manifest.manifestRef());
         attributes.put("manifestSchemaVersion", manifest.manifestSchemaVersion());
         attributes.put("manifestMemberCount", Integer.toString(manifest.memberCount()));
-        return new ValidationRuleContext(
+        ValidationRuleContext context = new ValidationRuleContext(
                 run.validationRunId(), run.writeIntentId(), run.contractVersion(),
                 run.manifestId(), HexFormat.of().formatHex(run.manifestDigest()),
                 run.ruleSetId(), run.ruleSetVersion(), members, attributes
         );
+        return new LoadedSnapshot(context, definitions);
     }
 
     private static void requireText(String value, String name) {
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException(name + " must not be blank");
+        }
+    }
+
+    public record LoadedSnapshot(
+            ValidationRuleContext context,
+            List<ValidationRuleSetRegistryService.RuleDefinition> ruleDefinitions
+    ) {
+        public LoadedSnapshot {
+            Objects.requireNonNull(context, "context");
+            ruleDefinitions = List.copyOf(Objects.requireNonNull(ruleDefinitions, "ruleDefinitions"));
         }
     }
 

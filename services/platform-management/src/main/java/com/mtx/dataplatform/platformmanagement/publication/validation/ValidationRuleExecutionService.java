@@ -34,9 +34,10 @@ public class ValidationRuleExecutionService {
             String validationRunId,
             String executionToken
     ) {
-        ValidationRuleContext context = contextLoader.load(validationRunId, executionToken);
-        List<ValidationRuleSetRegistryService.RuleDefinition> definitions =
-                contextLoader.loadRuleDefinitions(context);
+        ValidationRuleContextSnapshotLoader.LoadedSnapshot snapshot =
+                contextLoader.loadSnapshot(validationRunId, executionToken);
+        ValidationRuleContext context = snapshot.context();
+        List<ValidationRuleSetRegistryService.RuleDefinition> definitions = snapshot.ruleDefinitions();
         if (definitions.isEmpty()) {
             throw new EmptyValidationRuleSetException(context.ruleSetId(), context.ruleSetVersion());
         }
