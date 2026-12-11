@@ -170,6 +170,7 @@ public class ClaimAwareExecutionResultService {
         if (request.causationId() != null && !request.causationId().isBlank()) {
             envelope.put("causationId", request.causationId());
         }
+        envelope.put("payload", payload);
 
         final String eventJson;
         try {
