@@ -469,7 +469,10 @@ PREPARED 记录必须可恢复：进程重启后按 publicationId 查询其状�
 4. Validation 控制面已实现：Run 生命周期、执行租约、Spring 管理的 Heartbeat、过期恢复、固定 Context Snapshot、版本精确的 Rule SPI/Registry、规则执行协调与完成裁决。真实 MySQL 集成测试覆盖正常完成、租约续期、过期恢复、并发恢复和续租/恢复竞态。当前只有规则执行框架，尚不能据此声称业务质量规则集合已经齐备。
 5. Publication 控制面已实现 Preparation 与最终 Publish：Preparation 在同一事务创建 PREPARED Dataset Version/Publication 并将 Intent 推进 PUBLISHING；最终 Publish 通过 Pointer CAS，在同一事务更新 Pointer、Dataset Version、Publication、Intent 和审计。已覆盖幂等重试、事务回滚、同一 Publication 并发请求、不同 Publication 争抢同一 Pointer 的并发胜者/冲突者裁决。
 6. CI Run [48740713741](https://github.com/david606/data-platform/actions/runs/48740713741) 为 SUCCESS；`DatasetPublicationPreparationServiceIntegrationTest` 实际执行 11 项，0 failures、0 errors、0 skipped。该 Run 同时验证 Maven Reactor、Compose 构建、MySQL/Kafka、服务启动、Nacos 注册/注销及 Task Control → Worker Runtime 跨服务 Smoke。此证据不等同于 Doris 物理写入或查询可见性验收。
-7. 当前仍未完成：真实 Doris Adapter/Writer、物理暂存与不可变对象定位、Manifest 由真实 Writer 生成、Data Service 按 Published Pointer 固定 Dataset Version 查询、Publication PREPARED 崩溃恢复/对账、回滚 Publication、生产级权限/运维告警与 Doris 故障矩阵验证。Publication 代码当前不应被描述为覆盖了这些能力。
+7. 物理输出验证已形成首个可执行闭环：Manifest Resolver 返回的 Claim Generation 与正文身份一致性校验已实现；V8 将 Claim Generation 持久化到 `dataset_output_manifest`，Validation Snapshot Loader 在同一 MySQL 一致性快照中读取并提供给规则上下文。
+8. `PhysicalOutputVerifier` SPI、`LocalFilePhysicalOutputVerifier` 本地适配器及必需规则 `PHYSICAL_OUTPUT_INTEGRITY/1` 已实现。规则由固定 Rule Set 精确选择，经 Rule Registry、Execution Service、Coordinator 和 Completion Service 执行；真实 MySQL 集成测试覆盖物理对象存在且证据匹配时 PASSED、对象缺失时 FAILED、Row Count 无法证明时 INDETERMINATE。CI Run [48765541319](https://github.com/david606/data-platform/actions/runs/48765541319) SUCCESS，新增集成测试 3 项均通过。
+9. 本地验证器目前只支持 Worker Runtime 模拟输出使用的 `localobject://` 文件对象和固定 Schema 指纹；对于不透明文件声明 Row Count 时明确返回 INDETERMINATE。该实现不是 Doris Adapter，也不证明 Doris 物理对象完整性。
+10. 当前仍未完成：真实 Doris Adapter/Writer/Verifier/Reader、Data Service 按 Published Pointer 固定 Dataset Version 查询、Publication PREPARED 崩溃恢复/自动恢复、回滚 Publication、生产级权限/运维告警与 Doris 故障矩阵验证。PREPARED 自动恢复仍必须保持关闭。
 
 下一阶段建议顺序：
 1. 先完成 Publication 状态机与恢复语义的文档/实现差异核对，并补齐 PREPARED 恢复与历史 Publication 查询路径；不能把普通重复调用等同于完整崩溃恢复。
@@ -562,6 +565,16 @@ Manifest 的 `manifestVersion` 对应持久化字段 `manifest_schema_version`�
 - 能力开关：`platform.publication.manifest-registration.enabled`，默认关闭。启用时必须同时装配真实 `OutputManifestResolver` 和 `AttemptPhysicalLocatorValidator`；缺少任一依赖时应用启动失败。不得将测试 Fake 注册为生产实现。
 - 登记服务在事务外读取 Intent、查询 Task Control Accepted Result、读取 Resolver 原始正文、计算摘要并调用 Parser；进入事务后锁定 Intent，复核执行绑定和状态。
 - 本地事务写入 `dataset_output_manifest`、`dataset_manifest_object`、`dataset_publication_state_transition`，并将 Intent 从 `OPEN` 推进到 `OUTPUT_REGISTERED`，reason code 为 `OUTPUT_MANIFEST_REGISTERED`。状态更新、成员插入或审计任一步失败，全部回滚。
-- Resolver 提供的可选存储对象版本通过新增 Flyway V5 列 `dataset_output_manifest.storage_object_version` 保存，并纳入幂等重试比较。
-- 相同 Intent、Manifest ID、原始正文摘要、引用、Schema 版本、存储对象版本和成员数量重试时返回既有登记；任何差异均拒绝覆盖并返回 `MANIFEST_IMMUTABLE_CONFLICT`。
-- 本阶段不执行 Validation，不创建 Dataset Version/Publication，不修改 Published Pointer，不访问 Doris。代码提交不等于验收通过；构建、数据库迁移和集成测试结果必须以实际执行证据记录。
+- Resolver 提供的可选存储对象版本通过 Flyway V5 列 `dataset_output_manifest.storage_object_version` 保存；Resolver 解析得到的 Claim Generation 必须与 Manifest 正文及物理 Locator 一致。
+- Flyway V8 新增可空正整数列 `dataset_output_manifest.claim_generation`，用于持久化 Resolver 绑定的执行代次；旧版无代次 Manifest 保留 NULL 兼容。Validation Context Snapshot Loader 从同一 REPEATABLE READ 快照读取该列，规则不得重新解析可变 Manifest。
+- 相同 Intent、Manifest ID、原始正文摘要、引用、Schema 版本、存储对象版本、Claim Generation 和成员数量重试时返回既有登记；任何差异均拒绝覆盖并返回 `MANIFEST_IMMUTABLE_CONFLICT`。
+
+
+### 14.8 物理输出验证 SPI 与首期本地实现
+
+- `PhysicalOutputVerifier` 是 Manifest 登记之后、Validation 期间调用的物理验证端口。输入必须绑定 Task、Attempt、Fencing Token、Claim Generation、Manifest ID/Digest 和单个 Manifest Member；不允许只按路径验证后跨执行复用。
+- 结果只有 `VERIFIED`、`NOT_FOUND`、`MISMATCH`、`INDETERMINATE` 四类。确定性缺失/证据冲突映射为规则 FAILED；存储依赖或证据不足映射为 INDETERMINATE；只有所有成员均 VERIFIED 才能返回 PASSED。
+- `PHYSICAL_OUTPUT_INTEGRITY/1` 是必需规则实现，但是否参与某次验证由创建 Validation Run 时固定的 Rule Set 决定。Rule Set 未包含该规则时，不得声称该 Run 执行了物理完整性验证；Rule Set 包含但进程未装配精确版本实现时必须失败关闭。
+- `LocalFilePhysicalOutputVerifier` 仅在 `platform.publication.manifest-registration.enabled=true` 时装配，与本地 Manifest Store 使用同一受控根目录配置。它读取本地对象并复算 SHA-256，核验对象版本、Schema Digest、Content Digest、Byte Size 和执行代次；无法证明的 Row Count 返回 INDETERMINATE。
+- 当前本地模拟 Schema 指纹仅用于工程联调，不可作为 Doris Schema 校验依据。Doris Writer/Verifier 必须单独实现引擎侧对象身份、Schema/内容/计数证据，并通过 Doris 目标版本真实集成测试。
+- 该验证规则不执行发布、不更新 Pointer、不恢复 PREPARED Publication。物理验证通过只是 READY_TO_PUBLISH 的必要条件之一，不等于 Dataset Version 已发布或可查询。

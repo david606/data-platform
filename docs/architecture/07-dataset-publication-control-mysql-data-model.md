@@ -137,6 +137,8 @@ erDiagram
 | manifest_ref | VARCHAR(512) ASCII | NOT NULL | — | 外部不可变 Manifest 对象引用 |
 | manifest_digest | BINARY(32) | NOT NULL | IDX | Manifest 正文 SHA-256 |
 | manifest_schema_version | VARCHAR(128) ASCII | NOT NULL | — | Manifest 格式版本 |
+| storage_object_version | VARCHAR(256) ASCII | NULL | — | Resolver 返回的不可变 Manifest 存储对象版本（V5） |
+| claim_generation | BIGINT UNSIGNED | NULL | CHECK > 0 | Resolver 绑定并经正文身份核验的 Worker Claim Generation；旧版 Manifest 可空（V8） |
 | member_count | INT UNSIGNED | NOT NULL | CHECK > 0 | 对象成员数 |
 | registered_at | DATETIME(6) | NOT NULL | IDX | 服务端登记时间 |
 
@@ -703,14 +705,15 @@ COMMIT;
 已实现并经 CI 真实 MySQL 集成测试覆盖的部分：
 1. 九张核心表的 Flyway Migration、U03 独立 MySQL DataSource 与服务启动迁移。
 2. Write Intent 创建、Task Control Accepted Result 核验、Pointer 快照固定、幂等和初始审计。
-3. Manifest Parser/Registration 控制面及相关测试；真实生产存储 Resolver 和 Writer 生成 Manifest 尚未闭环。
-4. Validation Run 生命周期、租约/Heartbeat、固定 Context Snapshot、Rule SPI/Registry、Execution Coordinator 与 Completion 裁决。
-5. Publication Preparation 与 Publish 的原子事务、Pointer CAS、幂等、冲突裁决、并发和事务回滚测试。
+3. Manifest Parser/Registration 控制面及本地受控 Resolver/Locator Validator；Claim Generation 已与 Resolver 引用、Manifest 正文和物理 Locator 绑定，并通过 V8 持久化到 Manifest 主表。真实 Doris Writer 生成 Manifest 尚未闭环。
+4. Validation Run 生命周期、租约/Heartbeat、固定 Context Snapshot、Rule SPI/Registry、Execution Coordinator 与 Completion 裁决；`PHYSICAL_OUTPUT_INTEGRITY/1` 已接入固定 Rule Set 执行链路。
+5. 本地物理验证器已实现对象存在性、执行身份、对象版本、Schema Digest、Content Digest 和 Byte Size 核验；不透明文件 Row Count 无法证明时返回 INDETERMINATE。真实 MySQL 端到端测试覆盖 PASSED/FAILED/INDETERMINATE 三种结果。
+6. Publication Preparation 与 Publish 的原子事务、Pointer CAS、幂等、冲突裁决、并发和事务回滚测试。
 
 剩余实施顺序：
-1. 补齐 PREPARED Publication 崩溃恢复、状态对账和按 publicationId 查询历史事实；明确恢复时重新核验 Accepted Result/物理对象的策略。
-2. 定义 Writer SPI 和 Manifest 生成契约，接入真实 Doris Adapter 与物理版本隔离。
-3. 实现 Data Service 按 Published Pointer 固定 Dataset Version 的读取路径。
+1. 定义 Writer SPI 和真实 Doris Writer/Verifier 契约，接入目标 Doris 版本并验证物理版本隔离；本地 Verifier 不能替代 Doris 验收。
+2. 实现 Data Service 按 Published Pointer 固定 Dataset Version 的读取路径。
+3. 补齐 PREPARED Publication 崩溃恢复、状态对账和按 publicationId 查询历史事实；恢复必须重新核验 Accepted Result 与物理对象，不得自动放行未经验证的 PREPARED。
 4. 完成回滚 Publication、清理/保留策略、权限隔离和目标 Doris 部署拓扑验证。
 5. ADR-0005 在完整端到端链路和 Doris 验收前保持 Proposed。
 
@@ -736,7 +739,8 @@ COMMIT;
 - 本文仍是待冻结的数据模型设计；ADR-0005 保持 Proposed。
 - `V1__create_dataset_publication_control_tables.sql` 已在当前工程中用于创建九张核心表。Publication Preparation/Publish、Validation 生命周期与完成裁决等集成测试使用真实 MySQL，CI Run 48740713741 为 SUCCESS。
 - 上述测试证明被覆盖的表结构、约束和事务路径可在 CI MySQL 环境运行；不代表生产账号最小权限、触发器保护、备份恢复或目标生产 MySQL 配置已完成验收。
-- Doris 目标版本、物理布局、真实 Writer/Adapter、查询版本解析和物理隔离能力仍未验证。
+- 本地物理验证器与必需 Validation Rule 已通过真实 MySQL 集成测试；CI Run [48765541319](https://github.com/david606/data-platform/actions/runs/48765541319) SUCCESS，新增端到端测试 3 项均通过。该测试只证明本地模拟对象路径与规则裁决，不代表 Doris 验收。
+- Doris 目标版本、物理布局、真实 Writer/Verifier/Adapter、查询版本解析和物理隔离能力仍未验证。
 - PREPARED 崩溃恢复、历史状态对账、回滚与清理流程尚未实现完整闭环。
 
 | 版本 | 状态 | 说明 |
