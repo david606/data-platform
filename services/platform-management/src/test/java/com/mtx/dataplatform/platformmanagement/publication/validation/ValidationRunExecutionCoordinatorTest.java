@@ -12,6 +12,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -32,15 +34,10 @@ class ValidationRunExecutionCoordinatorTest {
 
     @Test
     void shouldStartExecuteAndCompleteUsingTheIssuedExecutionToken() {
-        var command = new ValidationRunExecutionCoordinator.ExecuteValidationRunCommand(
-                "intent-1", "quality", "v1", Duration.ofMinutes(2), "test", "correlation-1");
-        var started = new ValidationRunLifecycleService.ValidationRunStarted(
-                "run-1", "intent-1", "manifest-1", "quality", "v1", "token-1",
-                LocalDateTime.now());
-        var outcomes = List.of(new ValidationRunCompletionService.RuleOutcome(
-                "schema", "1", "PASSED", null, null, 10L, 0L));
-        var completed = new ValidationRunCompletionService.ValidationRunCompleted(
-                "run-1", "intent-1", "PASSED", "READY_TO_PUBLISH", 1, 1, 0, 0);
+        var command = command(Duration.ofMinutes(2));
+        var started = started();
+        var outcomes = outcomes();
+        var completed = completed();
 
         when(lifecycle.start(org.mockito.ArgumentMatchers.any())).thenReturn(started);
         when(ruleExecution.execute("run-1", "token-1")).thenReturn(outcomes);
@@ -62,17 +59,30 @@ class ValidationRunExecutionCoordinatorTest {
     }
 
     @Test
+    void shouldRenewLeaseWhileRuleEvaluationIsRunning() {
+        when(lifecycle.start(org.mockito.ArgumentMatchers.any())).thenReturn(started());
+        when(ruleExecution.execute("run-1", "token-1")).thenAnswer(invocation -> {
+            Thread.sleep(100);
+            return outcomes();
+        });
+        when(completion.complete(org.mockito.ArgumentMatchers.any())).thenReturn(completed());
+
+        coordinator.execute(command(Duration.ofMillis(30)));
+
+        verify(lifecycle, timeout(100).atLeastOnce()).renewLease(org.mockito.ArgumentMatchers.argThat(
+                c -> c.validationRunId().equals("run-1")
+                        && c.executionToken().equals("token-1")
+                        && c.leaseDuration().equals(Duration.ofMillis(30))));
+        verify(completion).complete(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
     void shouldNotCompleteWhenRuleExecutionFails() {
-        var command = new ValidationRunExecutionCoordinator.ExecuteValidationRunCommand(
-                "intent-1", "quality", "v1", Duration.ofMinutes(2), "test", "correlation-1");
-        var started = new ValidationRunLifecycleService.ValidationRunStarted(
-                "run-1", "intent-1", "manifest-1", "quality", "v1", "token-1",
-                LocalDateTime.now());
-        when(lifecycle.start(org.mockito.ArgumentMatchers.any())).thenReturn(started);
+        when(lifecycle.start(org.mockito.ArgumentMatchers.any())).thenReturn(started());
         when(ruleExecution.execute("run-1", "token-1"))
                 .thenThrow(new IllegalStateException("rule dependency unavailable"));
 
-        assertThatThrownBy(() -> coordinator.execute(command))
+        assertThatThrownBy(() -> coordinator.execute(command(Duration.ofMinutes(2))))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("rule dependency unavailable");
 
@@ -80,12 +90,44 @@ class ValidationRunExecutionCoordinatorTest {
     }
 
     @Test
-    void shouldRejectInvalidLeaseBeforeStartingARun() {
-        var command = new ValidationRunExecutionCoordinator.ExecuteValidationRunCommand(
-                "intent-1", "quality", "v1", Duration.ZERO, "test", "correlation-1");
+    void shouldNotCompleteWhenLeaseRenewalFails() {
+        when(lifecycle.start(org.mockito.ArgumentMatchers.any())).thenReturn(started());
+        when(lifecycle.renewLease(org.mockito.ArgumentMatchers.any()))
+                .thenThrow(new ValidationRunCompletionService.ValidationExecutionFencedException("run-1"));
+        when(ruleExecution.execute("run-1", "token-1")).thenAnswer(invocation -> {
+            Thread.sleep(80);
+            return outcomes();
+        });
 
-        assertThatThrownBy(() -> coordinator.execute(command))
+        assertThatThrownBy(() -> coordinator.execute(command(Duration.ofMillis(30))))
+                .isInstanceOf(ValidationRunExecutionCoordinator.ValidationLeaseRenewalFailedException.class);
+        verify(completion, never()).complete(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void shouldRejectInvalidLeaseBeforeStartingARun() {
+        assertThatThrownBy(() -> coordinator.execute(command(Duration.ofMillis(2))))
                 .isInstanceOf(IllegalArgumentException.class);
         verifyNoInteractions(lifecycle, ruleExecution, completion);
+    }
+
+    private static ValidationRunExecutionCoordinator.ExecuteValidationRunCommand command(Duration lease) {
+        return new ValidationRunExecutionCoordinator.ExecuteValidationRunCommand(
+                "intent-1", "quality", "v1", lease, "test", "correlation-1");
+    }
+
+    private static ValidationRunLifecycleService.ValidationRunStarted started() {
+        return new ValidationRunLifecycleService.ValidationRunStarted(
+                "run-1", "intent-1", "manifest-1", "quality", "v1", "token-1", LocalDateTime.now());
+    }
+
+    private static List<ValidationRunCompletionService.RuleOutcome> outcomes() {
+        return List.of(new ValidationRunCompletionService.RuleOutcome(
+                "schema", "1", "PASSED", null, null, 10L, 0L));
+    }
+
+    private static ValidationRunCompletionService.ValidationRunCompleted completed() {
+        return new ValidationRunCompletionService.ValidationRunCompleted(
+                "run-1", "intent-1", "PASSED", "READY_TO_PUBLISH", 1, 1, 0, 0);
     }
 }
