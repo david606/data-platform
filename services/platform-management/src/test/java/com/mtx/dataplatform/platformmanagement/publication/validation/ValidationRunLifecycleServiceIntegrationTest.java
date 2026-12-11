@@ -30,6 +30,9 @@ class ValidationRunLifecycleServiceIntegrationTest {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    private ValidationRuleSetRegistryService ruleSetRegistry;
+
     private String writeIntentId;
     private String manifestId;
 
@@ -38,6 +41,15 @@ class ValidationRunLifecycleServiceIntegrationTest {
         String suffix = UUID.randomUUID().toString().replace("-", "");
         writeIntentId = "validation-intent-" + suffix;
         manifestId = "validation-manifest-" + suffix;
+
+        ruleSetRegistry.register(new ValidationRuleSetRegistryService.RegisterRuleSetCommand(
+                "orders-quality",
+                "v1",
+                java.util.List.of(
+                        new ValidationRuleSetRegistryService.RuleDefinition("schema-valid", "1", true),
+                        new ValidationRuleSetRegistryService.RuleDefinition("row-count", "1", false)
+                )
+        ));
 
         jdbcTemplate.update("""
                 INSERT INTO dataset_write_intent (
@@ -170,6 +182,20 @@ class ValidationRunLifecycleServiceIntegrationTest {
                   AND reason_code = 'VALIDATION_LEASE_EXPIRED'
                 """, Integer.class, writeIntentId)).isEqualTo(1);
         assertThat(service.recoverExpiredRuns(10, "validation-recovery")).isZero();
+    }
+
+    @Test
+    void shouldRejectStartingValidationWhenRuleSetVersionIsNotRegistered() {
+        assertThatThrownBy(() -> service.start(new ValidationRunLifecycleService.StartValidationRunCommand(
+                writeIntentId, "missing-quality-set", "v1", Duration.ofMinutes(2),
+                "integration-test", writeIntentId
+        ))).isInstanceOf(ValidationRunLifecycleService.RuleSetNotFoundException.class);
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT status FROM dataset_write_intent WHERE write_intent_id = ?
+                """, String.class, writeIntentId)).isEqualTo("OUTPUT_REGISTERED");
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM dataset_validation_run WHERE write_intent_id = ?
+                """, Integer.class, writeIntentId)).isZero();
     }
 
     @Test

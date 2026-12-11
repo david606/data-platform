@@ -71,6 +71,18 @@ public class ValidationRunLifecycleService {
             throw new WriteIntentStateConflictException(command.writeIntentId(), intent.status());
         }
 
+        Integer registeredRuleCount = jdbcTemplate.query("""
+                SELECT rule_count FROM dataset_validation_rule_set
+                WHERE rule_set_id = ? AND rule_set_version = ?
+                """,
+                Integer.class,
+                command.ruleSetId(),
+                command.ruleSetVersion()
+        );
+        if (registeredRuleCount == null || registeredRuleCount < 1) {
+            throw new RuleSetNotFoundException(command.ruleSetId(), command.ruleSetVersion());
+        }
+
         ManifestSnapshot manifest = jdbcTemplate.query("""
                 SELECT manifest_id, manifest_digest
                 FROM dataset_output_manifest
@@ -326,6 +338,12 @@ public class ValidationRunLifecycleService {
 
     public static class ManifestNotFoundException extends RuntimeException {
         public ManifestNotFoundException(String id) { super("Registered Manifest not found for Write Intent: " + id); }
+    }
+
+    public static class RuleSetNotFoundException extends RuntimeException {
+        public RuleSetNotFoundException(String id, String version) {
+            super("Validation Rule Set version is not registered: " + id + "/" + version);
+        }
     }
 
     public static class WriteIntentStateConflictException extends RuntimeException {
