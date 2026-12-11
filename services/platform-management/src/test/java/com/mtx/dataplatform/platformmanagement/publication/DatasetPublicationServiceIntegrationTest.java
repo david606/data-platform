@@ -46,6 +46,7 @@ class DatasetPublicationServiceIntegrationTest {
     private String validationRunId;
     private String versionId;
     private String publicationId;
+    private String competingPublicationId;
 
     /**
 
@@ -74,6 +75,7 @@ class DatasetPublicationServiceIntegrationTest {
         validationRunId = datasetId + "-validation";
         versionId = datasetId + "-version";
         publicationId = datasetId + "-publication";
+        competingPublicationId = datasetId + "-competing-publication";
 
         PointerInitializationResult pointer = pointerRepository.initialize(datasetId);
         assertThat(pointer.pointer().pointerRevision()).isZero();
@@ -212,7 +214,7 @@ class DatasetPublicationServiceIntegrationTest {
                    OR (aggregate_type = 'WRITE_INTENT' AND aggregate_id = ?)
                 """, datasetId, publicationId, intentId);
         jdbcTemplate.update("DELETE FROM dataset_published_pointer WHERE dataset_id = ?", datasetId);
-        jdbcTemplate.update("DELETE FROM dataset_publication WHERE publication_id = ?", publicationId);
+        jdbcTemplate.update("DELETE FROM dataset_publication WHERE publication_id IN (?, ?)", publicationId, competingPublicationId);
         jdbcTemplate.update("DELETE FROM dataset_version WHERE dataset_version_id = ?", versionId);
         jdbcTemplate.update("""
                 UPDATE dataset_write_intent
@@ -243,6 +245,53 @@ class DatasetPublicationServiceIntegrationTest {
 
      */
 
+
+    /**
+     * <pre>
+     * 验证 Pointer 已被其他 Publication 推进时只报告冲突候选
+     * 用途：确保对账接口识别 PREPARED Publication 的预期 Revision 已过期，
+     *       但不擅自修改 Publication、Intent、Dataset Version 或 Published Pointer。
+     * </pre>
+     */
+    @Test
+    void shouldReportConflictCandidateWithoutMutatingPublicationOrPointer() {
+        // 使用独立的 ROLLBACK Publication 代表已完成的后续指针推进者。
+        jdbcTemplate.update("""
+                INSERT INTO dataset_publication (
+                    publication_id, dataset_id, publication_type, write_intent_id,
+                    target_dataset_version_id, previous_dataset_version_id,
+                    expected_pointer_revision, request_hash, status, state_revision,
+                    actor_id, created_at, updated_at, committed_at
+                ) VALUES (?, ?, 'ROLLBACK', NULL, ?, NULL, 0, ?, 'COMMITTED', 1,
+                          'publication-service-test', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
+                """, competingPublicationId, datasetId, versionId, HASH);
+        jdbcTemplate.update("""
+                UPDATE dataset_published_pointer
+                SET current_dataset_version_id = ?,
+                    current_publication_id = ?,
+                    pointer_revision = 1,
+                    updated_at = UTC_TIMESTAMP(6)
+                WHERE dataset_id = ?
+                """, versionId, competingPublicationId, datasetId);
+
+        DatasetPublicationService.PublicationReconciliation result = publicationService.reconcile(publicationId);
+
+        assertThat(result.classification()).isEqualTo("CONFLICT_CANDIDATE");
+        assertThat(result.currentPointerRevision()).isEqualTo(1L);
+        assertThat(result.currentPublicationId()).isEqualTo(competingPublicationId);
+        assertThat(result.reason()).contains("advanced beyond");
+
+        // 对账是诊断操作，不得执行冲突裁决或修改任何持久化状态。
+        assertThat(status("dataset_publication", "publication_id", publicationId)).isEqualTo("PREPARED");
+        assertThat(status("dataset_write_intent", "write_intent_id", intentId)).isEqualTo("PUBLISHING");
+        assertThat(contentState()).isEqualTo("PREPARED");
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT pointer_revision FROM dataset_published_pointer WHERE dataset_id = ?
+                """, Long.class, datasetId)).isEqualTo(1L);
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT current_publication_id FROM dataset_published_pointer WHERE dataset_id = ?
+                """, String.class, datasetId)).isEqualTo(competingPublicationId);
+    }
 
     @Test
     void shouldReadPersistedPublicationAndPointerFactsBeforeCommit() {
