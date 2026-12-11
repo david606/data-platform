@@ -372,7 +372,7 @@ public class DatasetPublicationService {
         return jdbcTemplate.query("""
                 SELECT publication_id, dataset_id, publication_type, write_intent_id,
                        target_dataset_version_id, previous_dataset_version_id,
-                       expected_pointer_revision, status, state_revision, actor_id
+                       expected_pointer_revision, status, state_revision, actor_id, committed_at
                 FROM dataset_publication
                 WHERE publication_id = ?
                 FOR UPDATE
@@ -387,7 +387,10 @@ public class DatasetPublicationService {
                         rs.getLong("expected_pointer_revision"),
                         rs.getString("status"),
                         rs.getLong("state_revision"),
-                        rs.getString("actor_id")
+                        rs.getString("actor_id"),
+                        rs.getTimestamp("committed_at") == null
+                                ? null
+                                : rs.getTimestamp("committed_at").toLocalDateTime()
                 ),
                 publicationId
         ).stream().findFirst().orElseThrow(
@@ -513,11 +516,7 @@ public class DatasetPublicationService {
      * </pre>
      */
     private PublishResult committedResult(Publication publication) {
-        Timestamp committedAt = jdbcTemplate.queryForObject(
-                "SELECT committed_at FROM dataset_publication WHERE publication_id = ?",
-                Timestamp.class,
-                publication.publicationId()
-        );
+        LocalDateTime committedAt = publication.committedAt();
         if (committedAt == null) {
             throw new IllegalStateException("COMMITTED Publication has no committed_at timestamp");
         }
@@ -526,7 +525,7 @@ public class DatasetPublicationService {
                 publication.datasetId(),
                 publication.targetDatasetVersionId(),
                 publication.expectedPointerRevision() + 1,
-                committedAt.toLocalDateTime()
+                committedAt
         );
     }
 
