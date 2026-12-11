@@ -186,6 +186,13 @@ class ManifestRegistrationIntegrationTest {
                 .replace("\"fencingToken\": 1,", "\"fencingToken\": 1,\n  \"claimGeneration\": 3,")
                 .replace("teststore://" + intentCommand.taskId() + "/" + intentCommand.attemptId() + "/1/orders",
                         "teststore://" + intentCommand.taskId() + "/" + intentCommand.attemptId() + "/1/3/orders");
+        when(physicalLocatorValidator.isAllowedForAttempt(
+                org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.eq(intentCommand.taskId()),
+                org.mockito.ArgumentMatchers.eq(intentCommand.attemptId()),
+                org.mockito.ArgumentMatchers.eq(intentCommand.fencingToken()),
+                org.mockito.ArgumentMatchers.eq(3L)
+        )).thenReturn(true);
         when(manifestResolver.resolve(manifestRef)).thenReturn(new ResolvedOutputManifest(
                 generationBody.getBytes(StandardCharsets.UTF_8), "generation-17", 3L
         ));
