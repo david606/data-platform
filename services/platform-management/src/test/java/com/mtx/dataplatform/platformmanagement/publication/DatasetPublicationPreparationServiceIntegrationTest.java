@@ -496,10 +496,11 @@ class DatasetPublicationPreparationServiceIntegrationTest {
     }
 
     private void createCompetingReadyIntent() {
-        String suffix = UUID.randomUUID().toString().replace("-", "");
-        competingIntentId = datasetId + "-intent-" + suffix;
-        competingManifestId = datasetId + "-manifest-" + suffix;
-        competingValidationRunId = datasetId + "-validation-" + suffix;
+        // Schema IDs are VARCHAR(64); keep fixture identifiers bounded independently of datasetId.
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        competingIntentId = "ci-" + suffix;
+        competingManifestId = "cm-" + suffix;
+        competingValidationRunId = "cv-" + suffix;
 
         jdbcTemplate.update("""
                 INSERT INTO dataset_write_intent (
