@@ -144,6 +144,47 @@ Reader 只能接受 Data Service 获取的 `PublishedDatasetSnapshot`：
 - SQL 标识符只能来自经过验证的 Manifest/Contract 映射，参数值使用绑定参数；不接受客户端传入任意表名或 SQL。
 - 任一成员缺失或版本不匹配时，整次读取失败关闭，不能静默回退到旧表或最新分区。
 
+### 6.5 查询计划与 SQL 编译边界（Reader 实施约束）
+
+Reader 不应直接暴露“传入 SQL 后执行”的通用接口。首期应由 Data Service 接收受控的逻辑查询请求，再由服务端根据已固定的 Published Snapshot、Dataset Contract/Schema 和已登记的查询定义生成物理查询计划。
+
+必须满足以下约束：
+
+1. **请求不携带物理身份。** 业务请求只能引用 Dataset ID、受治理的逻辑对象/字段标识和允许的查询参数；不得携带 Doris Catalog、Database、Table、Partition、Tablet、物理 Locator、Dataset Version、Manifest ID 或 Pointer Revision 来选择数据。
+2. **Snapshot 只解析一次。** 每次查询开始时由 Data Service 获取一次 Published Dataset Snapshot，并将其作为不可变执行上下文传给 Reader。查询执行、分页和 JOIN 的所有扫描必须使用同一 Snapshot；不得在执行中途重新解析 Pointer。
+3. **逻辑标识由服务端解析。** 逻辑对象与字段必须通过明确版本的 Dataset Contract/Schema 映射到 Manifest 成员及物理列。物理标识符只能来自已验证的服务端映射，不能通过字符串拼接接受调用方输入。
+4. **查询结构受限。** 首期 Reader 只接受显式定义的结构化查询模型；投影、过滤、排序、分页、JOIN 等能力必须逐项定义允许的操作符、字段类型、参数类型、复杂度上限和空值语义。尚未定义的操作符一律拒绝，不得退化为原生 SQL。
+5. **绑定参数。** 所有数据值使用驱动绑定参数；只有经过 Contract/Schema 映射验证的标识符可以进入 SQL 结构。禁止把用户参数拼接进 SQL 文本。
+6. **完整快照约束。** 当前 Proposed 的首期语义是 FULL_LOGICAL_SNAPSHOT。一次查询的所有 Manifest 成员必须属于同一个 Snapshot；不得从旧 Dataset Version 补齐缺失成员，也不得把多个版本的成员拼成一个逻辑结果。
+7. **失败关闭。** Snapshot 缺失、成员重复/缺失、逻辑对象无法唯一映射、Schema/Contract 版本不支持、物理定位符不受支持、查询计划含未授权字段或操作符时，整次查询失败；不得回退到最新表、旧版本、默认表或调用方提供的 SQL。
+8. **分页与续查固定身份。** 若提供跨请求分页/游标，游标必须绑定 datasetId、datasetVersionId、pointerRevision、manifestId/digest、查询定义版本和规范化参数摘要；游标过期或绑定不一致时拒绝续查，不能静默切换到新 Pointer。
+9. **查询权限与资源边界。** Data Service 在计划编译前完成 Dataset/字段/行级授权和查询复杂度检查；Adapter 使用专用只读身份，并设置查询超时、扫描/返回行数上限及并发配额。物理对象的可见性不能代替业务授权。
+10. **执行证据可追踪。** 审计记录至少关联请求 ID、调用主体、Dataset ID、固定 Snapshot 身份、查询定义/Contract 版本、规范化计划摘要、执行耗时和结果状态；不得记录明文敏感参数。
+
+当前 `PublishedDatasetSnapshot` 只提供已发布版本、Manifest 和成员的固定身份，不包含足以安全编译任意业务查询的完整字段 Schema、逻辑查询定义或授权策略。因此，**不能仅凭现有 Snapshot 契约就实现通用 SQL Reader**。在实现 Reader 前，必须先确认 Dataset Contract/Schema 的权威来源、查询定义注册/版本机制和授权检查入口；若这些尚不存在，先补齐对应契约与测试，再实现 Doris 方言编译器。
+
+建议的内部处理顺序：
+
+```text
+Business Query Request
+    ↓
+Authentication + Dataset/Field Authorization
+    ↓
+Resolve PublishedDatasetSnapshot exactly once
+    ↓
+Load fixed Dataset Contract/Schema + Query Definition
+    ↓
+Validate typed logical query
+    ↓
+Compile immutable physical query plan
+    ↓
+Doris Reader executes with bound values
+    ↓
+Map rows using fixed schema + emit audit
+```
+
+该流程是 Reader 实施约束，不代表当前代码已实现授权、查询定义注册、SQL 编译、分页游标或 Doris 查询。
+
 ## 7. 当前阻塞项与下一批验收
 
 开始真实 Doris Writer 之前，必须取得并验证：
