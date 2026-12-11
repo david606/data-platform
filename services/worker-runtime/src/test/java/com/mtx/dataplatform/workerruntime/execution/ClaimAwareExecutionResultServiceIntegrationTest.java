@@ -20,6 +20,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -41,18 +42,38 @@ class ClaimAwareExecutionResultServiceIntegrationTest {
     @Autowired private ClaimAwareExecutionResultService results;
     @Value("${worker-runtime.output.root}") private String outputRoot;
 
+    @Autowired private OutputWriterTransactionBoundaryProbe writerProbe;
+
     @TestConfiguration
     static class OutputWriterTransactionBoundaryProbe {
+        private final AtomicReference<String> expireTaskAfterWrite = new AtomicReference<>();
+
+        void expireClaimAfterNextWrite(String taskId) {
+            expireTaskAfterWrite.set(taskId);
+        }
+
         @Bean
         @Primary
-        WorkerOutputWriter outputWriterOutsideControlTransaction(LocalWorkerOutputWriter delegate) {
+        WorkerOutputWriter outputWriterOutsideControlTransaction(
+                LocalWorkerOutputWriter delegate,
+                JdbcTemplate jdbc
+        ) {
             return (taskId, attemptId, fencingToken, claimGeneration, outputContent) -> {
                 if (TransactionSynchronizationManager.isActualTransactionActive()) {
                     throw new AssertionError("Physical output write must not run inside a MySQL transaction");
                 }
-                return delegate.persistForClaim(
+                WorkerOutputWriter.OutputArtifact artifact = delegate.persistForClaim(
                         taskId, attemptId, fencingToken, claimGeneration, outputContent
                 );
+                if (taskId.equals(expireTaskAfterWrite.getAndSet(null))) {
+                    // Simulate another actor expiring/revoking the Claim while physical I/O is in flight.
+                    jdbc.update("""
+                            UPDATE worker_execution_work_item
+                            SET lease_until = TIMESTAMP('2000-01-01 00:00:00')
+                            WHERE task_id = ?
+                            """, taskId);
+                }
+                return artifact;
             };
         }
     }
@@ -113,6 +134,27 @@ class ClaimAwareExecutionResultServiceIntegrationTest {
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM worker_event_outbox WHERE task_id = ?
                 """, Integer.class, fixture.taskId())).isEqualTo(1);
+    }
+
+    @Test
+    void leavesOnlyAnIsolatedArtifactWhenClaimExpiresDuringPhysicalWrite() throws Exception {
+        Fixture fixture = createRunningWork("claim-result-expired-during-write");
+        String output = "{\"written-before-fence-check\":true}";
+        writerProbe.expireClaimAfterNextWrite(fixture.taskId());
+
+        assertThatThrownBy(() -> results.submit(fixture.claim(),
+                new ExecutionResultRequest(7, "SUCCEEDED", output,
+                        null, null, "correlation-expired-write", "cause-expired-write")))
+                .isInstanceOf(WorkerExecutionClaimRepository.ClaimFencedException.class)
+                .hasMessage("WORKER_EXECUTION_CLAIM_FENCED");
+
+        Path generationDirectory = Path.of(outputRoot, fixture.taskId(),
+                fixture.claim().attemptId(), Long.toString(fixture.claim().fencingToken()),
+                Long.toString(fixture.claim().claimGeneration()));
+        assertThat(Files.exists(generationDirectory.resolve("objects/output.json"))).isTrue();
+        assertThat(Files.exists(generationDirectory.resolve("manifest.json"))).isTrue();
+        assertNoResultFacts(fixture.taskId());
+        assertThat(status(fixture.taskId())).isEqualTo("RUNNING");
     }
 
     @Test
