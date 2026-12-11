@@ -45,7 +45,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 @SpringBootTest(properties = {
         "spring.cloud.nacos.discovery.enabled=false",
-        "platform.publication.manifest-registration.enabled=true"
+        "platform.publication.manifest-registration.enabled=true",
+        "platform.publication.manifest-registration.local.root=/tmp/data-platform-manifest-registration-test"
 })
 class ManifestRegistrationIntegrationTest {
 
