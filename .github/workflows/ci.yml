@@ -30,6 +30,14 @@ jobs:
       # Single-broker CI values only; production topic topology remains environment-specific.
       TASK_EXECUTION_REQUEST_TOPIC_PARTITIONS: 3
       TASK_EXECUTION_REQUEST_TOPIC_REPLICATION_FACTOR: 1
+      # CI-only execution path: never enabled by application defaults or production Compose settings.
+      WORKER_RUNTIME_RUNNER_ENABLED: "true"
+      WORKER_RUNTIME_RUNNER_LEASE_DURATION: 30s
+      WORKER_RUNTIME_RUNNER_HEARTBEAT_INTERVAL: 5s
+      WORKER_RUNTIME_MOCK_EXECUTOR_ENABLED: "true"
+      WORKER_RUNTIME_MOCK_EXECUTOR_MODE: SUCCEEDED
+      WORKER_OUTBOX_PUBLISHER_ENABLED: "true"
+      TASK_CONTROL_OUTBOX_PUBLISHER_ENABLED: "true"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -172,6 +180,71 @@ jobs:
               exit 1
             fi
           done
+
+      - name: Verify Task Control to Worker Runtime execution and result acceptance
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          suffix="${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}"
+          request="$(jq -n --arg suffix "$suffix" '{
+            taskType: "PIPELINE_EXECUTION",
+            pipelineId: ("ci-cross-service-" + $suffix),
+            pipelineVersion: "v1",
+            inputRefs: [{ref: ("ci://cross-service/" + $suffix), version: "v1"}],
+            resourceRefs: [],
+            correlationId: ("ci-cross-service-" + $suffix)
+          }')"
+          response="$(curl -fsS -X POST http://127.0.0.1:8087/internal/tasks \
+            -H 'Content-Type: application/json' -d "$request")"
+          task_id="$(jq -er '.taskId' <<< "$response")"
+          echo "Created cross-service smoke task: $task_id"
+
+          task_control_sql() {
+            docker compose exec -T mysql mysql --protocol=socket -uroot \
+              --password="$MYSQL_ROOT_PASSWORD" --batch --skip-column-names \
+              -D task_control_db -e "$1"
+          }
+          worker_sql() {
+            docker compose exec -T mysql mysql --protocol=socket -uroot \
+              --password="$MYSQL_ROOT_PASSWORD" --batch --skip-column-names \
+              -D worker_runtime_db -e "$1"
+          }
+
+          accepted=false
+          for attempt in $(seq 1 120); do
+            status="$(task_control_sql "SELECT status FROM task_instance WHERE task_id = '$task_id'")"
+            accepted_count="$(task_control_sql "SELECT COUNT(*) FROM task_execution_result_report WHERE task_id = '$task_id' AND disposition = 'ACCEPTED'")"
+            work_count="$(worker_sql "SELECT COUNT(*) FROM worker_execution_work_item WHERE task_id = '$task_id' AND work_status = 'RESULT_REPORTED'")"
+            worker_outbox_count="$(worker_sql "SELECT COUNT(*) FROM worker_event_outbox WHERE task_id = '$task_id' AND delivery_status = 'SENT'")"
+            request_outbox_count="$(task_control_sql "SELECT COUNT(*) FROM task_execution_request_outbox WHERE task_id = '$task_id' AND delivery_status = 'PUBLISHED'")"
+
+            if [ "$status" = "SUCCEEDED" ] && [ "$accepted_count" = "1" ] \
+              && [ "$work_count" = "1" ] && [ "$worker_outbox_count" = "1" ] \
+              && [ "$request_outbox_count" = "1" ]; then
+              accepted=true
+              break
+            fi
+            sleep 2
+          done
+
+          if [ "$accepted" != true ]; then
+            echo "Cross-service execution did not reach accepted SUCCEEDED state"
+            echo "Task Control task status: ${status:-missing}"
+            echo "Accepted result reports: ${accepted_count:-0}"
+            echo "Worker reported work items: ${work_count:-0}"
+            echo "Worker SENT outbox events: ${worker_outbox_count:-0}"
+            echo "Task Control PUBLISHED request events: ${request_outbox_count:-0}"
+            docker compose logs task-control worker-runtime --no-color || true
+            exit 1
+          fi
+
+          accepted_result_count="$(task_control_sql "SELECT COUNT(*) FROM task_accepted_execution_result WHERE task_id = '$task_id'")"
+          if [ "$accepted_result_count" != "1" ]; then
+            echo "Expected exactly one accepted execution result; found $accepted_result_count"
+            exit 1
+          fi
+          echo "Cross-service execution passed: Task Control Outbox -> Kafka -> Worker Runtime -> Worker Outbox -> Kafka -> Task Control Accepted Result"
 
           docker compose stop "${services[@]}"
           for service in "${services[@]}"; do
