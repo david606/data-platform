@@ -33,6 +33,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeoutException;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -220,8 +221,14 @@ class ExecutionRequestOutboxKafkaIntegrationTest {
                 String.class, assignment.eventId());
         ObjectNode envelope = (ObjectNode) objectMapper.readTree(json);
         ((ObjectNode) envelope.path("payload")).put("unexpectedField", true);
+        String invalidEnvelope = objectMapper.writeValueAsString(envelope);
         jdbcTemplate.update("UPDATE task_execution_request_outbox SET event_payload = ? WHERE event_id = ?",
-                objectMapper.writeValueAsString(envelope), assignment.eventId());
+                invalidEnvelope, assignment.eventId());
+
+        // Prove the exact persisted envelope is rejected before exercising the publisher branch.
+        assertThatThrownBy(() -> schemaRegistry.validate(invalidEnvelope))
+                .isInstanceOf(EventPayloadSchemaRegistry.ContractValidationException.class)
+                .hasMessage("EVENT_PAYLOAD_SCHEMA_INVALID");
 
         @SuppressWarnings("unchecked")
         KafkaTemplate<String, byte[]> kafkaMock = mock(KafkaTemplate.class);
@@ -229,12 +236,16 @@ class ExecutionRequestOutboxKafkaIntegrationTest {
                 Duration.ofSeconds(30), Duration.ofSeconds(10), 1);
         publisher.publishPending();
 
-        assertThat(jdbcTemplate.queryForObject(
-                "SELECT delivery_status FROM task_execution_request_outbox WHERE event_id = ?",
-                String.class, assignment.eventId())).isEqualTo("QUARANTINED");
-        assertThat(jdbcTemplate.queryForObject(
-                "SELECT last_error_code FROM task_execution_request_outbox WHERE event_id = ?",
-                String.class, assignment.eventId())).isEqualTo("EVENT_PAYLOAD_SCHEMA_INVALID");
+        var outboxState = jdbcTemplate.queryForMap("""
+                SELECT delivery_status, claim_token, lease_until, attempt_count, last_error_code
+                FROM task_execution_request_outbox WHERE event_id = ?
+                """, assignment.eventId());
+        assertThat(outboxState.get("delivery_status"))
+                .as("Outbox state after deterministic schema rejection; claim metadata: %s", outboxState)
+                .isEqualTo("QUARANTINED");
+        assertThat(outboxState.get("last_error_code")).isEqualTo("EVENT_PAYLOAD_SCHEMA_INVALID");
+        assertThat(outboxState.get("claim_token")).isNull();
+        assertThat(outboxState.get("lease_until")).isNull();
         verifyNoInteractions(kafkaMock);
     }
 
