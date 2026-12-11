@@ -630,7 +630,8 @@ public class DatasetPublicationService {
             long expectedPointerRevision,
             String status,
             long stateRevision,
-            String actorId
+            String actorId,
+            LocalDateTime committedAt
     ) {
     }
 
