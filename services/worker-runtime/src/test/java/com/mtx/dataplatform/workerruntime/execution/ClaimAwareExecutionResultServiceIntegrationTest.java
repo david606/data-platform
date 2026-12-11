@@ -138,7 +138,7 @@ class ClaimAwareExecutionResultServiceIntegrationTest {
 
     @Test
     void leavesOnlyAnIsolatedArtifactWhenClaimExpiresDuringPhysicalWrite() throws Exception {
-        Fixture fixture = createRunningWork("claim-result-expired-during-write");
+        Fixture fixture = createRunningWork("claim-expire-write");
         String output = "{\"written-before-fence-check\":true}";
         writerProbe.expireClaimAfterNextWrite(fixture.taskId());
 
