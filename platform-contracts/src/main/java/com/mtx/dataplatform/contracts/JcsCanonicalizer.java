@@ -15,7 +15,7 @@ import java.util.Map;
  * Narrow adapter around the RFC 8785 implementation.
  * Jackson is used only for strict input checks; canonical bytes are produced by the JCS library.
  */
-final class JcsCanonicalizer {
+public final class JcsCanonicalizer {
     private static final BigInteger MAX_SAFE_INTEGER = BigInteger.valueOf(9_007_199_254_740_991L);
     private static final ObjectMapper STRICT_VALIDATOR = new ObjectMapper(
             JsonFactory.builder().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build());
@@ -23,7 +23,7 @@ final class JcsCanonicalizer {
     private JcsCanonicalizer() {
     }
 
-    static String canonicalize(String json) {
+    public static String canonicalize(String json) {
         try {
             JsonNode parsed = STRICT_VALIDATOR.readTree(json);
             if (parsed == null || !parsed.isObject()) {
