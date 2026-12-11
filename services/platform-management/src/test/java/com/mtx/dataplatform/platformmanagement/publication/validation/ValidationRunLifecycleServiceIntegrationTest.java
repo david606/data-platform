@@ -216,6 +216,13 @@ class ValidationRunLifecycleServiceIntegrationTest {
                   AND reason_code = 'VALIDATION_LEASE_EXPIRED'
                 """, Integer.class, writeIntentId)).isEqualTo(1);
         assertThat(service.recoverExpiredRuns(10, "validation-recovery")).isZero();
+
+        // Recovery clears the execution token; a late heartbeat from the former runner cannot revive it.
+        assertThatThrownBy(() -> service.renewLease(
+                new ValidationRunLifecycleService.RenewValidationRunLeaseCommand(
+                        started.validationRunId(), started.executionToken(), Duration.ofMinutes(3)
+                )
+        )).isInstanceOf(ValidationRunCompletionService.ValidationExecutionFencedException.class);
     }
 
     @Test

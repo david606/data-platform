@@ -1,15 +1,14 @@
 package com.mtx.dataplatform.platformmanagement.publication.validation;
 
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -20,44 +19,38 @@ import java.util.concurrent.atomic.AtomicReference;
  * Rule evaluation runs outside a database transaction. A heartbeat keeps the execution
  * lease alive, while the lifecycle and completion services fence stale execution tokens.</p>
  *
+ * <p>The heartbeat executor is application-managed so its capacity and shutdown lifecycle
+ * are explicit rather than hidden in a static single-thread executor.</p>
+ *
  * <p>Rule implementation failures are deliberately not translated into FAILED or PASSED.
  * The Run remains RUNNING and is conservatively finalized as INDETERMINATE by lease recovery.</p>
  */
 @Service
 public class ValidationRunExecutionCoordinator {
 
-    private static final ScheduledExecutorService HEARTBEAT_EXECUTOR =
-            Executors.newScheduledThreadPool(1, daemonThreadFactory());
-
     private final ValidationRunLifecycleService lifecycle;
     private final ValidationRuleExecutionService ruleExecution;
     private final ValidationRunCompletionService completion;
+    private final ScheduledExecutorService heartbeatExecutor;
 
     public ValidationRunExecutionCoordinator(
             ValidationRunLifecycleService lifecycle,
             ValidationRuleExecutionService ruleExecution,
-            ValidationRunCompletionService completion
+            ValidationRunCompletionService completion,
+            @Qualifier("validationHeartbeatExecutor") ScheduledExecutorService heartbeatExecutor
     ) {
         this.lifecycle = lifecycle;
         this.ruleExecution = ruleExecution;
         this.completion = completion;
+        this.heartbeatExecutor = heartbeatExecutor;
     }
 
-    /**
-     * Starts a fixed Rule Set snapshot, renews its lease while evaluating rules, then
-     * submits the exact outcomes under the execution token issued for that Run.
-     */
     public ValidationRunExecutionCompleted execute(ExecuteValidationRunCommand command) {
         validate(command);
-
         ValidationRunLifecycleService.ValidationRunStarted started = lifecycle.start(
                 new ValidationRunLifecycleService.StartValidationRunCommand(
-                        command.writeIntentId(),
-                        command.ruleSetId(),
-                        command.ruleSetVersion(),
-                        command.leaseDuration(),
-                        command.actorId(),
-                        command.correlationId()
+                        command.writeIntentId(), command.ruleSetId(), command.ruleSetVersion(),
+                        command.leaseDuration(), command.actorId(), command.correlationId()
                 )
         );
 
@@ -67,9 +60,7 @@ public class ValidationRunExecutionCoordinator {
         long intervalMillis = Math.max(1L, command.leaseDuration().toMillis() / 3L);
         Runnable heartbeat = () -> {
             synchronized (heartbeatLock) {
-                if (heartbeatStopped[0] || heartbeatFailure.get() != null) {
-                    return;
-                }
+                if (heartbeatStopped[0] || heartbeatFailure.get() != null) return;
                 try {
                     lifecycle.renewLease(new ValidationRunLifecycleService.RenewValidationRunLeaseCommand(
                             started.validationRunId(), started.executionToken(), command.leaseDuration()
@@ -79,7 +70,7 @@ public class ValidationRunExecutionCoordinator {
                 }
             }
         };
-        ScheduledFuture<?> heartbeatFuture = HEARTBEAT_EXECUTOR.scheduleWithFixedDelay(
+        ScheduledFuture<?> heartbeatFuture = heartbeatExecutor.scheduleWithFixedDelay(
                 heartbeat, intervalMillis, intervalMillis, TimeUnit.MILLISECONDS
         );
 
@@ -87,7 +78,7 @@ public class ValidationRunExecutionCoordinator {
         try {
             outcomes = ruleExecution.execute(started.validationRunId(), started.executionToken());
         } finally {
-            // Wait for an in-flight renewal before deciding whether completion is still safe.
+            // 等待正在执行的续租完成，再停止心跳，避免完成事务与续租事务交错。
             synchronized (heartbeatLock) {
                 heartbeatStopped[0] = true;
                 heartbeatFuture.cancel(false);
@@ -101,23 +92,11 @@ public class ValidationRunExecutionCoordinator {
 
         ValidationRunCompletionService.ValidationRunCompleted completed = completion.complete(
                 new ValidationRunCompletionService.CompleteValidationRunCommand(
-                        started.validationRunId(),
-                        started.executionToken(),
-                        outcomes,
-                        command.actorId(),
-                        command.correlationId()
+                        started.validationRunId(), started.executionToken(), outcomes,
+                        command.actorId(), command.correlationId()
                 )
         );
-
         return new ValidationRunExecutionCompleted(started, completed);
-    }
-
-    private static ThreadFactory daemonThreadFactory() {
-        return runnable -> {
-            Thread thread = new Thread(runnable, "validation-run-lease-heartbeat");
-            thread.setDaemon(true);
-            return thread;
-        };
     }
 
     private static void validate(ExecuteValidationRunCommand command) {
@@ -135,18 +114,12 @@ public class ValidationRunExecutionCoordinator {
     }
 
     private static void requireText(String value, String name) {
-        if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException(name + " must not be blank");
-        }
+        if (value == null || value.isBlank()) throw new IllegalArgumentException(name + " must not be blank");
     }
 
     public record ExecuteValidationRunCommand(
-            String writeIntentId,
-            String ruleSetId,
-            String ruleSetVersion,
-            Duration leaseDuration,
-            String actorId,
-            String correlationId
+            String writeIntentId, String ruleSetId, String ruleSetVersion,
+            Duration leaseDuration, String actorId, String correlationId
     ) { }
 
     public record ValidationRunExecutionCompleted(

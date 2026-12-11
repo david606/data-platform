@@ -6,6 +6,11 @@ import org.junit.jupiter.api.Test;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -23,14 +28,19 @@ class ValidationRunExecutionCoordinatorTest {
     private ValidationRuleExecutionService ruleExecution;
     private ValidationRunCompletionService completion;
     private ValidationRunExecutionCoordinator coordinator;
+    private ScheduledExecutorService heartbeatExecutor;
 
     @BeforeEach
     void setUp() {
         lifecycle = mock(ValidationRunLifecycleService.class);
         ruleExecution = mock(ValidationRuleExecutionService.class);
         completion = mock(ValidationRunCompletionService.class);
-        coordinator = new ValidationRunExecutionCoordinator(lifecycle, ruleExecution, completion);
+        heartbeatExecutor = Executors.newScheduledThreadPool(2);
+        coordinator = new ValidationRunExecutionCoordinator(lifecycle, ruleExecution, completion, heartbeatExecutor);
     }
+
+    @org.junit.jupiter.api.AfterEach
+    void tearDown() { heartbeatExecutor.shutdownNow(); }
 
     @Test
     void shouldStartExecuteAndCompleteUsingTheIssuedExecutionToken() {
@@ -74,6 +84,44 @@ class ValidationRunExecutionCoordinatorTest {
                         && c.executionToken().equals("token-1")
                         && c.leaseDuration().equals(Duration.ofMillis(30))));
         verify(completion).complete(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void shouldRenewTwoConcurrentRunsWithoutSerializingHeartbeats() throws Exception {
+        AtomicInteger sequence = new AtomicInteger();
+        when(lifecycle.start(org.mockito.ArgumentMatchers.any())).thenAnswer(invocation -> {
+            int n = sequence.incrementAndGet();
+            return new ValidationRunLifecycleService.ValidationRunStarted(
+                    "run-" + n, "intent-" + n, "manifest-" + n, "quality", "v1",
+                    "token-" + n, LocalDateTime.now());
+        });
+        CountDownLatch bothRulesStarted = new CountDownLatch(2);
+        when(ruleExecution.execute(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString()))
+                .thenAnswer(invocation -> {
+                    bothRulesStarted.countDown();
+                    if (!bothRulesStarted.await(2, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("Concurrent rule executions did not overlap");
+                    }
+                    Thread.sleep(120);
+                    return outcomes();
+                });
+        when(completion.complete(org.mockito.ArgumentMatchers.any())).thenReturn(completed());
+
+        var callers = Executors.newFixedThreadPool(2);
+        try {
+            var first = callers.submit(() -> coordinator.execute(command(Duration.ofMillis(30))));
+            var second = callers.submit(() -> coordinator.execute(command(Duration.ofMillis(30))));
+            first.get(3, TimeUnit.SECONDS);
+            second.get(3, TimeUnit.SECONDS);
+        } finally {
+            callers.shutdownNow();
+        }
+
+        verify(lifecycle, timeout(100).atLeastOnce()).renewLease(
+                org.mockito.ArgumentMatchers.argThat(c -> c.validationRunId().equals("run-1")));
+        verify(lifecycle, timeout(100).atLeastOnce()).renewLease(
+                org.mockito.ArgumentMatchers.argThat(c -> c.validationRunId().equals("run-2")));
+        verify(completion, org.mockito.Mockito.times(2)).complete(org.mockito.ArgumentMatchers.any());
     }
 
     @Test
