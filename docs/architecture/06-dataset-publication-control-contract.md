@@ -143,6 +143,8 @@ Validation Run 的执行生命周期与验证结果分离。执行状态为 `RUN
 
 外部依赖超时或不可用时结果为 `INDETERMINATE`；禁止 fail-open。该次 Validation Run 以不可变记录保留，Intent 从 `VALIDATING` 返回 `OUTPUT_REGISTERED`（`VALIDATION_INDETERMINATE`），后续重试必须创建新的 Validation Run。必需规则明确失败则 Intent 进入 `REJECTED`。只有全部必需规则通过，且同一状态提交中固定与当前 Manifest Digest、Contract Version、Rule Set ID/Version 匹配的 PASSED Run，才能进入 `READY_TO_PUBLISH`。
 
+Rule Set 的规则成员、规则版本和 required 标志必须先登记为不可变版本快照。完成提交必须精确覆盖该版本中的全部规则，拒绝重复规则、遗漏规则及规则版本不匹配；required 规则不得返回 `SKIPPED`。聚合结果只由 required 规则裁决：任一 required 规则 `FAILED` 则 Run=`FAILED`、Intent=`REJECTED`；无失败但存在 required `INDETERMINATE` 则 Run=`INDETERMINATE`、Intent 回到 `OUTPUT_REGISTERED`；全部 required 规则 `PASSED` 才允许 Run=`PASSED`、Intent=`READY_TO_PUBLISH` 并固定 `selected_validation_run_id`。optional 规则仍逐条持久化，但不参与上述聚合计数或发布门禁；optional 规则允许 `SKIPPED`。Run 结果、逐规则结果、Intent 状态和状态迁移审计必须在同一 MySQL 事务提交。
+
 ### 4.4 发布提交
 
 发布请求必须指定稳定 `publicationId`、`writeIntentId`、候选 Dataset Version、预期 Pointer Revision 和预期前一 Dataset Version。
