@@ -30,9 +30,6 @@ public record QueryCapability(
         public FieldCapability {
             Objects.requireNonNull(filterOperators, "filterOperators");
             filterOperators = Set.copyOf(filterOperators);
-            if (!filterOperators.isEmpty() && filterOperators.contains(null)) {
-                throw new IllegalArgumentException("filterOperators must not contain null");
-            }
         }
     }
 
