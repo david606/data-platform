@@ -1,6 +1,7 @@
 package com.mtx.dataplatform.dataservice.publication;
 
 import com.mtx.dataplatform.contracts.PublishedDatasetSnapshot;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -23,6 +24,7 @@ public class PlatformManagementPublishedDatasetClient {
 
     private final RestClient restClient;
 
+    @Autowired
     public PlatformManagementPublishedDatasetClient(
             @Value("${platform.integrations.platform-management.base-url:http://127.0.0.1:8083}")
             String baseUrl
