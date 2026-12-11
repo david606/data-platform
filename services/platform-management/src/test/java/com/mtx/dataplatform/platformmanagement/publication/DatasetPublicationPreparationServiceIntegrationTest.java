@@ -356,6 +356,61 @@ class DatasetPublicationPreparationServiceIntegrationTest {
         }
     }
 
+
+    @Test
+    void shouldMarkPreparedPublicationConflictedWhenPointerRevisionIsStale() {
+        var prepared = preparationService.prepare(intentId, "preparation-test");
+
+        // 模拟准备完成后发布命令携带的 Pointer 快照已过期。
+        jdbcTemplate.update("""
+                UPDATE dataset_publication
+                SET expected_pointer_revision = 1
+                WHERE publication_id = ?
+                """, prepared.publicationId());
+
+        assertThatThrownBy(() -> publicationService.publish(prepared.publicationId()))
+                .isInstanceOf(PointerRevisionConflictException.class);
+
+        assertThat(status("dataset_publication", "publication_id", prepared.publicationId()))
+                .isEqualTo("CONFLICTED");
+        assertThat(status("dataset_write_intent", "write_intent_id", intentId)).isEqualTo("CONFLICTED");
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT pointer_revision FROM dataset_published_pointer WHERE dataset_id = ?
+                """, Long.class, datasetId)).isZero();
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT content_state FROM dataset_version WHERE write_intent_id = ?
+                """, String.class, intentId)).isEqualTo("PREPARED");
+    }
+
+    @Test
+    void shouldRollbackCompletePublicationWhenPointerAuditInsertFails() {
+        var prepared = preparationService.prepare(intentId, "preparation-test");
+
+        jdbcTemplate.update("""
+                INSERT INTO dataset_publication_state_transition (
+                    transition_id, aggregate_type, aggregate_id, transition_no,
+                    from_state, to_state, reason_code, actor_id, occurred_at
+                ) VALUES (?, 'POINTER', ?, 1, NULL, 'conflicting-version',
+                          'test-collision', 'preparation-test', UTC_TIMESTAMP(6))
+                """, datasetId + "-pointer-audit-collision", datasetId);
+
+        assertThatThrownBy(() -> publicationService.publish(prepared.publicationId()))
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT pointer_revision = 0
+                   AND current_dataset_version_id IS NULL
+                   AND current_publication_id IS NULL
+                FROM dataset_published_pointer WHERE dataset_id = ?
+                """, Boolean.class, datasetId)).isTrue();
+        assertThat(status("dataset_publication", "publication_id", prepared.publicationId()))
+                .isEqualTo("PREPARED");
+        assertThat(status("dataset_write_intent", "write_intent_id", intentId)).isEqualTo("PUBLISHING");
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT content_state FROM dataset_version WHERE dataset_version_id = ?
+                """, String.class, prepared.datasetVersionId())).isEqualTo("PREPARED");
+    }
+
     private String status(String table, String keyColumn, String key) {
         return jdbcTemplate.queryForObject(
                 "SELECT status FROM " + table + " WHERE " + keyColumn + " = ?",
