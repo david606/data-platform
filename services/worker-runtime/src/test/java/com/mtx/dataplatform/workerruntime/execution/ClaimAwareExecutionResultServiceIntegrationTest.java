@@ -9,6 +9,10 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.UncategorizedSQLException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -36,6 +40,22 @@ class ClaimAwareExecutionResultServiceIntegrationTest {
     @Autowired private WorkerExecutionClaimRepository claims;
     @Autowired private ClaimAwareExecutionResultService results;
     @Value("${worker-runtime.output.root}") private String outputRoot;
+
+    @TestConfiguration
+    static class OutputWriterTransactionBoundaryProbe {
+        @Bean
+        @Primary
+        WorkerOutputWriter outputWriterOutsideControlTransaction(LocalWorkerOutputWriter delegate) {
+            return (taskId, attemptId, fencingToken, claimGeneration, outputContent) -> {
+                if (TransactionSynchronizationManager.isActualTransactionActive()) {
+                    throw new AssertionError("Physical output write must not run inside a MySQL transaction");
+                }
+                return delegate.persistForClaim(
+                        taskId, attemptId, fencingToken, claimGeneration, outputContent
+                );
+            };
+        }
+    }
 
     private final List<String> taskIds = new ArrayList<>();
 
