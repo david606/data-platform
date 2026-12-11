@@ -29,18 +29,18 @@ public class DatasetReadContractRegistryService {
 
     private final JdbcTemplate jdbcTemplate;
     private final TransactionTemplate transactionTemplate;
-    private final ObjectMapper objectMapper;
+    // Platform Management does not expose a shared ObjectMapper bean; keep the registry codec local
+    // so its canonical persistence format cannot be changed by unrelated application-wide Jackson settings.
+    private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
     private final DatasetReadContractDigestCalculator digestCalculator =
             new DatasetReadContractDigestCalculator();
 
     public DatasetReadContractRegistryService(
             JdbcTemplate jdbcTemplate,
-            PlatformTransactionManager transactionManager,
-            ObjectMapper objectMapper
+            PlatformTransactionManager transactionManager
     ) {
         this.jdbcTemplate = jdbcTemplate;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
-        this.objectMapper = objectMapper;
     }
 
     public RegistrationResult registerDraft(DatasetReadContract contract) {
