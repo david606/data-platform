@@ -1,6 +1,14 @@
 package com.mtx.dataplatform.platformmanagement.publication;
 
 import com.mtx.dataplatform.contracts.AcceptedExecutionResult;
+import com.mtx.dataplatform.contracts.DatasetReadContract;
+import com.mtx.dataplatform.contracts.DatasetReadContractDigestCalculator;
+import com.mtx.dataplatform.contracts.DatasetReadContractIdentity;
+import com.mtx.dataplatform.contracts.FieldDefinition;
+import com.mtx.dataplatform.contracts.LogicalObjectDefinition;
+import com.mtx.dataplatform.contracts.PhysicalMapping;
+import com.mtx.dataplatform.contracts.QueryCapability;
+import com.mtx.dataplatform.platformmanagement.metadata.DatasetReadContractRegistryService;
 import com.mtx.dataplatform.platformmanagement.publication.pointer.PublishedPointerRepository;
 import com.mtx.dataplatform.platformmanagement.taskcontrol.TaskControlAcceptedExecutionResultClient;
 import org.junit.jupiter.api.AfterEach;
@@ -14,6 +22,9 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.time.LocalDateTime;
 import java.util.Optional;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -45,6 +56,9 @@ class WriteIntentServiceIntegrationTest {
 
     @Autowired
     private PublishedPointerRepository pointerRepository;
+
+    @Autowired
+    private DatasetReadContractRegistryService contractRegistry;
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
@@ -113,6 +127,8 @@ class WriteIntentServiceIntegrationTest {
                   )
                 """, datasetId);
         jdbcTemplate.update("DELETE FROM dataset_published_pointer WHERE dataset_id = ?", datasetId);
+        jdbcTemplate.update("DELETE FROM dataset_read_contract_version WHERE dataset_id = ?", datasetId);
+        jdbcTemplate.update("DELETE FROM dataset_read_contract WHERE dataset_id = ?", datasetId);
         jdbcTemplate.update("DELETE FROM dataset_write_intent WHERE dataset_id = ?", datasetId);
     }
 
@@ -137,10 +153,11 @@ class WriteIntentServiceIntegrationTest {
                   AND accepted_event_id = ?
                   AND worker_output_manifest_ref = ?
                   AND worker_result_digest = UNHEX(?)
+                  AND contract_digest = UNHEX(?)
                   AND status = 'OPEN'
                 """, Integer.class,
                 first.writeIntentId(), command.eventId(),
-                "manifest://worker/output/" + command.taskId(), RESULT_DIGEST)).isEqualTo(1);
+                "manifest://worker/output/" + command.taskId(), RESULT_DIGEST, command.contractDigest())).isEqualTo(1);
         assertThat(jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM dataset_publication_state_transition
                 WHERE aggregate_type = 'WRITE_INTENT'
@@ -217,6 +234,47 @@ class WriteIntentServiceIntegrationTest {
                 """, Integer.class, datasetId, created.writeIntentId())).isEqualTo(1);
     }
 
+    private String publishedContractDigest(String dataset) {
+        var field = new FieldDefinition("field.order-id", "orderNumber",
+                FieldDefinition.LogicalType.STRING, false, null, null);
+        var object = new LogicalObjectDefinition("orders", List.of(field),
+                new PhysicalMapping("ods_order", "b".repeat(64), Map.of("field.order-id", "order_id")));
+        var capability = new QueryCapability("orders", Map.of("field.order-id",
+                new QueryCapability.FieldCapability(true, false, Set.of(QueryCapability.FilterOperator.EQUALS))));
+        var compatibility = new DatasetReadContract.CompatibilityDeclaration(
+                "STRICT", "No implicit coercion in V1");
+        var placeholder = new DatasetReadContractIdentity(
+                dataset, "orders-contract", "contract-v1", "orders-schema-v1", "0".repeat(64));
+        var draft = new DatasetReadContract(placeholder, DatasetReadContract.Status.DRAFT,
+                DatasetReadContractDigestCalculator.PROFILE, List.of(object), List.of(capability), compatibility);
+        String digest = new DatasetReadContractDigestCalculator().calculate(draft);
+        var contract = new DatasetReadContract(new DatasetReadContractIdentity(
+                dataset, "orders-contract", "contract-v1", "orders-schema-v1", digest),
+                DatasetReadContract.Status.DRAFT, draft.digestProfile(), draft.logicalObjects(),
+                draft.queryCapabilities(), draft.compatibility());
+        contractRegistry.registerDraft(contract);
+        contractRegistry.publish(contract.identity());
+        return digest;
+    }
+
+    @Test
+    void shouldRejectUnknownOrMismatchedContractBeforeCallingTaskControl() {
+        var invalid = new WriteIntentService.CreateWriteIntentCommand(
+                command.datasetId(), command.taskId(), command.attemptId(), command.fencingToken(),
+                command.eventId(), command.callerScope(), command.idempotencyKey(), command.pipelineId(),
+                command.pipelineVersion(), command.inputManifestRef(), command.inputManifestDigest(),
+                command.contractId(), command.contractVersion(), command.outputSchemaVersion(),
+                "f".repeat(64), command.actorId());
+
+        assertThatThrownBy(() -> writeIntentService.create(invalid))
+                .isInstanceOf(DatasetReadContractRegistryService.ContractDigestMismatchException.class);
+        verify(taskControlClient, times(0)).findAccepted(
+                command.taskId(), command.attemptId(), command.fencingToken(), command.eventId());
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM dataset_write_intent WHERE dataset_id = ?",
+                Integer.class, datasetId)).isZero();
+    }
+
     /**
      * <pre>
      * 构造 Write Intent 测试命令
@@ -243,6 +301,7 @@ class WriteIntentServiceIntegrationTest {
                 "orders-contract",
                 "contract-v1",
                 "orders-schema-v1",
+                publishedContractDigest(dataset),
                 "integration-test"
         );
     }

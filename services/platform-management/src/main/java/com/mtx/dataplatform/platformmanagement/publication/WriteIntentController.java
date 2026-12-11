@@ -58,6 +58,7 @@ public class WriteIntentController {
                         request.contractId(),
                         request.contractVersion(),
                         request.outputSchemaVersion(),
+                        request.contractDigest(),
                         request.actorId()
                 )
         );
@@ -139,6 +140,7 @@ public class WriteIntentController {
             String contractId,
             String contractVersion,
             String outputSchemaVersion,
+            String contractDigest,
             String actorId
     ) {
     }

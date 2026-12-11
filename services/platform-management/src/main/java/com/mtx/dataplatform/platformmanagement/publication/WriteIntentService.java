@@ -1,6 +1,8 @@
 package com.mtx.dataplatform.platformmanagement.publication;
 
 import com.mtx.dataplatform.contracts.AcceptedExecutionResult;
+import com.mtx.dataplatform.contracts.DatasetReadContractIdentity;
+import com.mtx.dataplatform.platformmanagement.metadata.DatasetReadContractRegistryService;
 import com.mtx.dataplatform.platformmanagement.publication.pointer.PublishedPointer;
 import com.mtx.dataplatform.platformmanagement.publication.pointer.PublishedPointerRepository;
 import com.mtx.dataplatform.platformmanagement.taskcontrol.TaskControlAcceptedExecutionResultClient;
@@ -39,6 +41,7 @@ public class WriteIntentService {
     private final TransactionTemplate transactionTemplate;
     private final PublishedPointerRepository pointerRepository;
     private final TaskControlAcceptedExecutionResultClient taskControlClient;
+    private final DatasetReadContractRegistryService contractRegistry;
 
     /**
      * <pre>
@@ -50,12 +53,14 @@ public class WriteIntentService {
             JdbcTemplate jdbcTemplate,
             PlatformTransactionManager transactionManager,
             PublishedPointerRepository pointerRepository,
-            TaskControlAcceptedExecutionResultClient taskControlClient
+            TaskControlAcceptedExecutionResultClient taskControlClient,
+            DatasetReadContractRegistryService contractRegistry
     ) {
         this.jdbcTemplate = jdbcTemplate;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.pointerRepository = pointerRepository;
         this.taskControlClient = taskControlClient;
+        this.contractRegistry = contractRegistry;
     }
 
     /**
@@ -77,6 +82,12 @@ public class WriteIntentService {
         if (existing.isPresent()) {
             return returnIfSameRequest(existing.get(), requestHash);
         }
+
+        // Resolve the exact published version before creating a new binding; no latest/fallback lookup is allowed.
+        contractRegistry.resolveForBinding(new DatasetReadContractIdentity(
+                command.datasetId(), command.contractId(), command.contractVersion(),
+                command.outputSchemaVersion(), command.contractDigest()
+        ));
 
         AcceptedExecutionResult accepted = taskControlClient.findAccepted(
                 command.taskId(), command.attemptId(), command.fencingToken(), command.eventId()
@@ -131,7 +142,7 @@ public class WriteIntentService {
                     accepted_event_id, worker_output_manifest_ref, worker_result_digest,
                     caller_scope, idempotency_key, request_hash,
                     pipeline_id, pipeline_version, input_manifest_ref, input_manifest_digest,
-                    contract_id, contract_version, output_schema_version,
+                    contract_id, contract_version, output_schema_version, contract_digest,
                     expected_pointer_revision, expected_dataset_version_id,
                     selected_validation_run_id, status, state_revision, created_at, updated_at
                 ) VALUES (
@@ -139,7 +150,7 @@ public class WriteIntentService {
                     ?, ?, ?,
                     ?, ?, ?,
                     ?, ?, ?, ?,
-                    ?, ?, ?,
+                    ?, ?, ?, ?,
                     ?, ?, NULL, 'OPEN', 0, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6)
                 )
                 """,
@@ -161,6 +172,7 @@ public class WriteIntentService {
                 command.contractId(),
                 command.contractVersion(),
                 command.outputSchemaVersion(),
+                HexFormat.of().parseHex(command.contractDigest()),
                 pointer.pointerRevision(),
                 pointer.currentDatasetVersionId()
         );
@@ -358,6 +370,7 @@ public class WriteIntentService {
                 command.contractId(),
                 command.contractVersion(),
                 command.outputSchemaVersion(),
+                command.contractDigest(),
                 command.actorId()
         );
         try {
@@ -388,6 +401,9 @@ public class WriteIntentService {
         requireText(command.contractId(), "contractId");
         requireText(command.contractVersion(), "contractVersion");
         requireText(command.outputSchemaVersion(), "outputSchemaVersion");
+        if (command.contractDigest() == null || !command.contractDigest().matches("[0-9a-f]{64}")) {
+            throw new IllegalArgumentException("contractDigest must be a lowercase 64-character SHA-256 digest");
+        }
         requireText(command.actorId(), "actorId");
         if (command.fencingToken() < 1) {
             throw new IllegalArgumentException("fencingToken must be positive");
@@ -433,6 +449,7 @@ public class WriteIntentService {
             String contractId,
             String contractVersion,
             String outputSchemaVersion,
+            String contractDigest,
             String actorId
     ) {
     }
