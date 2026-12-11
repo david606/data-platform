@@ -9,29 +9,34 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * 按 Validation Run 固定的 Rule Set 顺序执行规则，并生成 Completion Service 可接收的结果。
+ * 按 Validation Run 数据库固定的 Rule Set 顺序执行规则。
  *
- * <p>此服务不持有数据库事务，也不自行完成 Validation Run。任一规则缺少实现、
- * 抛出异常或返回身份不匹配时，执行立即失败关闭；调用方不得将部分结果提交为 PASSED。</p>
+ * <p>执行入口只接受 Run ID 和执行令牌；可信上下文由 Snapshot Loader 加载，
+ * 不允许调用方自行构造或替换 Manifest/Contract/Rule Set 快照。</p>
+ * <p>规则执行发生在 Loader 的短只读事务之外。任一规则缺少实现、抛出异常或返回身份
+ * 不匹配时，执行立即失败关闭；调用方不得将部分结果提交为 PASSED。</p>
  */
 @Service
 public class ValidationRuleExecutionService {
 
-    private final ValidationRuleSetRegistryService ruleSets;
+    private final ValidationRuleContextSnapshotLoader contextLoader;
     private final ValidationRuleRegistry registry;
 
     public ValidationRuleExecutionService(
-            ValidationRuleSetRegistryService ruleSets,
+            ValidationRuleContextSnapshotLoader contextLoader,
             ValidationRuleRegistry registry
     ) {
-        this.ruleSets = ruleSets;
+        this.contextLoader = contextLoader;
         this.registry = registry;
     }
 
-    public List<ValidationRunCompletionService.RuleOutcome> execute(ValidationRuleContext context) {
-        Objects.requireNonNull(context, "context");
+    public List<ValidationRunCompletionService.RuleOutcome> execute(
+            String validationRunId,
+            String executionToken
+    ) {
+        ValidationRuleContext context = contextLoader.load(validationRunId, executionToken);
         List<ValidationRuleSetRegistryService.RuleDefinition> definitions =
-                ruleSets.findRules(context.ruleSetId(), context.ruleSetVersion());
+                contextLoader.loadRuleDefinitions(context);
         if (definitions.isEmpty()) {
             throw new EmptyValidationRuleSetException(context.ruleSetId(), context.ruleSetVersion());
         }
