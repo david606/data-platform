@@ -24,6 +24,7 @@ import static org.springframework.http.MediaType.APPLICATION_JSON;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withResourceNotFound;
 
 /** Verifies exact Contract identity transport and independent semantic digest verification in Data Service. */
 class PlatformManagementDatasetReadContractClientTest {
@@ -67,6 +68,26 @@ class PlatformManagementDatasetReadContractClientTest {
         assertThatThrownBy(() -> client.resolveExact(requested.identity()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("different Dataset Read Contract identity");
+        server.verify();
+    }
+
+
+    @Test
+    void shouldKeepExactContractNotFoundDistinctFromDatasetNotPublished() {
+        DatasetReadContract contract = contract("orders", "orders-read", "v1", "schema-v1");
+        DatasetReadContractIdentity identity = contract.identity();
+        RestClient.Builder builder = RestClient.builder().baseUrl("http://platform-management");
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        PlatformManagementDatasetReadContractClient client =
+                new PlatformManagementDatasetReadContractClient(builder.build());
+
+        server.expect(requestTo("http://platform-management/internal/datasets/orders/read-contract"
+                        + "?contractId=orders-read&contractVersion=v1&schemaVersion=schema-v1"
+                        + "&contractDigest=" + identity.contractDigest()))
+                .andRespond(withResourceNotFound());
+
+        assertThatThrownBy(() -> client.resolveExact(identity))
+                .isInstanceOf(PlatformManagementDatasetReadContractClient.DatasetReadContractNotFoundException.class);
         server.verify();
     }
 

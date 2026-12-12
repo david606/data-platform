@@ -1,34 +1,104 @@
 package com.mtx.dataplatform.dataservice.publication;
 
+import com.mtx.dataplatform.contracts.DatasetReadContract;
+import com.mtx.dataplatform.contracts.DatasetReadContractIdentity;
+import com.mtx.dataplatform.contracts.LogicalObjectDefinition;
 import com.mtx.dataplatform.contracts.PublishedDatasetSnapshot;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
- * <pre>
- * Data Service 已发布版本解析服务
- * 用途：在任何物理查询之前获取 Publication Control 固定的 Dataset Version 和 Manifest 成员。
- * 当前阶段只建立可信读取解析边界；真实 Doris Reader/Query Adapter 后续接入该快照。
- * </pre>
+ * Data Service 已发布版本解析服务。
+ *
+ * <p>先固定 Publication Control 返回的 Snapshot，再按 Snapshot 携带的完整身份精确解析
+ * Metadata Contract。只有逻辑对象集合和物理 Schema Digest 全部一致时，才产生可供查询规划
+ * 使用的绑定上下文；本服务不解析 latest，也不执行物理查询。</p>
  */
 @Service
 public class PublishedDatasetReadResolutionService {
 
-    private final PlatformManagementPublishedDatasetClient client;
+    private final PlatformManagementPublishedDatasetClient publishedDatasetClient;
+    private final PlatformManagementDatasetReadContractClient readContractClient;
 
-    public PublishedDatasetReadResolutionService(PlatformManagementPublishedDatasetClient client) {
-        this.client = Objects.requireNonNull(client, "client");
+    @Autowired
+    public PublishedDatasetReadResolutionService(
+            PlatformManagementPublishedDatasetClient publishedDatasetClient,
+            PlatformManagementDatasetReadContractClient readContractClient
+    ) {
+        this.publishedDatasetClient = Objects.requireNonNull(publishedDatasetClient, "publishedDatasetClient");
+        this.readContractClient = Objects.requireNonNull(readContractClient, "readContractClient");
     }
 
+    /**
+     * Legacy snapshot-only resolution remains available for callers not yet migrated to the bound context.
+     */
     public PublishedDatasetSnapshot resolve(String datasetId) {
-        return client.findPublished(datasetId)
+        return findPublished(datasetId);
+    }
+
+    public ResolvedDatasetReadContext resolveContext(String datasetId) {
+        PublishedDatasetSnapshot snapshot = findPublished(datasetId);
+        DatasetReadContractIdentity identity = new DatasetReadContractIdentity(
+                snapshot.datasetId(),
+                snapshot.contractId(),
+                snapshot.contractVersion(),
+                snapshot.schemaVersion(),
+                snapshot.contractDigest()
+        );
+
+        DatasetReadContract contract = readContractClient.resolveExact(identity);
+        if (!identity.equals(contract.identity())) {
+            throw new ContractBindingException("Resolved Dataset Read Contract identity does not match the published snapshot");
+        }
+        verifyManifestBindings(snapshot, contract);
+        return new ResolvedDatasetReadContext(snapshot, contract, identity);
+    }
+
+    private PublishedDatasetSnapshot findPublished(String datasetId) {
+        if (datasetId == null || datasetId.isBlank()) {
+            throw new IllegalArgumentException("datasetId must not be blank");
+        }
+        return publishedDatasetClient.findPublished(datasetId)
                 .orElseThrow(() -> new DatasetNotPublishedException(datasetId));
+    }
+
+    private void verifyManifestBindings(PublishedDatasetSnapshot snapshot, DatasetReadContract contract) {
+        Map<String, PublishedDatasetSnapshot.Member> manifestMembers = snapshot.members().stream()
+                .collect(Collectors.toMap(PublishedDatasetSnapshot.Member::logicalObjectId, Function.identity()));
+        Map<String, LogicalObjectDefinition> contractObjects = contract.logicalObjects().stream()
+                .collect(Collectors.toMap(LogicalObjectDefinition::logicalObjectId, Function.identity()));
+
+        if (!manifestMembers.keySet().equals(contractObjects.keySet())) {
+            throw new ContractBindingException(
+                    "Published Manifest logical objects do not exactly match the Dataset Read Contract");
+        }
+
+        for (Map.Entry<String, LogicalObjectDefinition> entry : contractObjects.entrySet()) {
+            PublishedDatasetSnapshot.Member member = manifestMembers.get(entry.getKey());
+            String expectedSchemaDigest = entry.getValue().physicalMapping().schemaDigest();
+            if (!expectedSchemaDigest.equals(member.schemaDigest())) {
+                throw new ContractBindingException(
+                        "Published Manifest schema digest does not match the Dataset Read Contract for logical object: "
+                                + entry.getKey());
+            }
+        }
     }
 
     public static class DatasetNotPublishedException extends RuntimeException {
         public DatasetNotPublishedException(String datasetId) {
             super("Dataset has no published version: " + datasetId);
+        }
+    }
+
+    public static class ContractBindingException extends RuntimeException {
+        public ContractBindingException(String message) {
+            super(message);
         }
     }
 }

@@ -10,11 +10,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * <pre>
- * Data Service 内部读取解析接口
- * 用途：输出当前已发布 Dataset Version 的固定读取快照，供后续 Doris Reader 适配器消费。
- * 该阶段不返回业务行数据，不接受客户端指定的物理表名或 SQL。
- * </pre>
+ * Data Service 内部读取解析接口。
+ * Snapshot-only API 保持兼容；新 API 返回 Snapshot 与精确 Read Contract 的一致性绑定。
  */
 @RestController
 @RequestMapping("/internal/datasets")
@@ -31,12 +28,25 @@ public class PublishedDatasetReadResolutionController {
         return service.resolve(datasetId);
     }
 
+    @GetMapping("/{datasetId}/resolved-read-context")
+    public ResolvedDatasetReadContext resolveContext(@PathVariable String datasetId) {
+        return service.resolveContext(datasetId);
+    }
+
     @ExceptionHandler(PublishedDatasetReadResolutionService.DatasetNotPublishedException.class)
     public ResponseEntity<ApiError> handleNotPublished(
             PublishedDatasetReadResolutionService.DatasetNotPublishedException exception
     ) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
                 .body(new ApiError("DATASET_NOT_PUBLISHED", exception.getMessage()));
+    }
+
+    @ExceptionHandler(PlatformManagementDatasetReadContractClient.DatasetReadContractNotFoundException.class)
+    public ResponseEntity<ApiError> handleContractNotFound(
+            PlatformManagementDatasetReadContractClient.DatasetReadContractNotFoundException exception
+    ) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .body(new ApiError("DATASET_READ_CONTRACT_NOT_FOUND", exception.getMessage()));
     }
 
     public record ApiError(String code, String message) { }
