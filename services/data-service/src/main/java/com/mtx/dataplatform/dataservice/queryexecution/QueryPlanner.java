@@ -1,0 +1,187 @@
+package com.mtx.dataplatform.dataservice.queryexecution;
+
+import com.mtx.dataplatform.contracts.DatasetReadContract;
+import com.mtx.dataplatform.contracts.LogicalObjectDefinition;
+import com.mtx.dataplatform.contracts.QueryDefinition;
+import com.mtx.dataplatform.contracts.QueryDefinitionContractValidator;
+import com.mtx.dataplatform.contracts.PublishedDatasetSnapshot;
+import com.mtx.dataplatform.dataservice.publication.ResolvedDatasetReadContext;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+/**
+ * Builds a storage-neutral logical plan from a validated request and one exact published read context.
+ *
+ * <p>The planner never accepts caller-supplied physical identifiers and never emits SQL. Physical
+ * locators come only from the publication snapshot; physical column names come only from the exact
+ * Dataset Read Contract bound into that snapshot.</p>
+ */
+public final class QueryPlanner {
+
+    private final QueryDefinitionContractValidator contractValidator;
+
+    public QueryPlanner() {
+        this(new QueryDefinitionContractValidator());
+    }
+
+    QueryPlanner(QueryDefinitionContractValidator contractValidator) {
+        this.contractValidator = Objects.requireNonNull(contractValidator, "contractValidator");
+    }
+
+    public LogicalQueryPlan plan(
+            ResolvedDatasetReadContext readContext,
+            QueryDefinition definition,
+            QueryRequestValidator.ValidatedQueryRequest request
+    ) {
+        Objects.requireNonNull(readContext, "readContext");
+        Objects.requireNonNull(definition, "definition");
+        Objects.requireNonNull(request, "request");
+
+        if (!readContext.contractIdentity().equals(definition.contractIdentity())) {
+            throw new IllegalArgumentException("query definition is not bound to the resolved exact contract identity");
+        }
+
+        DatasetReadContract contract = readContext.contract();
+        contractValidator.validate(definition, contract);
+
+        LogicalObjectDefinition logicalObject = contract.logicalObjects().stream()
+                .filter(candidate -> candidate.logicalObjectId().equals(definition.logicalObjectId()))
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("query definition references an unknown logical object"));
+
+        Map<String, String> physicalColumns = logicalObject.physicalMapping().fieldColumns();
+        Map<String, PublishedDatasetSnapshot.Member> membersByKey = readContext.snapshot().members().stream()
+                .filter(member -> member.logicalObjectId().equals(definition.logicalObjectId()))
+                .collect(Collectors.toMap(PublishedDatasetSnapshot.Member::objectKey, Function.identity()));
+
+        List<PhysicalMember> members = readContext.snapshot().members().stream()
+                .filter(member -> member.logicalObjectId().equals(definition.logicalObjectId()))
+                .map(member -> new PhysicalMember(member.objectKey(), member.objectKind(), member.physicalLocator(),
+                        member.physicalObjectVersion(), member.schemaDigest(), member.contentDigest(),
+                        member.rowCount(), member.byteSize()))
+                .toList();
+        if (members.isEmpty()) {
+            throw new IllegalArgumentException("published snapshot has no members for the query logical object");
+        }
+
+        List<FieldBinding> projections = definition.outputFieldIds().stream()
+                .map(fieldId -> new FieldBinding(fieldId, requirePhysicalColumn(physicalColumns, fieldId)))
+                .toList();
+
+        List<FilterBinding> filters = request.filters().stream()
+                .map(filter -> {
+                    requireSelectedTemplate(definition.filterTemplates(), filter.templateId(), filter);
+                    return new FilterBinding(filter.templateId(), filter.fieldId(),
+                            requirePhysicalColumn(physicalColumns, filter.fieldId()),
+                            filter.operator(), filter.parameterName());
+                })
+                .toList();
+
+        List<SortBinding> sorts = request.sorts().stream()
+                .map(sort -> {
+                    requireSelectedTemplate(definition.sortTemplates(), sort.templateId(), sort);
+                    return new SortBinding(sort.templateId(), sort.fieldId(),
+                            requirePhysicalColumn(physicalColumns, sort.fieldId()), sort.direction());
+                })
+                .toList();
+
+        return new LogicalQueryPlan(
+                definition.queryId(), definition.queryVersion(),
+                readContext.snapshot().datasetId(), readContext.snapshot().datasetVersionId(),
+                readContext.snapshot().publicationId(), readContext.snapshot().pointerRevision(),
+                definition.logicalObjectId(), logicalObject.physicalMapping().physicalObjectName(),
+                members, projections, filters, sorts, request.parameterValues(),
+                request.pageNumber(), request.pageSize());
+    }
+
+    private static String requirePhysicalColumn(Map<String, String> mapping, String fieldId) {
+        String column = mapping.get(fieldId);
+        if (column == null || column.isBlank()) {
+            throw new IllegalArgumentException("exact contract has no physical mapping for field: " + fieldId);
+        }
+        return column;
+    }
+
+    private static <T> void requireSelectedTemplate(List<T> available, String templateId, T selected) {
+        boolean exactMatch = available.stream().anyMatch(candidate ->
+                candidate.equals(selected) && templateIdOf(candidate).equals(templateId));
+        if (!exactMatch) {
+            throw new IllegalArgumentException("validated request contains a template not owned by the query definition: "
+                    + templateId);
+        }
+    }
+
+    private static String templateIdOf(Object template) {
+        if (template instanceof QueryDefinition.FilterTemplate filter) return filter.templateId();
+        if (template instanceof QueryDefinition.SortTemplate sort) return sort.templateId();
+        throw new IllegalArgumentException("unsupported query template type");
+    }
+
+    public record LogicalQueryPlan(
+            String queryId,
+            String queryVersion,
+            String datasetId,
+            String datasetVersionId,
+            String publicationId,
+            long pointerRevision,
+            String logicalObjectId,
+            String physicalObjectName,
+            List<PhysicalMember> members,
+            List<FieldBinding> projections,
+            List<FilterBinding> filters,
+            List<SortBinding> sorts,
+            Map<String, Object> parameterValues,
+            int pageNumber,
+            int pageSize
+    ) {
+        public LogicalQueryPlan {
+            Objects.requireNonNull(queryId, "queryId");
+            Objects.requireNonNull(queryVersion, "queryVersion");
+            Objects.requireNonNull(datasetId, "datasetId");
+            Objects.requireNonNull(datasetVersionId, "datasetVersionId");
+            Objects.requireNonNull(publicationId, "publicationId");
+            Objects.requireNonNull(logicalObjectId, "logicalObjectId");
+            Objects.requireNonNull(physicalObjectName, "physicalObjectName");
+            members = List.copyOf(members);
+            projections = List.copyOf(projections);
+            filters = List.copyOf(filters);
+            sorts = List.copyOf(sorts);
+            parameterValues = Map.copyOf(parameterValues);
+            if (pointerRevision < 1 || pageNumber < 1 || pageSize < 1 || members.isEmpty() || projections.isEmpty()) {
+                throw new IllegalArgumentException("logical query plan has invalid snapshot or paging bounds");
+            }
+        }
+    }
+
+    public record PhysicalMember(
+            String objectKey,
+            String objectKind,
+            String physicalLocator,
+            String physicalObjectVersion,
+            String schemaDigest,
+            String contentDigest,
+            Long rowCount,
+            Long byteSize
+    ) { }
+
+    public record FieldBinding(String fieldId, String physicalColumn) { }
+
+    public record FilterBinding(
+            String templateId,
+            String fieldId,
+            String physicalColumn,
+            com.mtx.dataplatform.contracts.QueryCapability.FilterOperator operator,
+            String parameterName
+    ) { }
+
+    public record SortBinding(
+            String templateId,
+            String fieldId,
+            String physicalColumn,
+            QueryDefinition.SortDirection direction
+    ) { }
+}
