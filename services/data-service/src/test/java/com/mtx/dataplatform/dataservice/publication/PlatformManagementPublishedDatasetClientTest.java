@@ -103,7 +103,9 @@ class PlatformManagementPublishedDatasetClientTest {
                           "manifestSchemaVersion":"1",
                           "claimGeneration":3,
                           "schemaVersion":"schema-v1",
+                          "contractId":"orders-read",
                           "contractVersion":"contract-v1",
+                          "contractDigest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
                           "memberCount":1,
                           "publishedAt":"2026-12-11T10:00:00",
                           "members":[{
