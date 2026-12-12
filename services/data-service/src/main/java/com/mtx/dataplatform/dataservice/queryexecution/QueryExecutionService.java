@@ -17,6 +17,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.time.Duration;
+import java.util.function.LongSupplier;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -37,15 +39,19 @@ public final class QueryExecutionService {
     private final QueryRequestValidator requestValidator = new QueryRequestValidator();
     private final QueryPlanner planner = new QueryPlanner();
     private final Function<QueryPlanner.LogicalQueryPlan, PhysicalReader> physicalReaderResolver;
+    private final QueryExecutionTimeoutProperties timeoutProperties;
+    private final LongSupplier nanoTime;
 
     @Autowired
     public QueryExecutionService(
             PublishedDatasetReadResolutionService publishedDatasetResolver,
             QueryDefinitionResolver queryDefinitionResolver,
-            PhysicalReaderRegistry physicalReaderRegistry
+            PhysicalReaderRegistry physicalReaderRegistry,
+            QueryExecutionTimeoutProperties timeoutProperties
     ) {
         this(publishedDatasetResolver, queryDefinitionResolver,
-                Objects.requireNonNull(physicalReaderRegistry, "physicalReaderRegistry")::resolve);
+                Objects.requireNonNull(physicalReaderRegistry, "physicalReaderRegistry")::resolve,
+                timeoutProperties, System::nanoTime);
     }
 
     QueryExecutionService(
@@ -53,7 +59,8 @@ public final class QueryExecutionService {
             QueryDefinitionResolver queryDefinitionResolver,
             Supplier<PhysicalReader> physicalReaderSupplier
     ) {
-        this(publishedDatasetResolver, queryDefinitionResolver, plan -> physicalReaderSupplier.get());
+        this(publishedDatasetResolver, queryDefinitionResolver, plan -> physicalReaderSupplier.get(),
+                new QueryExecutionTimeoutProperties(), System::nanoTime);
     }
 
     QueryExecutionService(
@@ -61,9 +68,22 @@ public final class QueryExecutionService {
             QueryDefinitionResolver queryDefinitionResolver,
             Function<QueryPlanner.LogicalQueryPlan, PhysicalReader> physicalReaderResolver
     ) {
+        this(publishedDatasetResolver, queryDefinitionResolver, physicalReaderResolver,
+                new QueryExecutionTimeoutProperties(), System::nanoTime);
+    }
+
+    QueryExecutionService(
+            PublishedDatasetReadResolutionService publishedDatasetResolver,
+            QueryDefinitionResolver queryDefinitionResolver,
+            Function<QueryPlanner.LogicalQueryPlan, PhysicalReader> physicalReaderResolver,
+            QueryExecutionTimeoutProperties timeoutProperties,
+            LongSupplier nanoTime
+    ) {
         this.publishedDatasetResolver = Objects.requireNonNull(publishedDatasetResolver, "publishedDatasetResolver");
         this.queryDefinitionResolver = Objects.requireNonNull(queryDefinitionResolver, "queryDefinitionResolver");
         this.physicalReaderResolver = Objects.requireNonNull(physicalReaderResolver, "physicalReaderResolver");
+        this.timeoutProperties = Objects.requireNonNull(timeoutProperties, "timeoutProperties");
+        this.nanoTime = Objects.requireNonNull(nanoTime, "nanoTime");
     }
 
     /**
@@ -76,6 +96,9 @@ public final class QueryExecutionService {
             String queryVersion,
             QueryRequestValidator.QueryRequest request
     ) {
+        // 在入口立即启动预算，确保前置解析耗时也计入 Definition 的执行时限。
+        QueryExecutionDeadline deadline = QueryExecutionDeadline.start(
+                timeoutProperties.getMaxRequestDuration(), nanoTime);
         requireText(datasetId, "datasetId");
         requireText(queryId, "queryId");
         requireText(queryVersion, "queryVersion");
@@ -83,11 +106,16 @@ public final class QueryExecutionService {
 
         // Resolve the publication first so every subsequent step is bound to one immutable snapshot.
         ResolvedDatasetReadContext readContext = publishedDatasetResolver.resolveContext(datasetId);
+        ensureWithinDeadline(deadline);
         if (!datasetId.equals(readContext.snapshot().datasetId())) {
             throw new IllegalStateException("resolved published snapshot belongs to another dataset");
         }
 
+        ensureWithinDeadline(deadline);
         QueryDefinition definition = queryDefinitionResolver.resolveExact(datasetId, queryId, queryVersion);
+        // Definition 的 timeout 从 execute 入口起算，而不是从 Definition 解析完成后重新计时。
+        deadline = deadline.withMaximumDuration(Duration.ofMillis(definition.executionLimits().timeoutMillis()));
+        ensureWithinDeadline(deadline);
         if (!queryId.equals(definition.queryId())
                 || !queryVersion.equals(definition.queryVersion())
                 || !datasetId.equals(definition.contractIdentity().datasetId())) {
@@ -98,19 +126,30 @@ public final class QueryExecutionService {
         }
 
         QueryRequestValidator.ValidatedQueryRequest validated = requestValidator.validate(definition, request);
+        ensureWithinDeadline(deadline);
         QueryPlanner.LogicalQueryPlan plan = planner.plan(readContext, definition, validated);
+        ensureWithinDeadline(deadline);
 
         PhysicalReader reader = physicalReaderResolver.apply(plan);
+        ensureWithinDeadline(deadline);
         if (reader == null) {
             throw new PhysicalReaderUnavailableException();
         }
         PhysicalReadResult readResult = Objects.requireNonNull(reader.read(plan), "physical reader result");
+        // 同步 Reader 目前不能保证底层调用被中断；此检查只阻止迟到结果返回给调用方。
+        ensureWithinDeadline(deadline);
         validateReaderResult(definition, validated, readResult);
 
         return new QueryExecutionResult(
                 plan.queryId(), plan.queryVersion(), plan.datasetId(), plan.datasetVersionId(),
                 plan.publicationId(), plan.pointerRevision(), plan.pageNumber(), plan.pageSize(),
                 readResult.rows(), readResult.totalRows());
+    }
+
+    private static void ensureWithinDeadline(QueryExecutionDeadline deadline) {
+        if (deadline.isExpired()) {
+            throw new QueryExecutionTimeoutException();
+        }
     }
 
     private static void validateReaderResult(
@@ -180,6 +219,12 @@ public final class QueryExecutionService {
     public static class PhysicalReaderUnavailableException extends IllegalStateException {
         public PhysicalReaderUnavailableException() {
             super("No PhysicalReader adapter is configured for Data Service");
+        }
+    }
+
+    public static class QueryExecutionTimeoutException extends RuntimeException {
+        public QueryExecutionTimeoutException() {
+            super("Query execution exceeded its effective time budget");
         }
     }
 

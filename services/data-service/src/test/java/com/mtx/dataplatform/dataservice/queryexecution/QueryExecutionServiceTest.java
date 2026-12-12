@@ -164,6 +164,52 @@ class QueryExecutionServiceTest {
                 .hasMessageContaining("page size");
     }
 
+
+    @Test
+    void shouldApplyDefinitionTimeoutFromExecuteEntryAndSkipReaderWhenAlreadyExpired() {
+        PublishedDatasetReadResolutionService publicationResolver = mock(PublishedDatasetReadResolutionService.class);
+        QueryDefinitionResolver definitionResolver = mock(QueryDefinitionResolver.class);
+        ResolvedDatasetReadContext context = context();
+        when(publicationResolver.resolveContext("orders")).thenAnswer(invocation -> {
+            clock.set(2_500_000_000L);
+            return context;
+        });
+        when(definitionResolver.resolveExact("orders", "orders.search", "v1"))
+                .thenReturn(definition(context.contractIdentity()));
+        PhysicalReader reader = mock(PhysicalReader.class);
+        java.util.concurrent.atomic.AtomicLong clock = new java.util.concurrent.atomic.AtomicLong();
+        QueryExecutionService service = new QueryExecutionService(
+                publicationResolver, definitionResolver, plan -> reader,
+                new QueryExecutionTimeoutProperties(), clock::get);
+
+        assertThatThrownBy(() -> service.execute("orders", "orders.search", "v1",
+                new QueryRequestValidator.QueryRequest(Map.of(), List.of(), List.of(), 1, 20)))
+                .isInstanceOf(QueryExecutionService.QueryExecutionTimeoutException.class);
+        verify(definitionResolver).resolveExact("orders", "orders.search", "v1");
+        verify(reader, never()).read(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void shouldStopBeforeDefinitionResolutionWhenPublicationConsumesServiceBudget() {
+        PublishedDatasetReadResolutionService publicationResolver = mock(PublishedDatasetReadResolutionService.class);
+        QueryDefinitionResolver definitionResolver = mock(QueryDefinitionResolver.class);
+        java.util.concurrent.atomic.AtomicLong clock = new java.util.concurrent.atomic.AtomicLong();
+        QueryExecutionTimeoutProperties properties = new QueryExecutionTimeoutProperties();
+        properties.setMaxRequestDuration(java.time.Duration.ofSeconds(1));
+        when(publicationResolver.resolveContext("orders")).thenAnswer(invocation -> {
+            clock.set(1_000_000_000L);
+            return context();
+        });
+        QueryExecutionService service = new QueryExecutionService(
+                publicationResolver, definitionResolver, plan -> mock(PhysicalReader.class),
+                properties, clock::get);
+
+        assertThatThrownBy(() -> service.execute("orders", "orders.search", "v1",
+                new QueryRequestValidator.QueryRequest(Map.of(), List.of(), List.of(), 1, 20)))
+                .isInstanceOf(QueryExecutionService.QueryExecutionTimeoutException.class);
+        verify(definitionResolver, never()).resolveExact("orders", "orders.search", "v1");
+    }
+
     private static QueryDefinition definition(DatasetReadContractIdentity identity) {
         return new QueryDefinition("orders.search", "v1", identity, "orders",
                 List.of("field.order-id"), List.of(), List.of(), List.of(),
