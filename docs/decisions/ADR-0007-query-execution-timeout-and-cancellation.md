@@ -12,7 +12,7 @@ Query Definition 已声明 `timeoutMillis`。查询执行预算已从 `QueryExec
 
 当前仍有以下实现缺口：
 
-- Query Definition 精确解析通过 Data Service 的 `JdbcTemplate` 读取 MySQL，但 Deadline 尚未传入 Resolver/Repository，查询语句也没有基于剩余预算设置 JDBC query timeout。
+- Query Definition 精确解析已将 Deadline 传入 Resolver/Repository，并在 JDBC Statement 上按剩余整秒数设置 query timeout；不足一秒时拒绝启动 SQL。该机制不限制连接池取连接等待，也尚未证明驱动超时后的服务端取消和连接回收。
 - Hikari `connection-timeout` 只约束从连接池获取连接的等待，不等于 SQL 执行超时。
 - 当前仓库没有 Doris/JDBC PhysicalReader，无法证明真实物理查询的驱动超时、取消确认或连接安全回收。
 - 执行超时尚未映射为 HTTP 504 和 `QUERY_EXECUTION_TIMEOUT`。
@@ -41,7 +41,7 @@ Query Definition 已声明 `timeoutMillis`。查询执行预算已从 `QueryExec
 - 本次查询的有效预算不得超过服务级前置上限与 Definition `timeoutMillis` 中较短者。同一预算概念覆盖 Published Snapshot/Contract 解析、Query Definition 解析、请求校验、逻辑计划生成和物理读取，禁止每个阶段重新获得完整超时时间。
 - 在进入每个可阻塞阶段前计算剩余预算；预算耗尽后不得启动后续阶段。
 - **阶段前后检查不等于阶段内硬超时**：每个可能阻塞的 HTTP、JDBC 或物理存储调用，必须把剩余预算转换为该客户端/驱动支持的原生超时。若当前阶段尚未实现原生超时，服务只能在调用返回后发现预算已耗尽，不能声称调用已在预算内终止。
-- Query Definition Repository 读取必须纳入上述约束。后续实现应将剩余预算传入 Resolver/Repository，并为 JDBC Statement 设置不超过剩余预算的查询超时；连接池获取连接的等待时间与 SQL 执行时间必须分别治理。
+- Query Definition Repository 读取已纳入预算传递：Service 将入口 Deadline 传给 Resolver/Repository；Repository 在获取连接前检查预算，并在创建 Statement 后重新计算剩余整秒数，使用 `Statement.setQueryTimeout` 设置查询超时。JDBC 超时以整秒表达，采用向下取整；不足一秒时不启动 SQL。该查询超时只约束 Statement 执行，不覆盖连接池获取连接的等待时间；连接池等待必须单独治理。
 - 所有剩余时间计算应避免溢出，并明确纳秒精度与毫秒配置之间的向下取整规则；剩余预算不足一个驱动可表达的时间单位时，不得将其向上取整成更长预算。
 - Definition timeout 在解析成功后按入口时刻收紧预算；如果解析耗时已经耗尽有效预算，不得继续校验、计划或物理读取。
 
@@ -81,7 +81,7 @@ Query Definition 已声明 `timeoutMillis`。查询执行预算已从 `QueryExec
 
 以下问题尚未形成足以冻结的完整决策，因此本 ADR 当前保持 Proposed：
 
-1. **Query Definition MySQL 查询的原生超时实现**：需要明确 Deadline 如何从 Service 传到 Resolver/Repository、如何将剩余预算设置到 JDBC Statement，以及超时异常如何归类。当前只有阶段前后检查，尚无 SQL 执行超时。
+1. **Query Definition MySQL 查询的完整预算边界**：Deadline 已从 Service 传到 Resolver/Repository，JDBC Statement 已按剩余整秒数设置 query timeout，`SQLTimeoutException` / Spring `QueryTimeoutException` 已归类为执行超时；不足一秒时拒绝启动 SQL。连接池获取连接仍使用独立配置，尚未与单次请求的剩余预算绑定；驱动取消确认和连接安全回收仍需验证。
 2. **取消未知时的连接处置契约**：原则上不得立即复用连接，但具体 JDBC 驱动、连接池及 Doris 行为需要隔离 POC 证据支持。
 3. **真实 Reader 的生产准入证据**：必须定义哪些驱动能力和验证证据足以证明超时、取消与连接回收可靠，不能仅凭 SPI 接收 Deadline 放行。
 4. **客户端断开取消**：需结合 Web 容器生命周期确定可用回调与取消触发边界；不得与执行超时混为一类。
@@ -92,8 +92,8 @@ Query Definition 已声明 `timeoutMillis`。查询执行预算已从 `QueryExec
 
 | # | 验收条件 | 当前状态 | 证据边界 / 后续要求 |
 |---|---|---|---|
-| 1 | 同一次查询使用以 execute 入口为起点的单调时钟预算，不重置预算 | 部分完成 | Service 创建入口 Deadline；Publication/Contract HTTP 和 Reader 接收预算。Definition Repository 尚未接收 Deadline，不能证明该 JDBC 调用在执行期间受预算约束。 |
-| 2 | Definition 解析前的服务级上限能限制前置阻塞操作 | 部分完成 | 配置默认 30 秒、范围 1～120 秒；Publication/Contract HTTP 按剩余预算设置传输超时。Definition MySQL 查询只有阶段前后检查，尚无 Statement query timeout。 |
+| 1 | 同一次查询使用以 execute 入口为起点的单调时钟预算，不重置预算 | 部分完成 | Service 创建入口 Deadline；Publication/Contract HTTP、Definition Resolver/Repository 和 Reader 接收预算。JDBC Statement 设置整秒查询超时；连接池等待与 SQL 执行仍是两个独立阶段。 |
+| 2 | Definition 解析前的服务级上限能限制前置阻塞操作 | 部分完成 | 配置默认 30 秒、范围 1～120 秒；Publication/Contract HTTP 按剩余预算设置传输超时；Definition JDBC Statement 按剩余整秒数设置 query timeout。不足一秒时拒绝启动 SQL；连接池取连接等待仍由独立连接池配置控制。 |
 | 3 | Definition timeout 从 execute 入口时刻起算，解析后收紧预算 | 已完成（代码/测试范围） | `withMaximumDuration` 保留入口时刻；预算耗尽时后续阶段不应继续。 |
 | 4 | 阶段开始前预算耗尽时，不再启动下一阶段 | 部分完成 | Service 在主要阶段边界检查预算；同步阶段内部尚未实现的原生超时不能被阶段边界检查中断。 |
 | 5 | Reader 收到收紧后的 Deadline，并传递到真实驱动/服务端 | 部分完成 | PhysicalReader SPI 已接收 Deadline，Mock Reader 在读取前检查。仓库没有真实 Doris/JDBC Reader，驱动/服务端传递待验证。 |
@@ -117,6 +117,7 @@ Query Definition 已声明 `timeoutMillis`。查询执行预算已从 `QueryExec
 
 - 服务级预算配置由 `QueryExecutionTimeoutProperties` 提供，配置键为 `platform.data-service.query-execution.max-request-duration`，默认 30 秒，合法范围 1 秒到 120 秒。Data Service 的 `application.yml` 未覆盖该默认值。
 - `QueryExecutionService.execute` 在入口使用单调时钟创建 `QueryExecutionDeadline`。Query Definition 解析成功后使用 `withMaximumDuration` 按入口时刻收紧预算，不从解析完成时重新开始完整 `timeoutMillis`。
+- Query Definition 精确解析将入口 Deadline 传入 Resolver/Repository；Repository 在获取连接前检查剩余预算，并在创建 JDBC Statement 后再次计算剩余时间，按整秒向下取整设置 `Statement.setQueryTimeout`。不足一秒时拒绝启动 SQL。
 - Publication Snapshot 与 Contract 解析共用入口 Deadline。两次 HTTP 请求分别在发起前读取剩余预算；预算耗尽时不发起对应请求。
 - Publication/Contract 生产 HTTP 传输使用 JDK `HttpClient.Builder.connectTimeout` 和 Spring Framework 7.0.1 `JdkClientHttpRequestFactory.setReadTimeout`，按请求开始时的剩余预算设置超时。
 - 原因链中的 `HttpTimeoutException`（包括 `HttpConnectTimeoutException`）归类为 `QueryExecutionTimeoutException`；连接拒绝、DNS 失败和 HTTP 状态错误保持原异常。HTTP 404 的既有业务语义保持不变。
@@ -127,7 +128,7 @@ Query Definition 已声明 `timeoutMillis`。查询执行预算已从 `QueryExec
 
 ### 6.2 尚未实现或尚无证据
 
-- **Query Definition MySQL 查询未受原生执行超时约束**：`QueryDefinitionResolver.resolveExact` 没有接收 Deadline；Repository 使用 `JdbcTemplate.queryForObject` 读取 Definition，没有基于剩余预算设置 Statement query timeout。Service 只能在调用前后检查 Deadline，无法证明正在执行的 SQL 会在预算耗尽时终止。
+- **Query Definition MySQL 查询仍未形成完整的端到端硬超时**：Resolver/Repository 已接收 Deadline，Repository 在 JDBC Statement 上设置剩余整秒数的 query timeout，并识别 SQL/Spring 查询超时异常；不足一秒时不启动 SQL。但连接池取连接等待没有绑定单次请求 Deadline，JDBC 驱动超时也不等于服务端执行停止或连接已安全回收。
 - Data Service `application.yml` 中的 Hikari `connection-timeout: 5000` 仅限制连接池获取连接的等待，不是 SQL 执行超时，也不能弥补上述缺口。
 - 仓库没有 Doris/JDBC PhysicalReader；没有配置 Doris JDBC 连接超时或 Statement 查询超时，没有调用 `Statement.cancel`，也没有服务端停止执行或连接安全回收的证据。
 - 执行超时尚未映射为 HTTP 504 和 `QUERY_EXECUTION_TIMEOUT`。
@@ -140,12 +141,12 @@ Query Definition 已声明 `timeoutMillis`。查询执行预算已从 `QueryExec
 本 ADR 当前保持 **Proposed**。第 2 轮审查确认了统一预算、Reader 责任、取消证据分级和 API 错误语义的目标方向，但 Query Definition JDBC 查询的原生限时与取消未知时的资源处置仍存在待明确的设计问题，尚不满足批准条件。
 
 批准前至少需要：
-1. 明确并评审 Query Definition Repository 的 Deadline 传递和 JDBC Statement 超时契约。
+1. 评审已实现的 Query Definition Repository Deadline 传递和 JDBC Statement 超时契约，并明确连接池取连接等待如何纳入请求预算。
 2. 明确真实 Reader 的生产准入条件，以及取消未知时连接隔离/废弃的最低要求。
 3. 对客户端断开与服务端执行超时的责任边界形成可实施约定。
 
 后续实现顺序建议：
-1. 为 Query Definition Resolver/Repository 增加 Deadline 传递和 JDBC 查询超时，并以确定性测试验证。
+1. 完成 Query Definition JDBC 限时的连接池等待边界审查，并以隔离 MySQL 集成测试验证 Statement 超时行为及驱动异常归类。
 2. 单独实现 QueryExecutionController 的 HTTP 504 / `QUERY_EXECUTION_TIMEOUT` 映射。
 3. 在 Doris POC Gate 允许的隔离环境中开发并验证 Doris/JDBC Reader 的连接超时、语句超时、取消确认和连接回收。
 4. 完成端到端预算与资源释放验收后，再评审本 ADR 的批准状态。

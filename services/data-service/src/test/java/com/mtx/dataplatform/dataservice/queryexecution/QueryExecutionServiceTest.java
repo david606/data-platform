@@ -47,7 +47,7 @@ class QueryExecutionServiceTest {
         ResolvedDatasetReadContext context = context();
         QueryDefinition definition = definition(context.contractIdentity());
         when(publicationResolver.resolveContext(eq("orders"), any(QueryExecutionDeadline.class))).thenReturn(context);
-        when(definitionResolver.resolveExact("orders", "orders.search", "v1")).thenReturn(definition);
+        when(definitionResolver.resolveExact(eq("orders"), eq("orders.search"), eq("v1"), any(QueryExecutionDeadline.class))).thenReturn(definition);
 
         AtomicReference<QueryPlanner.LogicalQueryPlan> receivedPlan = new AtomicReference<>();
         PhysicalReader reader = (plan, deadline) -> {
@@ -74,7 +74,7 @@ class QueryExecutionServiceTest {
 
         var order = inOrder(publicationResolver, definitionResolver);
         order.verify(publicationResolver).resolveContext(eq("orders"), any(QueryExecutionDeadline.class));
-        order.verify(definitionResolver).resolveExact("orders", "orders.search", "v1");
+        order.verify(definitionResolver).resolveExact(eq("orders"), eq("orders.search"), eq("v1"), any(QueryExecutionDeadline.class));
     }
 
     @Test
@@ -85,7 +85,7 @@ class QueryExecutionServiceTest {
         DatasetReadContractIdentity otherIdentity = new DatasetReadContractIdentity(
                 "orders", "orders-read", "v1", "schema-v1", "c".repeat(64));
         when(publicationResolver.resolveContext(eq("orders"), any(QueryExecutionDeadline.class))).thenReturn(context);
-        when(definitionResolver.resolveExact("orders", "orders.search", "v1"))
+        when(definitionResolver.resolveExact(eq("orders"), eq("orders.search"), eq("v1"), any(QueryExecutionDeadline.class)))
                 .thenReturn(definition(otherIdentity));
         PhysicalReader reader = mock(PhysicalReader.class);
         QueryExecutionService service = new QueryExecutionService(
@@ -105,7 +105,7 @@ class QueryExecutionServiceTest {
         ResolvedDatasetReadContext context = context();
         QueryDefinition definition = definition(context.contractIdentity());
         when(publicationResolver.resolveContext(eq("orders"), any(QueryExecutionDeadline.class))).thenReturn(context);
-        when(definitionResolver.resolveExact("orders", "orders.search", "v1")).thenReturn(definition);
+        when(definitionResolver.resolveExact(eq("orders"), eq("orders.search"), eq("v1"), any(QueryExecutionDeadline.class))).thenReturn(definition);
         PhysicalReader reader = mock(PhysicalReader.class);
         QueryExecutionService service = new QueryExecutionService(
                 publicationResolver, definitionResolver, () -> reader);
@@ -123,7 +123,7 @@ class QueryExecutionServiceTest {
         QueryDefinitionResolver definitionResolver = mock(QueryDefinitionResolver.class);
         ResolvedDatasetReadContext context = context();
         when(publicationResolver.resolveContext(eq("orders"), any(QueryExecutionDeadline.class))).thenReturn(context);
-        when(definitionResolver.resolveExact("orders", "orders.search", "v1"))
+        when(definitionResolver.resolveExact(eq("orders"), eq("orders.search"), eq("v1"), any(QueryExecutionDeadline.class)))
                 .thenReturn(definition(context.contractIdentity()));
         QueryExecutionService service = new QueryExecutionService(publicationResolver, definitionResolver, () -> null);
 
@@ -138,7 +138,7 @@ class QueryExecutionServiceTest {
         QueryDefinitionResolver definitionResolver = mock(QueryDefinitionResolver.class);
         ResolvedDatasetReadContext context = context();
         when(publicationResolver.resolveContext(eq("orders"), any(QueryExecutionDeadline.class))).thenReturn(context);
-        when(definitionResolver.resolveExact("orders", "orders.search", "v1"))
+        when(definitionResolver.resolveExact(eq("orders"), eq("orders.search"), eq("v1"), any(QueryExecutionDeadline.class)))
                 .thenReturn(definition(context.contractIdentity()));
         PhysicalReader reader = (plan, deadline) -> new PhysicalReadResult(
                 List.of(Map.of("field.order-id", "A-100", "physical_secret", "must-not-escape")), 1);
@@ -157,7 +157,7 @@ class QueryExecutionServiceTest {
         QueryDefinitionResolver definitionResolver = mock(QueryDefinitionResolver.class);
         ResolvedDatasetReadContext context = context();
         when(publicationResolver.resolveContext(eq("orders"), any(QueryExecutionDeadline.class))).thenReturn(context);
-        when(definitionResolver.resolveExact("orders", "orders.search", "v1"))
+        when(definitionResolver.resolveExact(eq("orders"), eq("orders.search"), eq("v1"), any(QueryExecutionDeadline.class)))
                 .thenReturn(definition(context.contractIdentity()));
         PhysicalReader reader = (plan, deadline) -> new PhysicalReadResult(
                 List.of(Map.of("field.order-id", "A"), Map.of("field.order-id", "B")), 2);
@@ -182,7 +182,7 @@ class QueryExecutionServiceTest {
             clock.set(3_100_000_000L);
             return context;
         });
-        when(definitionResolver.resolveExact("orders", "orders.search", "v1"))
+        when(definitionResolver.resolveExact(eq("orders"), eq("orders.search"), eq("v1"), any(QueryExecutionDeadline.class)))
                 .thenReturn(definition(context.contractIdentity()));
         PhysicalReader reader = mock(PhysicalReader.class);
         QueryExecutionService service = new QueryExecutionService(
@@ -192,7 +192,7 @@ class QueryExecutionServiceTest {
         assertThatThrownBy(() -> service.execute("orders", "orders.search", "v1",
                 new QueryRequestValidator.QueryRequest(Map.of(), List.of(), List.of(), 1, 20)))
                 .isInstanceOf(QueryExecutionService.QueryExecutionTimeoutException.class);
-        verify(definitionResolver).resolveExact("orders", "orders.search", "v1");
+        verify(definitionResolver).resolveExact(eq("orders"), eq("orders.search"), eq("v1"), any(QueryExecutionDeadline.class));
         verify(reader, never()).read(any(), any());
     }
 
@@ -215,7 +215,7 @@ class QueryExecutionServiceTest {
         assertThatThrownBy(() -> service.execute("orders", "orders.search", "v1",
                 new QueryRequestValidator.QueryRequest(Map.of(), List.of(), List.of(), 1, 20)))
                 .isInstanceOf(QueryExecutionService.QueryExecutionTimeoutException.class);
-        verify(definitionResolver, never()).resolveExact("orders", "orders.search", "v1");
+        verify(definitionResolver, never()).resolveExact(eq("orders"), eq("orders.search"), eq("v1"), any(QueryExecutionDeadline.class));
     }
 
     /** 发布解析拿到的是入口预算；此时 Definition 的 3000 毫秒时限尚未收紧这份预算。 */
@@ -233,7 +233,7 @@ class QueryExecutionServiceTest {
                     assertThat(passed.remainingNanos()).isEqualTo(Duration.ofSeconds(5).toNanos());
                     return context;
                 });
-        when(definitionResolver.resolveExact("orders", "orders.search", "v1"))
+        when(definitionResolver.resolveExact(eq("orders"), eq("orders.search"), eq("v1"), any(QueryExecutionDeadline.class)))
                 .thenReturn(definition(context.contractIdentity()));
         PhysicalReader reader = (plan, deadline) -> new PhysicalReadResult(List.of(Map.of("field.order-id", "A-100")), 1);
         QueryExecutionService service = new QueryExecutionService(
@@ -259,7 +259,7 @@ class QueryExecutionServiceTest {
                     publicationDeadline.set(invocation.getArgument(1));
                     return context;
                 });
-        when(definitionResolver.resolveExact("orders", "orders.search", "v1"))
+        when(definitionResolver.resolveExact(eq("orders"), eq("orders.search"), eq("v1"), any(QueryExecutionDeadline.class)))
                 .thenReturn(definition(context.contractIdentity(), 10_000));
         PhysicalReader reader = (plan, deadline) -> {
             readerDeadline.set(deadline);
@@ -292,7 +292,7 @@ class QueryExecutionServiceTest {
                     clock.addAndGet(Duration.ofSeconds(1).toNanos());
                     return context;
                 });
-        when(definitionResolver.resolveExact("orders", "orders.search", "v1"))
+        when(definitionResolver.resolveExact(eq("orders"), eq("orders.search"), eq("v1"), any(QueryExecutionDeadline.class)))
                 .thenReturn(definition(context.contractIdentity(), 3000));
         PhysicalReader reader = (plan, deadline) -> {
             readerDeadline.set(deadline);
@@ -323,7 +323,7 @@ class QueryExecutionServiceTest {
         QueryExecutionTimeoutProperties properties = new QueryExecutionTimeoutProperties();
         properties.setMaxRequestDuration(Duration.ofSeconds(5));
         when(publicationResolver.resolveContext(eq("orders"), any(QueryExecutionDeadline.class))).thenReturn(context);
-        when(definitionResolver.resolveExact("orders", "orders.search", "v1"))
+        when(definitionResolver.resolveExact(eq("orders"), eq("orders.search"), eq("v1"), any(QueryExecutionDeadline.class)))
                 .thenReturn(definition(context.contractIdentity(), 3000));
         PhysicalReader reader = (plan, deadline) -> {
             assertThat(deadline.isExpired()).isFalse();
@@ -347,7 +347,7 @@ class QueryExecutionServiceTest {
         ResolvedDatasetReadContext context = context();
         AtomicLong clock = new AtomicLong();
         when(publicationResolver.resolveContext(eq("orders"), any(QueryExecutionDeadline.class))).thenReturn(context);
-        when(definitionResolver.resolveExact("orders", "orders.search", "v1"))
+        when(definitionResolver.resolveExact(eq("orders"), eq("orders.search"), eq("v1"), any(QueryExecutionDeadline.class)))
                 .thenReturn(definition(context.contractIdentity()));
         PhysicalReader reader = (plan, deadline) -> {
             throw new IllegalStateException("storage down");
@@ -370,7 +370,7 @@ class QueryExecutionServiceTest {
         AtomicLong clock = new AtomicLong();
         IOException driverTimeout = new IOException("statement timeout");
         when(publicationResolver.resolveContext(eq("orders"), any(QueryExecutionDeadline.class))).thenReturn(context);
-        when(definitionResolver.resolveExact("orders", "orders.search", "v1"))
+        when(definitionResolver.resolveExact(eq("orders"), eq("orders.search"), eq("v1"), any(QueryExecutionDeadline.class)))
                 .thenReturn(definition(context.contractIdentity()));
         PhysicalReader reader = (plan, deadline) -> {
             throw new QueryExecutionService.QueryExecutionTimeoutException(driverTimeout);
@@ -383,6 +383,28 @@ class QueryExecutionServiceTest {
                 new QueryRequestValidator.QueryRequest(Map.of(), List.of(), List.of(), 1, 20)))
                 .isInstanceOf(QueryExecutionService.QueryExecutionTimeoutException.class)
                 .cause().isSameAs(driverTimeout);
+    }
+
+    @Test
+    void shouldConvertDefinitionJdbcTimeoutIntoQueryExecutionTimeout() {
+        PublishedDatasetReadResolutionService publicationResolver = mock(PublishedDatasetReadResolutionService.class);
+        QueryDefinitionResolver definitionResolver = mock(QueryDefinitionResolver.class);
+        ResolvedDatasetReadContext context = context();
+        AtomicLong clock = new AtomicLong();
+        RuntimeException jdbcTimeout = new com.mtx.dataplatform.dataservice.queryregistry
+                .QueryDefinitionRegistryRepository.QueryDefinitionLookupTimeoutException(
+                        new java.sql.SQLTimeoutException("query timeout"));
+        when(publicationResolver.resolveContext(eq("orders"), any(QueryExecutionDeadline.class))).thenReturn(context);
+        when(definitionResolver.resolveExact(eq("orders"), eq("orders.search"), eq("v1"),
+                any(QueryExecutionDeadline.class))).thenThrow(jdbcTimeout);
+        QueryExecutionService service = new QueryExecutionService(
+                publicationResolver, definitionResolver, plan -> mock(PhysicalReader.class),
+                new QueryExecutionTimeoutProperties(), clock::get);
+
+        assertThatThrownBy(() -> service.execute("orders", "orders.search", "v1",
+                new QueryRequestValidator.QueryRequest(Map.of(), List.of(), List.of(), 1, 20)))
+                .isInstanceOf(QueryExecutionService.QueryExecutionTimeoutException.class)
+                .cause().isSameAs(jdbcTimeout);
     }
 
     private static QueryDefinition definition(DatasetReadContractIdentity identity) {

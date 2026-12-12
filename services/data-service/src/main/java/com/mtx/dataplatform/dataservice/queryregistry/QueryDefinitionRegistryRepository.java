@@ -3,15 +3,25 @@ package com.mtx.dataplatform.dataservice.queryregistry;
 import com.mtx.dataplatform.contracts.DatasetReadContractIdentity;
 import com.mtx.dataplatform.contracts.QueryDefinition;
 import com.mtx.dataplatform.contracts.QueryDefinitionDigestCalculator;
+import com.mtx.dataplatform.dataservice.queryexecution.QueryExecutionDeadline;
+import org.springframework.dao.DataAccessException;
+import org.springframework.dao.QueryTimeoutException;
+import org.springframework.jdbc.core.ResultSetExtractor;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.SQLTimeoutException;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.HexFormat;
+import java.util.IdentityHashMap;
+import java.util.Set;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -120,6 +130,122 @@ public class QueryDefinitionRegistryRepository {
 
 
     /**
+     * 在查询执行预算内解析精确版本；预算检查在获取连接前及创建 Statement 时各执行一次。
+     */
+    public Optional<StoredQueryDefinition> findExact(
+            String datasetId,
+            String queryId,
+            String queryVersion,
+            QueryExecutionDeadline deadline
+    ) {
+        requireText(datasetId, "datasetId");
+        requireText(queryId, "queryId");
+        requireText(queryVersion, "queryVersion");
+        Objects.requireNonNull(deadline, "deadline");
+
+        // 先在获取连接前拒绝已耗尽或不足一秒的预算，避免启动无法准确限时的 JDBC 查询。
+        queryTimeoutSeconds(deadline);
+        try {
+            StoredQueryDefinition stored = jdbcTemplate.query(connection -> {
+                PreparedStatement statement = connection.prepareStatement(FIND_EXACT_SQL);
+                try {
+                    // Statement 创建本身可能消耗预算，因此在拿到 Statement 后重新计算剩余整秒数。
+                    int timeoutSeconds = queryTimeoutSeconds(deadline);
+                    statement.setQueryTimeout(timeoutSeconds);
+                    statement.setString(1, datasetId);
+                    statement.setString(2, queryId);
+                    statement.setString(3, queryVersion);
+                    return statement;
+                } catch (SQLException | RuntimeException exception) {
+                    try {
+                        statement.close();
+                    } catch (SQLException closeException) {
+                        exception.addSuppressed(closeException);
+                    }
+                    throw exception;
+                }
+            }, (ResultSetExtractor<StoredQueryDefinition>) rs ->
+                    rs.next() ? mapStoredQueryDefinition(rs) : null);
+            return Optional.ofNullable(stored);
+        } catch (DataAccessException exception) {
+            if (isTimeoutException(exception)) {
+                throw new QueryDefinitionLookupTimeoutException(exception);
+            }
+            throw exception;
+        }
+    }
+
+    /**
+     * JDBC 查询超时只能按整秒设置；向下取整，绝不通过向上取整扩大本次预算。
+     */
+    static int queryTimeoutSeconds(QueryExecutionDeadline deadline) {
+        long remainingNanos = deadline.remainingNanos();
+        if (remainingNanos < 1_000_000_000L) {
+            throw new QueryDefinitionLookupTimeoutException();
+        }
+        return (int) Math.min(Integer.MAX_VALUE, remainingNanos / 1_000_000_000L);
+    }
+
+    static boolean isTimeoutException(Throwable failure) {
+        Set<Throwable> visited = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+        java.util.ArrayDeque<Throwable> pending = new java.util.ArrayDeque<>();
+        pending.add(failure);
+        while (!pending.isEmpty()) {
+            Throwable current = pending.removeFirst();
+            if (!visited.add(current)) {
+                continue;
+            }
+            if (current instanceof SQLTimeoutException || current instanceof QueryTimeoutException) {
+                return true;
+            }
+            if (current.getCause() != null) {
+                pending.addLast(current.getCause());
+            }
+            if (current instanceof SQLException sqlException && sqlException.getNextException() != null) {
+                pending.addLast(sqlException.getNextException());
+            }
+        }
+        return false;
+    }
+
+    private static StoredQueryDefinition mapStoredQueryDefinition(ResultSet rs) throws SQLException {
+        Timestamp registeredAt = rs.getTimestamp("registered_at");
+        Timestamp updatedAt = rs.getTimestamp("updated_at");
+        Timestamp publishedAt = rs.getTimestamp("published_at");
+        Timestamp deprecatedAt = rs.getTimestamp("deprecated_at");
+        Timestamp retiredAt = rs.getTimestamp("retired_at");
+        return new StoredQueryDefinition(
+                rs.getString("dataset_id"),
+                rs.getString("query_id"),
+                rs.getString("query_version"),
+                rs.getString("digest_profile"),
+                HexFormat.of().formatHex(rs.getBytes("query_digest")),
+                rs.getString("canonical_content"),
+                rs.getString("contract_id"),
+                rs.getString("contract_version"),
+                rs.getString("schema_version"),
+                HexFormat.of().formatHex(rs.getBytes("contract_digest")),
+                LifecycleStatus.valueOf(rs.getString("status")),
+                rs.getLong("state_revision"),
+                toLocalDateTime(registeredAt),
+                toLocalDateTime(updatedAt),
+                toLocalDateTime(publishedAt),
+                toLocalDateTime(deprecatedAt),
+                toLocalDateTime(retiredAt)
+        );
+    }
+
+    public static class QueryDefinitionLookupTimeoutException extends RuntimeException {
+        public QueryDefinitionLookupTimeoutException() {
+            super("Query Definition lookup has insufficient remaining execution budget");
+        }
+
+        public QueryDefinitionLookupTimeoutException(Throwable cause) {
+            super("Query Definition JDBC lookup exceeded its execution budget", cause);
+        }
+    }
+
+    /**
      * Advances lifecycle state for one exact immutable version.
      *
      * <p>The row lock serializes competing transitions. The caller's revision is checked while
@@ -193,32 +319,8 @@ public class QueryDefinitionRegistryRepository {
             String queryVersion
     ) {
         try {
-            return Optional.ofNullable(jdbcTemplate.queryForObject(sql, (rs, rowNum) -> {
-                Timestamp registeredAt = rs.getTimestamp("registered_at");
-                Timestamp updatedAt = rs.getTimestamp("updated_at");
-                Timestamp publishedAt = rs.getTimestamp("published_at");
-                Timestamp deprecatedAt = rs.getTimestamp("deprecated_at");
-                Timestamp retiredAt = rs.getTimestamp("retired_at");
-                return new StoredQueryDefinition(
-                        rs.getString("dataset_id"),
-                        rs.getString("query_id"),
-                        rs.getString("query_version"),
-                        rs.getString("digest_profile"),
-                        HexFormat.of().formatHex(rs.getBytes("query_digest")),
-                        rs.getString("canonical_content"),
-                        rs.getString("contract_id"),
-                        rs.getString("contract_version"),
-                        rs.getString("schema_version"),
-                        HexFormat.of().formatHex(rs.getBytes("contract_digest")),
-                        LifecycleStatus.valueOf(rs.getString("status")),
-                        rs.getLong("state_revision"),
-                        toLocalDateTime(registeredAt),
-                        toLocalDateTime(updatedAt),
-                        toLocalDateTime(publishedAt),
-                        toLocalDateTime(deprecatedAt),
-                        toLocalDateTime(retiredAt)
-                );
-            }, datasetId, queryId, queryVersion));
+            return Optional.ofNullable(jdbcTemplate.queryForObject(sql,
+                    (rs, rowNum) -> mapStoredQueryDefinition(rs), datasetId, queryId, queryVersion));
         } catch (EmptyResultDataAccessException exception) {
             return Optional.empty();
         }

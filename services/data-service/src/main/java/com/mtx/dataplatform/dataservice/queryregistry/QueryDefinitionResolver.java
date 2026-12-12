@@ -1,6 +1,7 @@
 package com.mtx.dataplatform.dataservice.queryregistry;
 
 import com.mtx.dataplatform.contracts.QueryDefinition;
+import com.mtx.dataplatform.dataservice.queryexecution.QueryExecutionDeadline;
 import org.springframework.stereotype.Service;
 
 import java.util.Objects;
@@ -26,9 +27,14 @@ public final class QueryDefinitionResolver {
         this.codec = Objects.requireNonNull(codec, "codec");
     }
 
-    public QueryDefinition resolveExact(String datasetId, String queryId, String queryVersion) {
+    public QueryDefinition resolveExact(
+            String datasetId,
+            String queryId,
+            String queryVersion,
+            QueryExecutionDeadline deadline
+    ) {
         QueryDefinitionRegistryRepository.StoredQueryDefinition stored = repository
-                .findExact(datasetId, queryId, queryVersion)
+                .findExact(datasetId, queryId, queryVersion, deadline)
                 .orElseThrow(() -> new QueryDefinitionNotFoundException(datasetId, queryId, queryVersion));
 
         if (stored.status() == QueryDefinitionRegistryRepository.LifecycleStatus.DRAFT) {

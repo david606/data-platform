@@ -6,6 +6,7 @@ import com.mtx.dataplatform.dataservice.publication.ResolvedDatasetReadContext;
 import com.mtx.dataplatform.dataservice.queryexecution.reader.PhysicalReadResult;
 import com.mtx.dataplatform.dataservice.queryexecution.reader.PhysicalReader;
 import com.mtx.dataplatform.dataservice.queryregistry.QueryDefinitionResolver;
+import com.mtx.dataplatform.dataservice.queryregistry.QueryDefinitionRegistryRepository;
 import com.mtx.dataplatform.dataservice.queryexecution.reader.PhysicalReaderRegistry;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -123,7 +124,12 @@ public final class QueryExecutionService {
         }
 
         ensureWithinDeadline(deadline);
-        QueryDefinition definition = queryDefinitionResolver.resolveExact(datasetId, queryId, queryVersion);
+        QueryDefinition definition;
+        try {
+            definition = queryDefinitionResolver.resolveExact(datasetId, queryId, queryVersion, deadline);
+        } catch (QueryDefinitionRegistryRepository.QueryDefinitionLookupTimeoutException exception) {
+            throw new QueryExecutionTimeoutException(exception);
+        }
         // Definition 的 timeout 从 execute 入口起算，而不是从 Definition 解析完成后重新计时。
         deadline = deadline.withMaximumDuration(Duration.ofMillis(definition.executionLimits().timeoutMillis()));
         ensureWithinDeadline(deadline);

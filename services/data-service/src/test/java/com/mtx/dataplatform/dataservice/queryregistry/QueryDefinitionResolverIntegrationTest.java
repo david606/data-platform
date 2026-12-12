@@ -10,6 +10,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 
 import java.util.List;
+import java.time.Duration;
+import com.mtx.dataplatform.dataservice.queryexecution.QueryExecutionDeadline;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -38,9 +40,9 @@ class QueryDefinitionResolverIntegrationTest {
         repository.transitionLifecycle(datasetId, v2.queryId(), "v2",
                 QueryDefinitionRegistryRepository.LifecycleStatus.PUBLISHED, 0);
 
-        assertThat(resolver.resolveExact(datasetId, v1.queryId(), "v1")).isEqualTo(v1);
-        assertThat(resolver.resolveExact(datasetId, v2.queryId(), "v2")).isEqualTo(v2);
-        assertThatThrownBy(() -> resolver.resolveExact(datasetId, v1.queryId(), "latest"))
+        assertThat(resolver.resolveExact(datasetId, v1.queryId(), "v1", QueryExecutionDeadline.start(Duration.ofSeconds(5)))).isEqualTo(v1);
+        assertThat(resolver.resolveExact(datasetId, v2.queryId(), "v2", QueryExecutionDeadline.start(Duration.ofSeconds(5)))).isEqualTo(v2);
+        assertThatThrownBy(() -> resolver.resolveExact(datasetId, v1.queryId(), "latest", QueryExecutionDeadline.start(Duration.ofSeconds(5))))
                 .isInstanceOf(QueryDefinitionResolver.QueryDefinitionNotFoundException.class);
     }
 
@@ -50,7 +52,7 @@ class QueryDefinitionResolverIntegrationTest {
         QueryDefinition draft = definition(datasetId, "v1");
         repository.register(draft);
 
-        assertThatThrownBy(() -> resolver.resolveExact(datasetId, draft.queryId(), draft.queryVersion()))
+        assertThatThrownBy(() -> resolver.resolveExact(datasetId, draft.queryId(), draft.queryVersion(), QueryExecutionDeadline.start(Duration.ofSeconds(5))))
                 .isInstanceOf(QueryDefinitionResolver.QueryDefinitionNotExecutableException.class)
                 .hasMessageContaining("DRAFT");
     }
@@ -65,7 +67,7 @@ class QueryDefinitionResolverIntegrationTest {
         repository.transitionLifecycle(datasetId, definition.queryId(), "v1",
                 QueryDefinitionRegistryRepository.LifecycleStatus.DEPRECATED, 1);
 
-        assertThat(resolver.resolveExact(datasetId, definition.queryId(), "v1")).isEqualTo(definition);
+        assertThat(resolver.resolveExact(datasetId, definition.queryId(), "v1", QueryExecutionDeadline.start(Duration.ofSeconds(5)))).isEqualTo(definition);
     }
 
     private static QueryDefinition definition(String datasetId, String version) {
