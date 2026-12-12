@@ -7,21 +7,21 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class PhysicalReaderRegistryTest {
 
     @Test
-    void shouldResolveOnlyExactEngineAndProfilePair() {
+    void shouldResolveOnlyExactEngineAndDeclaredProfilePair() {
         RoutedPhysicalReader expected = reader("DORIS", "cluster-a");
-        PhysicalReaderRegistry registry = new PhysicalReaderRegistry(List.of(expected));
+        PhysicalReaderRegistry registry = registry(List.of(expected), profile("DORIS", "cluster-a"));
         assertThat(registry.resolve(plan(member("DORIS", "cluster-a")))).isSameAs(expected);
     }
 
     @Test
     void shouldRejectMissingRouteAndUnknownProfile() {
-        PhysicalReaderRegistry registry = new PhysicalReaderRegistry(List.of(reader("DORIS", "cluster-a")));
+        PhysicalReaderRegistry registry = registry(List.of(reader("DORIS", "cluster-a")), profile("DORIS", "cluster-a"));
         assertThatThrownBy(() -> registry.resolve(plan(member(null, null))))
                 .isInstanceOf(PhysicalReaderRegistry.UnsupportedStorageRouteException.class);
         assertThatThrownBy(() -> registry.resolve(plan(member("DORIS", "cluster-b"))))
@@ -29,15 +29,48 @@ class PhysicalReaderRegistryTest {
     }
 
     @Test
-    void shouldRejectMixedRoutesAndDuplicateRegistrations() {
-        PhysicalReaderRegistry registry = new PhysicalReaderRegistry(List.of(reader("DORIS", "cluster-a")));
+    void shouldRejectMixedRoutesAndDuplicateReaderRegistrations() {
+        PhysicalReaderRegistry registry = registry(List.of(reader("DORIS", "cluster-a")), profile("DORIS", "cluster-a"));
         assertThatThrownBy(() -> registry.resolve(plan(
                 member("DORIS", "cluster-a"), member("DORIS", "cluster-b"))))
                 .isInstanceOf(PhysicalReaderRegistry.UnsupportedStorageRouteException.class);
-        assertThatThrownBy(() -> new PhysicalReaderRegistry(List.of(
-                reader("DORIS", "cluster-a"), reader("DORIS", "cluster-a"))))
+        assertThatThrownBy(() -> registry(List.of(
+                reader("DORIS", "cluster-a"), reader("DORIS", "cluster-a")), profile("DORIS", "cluster-a")))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("More than one");
+    }
+
+    @Test
+    void shouldFailStartupWhenProfileHasNoReaderOrReaderIsNotAllowListed() {
+        assertThatThrownBy(() -> registry(List.of(), profile("DORIS", "cluster-a")))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("No PhysicalReader");
+        assertThatThrownBy(() -> registry(List.of(reader("DORIS", "cluster-a"))))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("undeclared Storage Profile");
+    }
+
+    @Test
+    void shouldRejectDuplicateConfiguredProfiles() {
+        assertThatThrownBy(() -> registry(
+                List.of(reader("DORIS", "cluster-a")),
+                profile("DORIS", "cluster-a"), profile("DORIS", "cluster-a")))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Duplicate configured");
+    }
+
+    @Test
+    void shouldAllowDeploymentWithNoStorageAdaptersConfigured() {
+        assertThatCode(() -> registry(List.of())).doesNotThrowAnyException();
+    }
+
+    private static PhysicalReaderRegistry registry(List<RoutedPhysicalReader> readers,
+                                                    StorageProfileProperties.Profile... profiles) {
+        return new PhysicalReaderRegistry(readers, new StorageProfileProperties(List.of(profiles)));
+    }
+
+    private static StorageProfileProperties.Profile profile(String engine, String id) {
+        return new StorageProfileProperties.Profile(engine, id);
     }
 
     private static RoutedPhysicalReader reader(String engine, String profile) {
