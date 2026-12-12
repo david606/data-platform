@@ -8,7 +8,7 @@
 
 ## 1. 背景
 
-Query Definition 已声明 timeoutMillis，但当前 PhysicalReader.read(plan) 是同步调用，没有截止时间参数、取消协议或统一超时错误。Data Service 当前不会强制执行该限制。仅使用 Future 超时或线程中断包装同步 Reader，不能证明底层 JDBC/HTTP/存储请求已经停止；调用方收到超时响应时，后台工作仍可能占用连接、线程和存储资源。
+Query Definition 已声明 timeoutMillis。执行预算已进入 Publication HTTP 客户端和 PhysicalReader SPI；JDBC 驱动超时、查询取消和 HTTP 504 仍未完成。仅使用 Future 超时或线程中断包装同步 Reader，不能证明底层 JDBC/HTTP/存储请求已经停止；调用方收到超时响应时，后台工作仍可能占用连接、线程和存储资源。
 
 在引入真实存储 Reader 前，需要明确超时预算与底层取消责任，避免把“HTTP 已返回超时”误认为“查询已停止”。
 
@@ -86,7 +86,7 @@ Query Definition 已声明 timeoutMillis，但当前 PhysicalReader.read(plan) �
 
 ## 6. 当前实现状态与前置工作
 
-本 ADR 仍为待评审提议。截至 2026-12-12，执行预算只贯通到 Publication HTTP 客户端，不表示查询超时与取消能力已经完成。
+本 ADR 仍为待评审提议。截至 2026-12-12，执行预算已贯通 Publication HTTP 客户端和 PhysicalReader SPI。这不表示查询超时与取消能力已经完成。
 
 已落地的部分：
 
@@ -96,12 +96,14 @@ Query Definition 已声明 timeoutMillis，但当前 PhysicalReader.read(plan) �
 - 生产传输使用 JDK `HttpClient.Builder.connectTimeout` 和 Spring Framework 7.0.1 `JdkClientHttpRequestFactory.setReadTimeout`。两者都设置为该次请求开始时的剩余 `Duration`，不使用固定超时，也不把剩余预算向上取整。
 - 原因链中的 `HttpTimeoutException`（含 `HttpConnectTimeoutException`）归类为 `QueryExecutionTimeoutException`。连接拒绝、DNS 失败和 HTTP 状态错误保持原异常。HTTP 404 的既有业务语义保持不变。
 - 测试注入的 `RestClient` 继续绑定 `MockRestServiceServer`，动态 JDK 请求工厂只走生产传输路径。
+- `PhysicalReader.read` 接收逻辑计划和经 `withMaximumDuration` 收紧后的同一份 `QueryExecutionDeadline`。`QueryExecutionService` 在 Reader 调用处不再 `start` 新预算。Reader 返回后服务仍检查这份 Deadline，拒绝迟到结果。
+- `MockPhysicalReader` 在读取合成行之前检查剩余预算；耗尽时抛出 `QueryExecutionTimeoutException`，不继续按 locator 取测试数据。locator 只定位合成行，不选择连接或凭据。`PhysicalReaderRegistry` 仍只按存储引擎和 Storage Profile 标识路由。
 
 尚未落地，不能据此宣称超时机制已经完成：
 
 - Spring 7.0.1 的 `JdkClientHttpRequestFactory` 在内部结束读取等待。本实现没有再包一层 Future、定时器或线程中断。请求结束后关闭本次 `HttpClient` 只释放为该次预算创建的客户端，不作为底层 HTTP 请求已被取消的证据。
-- `PhysicalReader` 仍是同步 `read(plan)`，没有收到 Deadline，也没有驱动级超时或取消。
-- 执行超时尚未映射为 HTTP 504 和 `QUERY_EXECUTION_TIMEOUT`。
+- 仓库没有 Doris/JDBC Reader。Deadline 已传到 Reader，只能证明 SPI 收到预算；没有配置 JDBC 连接超时或 Statement 查询超时，没有调用 `Statement.cancel`，也没有验证服务端停止执行或连接归还连接池。
+- 执行超时尚未映射为 HTTP 504 和 `QUERY_EXECUTION_TIMEOUT`。该映射留待后续独立任务。
 - 独立的数据集读取解析 API 不在 QueryExecution 入口预算之内。
 - Doris / JDBC 的语句超时、取消确认、连接回收和资源隔离尚未验证。
 

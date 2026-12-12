@@ -1,11 +1,15 @@
 package com.mtx.dataplatform.dataservice.queryexecution.reader;
 import com.mtx.dataplatform.contracts.QueryCapability;
 import com.mtx.dataplatform.contracts.QueryDefinition;
+import com.mtx.dataplatform.dataservice.queryexecution.QueryExecutionDeadline;
+import com.mtx.dataplatform.dataservice.queryexecution.QueryExecutionService;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryPlanner;
 import org.junit.jupiter.api.Test;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class MockPhysicalReaderTest {
@@ -17,36 +21,53 @@ class MockPhysicalReaderTest {
                 Map.of("active",true,"minimum",10),1,2);
         var reader = new MockPhysicalReader(Map.of("member://one",List.of(row("A",true,12),row("B",true,25)),
                 "member://two",List.of(row("C",true,18),row("D",false,99))));
-        var result = reader.read(plan);
+        var result = reader.read(plan, openDeadline());
         assertThat(result.totalRows()).isEqualTo(3);
         assertThat(result.rows()).containsExactly(Map.of("field.id","B","field.amount",25),Map.of("field.id","C","field.amount",18));
     }
     @Test void shouldReturnEmptyOutOfRangePageAndKeepFilteredTotal() {
         var result = new MockPhysicalReader(Map.of("member://one",List.of(row("A",true,1)),
-                "member://two",List.of(row("B",true,2)))).read(plan(List.of(),List.of(),Map.of(),3,2));
+                "member://two",List.of(row("B",true,2)))).read(plan(List.of(),List.of(),Map.of(),3,2), openDeadline());
         assertThat(result.rows()).isEmpty(); assertThat(result.totalRows()).isEqualTo(2);
     }
     @Test void shouldSupportInAndUnaryNullFilters() {
         var in = plan(List.of(new QueryPlanner.FilterBinding("ids","field.id","id",QueryCapability.FilterOperator.IN,"ids")),
                 List.of(),Map.of("ids",List.of("A","C")),1,10);
         var inResult = new MockPhysicalReader(Map.of("member://one",List.of(row("A",true,1),row("B",true,2)),
-                "member://two",List.of(row("C",true,3)))).read(in);
+                "member://two",List.of(row("C",true,3)))).read(in, openDeadline());
         assertThat(inResult.totalRows()).isEqualTo(2);
         var isNull = plan(List.of(new QueryPlanner.FilterBinding("null","field.amount","amount",QueryCapability.FilterOperator.IS_NULL,null)),
                 List.of(),Map.of(),1,10);
         var nullResult = new MockPhysicalReader(Map.of("member://one",List.of(row("A",true,null)),
-                "member://two",List.of(row("B",true,2)))).read(isNull);
+                "member://two",List.of(row("B",true,2)))).read(isNull, openDeadline());
         assertThat(nullResult.rows()).containsExactly(rowResult("A",null));
     }
     @Test void shouldRejectMissingMemberData() {
-        assertThatThrownBy(() -> new MockPhysicalReader(Map.of()).read(plan(List.of(),List.of(),Map.of(),1,10)))
+        assertThatThrownBy(() -> new MockPhysicalReader(Map.of()).read(
+                plan(List.of(),List.of(),Map.of(),1,10), openDeadline()))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("missing for planned member");
     }
     @Test void shouldRejectIncomparableOrderedValues() {
         var p = plan(List.of(new QueryPlanner.FilterBinding("greater","field.amount","amount",QueryCapability.FilterOperator.GREATER_THAN,"minimum")),
                 List.of(),Map.of("minimum","ten"),1,10);
         var reader = new MockPhysicalReader(Map.of("member://one",List.of(row("A",true,12)),"member://two",List.of()));
-        assertThatThrownBy(() -> reader.read(p)).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("cannot compare values");
+        assertThatThrownBy(() -> reader.read(p, openDeadline()))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("cannot compare values");
+    }
+
+    /** 预算在入口已耗尽时不得按 locator 取合成行；否则会先抛出缺数异常。 */
+    @Test void shouldRejectExpiredBudgetBeforeReadingMemberRows() {
+        AtomicLong clock = new AtomicLong();
+        QueryExecutionDeadline deadline = QueryExecutionDeadline.start(Duration.ofMillis(1), clock::get);
+        clock.set(Duration.ofMillis(1).toNanos());
+        assertThatThrownBy(() -> new MockPhysicalReader(Map.of()).read(
+                plan(List.of(), List.of(), Map.of(), 1, 10), deadline))
+                .isInstanceOf(QueryExecutionService.QueryExecutionTimeoutException.class)
+                .hasMessageContaining("time budget");
+    }
+
+    private static QueryExecutionDeadline openDeadline() {
+        return QueryExecutionDeadline.start(Duration.ofSeconds(5), () -> 0L);
     }
     private static QueryPlanner.LogicalQueryPlan plan(List<QueryPlanner.FilterBinding> filters,List<QueryPlanner.SortBinding> sorts,
             Map<String,Object> params,int page,int size) {

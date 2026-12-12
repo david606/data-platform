@@ -11,6 +11,7 @@ import com.mtx.dataplatform.contracts.PublishedDatasetSnapshot;
 import com.mtx.dataplatform.contracts.QueryCapability;
 import com.mtx.dataplatform.contracts.QueryDefinition;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryExecutionController;
+import com.mtx.dataplatform.dataservice.queryexecution.QueryExecutionDeadline;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryExecutionService;
 import com.mtx.dataplatform.dataservice.queryexecution.reader.MockPhysicalReader;
 import com.mtx.dataplatform.dataservice.queryexecution.reader.PhysicalReaderRegistry;
@@ -122,9 +123,10 @@ class PublishedDatasetQueryExecutionHttpIntegrationTest {
 
             @Override
             public com.mtx.dataplatform.dataservice.queryexecution.reader.PhysicalReadResult read(
-                    com.mtx.dataplatform.dataservice.queryexecution.QueryPlanner.LogicalQueryPlan plan
+                    com.mtx.dataplatform.dataservice.queryexecution.QueryPlanner.LogicalQueryPlan plan,
+                    QueryExecutionDeadline deadline
             ) {
-                return delegate.read(plan);
+                return delegate.read(plan, deadline);
             }
         };
         PhysicalReaderRegistry readerRegistry = new PhysicalReaderRegistry(
@@ -219,7 +221,8 @@ class PublishedDatasetQueryExecutionHttpIntegrationTest {
 
             @Override
             public com.mtx.dataplatform.dataservice.queryexecution.reader.PhysicalReadResult read(
-                    com.mtx.dataplatform.dataservice.queryexecution.QueryPlanner.LogicalQueryPlan plan
+                    com.mtx.dataplatform.dataservice.queryexecution.QueryPlanner.LogicalQueryPlan plan,
+                    QueryExecutionDeadline deadline
             ) {
                 physicalReadCount.incrementAndGet();
                 return new com.mtx.dataplatform.dataservice.queryexecution.reader.PhysicalReadResult(List.of(), 0);

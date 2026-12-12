@@ -1,5 +1,6 @@
 package com.mtx.dataplatform.dataservice.queryexecution.reader;
 
+import com.mtx.dataplatform.dataservice.queryexecution.QueryExecutionDeadline;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryPlanner;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -143,7 +144,7 @@ class StorageProfileSpringConfigurationTest {
             }
 
             @Override
-            public PhysicalReadResult read(QueryPlanner.LogicalQueryPlan plan) {
+            public PhysicalReadResult read(QueryPlanner.LogicalQueryPlan plan, QueryExecutionDeadline deadline) {
                 return new PhysicalReadResult(List.of(), 0);
             }
         };

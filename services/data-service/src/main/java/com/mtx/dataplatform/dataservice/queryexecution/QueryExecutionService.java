@@ -23,13 +23,12 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
- * Coordinates one governed query execution without exposing storage details to the caller.
+ * 协调一次受治理的查询执行，不向调用方暴露存储细节。
  *
- * <p>The service fixes the published read context first, resolves the exact Query Definition,
- * validates caller values, builds a logical plan, and only then delegates to an available
- * PhysicalReader. No reader is selected implicitly: deployments without a configured adapter
- * fail closed. The current synchronous reader SPI does not yet enforce the definition timeout
- * or provide cancellation; that contract must be added before a production storage adapter.</p>
+ * <p>服务先固定已发布读取上下文，再解析精确的 Query Definition，校验调用方取值，
+ * 生成逻辑计划，然后才交给已配置的 PhysicalReader。没有适配器时直接失败，不会隐式选择 Reader。
+ * Reader 收到的是收紧后的 Deadline，并须在访问存储前检查剩余预算。
+ * 这不表示 JDBC 超时已配置，也不表示查询取消或服务端停止执行已经证实。</p>
  */
 @Service
 public final class QueryExecutionService {
@@ -147,8 +146,10 @@ public final class QueryExecutionService {
         if (reader == null) {
             throw new PhysicalReaderUnavailableException();
         }
-        PhysicalReadResult readResult = Objects.requireNonNull(reader.read(plan), "physical reader result");
-        // 同步 Reader 目前不能保证底层调用被中断；此检查只阻止迟到结果返回给调用方。
+        // 传入 Definition 收紧后的同一份 Deadline，此处不再 start 新预算。
+        // Reader 必须在访问存储前自行检查；返回后这里再检查，只拒绝迟到结果，不能证明底层查询已取消。
+        PhysicalReadResult readResult = Objects.requireNonNull(
+                reader.read(plan, deadline), "physical reader result");
         ensureWithinDeadline(deadline);
         validateReaderResult(definition, validated, readResult);
 

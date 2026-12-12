@@ -1,5 +1,6 @@
 package com.mtx.dataplatform.dataservice.queryexecution.reader;
 
+import com.mtx.dataplatform.dataservice.queryexecution.QueryExecutionDeadline;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryPlanner;
 import org.junit.jupiter.api.Test;
 
@@ -77,7 +78,8 @@ class PhysicalReaderRegistryTest {
         return new RoutedPhysicalReader() {
             @Override public String storageEngine() { return engine; }
             @Override public String storageProfileId() { return profile; }
-            @Override public PhysicalReadResult read(QueryPlanner.LogicalQueryPlan plan) {
+            @Override
+            public PhysicalReadResult read(QueryPlanner.LogicalQueryPlan plan, QueryExecutionDeadline deadline) {
                 return new PhysicalReadResult(List.of(), 0);
             }
         };

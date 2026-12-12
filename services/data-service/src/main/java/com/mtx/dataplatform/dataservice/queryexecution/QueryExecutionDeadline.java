@@ -39,8 +39,9 @@ public final class QueryExecutionDeadline {
     }
 
     /**
-     * 在保持原始入口时刻不变的前提下收紧预算，用于叠加 Definition 自身的执行时限。
-     * 返回新对象，避免修改已传递给其他阶段的预算实例。
+     * 在保持原始入口时刻和同一单调时钟的前提下收紧预算。
+     * 预算变短时返回新对象，避免改写已经交给前置阶段的实例；
+     * 预算没有变短时返回当前实例，调用方继续传递这一份，而不是重新 start 一份完整预算。
      */
     public QueryExecutionDeadline withMaximumDuration(Duration maximumDuration) {
         Objects.requireNonNull(maximumDuration, "maximumDuration");
@@ -48,8 +49,10 @@ public final class QueryExecutionDeadline {
             throw new IllegalArgumentException("maximumDuration must be positive");
         }
         long maximumNanos = maximumDuration.toNanos();
-        return new QueryExecutionDeadline(startedAtNanos,
-                Math.min(budgetNanos, maximumNanos), nanoTime);
+        if (maximumNanos >= budgetNanos) {
+            return this;
+        }
+        return new QueryExecutionDeadline(startedAtNanos, maximumNanos, nanoTime);
     }
 
     private QueryExecutionDeadline(long startedAtNanos, long budgetNanos, LongSupplier nanoTime) {

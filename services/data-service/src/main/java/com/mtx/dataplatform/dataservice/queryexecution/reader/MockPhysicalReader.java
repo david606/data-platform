@@ -1,6 +1,8 @@
 package com.mtx.dataplatform.dataservice.queryexecution.reader;
 import com.mtx.dataplatform.contracts.QueryCapability;
 import com.mtx.dataplatform.contracts.QueryDefinition;
+import com.mtx.dataplatform.dataservice.queryexecution.QueryExecutionDeadline;
+import com.mtx.dataplatform.dataservice.queryexecution.QueryExecutionService;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryPlanner;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -15,8 +17,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 /**
- * Test/development reader over synthetic physical rows. Input is keyed by exact planned member
- * locator and physical column; output is keyed by governed logical field ID. No database is opened.
+ * 按计划成员 locator 读取合成行的测试 Reader，不打开数据库。
+ * locator 只作为合成数据的键，不用于选择连接或凭据。
+ * 收到 Deadline 只表示调用方传入了预算；本类不配置 JDBC 超时，也不执行查询取消。
  */
 public final class MockPhysicalReader implements PhysicalReader {
     private final Map<String,List<Map<String,Object>>> rowsByMember;
@@ -31,8 +34,15 @@ public final class MockPhysicalReader implements PhysicalReader {
         });
         this.rowsByMember = Map.copyOf(copy);
     }
-    @Override public PhysicalReadResult read(QueryPlanner.LogicalQueryPlan plan) {
+    @Override
+    public PhysicalReadResult read(QueryPlanner.LogicalQueryPlan plan, QueryExecutionDeadline deadline) {
         Objects.requireNonNull(plan, "plan");
+        Objects.requireNonNull(deadline, "deadline");
+        // 读取合成行之前检查剩余预算。预算耗尽时不得继续按 locator 取数，也没有连接可以创建。
+        // 这里不设置 JDBC 超时，不调用 Statement.cancel，不能证明服务端查询已停止或连接已归还连接池。
+        if (deadline.isExpired()) {
+            throw new QueryExecutionService.QueryExecutionTimeoutException();
+        }
         List<Map<String,Object>> matched = new ArrayList<>();
         for (QueryPlanner.PhysicalMember member : plan.members()) {
             List<Map<String,Object>> rows = rowsByMember.get(member.physicalLocator());

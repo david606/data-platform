@@ -9,8 +9,9 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Resolves readers from the deployment allow-list and immutable published routing identity.
- * Physical locators are never inspected and cannot select or configure a connection.
+ * 按部署允许的 Storage Profile 解析 Reader。
+ * 只比较计划成员上的存储引擎和 Profile 标识，不读取物理 locator，
+ * 也不根据 locator 选择连接或凭据。Deadline 不属于路由输入。
  */
 @Component
 public final class PhysicalReaderRegistry {
