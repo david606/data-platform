@@ -50,7 +50,7 @@ public class PublishedDatasetVersionResolver {
                        p.pointer_revision,
                        v.dataset_version_id, v.dataset_version, v.manifest_id,
                        v.manifest_digest AS version_manifest_digest, v.schema_version,
-                       v.contract_version, v.content_state,
+                       v.contract_id, v.contract_version, v.contract_digest, v.content_state,
                        publication.publication_type, publication.status AS publication_status,
                        publication.committed_at,
                        manifest.manifest_digest AS registered_manifest_digest,
@@ -79,7 +79,9 @@ public class PublishedDatasetVersionResolver {
                         rs.getString("manifest_id"),
                         rs.getBytes("version_manifest_digest"),
                         rs.getString("schema_version"),
+                        rs.getString("contract_id"),
                         rs.getString("contract_version"),
+                        rs.getBytes("contract_digest"),
                         rs.getString("content_state"),
                         rs.getString("publication_type"),
                         rs.getString("publication_status"),
@@ -103,6 +105,10 @@ public class PublishedDatasetVersionResolver {
                 || !"COMMITTED".equals(facts.publicationStatus())
                 || !"AVAILABLE".equals(facts.contentState())
                 || facts.committedAt() == null
+                || facts.contractId() == null
+                || facts.contractVersion() == null
+                || facts.contractDigest() == null
+                || facts.contractDigest().length != 32
                 || facts.manifestId() == null
                 || facts.registeredManifestDigest() == null
                 || facts.versionManifestDigest() == null
@@ -143,7 +149,8 @@ public class PublishedDatasetVersionResolver {
                 facts.currentPublicationId(), facts.publicationType(), facts.pointerRevision(),
                 facts.manifestId(), HexFormat.of().formatHex(facts.versionManifestDigest()),
                 facts.manifestSchemaVersion(), facts.claimGeneration(),
-                facts.schemaVersion(), facts.contractVersion(), facts.memberCount(),
+                facts.schemaVersion(), facts.contractId(), facts.contractVersion(),
+                HexFormat.of().formatHex(facts.contractDigest()), facts.memberCount(),
                 facts.committedAt(), members
         );
     }
@@ -155,7 +162,7 @@ public class PublishedDatasetVersionResolver {
     private record PointerFacts(
             String datasetId, String currentDatasetVersionId, String currentPublicationId, long pointerRevision,
             String datasetVersionId, String datasetVersion, String manifestId, byte[] versionManifestDigest,
-            String schemaVersion, String contractVersion, String contentState,
+            String schemaVersion, String contractId, String contractVersion, byte[] contractDigest, String contentState,
             String publicationType, String publicationStatus, java.time.LocalDateTime committedAt,
             byte[] registeredManifestDigest, String manifestSchemaVersion, Long claimGeneration, Integer memberCount
     ) { }

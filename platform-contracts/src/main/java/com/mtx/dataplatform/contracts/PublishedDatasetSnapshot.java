@@ -25,7 +25,9 @@ public record PublishedDatasetSnapshot(
         String manifestSchemaVersion,
         Long claimGeneration,
         String schemaVersion,
+        String contractId,
         String contractVersion,
+        String contractDigest,
         int memberCount,
         LocalDateTime publishedAt,
         List<Member> members
@@ -40,7 +42,9 @@ public record PublishedDatasetSnapshot(
         requireDigest(manifestDigest, "manifestDigest");
         requireText(manifestSchemaVersion, "manifestSchemaVersion");
         requireText(schemaVersion, "schemaVersion");
+        requireText(contractId, "contractId");
         requireText(contractVersion, "contractVersion");
+        requireDigest(contractDigest, "contractDigest");
         if (pointerRevision < 1 || memberCount < 1 || (claimGeneration != null && claimGeneration < 1)) {
             throw new IllegalArgumentException("Published dataset snapshot revision/count/generation is invalid");
         }

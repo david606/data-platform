@@ -42,7 +42,9 @@ class PlatformManagementPublishedDatasetClientTest {
                           "manifestSchemaVersion":"1",
                           "claimGeneration":3,
                           "schemaVersion":"schema-v1",
+                          "contractId":"orders-read",
                           "contractVersion":"contract-v1",
+                          "contractDigest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
                           "memberCount":1,
                           "publishedAt":"2026-12-11T10:00:00",
                           "members":[{
@@ -64,6 +66,8 @@ class PlatformManagementPublishedDatasetClientTest {
         assertThat(snapshot).isPresent();
         assertThat(snapshot.orElseThrow().datasetVersionId()).isEqualTo("version-1");
         assertThat(snapshot.orElseThrow().pointerRevision()).isEqualTo(1L);
+        assertThat(snapshot.orElseThrow().contractId()).isEqualTo("orders-read");
+        assertThat(snapshot.orElseThrow().contractDigest()).isEqualTo("cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc");
         assertThat(snapshot.orElseThrow().members()).hasSize(1);
     }
 
