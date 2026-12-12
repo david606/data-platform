@@ -92,5 +92,4 @@ final class JdkPublicationHttpTransport implements PublicationHttpTransport {
             httpClient.shutdownNow();
         }
     }
-    }
 }
