@@ -8,6 +8,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import com.zaxxer.hikari.HikariDataSource;
+import javax.sql.DataSource;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.context.ActiveProfiles;
 
 import java.util.List;
@@ -30,6 +33,17 @@ class QueryDefinitionRegistryRepositoryTest {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private DataSource dataSource;
+
+    @Test
+    void shouldUseTheSameConfiguredPoolWaitLimitForHikariAndRepositoryAdmission() {
+        assertThat(dataSource).isInstanceOf(HikariDataSource.class);
+        assertThat(((HikariDataSource) dataSource).getConnectionTimeout()).isEqualTo(1000L);
+        assertThat(ReflectionTestUtils.getField(repository, "hikariConnectionTimeoutMillis"))
+                .isEqualTo(1000L);
+    }
 
     @Test
     void shouldRegisterNewVersionAndReturnSameRecordForIdenticalRetry() {
