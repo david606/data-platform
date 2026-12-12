@@ -15,20 +15,25 @@ Query Definition 已声明 timeoutMillis，但当前 PhysicalReader.read(plan) �
 ## 2. 决策问题
 
 1. timeoutMillis 从查询请求的哪个阶段开始计时？
-2. Publication/Contract 解析、Query Definition 解析、计划生成和物理读取是否共用同一预算？
-3. Data Service 如何把剩余预算传递给物理 Reader？
-4. 超时后如何确认底层查询已取消，避免后台任务和连接泄漏？
-5. 如何区分超时、客户端断开、适配器故障与普通查询失败？
+2. Query Definition 尚未解析、无法读取其 timeoutMillis 时，如何限制前置解析阶段？
+3. Publication/Contract 解析、Query Definition 解析、计划生成和物理读取是否共用同一预算？
+4. Data Service 如何把剩余预算传递给物理 Reader？
+5. 超时后如何确认底层查询已取消，避免后台任务和连接泄漏？
+6. 如何区分超时、客户端断开、适配器故障与普通查询失败？
 
 ## 3. 提议决策
 
-### 3.1 单调时钟与统一执行预算
+### 3.1 单调时钟、前置保护上限与统一执行预算
 
-- 每次 QueryExecutionService.execute 开始时，基于单调时钟创建本次执行截止时间；不得使用系统墙上时钟计算耗时或判断截止时间。
-- 预算取自已解析的精确 Query Definition 的 ExecutionLimits.timeoutMillis。
-- 同一预算覆盖本次同步查询执行的全部阶段：Published Snapshot/Contract 解析、Query Definition 解析、请求校验、逻辑计划生成和物理读取，禁止每个阶段重新获得完整超时时间。
-- 在进入每个可阻塞阶段前计算剩余预算；预算耗尽后不得继续启动后续阶段。
+- 每次 QueryExecutionService.execute 入口处立即记录单调时钟起点；不得使用系统墙上时钟计算耗时或判断截止时间。
+- **Query Definition 解析前存在一个必要的配置前置保护上限**：因为 timeoutMillis 存储在 Query Definition 内，在解析完成前服务无法读取该值。Data Service 必须提供正数的服务级最大请求时长配置，并在 Publication/Contract 解析和 Query Definition 解析期间使用该上限限制可阻塞操作。该配置尚未实现，不能假定当前服务已经具备此保护。
+- Query Definition 精确解析成功后，以 execute 入口记录的单调时钟起点为基准，计算 definitionDeadline = start + timeoutMillis。不得从 Query Definition 解析完成时重新开始完整的 timeoutMillis。
+- 本次查询的有效截止时间为服务级前置保护截止时间与 definitionDeadline 中较早者。由此，Query Definition timeoutMillis 覆盖从 execute 入口开始的整个同步查询流程，而服务级配置同时限制尚未解析 Definition 时的前置阶段。
+- 同一有效截止时间覆盖 Published Snapshot/Contract 解析、Query Definition 解析、请求校验、逻辑计划生成和物理读取，禁止每个阶段重新获得完整超时时间。
+- Query Definition 解析成功后应立即检查以入口时刻为基准计算出的截止时间；若前置解析已耗尽该预算，不得继续校验、计划或物理读取。
+- 在进入每个可阻塞阶段前计算剩余预算；预算耗尽后不得启动后续阶段。
 - 依赖客户端（HTTP、JDBC、Doris 等）必须将剩余预算转换为其原生请求/语句超时。仅在外层等待线程上设置超时不构成底层超时实现。
+- 所有剩余时间计算应避免溢出，并明确纳秒精度与毫秒配置之间的向下取整规则；剩余预算不足一个驱动可表达的时间单位时，不得将其向上取整成更长预算。
 
 ### 3.2 Reader 截止时间契约
 
@@ -68,15 +73,21 @@ Query Definition 已声明 timeoutMillis，但当前 PhysicalReader.read(plan) �
 
 ## 5. 验收条件
 
-1. 同一次查询的各阶段共享一个单调时钟截止时间，不得重置预算。
-2. 任一阶段开始前预算已耗尽时，不再启动下一阶段。
-3. Reader 能收到剩余预算，并将其传递到真实驱动/服务端。
-4. 真实适配器超时后能够取消底层查询，并验证取消确认和连接资源处置。
-5. Reader 迟到返回时，Data Service 不向调用方返回成功结果。
-6. API 对执行超时返回 HTTP 504 和 QUERY_EXECUTION_TIMEOUT。
-7. 超时不会自动重试，也不会把取消未知误记为取消成功。
-8. Mock 测试与真实 Doris 验证的证据边界明确区分。
+1. 同一次查询的各阶段共享一个以 execute 入口为起点的单调时钟截止时间，不得重置预算。
+2. Query Definition 解析前，服务级最大请求时长能够限制 Publication/Contract 与 Definition 解析阶段。
+3. Query Definition 解析后，Definition timeoutMillis 以 execute 入口时刻为基准计算；若此时预算已耗尽，不再启动后续阶段。
+4. 任一阶段开始前预算已耗尽时，不再启动下一阶段。
+5. Reader 能收到剩余预算，并将其传递到真实驱动/服务端。
+6. 真实适配器超时后能够取消底层查询，并验证取消确认和连接资源处置。
+7. Reader 迟到返回时，Data Service 不向调用方返回成功结果。
+8. API 对执行超时返回 HTTP 504 和 QUERY_EXECUTION_TIMEOUT。
+9. 超时不会自动重试，也不会把取消未知误记为取消成功。
+10. Mock 测试与真实 Doris 验证的证据边界明确区分。
 
-## 6. 当前实现状态
+## 6. 当前实现状态与前置工作
 
-当前 PhysicalReader 仍为同步 read(plan)，QueryExecutionService 尚未执行 timeoutMillis。本 ADR 为待评审提议，不表示超时/取消能力已实现。后续应先演进执行预算和 Reader 契约，再实现 Mock 行为及测试，最后在通过 Gate 0 的隔离 Doris 环境验证真实驱动取消。
+当前 PhysicalReader 仍为同步 read(plan)，QueryExecutionService 尚未执行 timeoutMillis。Data Service 当前 application.yml 也没有服务级前置请求时长配置。因此，本 ADR 为待评审提议，不表示超时/取消能力已实现。
+
+进入执行预算代码实现前，必须先确定并实现服务级前置保护上限的配置项、默认值、合法范围和客户端超时传递方式；同时确定超时异常到 HTTP 504 的统一映射。随后再演进执行预算和 Reader 契约，再实现 Mock 行为及测试，最后在通过 Gate 0 的隔离 Doris 环境验证真实驱动取消。
+
+本 ADR 不授权连接旧生产 Doris，也不代表 Doris Reader 已具备开发或验证条件。
