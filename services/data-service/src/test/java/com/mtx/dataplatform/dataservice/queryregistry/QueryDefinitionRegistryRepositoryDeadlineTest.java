@@ -17,14 +17,14 @@ class QueryDefinitionRegistryRepositoryDeadlineTest {
     @Test
     void shouldReserveThePoolWaitLimitAndAtLeastOneJdbcSecondBeforeBorrowingAConnection() {
         AtomicLong clock = new AtomicLong();
-        QueryExecutionDeadline exactlyAtReserve = QueryExecutionDeadline.start(Duration.ofSeconds(6), clock::get);
-        QueryExecutionDeadline aboveReserve = QueryExecutionDeadline.start(Duration.ofMillis(6001), clock::get);
+        QueryExecutionDeadline exactlyAtReserve = QueryExecutionDeadline.start(Duration.ofSeconds(2), clock::get);
+        QueryExecutionDeadline aboveReserve = QueryExecutionDeadline.start(Duration.ofMillis(2001), clock::get);
 
         assertThatThrownBy(() -> QueryDefinitionRegistryRepository.requireConnectionAcquisitionBudget(
-                exactlyAtReserve, 5000))
+                exactlyAtReserve, 1000))
                 .isInstanceOf(QueryDefinitionRegistryRepository.QueryDefinitionLookupTimeoutException.class);
         assertThatCode(() -> QueryDefinitionRegistryRepository.requireConnectionAcquisitionBudget(
-                aboveReserve, 5000)).doesNotThrowAnyException();
+                aboveReserve, 1000)).doesNotThrowAnyException();
     }
 
     @Test

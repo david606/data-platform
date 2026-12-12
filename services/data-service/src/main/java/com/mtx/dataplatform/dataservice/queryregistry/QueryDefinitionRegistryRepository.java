@@ -62,9 +62,9 @@ public class QueryDefinitionRegistryRepository {
     private final JdbcTemplate jdbcTemplate;
     private final TransactionTemplate transactionTemplate;
 
-    /** Hikari 从连接池借出连接时允许等待的最长时间，单位为毫秒。 */
-    @Value("${spring.datasource.hikari.connection-timeout:5000}")
-    private long hikariConnectionTimeoutMillis = 5000L;
+    /** Hikari 从连接池借出连接时允许等待的最长时间，单位为毫秒。默认值为 1000 毫秒，为 3000 毫秒级 Query Definition 预算保留足够的 JDBC 查询时间。 */
+    @Value("${spring.datasource.hikari.connection-timeout:1000}")
+    private long hikariConnectionTimeoutMillis = 1000L;
     private final QueryDefinitionDigestCalculator digestCalculator = new QueryDefinitionDigestCalculator();
 
     public QueryDefinitionRegistryRepository(

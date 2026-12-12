@@ -4,7 +4,7 @@ spring:
     username: ${DATA_SERVICE_DB_USERNAME:data_service_app}
     password: ${DATA_SERVICE_DB_PASSWORD}
     hikari:
-      connection-timeout: 5000
+      connection-timeout: 1000
   flyway:
     enabled: true
   application:

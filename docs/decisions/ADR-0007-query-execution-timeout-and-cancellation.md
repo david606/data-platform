@@ -41,7 +41,7 @@ Query Definition 已声明 `timeoutMillis`。查询执行预算已从 `QueryExec
 - 本次查询的有效预算不得超过服务级前置上限与 Definition `timeoutMillis` 中较短者。同一预算概念覆盖 Published Snapshot/Contract 解析、Query Definition 解析、请求校验、逻辑计划生成和物理读取，禁止每个阶段重新获得完整超时时间。
 - 在进入每个可阻塞阶段前计算剩余预算；预算耗尽后不得启动后续阶段。
 - **阶段前后检查不等于阶段内硬超时**：每个可能阻塞的 HTTP、JDBC 或物理存储调用，必须把剩余预算转换为该客户端/驱动支持的原生超时。若当前阶段尚未实现原生超时，服务只能在调用返回后发现预算已耗尽，不能声称调用已在预算内终止。
-- Query Definition Repository 读取已纳入预算传递：Service 将入口 Deadline 传给 Resolver/Repository。Hikari `connection-timeout` 是连接池级固定等待上限，不能按单次请求动态修改；Repository 在借连接前保守预留完整连接等待上限及至少一秒 JDBC 查询预算，预算不足时不启动连接获取。连接取得并创建 Statement 后，再按实际剩余整秒数向下取整设置 `Statement.setQueryTimeout`；不足一秒时不启动 SQL。该准入策略不等于动态中断连接池等待，也可能拒绝本可立即取得连接的请求。
+- Query Definition Repository 读取已纳入预算传递：Service 将入口 Deadline 传给 Resolver/Repository。Hikari `connection-timeout` 是连接池级固定等待上限，不能按单次请求动态修改；Repository 在借连接前保守预留完整连接等待上限（默认 1 秒）及至少一秒 JDBC 查询预算，预算不足时不启动连接获取。连接取得并创建 Statement 后，再按实际剩余整秒数向下取整设置 `Statement.setQueryTimeout`；不足一秒时不启动 SQL。该准入策略不等于动态中断连接池等待，也可能拒绝本可立即取得连接的请求。
 - 所有剩余时间计算应避免溢出，并明确纳秒精度与毫秒配置之间的向下取整规则；剩余预算不足一个驱动可表达的时间单位时，不得将其向上取整成更长预算。
 - Definition timeout 在解析成功后按入口时刻收紧预算；如果解析耗时已经耗尽有效预算，不得继续校验、计划或物理读取。
 
@@ -81,7 +81,7 @@ Query Definition 已声明 `timeoutMillis`。查询执行预算已从 `QueryExec
 
 以下问题尚未形成足以冻结的完整决策，因此本 ADR 当前保持 Proposed：
 
-1. **Query Definition MySQL 查询的完整预算边界**：Deadline 已从 Service 传到 Resolver/Repository。Repository 按 Hikari `connection-timeout` 配置，在借连接前预留完整连接等待上限及至少一秒 JDBC 查询预算；预算不足时拒绝启动连接获取。连接取得并创建 Statement 后，按剩余整秒数设置 query timeout；`SQLTimeoutException` / Spring `QueryTimeoutException` 已归类为执行超时。该策略是保守准入，不会动态缩短 Hikari 的等待时间；驱动取消确认和连接安全回收仍需验证。
+1. **Query Definition MySQL 查询的完整预算边界**：Deadline 已从 Service 传到 Resolver/Repository。Repository 按 Hikari `connection-timeout` 配置，在借连接前预留完整连接等待上限（默认 1 秒）及至少一秒 JDBC 查询预算；预算不足时拒绝启动连接获取。连接取得并创建 Statement 后，按剩余整秒数设置 query timeout；`SQLTimeoutException` / Spring `QueryTimeoutException` 已归类为执行超时。该策略是保守准入，不会动态缩短 Hikari 的等待时间；驱动取消确认和连接安全回收仍需验证。
 2. **取消未知时的连接处置契约**：原则上不得立即复用连接，但具体 JDBC 驱动、连接池及 Doris 行为需要隔离 POC 证据支持。
 3. **真实 Reader 的生产准入证据**：必须定义哪些驱动能力和验证证据足以证明超时、取消与连接回收可靠，不能仅凭 SPI 接收 Deadline 放行。
 4. **客户端断开取消**：需结合 Web 容器生命周期确定可用回调与取消触发边界；不得与执行超时混为一类。
@@ -128,8 +128,8 @@ Query Definition 已声明 `timeoutMillis`。查询执行预算已从 `QueryExec
 
 ### 6.2 尚未实现或尚无证据
 
-- **Query Definition MySQL 查询仍未形成完整的端到端硬超时**：Resolver/Repository 已接收 Deadline。Repository 在借连接前按 Hikari `connection-timeout` 预留完整连接等待上限和至少一秒 JDBC 查询预算；不足时拒绝启动连接获取。连接取得并创建 Statement 后，再按实际剩余整秒数设置 query timeout。但这只是保守准入，不能动态缩短 Hikari 等待；Statement 创建开销仍可能进一步消耗预算，且 JDBC 驱动超时不等于服务端执行停止或连接已安全回收。
-- Data Service `application.yml` 中的 Hikari `connection-timeout: 5000` 是连接池借出连接的最长等待配置，单位毫秒；它不是 SQL 执行超时。Repository 读取该配置并预留完整等待窗口，不修改连接池全局参数。
+- **Query Definition MySQL 查询仍未形成完整的端到端硬超时**：Resolver/Repository 已接收 Deadline。Repository 在借连接前按 Hikari `connection-timeout` 预留完整连接等待上限（默认 1 秒）和至少一秒 JDBC 查询预算；不足时拒绝启动连接获取。连接取得并创建 Statement 后，再按实际剩余整秒数设置 query timeout。但这只是保守准入，不能动态缩短 Hikari 等待；Statement 创建开销仍可能进一步消耗预算，且 JDBC 驱动超时不等于服务端执行停止或连接已安全回收。
+- Data Service `application.yml` 中的 Hikari `connection-timeout: 1000` 是连接池借出连接的最长等待配置，单位毫秒；它不是 SQL 执行超时。Repository 读取该配置并预留完整等待窗口，不修改连接池全局参数。
 - 仓库没有 Doris/JDBC PhysicalReader；没有配置 Doris JDBC 连接超时或 Statement 查询超时，没有调用 `Statement.cancel`，也没有服务端停止执行或连接安全回收的证据。
 - 执行超时尚未映射为 HTTP 504 和 `QUERY_EXECUTION_TIMEOUT`。
 - 同步请求校验、计划生成和其他同步阶段的阶段前后 Deadline 检查，不等于阶段内可中断；需要按实际阻塞风险决定是否需要原生限时。
