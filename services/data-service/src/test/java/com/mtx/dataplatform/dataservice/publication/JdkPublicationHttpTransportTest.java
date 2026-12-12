@@ -39,7 +39,7 @@ import static org.mockito.Mockito.when;
 class JdkPublicationHttpTransportTest {
 
     @Test
-    void shouldInitiateClientShutdownWithoutWaitingAfterRequestCompletion() {
+    void shouldInitiateClientShutdownWithoutWaitingAfterRequestCompletion() throws Exception {
         HttpClient httpClient = mock(HttpClient.class);
         when(httpClient.isTerminated()).thenReturn(false);
 
