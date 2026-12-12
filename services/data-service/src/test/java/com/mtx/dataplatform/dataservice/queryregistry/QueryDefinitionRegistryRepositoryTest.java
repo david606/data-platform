@@ -1,0 +1,96 @@
+package com.mtx.dataplatform.dataservice.queryregistry;
+
+import com.mtx.dataplatform.contracts.DatasetReadContractIdentity;
+import com.mtx.dataplatform.contracts.FieldDefinition;
+import com.mtx.dataplatform.contracts.QueryCapability;
+import com.mtx.dataplatform.contracts.QueryDefinition;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+
+import java.util.List;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/** Exercises immutable registration and exact-version resolution against the isolated MySQL test database. */
+@ActiveProfiles("test")
+@SpringBootTest(properties = "spring.cloud.nacos.discovery.enabled=false")
+class QueryDefinitionRegistryRepositoryTest {
+
+    @Autowired
+    private QueryDefinitionRegistryRepository repository;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    @Test
+    void shouldRegisterNewVersionAndReturnSameRecordForIdenticalRetry() {
+        QueryDefinition definition = definition("dataset." + UUID.randomUUID(), "v1", 100);
+
+        QueryDefinitionRegistryRepository.RegistrationResult first = repository.register(definition);
+        QueryDefinitionRegistryRepository.RegistrationResult retry = repository.register(definition);
+
+        assertThat(first.created()).isTrue();
+        assertThat(retry.created()).isFalse();
+        assertThat(retry.definition().queryDigest()).isEqualTo(first.definition().queryDigest());
+        assertThat(retry.definition().canonicalContent()).isEqualTo(first.definition().canonicalContent());
+        assertThat(retry.definition().status())
+                .isEqualTo(QueryDefinitionRegistryRepository.LifecycleStatus.DRAFT);
+    }
+
+    @Test
+    void shouldRejectDifferentContentForAnExistingVersionWithoutChangingStoredBody() {
+        String datasetId = "dataset." + UUID.randomUUID();
+        QueryDefinition original = definition(datasetId, "v1", 100);
+        repository.register(original);
+
+        QueryDefinition changed = definition(datasetId, "v1", 200);
+
+        assertThatThrownBy(() -> repository.register(changed))
+                .isInstanceOf(QueryDefinitionRegistryRepository.QueryDefinitionVersionConflictException.class);
+
+        var stored = repository.findExact(datasetId, original.queryId(), original.queryVersion()).orElseThrow();
+        assertThat(stored.queryDigest()).isEqualTo(
+                new com.mtx.dataplatform.contracts.QueryDefinitionDigestCalculator().calculate(original));
+    }
+
+    @Test
+    void shouldResolveOnlyTheRequestedExactVersion() {
+        String datasetId = "dataset." + UUID.randomUUID();
+        QueryDefinition v1 = definition(datasetId, "v1", 100);
+        QueryDefinition v2 = definition(datasetId, "v2", 200);
+        repository.register(v1);
+        repository.register(v2);
+
+        assertThat(repository.findExact(datasetId, "orders.search", "v1")).isPresent();
+        assertThat(repository.findExact(datasetId, "orders.search", "v2")).isPresent();
+        assertThat(repository.findExact(datasetId, "orders.search", "latest")).isEmpty();
+    }
+
+    @Test
+    void shouldRejectBlankExactIdentityParts() {
+        assertThatThrownBy(() -> repository.findExact(" ", "orders.search", "v1"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("datasetId must not be blank");
+    }
+
+    private static QueryDefinition definition(String datasetId, String version, int maxPageSize) {
+        DatasetReadContractIdentity identity = new DatasetReadContractIdentity(
+                datasetId, "orders-read", "contract-v1", "schema-v1", "a".repeat(64));
+        return new QueryDefinition(
+                "orders.search", version, identity, "orders",
+                List.of("field.order-id"),
+                List.of(new QueryDefinition.ParameterDefinition(
+                        "orderId", FieldDefinition.LogicalType.STRING, false, 64, null)),
+                List.of(new QueryDefinition.FilterTemplate(
+                        "by-order", "field.order-id", QueryCapability.FilterOperator.EQUALS, "orderId")),
+                List.of(new QueryDefinition.SortTemplate(
+                        "by-order-id", "field.order-id", QueryDefinition.SortDirection.ASC)),
+                new QueryDefinition.PagePolicy(20, maxPageSize),
+                new QueryDefinition.ExecutionLimits(1000, 3000, 1, 1));
+    }
+}

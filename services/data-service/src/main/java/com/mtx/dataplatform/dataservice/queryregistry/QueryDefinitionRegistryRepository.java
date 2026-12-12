@@ -1,0 +1,206 @@
+package com.mtx.dataplatform.dataservice.queryregistry;
+
+import com.mtx.dataplatform.contracts.DatasetReadContractIdentity;
+import com.mtx.dataplatform.contracts.QueryDefinition;
+import com.mtx.dataplatform.contracts.QueryDefinitionDigestCalculator;
+import org.springframework.dao.EmptyResultDataAccessException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.sql.Timestamp;
+import java.time.LocalDateTime;
+import java.util.HexFormat;
+import java.util.Objects;
+import java.util.Optional;
+
+/**
+ * Data Service Query Definition Registry persistence boundary.
+ *
+ * <p>Registration is serialized by the unique version key and performed in one transaction.
+ * An existing version is accepted only when its digest and canonical content match; this
+ * repository never updates an existing definition body or resolves an implicit latest version.</p>
+ */
+@Repository
+public class QueryDefinitionRegistryRepository {
+
+    private static final String INSERT_QUERY_IDENTITY_SQL = """
+            INSERT IGNORE INTO query_definition (dataset_id, query_id, created_at)
+            VALUES (?, ?, UTC_TIMESTAMP(6))
+            """;
+
+    private static final String INSERT_QUERY_VERSION_SQL = """
+            INSERT IGNORE INTO query_definition_version (
+                dataset_id, query_id, query_version, digest_profile, query_digest, canonical_content,
+                contract_id, contract_version, schema_version, contract_digest, status, state_revision,
+                registered_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', 0, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
+            """;
+
+    private static final String FIND_EXACT_SQL = """
+            SELECT dataset_id, query_id, query_version, digest_profile, query_digest, canonical_content,
+                   contract_id, contract_version, schema_version, contract_digest, status, state_revision,
+                   registered_at, updated_at, published_at, deprecated_at, retired_at
+            FROM query_definition_version
+            WHERE dataset_id = ? AND query_id = ? AND query_version = ?
+            """;
+
+    private static final String LOCK_EXACT_SQL = FIND_EXACT_SQL + " FOR UPDATE";
+
+    private final JdbcTemplate jdbcTemplate;
+    private final TransactionTemplate transactionTemplate;
+    private final QueryDefinitionDigestCalculator digestCalculator = new QueryDefinitionDigestCalculator();
+
+    public QueryDefinitionRegistryRepository(
+            JdbcTemplate jdbcTemplate,
+            PlatformTransactionManager transactionManager
+    ) {
+        this.jdbcTemplate = Objects.requireNonNull(jdbcTemplate, "jdbcTemplate");
+        this.transactionTemplate = new TransactionTemplate(
+                Objects.requireNonNull(transactionManager, "transactionManager"));
+    }
+
+    /**
+     * Registers an immutable exact version. Concurrent first writers converge on the unique key;
+     * a second body for the same identity is rejected instead of silently replacing the first.
+     */
+    public RegistrationResult register(QueryDefinition definition) {
+        Objects.requireNonNull(definition, "definition");
+        DatasetReadContractIdentity contract = definition.contractIdentity();
+        String canonicalContent = digestCalculator.canonicalContent(definition);
+        byte[] digest = HexFormat.of().parseHex(digestCalculator.calculate(definition));
+        byte[] contractDigest = HexFormat.of().parseHex(contract.contractDigest());
+
+        RegistrationResult result = transactionTemplate.execute(status -> {
+            jdbcTemplate.update(INSERT_QUERY_IDENTITY_SQL, contract.datasetId(), definition.queryId());
+            int inserted = jdbcTemplate.update(
+                    INSERT_QUERY_VERSION_SQL,
+                    contract.datasetId(),
+                    definition.queryId(),
+                    definition.queryVersion(),
+                    QueryDefinitionDigestCalculator.PROFILE,
+                    digest,
+                    canonicalContent,
+                    contract.contractId(),
+                    contract.contractVersion(),
+                    contract.schemaVersion(),
+                    contractDigest
+            );
+
+            StoredQueryDefinition stored = findExact(LOCK_EXACT_SQL,
+                    contract.datasetId(), definition.queryId(), definition.queryVersion())
+                    .orElseThrow(() -> new IllegalStateException(
+                            "Query Definition version missing after registration attempt"));
+
+            if (!HexFormat.of().formatHex(digest).equals(stored.queryDigest())
+                    || !canonicalContent.equals(stored.canonicalContent())) {
+                throw new QueryDefinitionVersionConflictException(
+                        contract.datasetId(), definition.queryId(), definition.queryVersion());
+            }
+            return new RegistrationResult(inserted == 1, stored);
+        });
+        if (result == null) {
+            throw new IllegalStateException("Query Definition registration transaction produced no result");
+        }
+        return result;
+    }
+
+    /** Resolves only the supplied dataset/query/version tuple; no latest-version fallback exists. */
+    public Optional<StoredQueryDefinition> findExact(
+            String datasetId,
+            String queryId,
+            String queryVersion
+    ) {
+        requireText(datasetId, "datasetId");
+        requireText(queryId, "queryId");
+        requireText(queryVersion, "queryVersion");
+        return findExact(FIND_EXACT_SQL, datasetId, queryId, queryVersion);
+    }
+
+    private Optional<StoredQueryDefinition> findExact(
+            String sql,
+            String datasetId,
+            String queryId,
+            String queryVersion
+    ) {
+        try {
+            return Optional.ofNullable(jdbcTemplate.queryForObject(sql, (rs, rowNum) -> {
+                Timestamp registeredAt = rs.getTimestamp("registered_at");
+                Timestamp updatedAt = rs.getTimestamp("updated_at");
+                Timestamp publishedAt = rs.getTimestamp("published_at");
+                Timestamp deprecatedAt = rs.getTimestamp("deprecated_at");
+                Timestamp retiredAt = rs.getTimestamp("retired_at");
+                return new StoredQueryDefinition(
+                        rs.getString("dataset_id"),
+                        rs.getString("query_id"),
+                        rs.getString("query_version"),
+                        rs.getString("digest_profile"),
+                        HexFormat.of().formatHex(rs.getBytes("query_digest")),
+                        rs.getString("canonical_content"),
+                        rs.getString("contract_id"),
+                        rs.getString("contract_version"),
+                        rs.getString("schema_version"),
+                        HexFormat.of().formatHex(rs.getBytes("contract_digest")),
+                        LifecycleStatus.valueOf(rs.getString("status")),
+                        rs.getLong("state_revision"),
+                        toLocalDateTime(registeredAt),
+                        toLocalDateTime(updatedAt),
+                        toLocalDateTime(publishedAt),
+                        toLocalDateTime(deprecatedAt),
+                        toLocalDateTime(retiredAt)
+                );
+            }, datasetId, queryId, queryVersion));
+        } catch (EmptyResultDataAccessException exception) {
+            return Optional.empty();
+        }
+    }
+
+    private static LocalDateTime toLocalDateTime(Timestamp timestamp) {
+        return timestamp == null ? null : timestamp.toLocalDateTime();
+    }
+
+    private static void requireText(String value, String name) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException(name + " must not be blank");
+        }
+    }
+
+    public enum LifecycleStatus {
+        DRAFT, PUBLISHED, DEPRECATED, RETIRED
+    }
+
+    public record RegistrationResult(boolean created, StoredQueryDefinition definition) {
+        public RegistrationResult {
+            Objects.requireNonNull(definition, "definition");
+        }
+    }
+
+    public record StoredQueryDefinition(
+            String datasetId,
+            String queryId,
+            String queryVersion,
+            String digestProfile,
+            String queryDigest,
+            String canonicalContent,
+            String contractId,
+            String contractVersion,
+            String schemaVersion,
+            String contractDigest,
+            LifecycleStatus status,
+            long stateRevision,
+            LocalDateTime registeredAt,
+            LocalDateTime updatedAt,
+            LocalDateTime publishedAt,
+            LocalDateTime deprecatedAt,
+            LocalDateTime retiredAt
+    ) {
+    }
+
+    public static class QueryDefinitionVersionConflictException extends RuntimeException {
+        public QueryDefinitionVersionConflictException(String datasetId, String queryId, String queryVersion) {
+            super("Query Definition version already exists with different content: "
+                    + datasetId + "/" + queryId + "/" + queryVersion);
+        }
+    }
+}
