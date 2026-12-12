@@ -93,11 +93,12 @@ public final class QueryRequestValidator {
     private static <T> List<T> selectTemplates(
             List<String> selectedIds, Map<String, T> available, int maximum, String kind
     ) {
-        if (selectedIds.size() > maximum) {
-            throw invalid("TOO_MANY_" + kind.toUpperCase(), "Selected " + kind + " count exceeds execution limit");
-        }
+        // Duplicate selection is a more precise client error than the resulting count overflow.
         if (selectedIds.stream().distinct().count() != selectedIds.size()) {
             throw invalid("DUPLICATE_" + kind.toUpperCase(), "Selected " + kind + " template IDs must be unique");
+        }
+        if (selectedIds.size() > maximum) {
+            throw invalid("TOO_MANY_" + kind.toUpperCase(), "Selected " + kind + " count exceeds execution limit");
         }
         List<T> selected = new ArrayList<>(selectedIds.size());
         for (String id : selectedIds) {

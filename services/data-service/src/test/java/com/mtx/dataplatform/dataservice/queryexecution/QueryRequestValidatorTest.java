@@ -51,8 +51,10 @@ class QueryRequestValidatorTest {
                 request(Map.of("orderId", "A"), List.of("caller-field"), List.of(), 1, 20)));
         assertInvalid("DUPLICATE_FILTER", () -> validator.validate(definition(),
                 request(Map.of("orderId", "A"), List.of("by-order", "by-order"), List.of(), 1, 20)));
-        assertInvalid("TOO_MANY_SORT", () -> validator.validate(definition(),
+        assertInvalid("DUPLICATE_SORT", () -> validator.validate(definition(),
                 request(Map.of("orderId", "A"), List.of(), List.of("by-order-id", "by-order-id"), 1, 20)));
+        assertInvalid("TOO_MANY_SORT", () -> validator.validate(definition(),
+                request(Map.of("orderId", "A"), List.of(), List.of("by-order-id", "by-created-at"), 1, 20)));
     }
 
     @Test
@@ -86,8 +88,11 @@ class QueryRequestValidatorTest {
                         "orderId", FieldDefinition.LogicalType.STRING, true, 10, null)),
                 List.of(new QueryDefinition.FilterTemplate(
                         "by-order", "field.order-id", QueryCapability.FilterOperator.EQUALS, "orderId")),
-                List.of(new QueryDefinition.SortTemplate(
-                        "by-order-id", "field.order-id", QueryDefinition.SortDirection.ASC)),
+                List.of(
+                        new QueryDefinition.SortTemplate(
+                                "by-order-id", "field.order-id", QueryDefinition.SortDirection.ASC),
+                        new QueryDefinition.SortTemplate(
+                                "by-created-at", "field.created-at", QueryDefinition.SortDirection.DESC)),
                 new QueryDefinition.PagePolicy(20, 100),
                 new QueryDefinition.ExecutionLimits(100, 3_000, 1, 1));
     }
