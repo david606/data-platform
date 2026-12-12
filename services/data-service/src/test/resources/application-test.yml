@@ -1,0 +1,9 @@
+spring:
+  datasource:
+    url: ${DATA_SERVICE_TEST_DB_URL:jdbc:mysql://127.0.0.1:3306/data_service_test_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8}
+    username: ${DATA_SERVICE_TEST_DB_USERNAME:data_service_test_app}
+    password: ${DATA_SERVICE_DB_PASSWORD}
+    hikari:
+      connection-timeout: 5000
+  flyway:
+    enabled: true

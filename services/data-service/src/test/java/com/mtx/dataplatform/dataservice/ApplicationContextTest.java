@@ -2,6 +2,7 @@ package com.mtx.dataplatform.dataservice;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.ActiveProfiles;
 
 /**
  * <pre>
@@ -9,6 +10,7 @@ import org.springframework.boot.test.context.SpringBootTest;
  * 用途：验证服务的 Spring Boot 基础装配能够正常完成。
  * </pre>
  */
+@ActiveProfiles("test")
 @SpringBootTest(properties = "spring.cloud.nacos.discovery.enabled=false")
 class ApplicationContextTest {
     /**
