@@ -77,6 +77,8 @@
 | [ADR-0003：Kafka 消息可靠性与消费治理](decisions/ADR-0003-kafka-delivery-reliability-and-consumer-governance.md) | 投递、Outbox/Inbox、重试、DLT、消费组治理 | Proposed |
 | [ADR-0004：任务执行权与结果裁决](decisions/ADR-0004-task-execution-authority-and-result-fencing.md) | 执行权、fencingToken 与结果接受 | Proposed |
 | [ADR-0005：数据集写入与发布协议](decisions/ADR-0005-dataset-write-and-publication-protocol.md) | 写入隔离、Manifest、数据集版本、Published Pointer 与回滚 | Proposed |
+| [ADR-0006：Worker Runtime 执行领取与 Runner 生命周期](decisions/ADR-0006-worker-runtime-execution-claim-and-runner-lifecycle.md) | Worker 本地 Claim、Runner 生命周期、恢复与 Executor SPI | Proposed |
+| [ADR-0007：查询执行超时与取消边界](decisions/ADR-0007-query-execution-timeout-and-cancellation.md) | 查询预算、Reader 超时/取消、资源回收与 API 错误语义 | Proposed |
 
 Proposed 表示待评审批准，不代表已经冻结或实现。ADR 状态变化时同步更新本表。
 
