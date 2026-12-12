@@ -165,6 +165,98 @@ class PublishedDatasetQueryExecutionHttpIntegrationTest {
                 .isEqualTo(QueryDefinitionRegistryRepository.LifecycleStatus.PUBLISHED);
     }
 
+    @Test
+    void shouldRejectPersistedQueryBoundToDifferentContractBeforePhysicalRead() throws Exception {
+        String datasetId = "dataset." + UUID.randomUUID();
+        DatasetReadContract contract = contract(datasetId);
+        DatasetReadContractIdentity publishedIdentity = contract.identity();
+        DatasetReadContractIdentity staleIdentity = new DatasetReadContractIdentity(
+                datasetId, CONTRACT_ID, CONTRACT_VERSION, SCHEMA_VERSION, "d".repeat(64));
+        QueryDefinition staleDefinition = definition(staleIdentity);
+
+        registryRepository.register(staleDefinition);
+        registryRepository.transitionLifecycle(datasetId, staleDefinition.queryId(), staleDefinition.queryVersion(),
+                QueryDefinitionRegistryRepository.LifecycleStatus.PUBLISHED, 0);
+
+        RestClient.Builder publicationBuilder = RestClient.builder().baseUrl("http://platform-management");
+        MockRestServiceServer publicationServer = MockRestServiceServer.bindTo(publicationBuilder).build();
+        PlatformManagementPublishedDatasetClient publicationClient =
+                new PlatformManagementPublishedDatasetClient(publicationBuilder.build());
+
+        RestClient.Builder contractBuilder = RestClient.builder().baseUrl("http://platform-management");
+        MockRestServiceServer contractServer = MockRestServiceServer.bindTo(contractBuilder).build();
+        PlatformManagementDatasetReadContractClient contractClient =
+                new PlatformManagementDatasetReadContractClient(contractBuilder.build());
+
+        publicationServer.expect(requestTo(
+                        "http://platform-management/internal/datasets/" + datasetId + "/published-version"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess(
+                        snapshotJson(datasetId, publishedIdentity.contractDigest()), MediaType.APPLICATION_JSON));
+
+        contractServer.expect(requestTo("http://platform-management/internal/datasets/" + datasetId
+                        + "/read-contract?contractId=" + CONTRACT_ID
+                        + "&contractVersion=" + CONTRACT_VERSION
+                        + "&schemaVersion=" + SCHEMA_VERSION
+                        + "&contractDigest=" + publishedIdentity.contractDigest()))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess(new ObjectMapper().writeValueAsString(contract), MediaType.APPLICATION_JSON));
+
+        PublishedDatasetReadResolutionService publicationResolver =
+                new PublishedDatasetReadResolutionService(publicationClient, contractClient);
+        java.util.concurrent.atomic.AtomicInteger physicalReadCount =
+                new java.util.concurrent.atomic.AtomicInteger();
+        RoutedPhysicalReader routedReader = new RoutedPhysicalReader() {
+            @Override
+            public String storageEngine() {
+                return STORAGE_ENGINE;
+            }
+
+            @Override
+            public String storageProfileId() {
+                return STORAGE_PROFILE_ID;
+            }
+
+            @Override
+            public com.mtx.dataplatform.dataservice.queryexecution.reader.PhysicalReadResult read(
+                    com.mtx.dataplatform.dataservice.queryexecution.QueryPlanner.LogicalQueryPlan plan
+            ) {
+                physicalReadCount.incrementAndGet();
+                return new com.mtx.dataplatform.dataservice.queryexecution.reader.PhysicalReadResult(List.of(), 0);
+            }
+        };
+        PhysicalReaderRegistry readerRegistry = new PhysicalReaderRegistry(
+                List.of(routedReader),
+                new StorageProfileProperties(List.of(
+                        new StorageProfileProperties.Profile(STORAGE_ENGINE, STORAGE_PROFILE_ID))));
+
+        QueryExecutionService executionService = new QueryExecutionService(
+                publicationResolver, queryDefinitionResolver, readerRegistry);
+        MockMvc mockMvc = standaloneSetup(new QueryExecutionController(executionService)).build();
+
+        mockMvc.perform(post("/internal/datasets/{datasetId}/queries/orders.search/versions/v1/execute", datasetId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "parameterValues": {},
+                                  "filterTemplateIds": [],
+                                  "sortTemplateIds": [],
+                                  "pageNumber": 1,
+                                  "pageSize": 10
+                                }
+                                """))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("PUBLISHED_CONTRACT_BINDING_CONFLICT"));
+
+        publicationServer.verify();
+        contractServer.verify();
+        assertThat(physicalReadCount).hasValue(0);
+        assertThat(registryRepository.findExact(datasetId, staleDefinition.queryId(), staleDefinition.queryVersion()))
+                .get()
+                .extracting(QueryDefinitionRegistryRepository.StoredQueryDefinition::status)
+                .isEqualTo(QueryDefinitionRegistryRepository.LifecycleStatus.PUBLISHED);
+    }
+
     private static DatasetReadContract contract(String datasetId) {
         DatasetReadContractIdentity placeholder = new DatasetReadContractIdentity(
                 datasetId, CONTRACT_ID, CONTRACT_VERSION, SCHEMA_VERSION, "a".repeat(64));
