@@ -97,7 +97,8 @@ class QueryRequestValidatorTest {
         source.put("later", "not-captured");
 
         assertThat(request.parameterValues()).containsOnlyKeys("payload");
-        assertThat((List<?>) request.parameterValues().get("payload")).containsExactly("before");
+        assertThat((List<?>) request.parameterValues().get("payload")).hasSize(1);
+        assertThat(((List<?>) request.parameterValues().get("payload")).get(0)).isEqualTo("before");
         assertThatThrownBy(() -> ((List<Object>) request.parameterValues().get("payload")).add("mutate"))
                 .isInstanceOf(UnsupportedOperationException.class);
     }

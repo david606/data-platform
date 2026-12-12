@@ -105,7 +105,8 @@ class QueryPlannerTest {
 
         var plan = planner.plan(context, definition, request);
         var captured = (Map<?, ?>) plan.parameterValues().get("criteria");
-        assertThat((List<?>) captured.get("items")).containsExactly("before");
+        assertThat((List<?>) captured.get("items")).hasSize(1);
+        assertThat(((List<?>) captured.get("items")).get(0)).isEqualTo("before");
         assertThatThrownBy(() -> ((List<Object>) captured.get("items")).add("mutate"))
                 .isInstanceOf(UnsupportedOperationException.class);
     }
