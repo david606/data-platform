@@ -7,6 +7,7 @@ import com.mtx.dataplatform.contracts.FieldDefinition;
 import com.mtx.dataplatform.contracts.QueryCapability;
 import com.mtx.dataplatform.contracts.QueryDefinition;
 import com.mtx.dataplatform.contracts.QueryDefinitionDigestCalculator;
+import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -19,6 +20,7 @@ import java.util.Objects;
  * through the canonical digest calculator detects malformed or altered persisted content before
  * a definition can cross into query planning.</p>
  */
+@Component
 public final class QueryDefinitionCodec {
 
     private final ObjectMapper objectMapper;
@@ -65,10 +67,12 @@ public final class QueryDefinitionCodec {
             List<String> outputFields = strings(root, "outputFieldIds");
             List<QueryDefinition.ParameterDefinition> parameters = new ArrayList<>();
             for (JsonNode node : array(root, "parameters")) {
+                JsonNode required = required(node, "required");
+                if (!required.isBoolean()) throw invalid("Parameter required flag must be boolean");
                 parameters.add(new QueryDefinition.ParameterDefinition(
                         text(node, "parameterName"),
                         FieldDefinition.LogicalType.valueOf(text(node, "logicalType")),
-                        required(node, "required").asBoolean(),
+                        required.asBoolean(),
                         nullableInteger(node, "maxLength"),
                         nullableInteger(node, "maxItems")
                 ));
@@ -77,6 +81,9 @@ public final class QueryDefinitionCodec {
             List<QueryDefinition.FilterTemplate> filters = new ArrayList<>();
             for (JsonNode node : array(root, "filterTemplates")) {
                 JsonNode parameter = required(node, "parameterName");
+                if (!parameter.isNull() && !parameter.isTextual()) {
+                    throw invalid("Filter parameterName must be text or null");
+                }
                 filters.add(new QueryDefinition.FilterTemplate(
                         text(node, "templateId"),
                         text(node, "fieldId"),
@@ -145,14 +152,18 @@ public final class QueryDefinitionCodec {
 
     private static int integer(JsonNode parent, String field) {
         JsonNode value = required(parent, field);
-        if (!value.canConvertToInt()) throw invalid("Canonical Query Definition field must be an integer: " + field);
+        if (!value.isIntegralNumber() || !value.canConvertToInt()) {
+            throw invalid("Canonical Query Definition field must be an integer: " + field);
+        }
         return value.intValue();
     }
 
     private static Integer nullableInteger(JsonNode parent, String field) {
         JsonNode value = required(parent, field);
         if (value.isNull()) return null;
-        if (!value.canConvertToInt()) throw invalid("Canonical Query Definition field must be an integer: " + field);
+        if (!value.isIntegralNumber() || !value.canConvertToInt()) {
+            throw invalid("Canonical Query Definition field must be an integer: " + field);
+        }
         return value.intValue();
     }
 
