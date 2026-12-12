@@ -118,6 +118,7 @@ Query Definition 已声明 `timeoutMillis`。查询执行预算已从 `QueryExec
 - 服务级预算配置由 `QueryExecutionTimeoutProperties` 提供，配置键为 `platform.data-service.query-execution.max-request-duration`，默认 30 秒，合法范围 1 秒到 120 秒。Data Service 的 `application.yml` 未覆盖该默认值。
 - `QueryExecutionService.execute` 在入口使用单调时钟创建 `QueryExecutionDeadline`。Query Definition 解析成功后使用 `withMaximumDuration` 按入口时刻收紧预算，不从解析完成时重新开始完整 `timeoutMillis`。
 - Query Definition 精确解析将入口 Deadline 传入 Resolver/Repository；Repository 在获取连接前检查剩余预算，并在创建 JDBC Statement 后再次计算剩余时间，按整秒向下取整设置 `Statement.setQueryTimeout`。不足一秒时拒绝启动 SQL。
+- Repository Deadline 自动化测试覆盖了 Statement 创建后重新计算预算并向下取整（例如剩余 2.9 秒设置为 2 秒）、连接池获取失败但预算仍有剩余时保留资源获取异常、JDBC 超时原因链归类、连接等待期间预算耗尽的超时归类，以及 Statement 配置失败时关闭资源并保留 suppressed exception。Spring 集成测试还验证实际 Hikari DataSource 的 `connection-timeout` 与 Repository 注入值均为 1000ms。上述 Mockito 用例验证 Repository 的控制流和异常语义；Hikari 集成用例验证配置装配，不等同于真实连接池耗尽压力测试或真实驱动取消测试。
 - Publication Snapshot 与 Contract 解析共用入口 Deadline。两次 HTTP 请求分别在发起前读取剩余预算；预算耗尽时不发起对应请求。
 - Publication/Contract 生产 HTTP 传输使用 JDK `HttpClient.Builder.connectTimeout` 和 Spring Framework 7.0.1 `JdkClientHttpRequestFactory.setReadTimeout`，按请求开始时的剩余预算设置超时。
 - 原因链中的 `HttpTimeoutException`（包括 `HttpConnectTimeoutException`）归类为 `QueryExecutionTimeoutException`；连接拒绝、DNS 失败和 HTTP 状态错误保持原异常。HTTP 404 的既有业务语义保持不变。
@@ -135,6 +136,14 @@ Query Definition 已声明 `timeoutMillis`。查询执行预算已从 `QueryExec
 - 同步请求校验、计划生成和其他同步阶段的阶段前后 Deadline 检查，不等于阶段内可中断；需要按实际阻塞风险决定是否需要原生限时。
 - 独立的数据集读取解析 API 不在 QueryExecution 入口预算之内。
 - 本 ADR 不授权连接旧生产 Doris，也不代表 Doris Reader 已具备开发或验证条件。
+
+## 6.3 本轮 CI 验证证据（2026-12-12）
+
+- 提交：`011ee8083c5e79d569967805855427fe4ff918d9`（`test(data-service): strengthen query definition JDBC deadline coverage`）。
+- GitHub Actions：[#619](https://github.com/david606/data-platform/actions/runs/48989589093)，Job `verify` 结果为 success。
+- CI 在 Java 21 环境完成 Compose 配置校验、MySQL 启动与健康检查、Platform Management/Data Service 数据库初始化、Kafka 与 Task Execution Topic 初始化、Maven Reactor 验证，以及 Nacos 和全部服务启动后的健康检查、注册/注销和 Task Control → Worker Runtime 执行结果验收。
+- 本轮新增测试覆盖 Repository 的 JDBC Deadline 预算计算、超时异常分类、Statement 清理异常保留，以及 Hikari 配置装配一致性。
+- CI 通过只证明上述自动化测试和当前集成链路通过；不证明生产并发下连接池容量合理，不证明连接池耗尽时底层等待可被单次请求 Deadline 中断，也不证明 JDBC 驱动已取消服务端 SQL 或连接已安全回收。
 
 ## 7. 批准与后续工作
 
