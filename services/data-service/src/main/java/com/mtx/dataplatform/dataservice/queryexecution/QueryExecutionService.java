@@ -116,8 +116,8 @@ public final class QueryExecutionService {
         requireText(queryVersion, "queryVersion");
         Objects.requireNonNull(request, "request");
 
-        // Resolve the publication first so every subsequent step is bound to one immutable snapshot.
-        ResolvedDatasetReadContext readContext = publishedDatasetResolver.resolveContext(datasetId);
+        // 先固定已发布快照，再按完整 Contract Identity 解析 Contract；两次 HTTP 共用入口 Deadline。
+        ResolvedDatasetReadContext readContext = publishedDatasetResolver.resolveContext(datasetId, deadline);
         ensureWithinDeadline(deadline);
         if (!datasetId.equals(readContext.snapshot().datasetId())) {
             throw new IllegalStateException("resolved published snapshot belongs to another dataset");
@@ -234,9 +234,20 @@ public final class QueryExecutionService {
         }
     }
 
+    /**
+     * 查询执行预算已经耗尽。
+     *
+     * <p>无原因构造表示预算检查发现剩余时间为零，对应请求尚未发起。
+     * 携带原因时，原因应是本次剩余预算触发的 HTTP 超时。
+     * 该异常不表示底层 HTTP、JDBC 或存储请求已被证实取消。</p>
+     */
     public static class QueryExecutionTimeoutException extends RuntimeException {
         public QueryExecutionTimeoutException() {
             super("Query execution exceeded its effective time budget");
+        }
+
+        public QueryExecutionTimeoutException(Throwable cause) {
+            super("Query execution exceeded its effective time budget", cause);
         }
     }
 

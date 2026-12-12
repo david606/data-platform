@@ -22,6 +22,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -68,7 +70,8 @@ class QueryExecutionHttpFlowTest {
         PublishedDatasetReadResolutionService publicationResolver =
                 mock(PublishedDatasetReadResolutionService.class);
         QueryDefinitionResolver definitionResolver = mock(QueryDefinitionResolver.class);
-        when(publicationResolver.resolveContext("orders")).thenReturn(readContext);
+        when(publicationResolver.resolveContext(eq("orders"), any(QueryExecutionDeadline.class)))
+                .thenReturn(readContext);
         when(definitionResolver.resolveExact("orders", "orders.search", "v1")).thenReturn(definition);
 
         Map<String, Object> first = new LinkedHashMap<>();

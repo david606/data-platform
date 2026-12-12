@@ -30,7 +30,11 @@ public final class QueryExecutionDeadline {
         return new QueryExecutionDeadline(budget, System::nanoTime);
     }
 
-    static QueryExecutionDeadline start(Duration budget, LongSupplier nanoTime) {
+    /**
+     * 使用调用方提供的单调时钟创建预算，便于测试在不等待真实时间的情况下推进剩余预算。
+     * 生产入口仍使用 {@link #start(Duration)} 绑定 {@link System#nanoTime()}。
+     */
+    public static QueryExecutionDeadline start(Duration budget, LongSupplier nanoTime) {
         return new QueryExecutionDeadline(budget, nanoTime);
     }
 

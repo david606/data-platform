@@ -15,6 +15,7 @@ import com.mtx.dataplatform.dataservice.queryexecution.reader.PhysicalReader;
 import com.mtx.dataplatform.dataservice.queryregistry.QueryDefinitionResolver;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -23,6 +24,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -40,7 +43,7 @@ class QueryExecutionServiceTest {
         QueryDefinitionResolver definitionResolver = mock(QueryDefinitionResolver.class);
         ResolvedDatasetReadContext context = context();
         QueryDefinition definition = definition(context.contractIdentity());
-        when(publicationResolver.resolveContext("orders")).thenReturn(context);
+        when(publicationResolver.resolveContext(eq("orders"), any(QueryExecutionDeadline.class))).thenReturn(context);
         when(definitionResolver.resolveExact("orders", "orders.search", "v1")).thenReturn(definition);
 
         AtomicReference<QueryPlanner.LogicalQueryPlan> receivedPlan = new AtomicReference<>();
@@ -67,7 +70,7 @@ class QueryExecutionServiceTest {
         assertThat(result.totalRows()).isEqualTo(3L);
 
         var order = inOrder(publicationResolver, definitionResolver);
-        order.verify(publicationResolver).resolveContext("orders");
+        order.verify(publicationResolver).resolveContext(eq("orders"), any(QueryExecutionDeadline.class));
         order.verify(definitionResolver).resolveExact("orders", "orders.search", "v1");
     }
 
@@ -78,7 +81,7 @@ class QueryExecutionServiceTest {
         ResolvedDatasetReadContext context = context();
         DatasetReadContractIdentity otherIdentity = new DatasetReadContractIdentity(
                 "orders", "orders-read", "v1", "schema-v1", "c".repeat(64));
-        when(publicationResolver.resolveContext("orders")).thenReturn(context);
+        when(publicationResolver.resolveContext(eq("orders"), any(QueryExecutionDeadline.class))).thenReturn(context);
         when(definitionResolver.resolveExact("orders", "orders.search", "v1"))
                 .thenReturn(definition(otherIdentity));
         PhysicalReader reader = mock(PhysicalReader.class);
@@ -98,7 +101,7 @@ class QueryExecutionServiceTest {
         QueryDefinitionResolver definitionResolver = mock(QueryDefinitionResolver.class);
         ResolvedDatasetReadContext context = context();
         QueryDefinition definition = definition(context.contractIdentity());
-        when(publicationResolver.resolveContext("orders")).thenReturn(context);
+        when(publicationResolver.resolveContext(eq("orders"), any(QueryExecutionDeadline.class))).thenReturn(context);
         when(definitionResolver.resolveExact("orders", "orders.search", "v1")).thenReturn(definition);
         PhysicalReader reader = mock(PhysicalReader.class);
         QueryExecutionService service = new QueryExecutionService(
@@ -116,7 +119,7 @@ class QueryExecutionServiceTest {
         PublishedDatasetReadResolutionService publicationResolver = mock(PublishedDatasetReadResolutionService.class);
         QueryDefinitionResolver definitionResolver = mock(QueryDefinitionResolver.class);
         ResolvedDatasetReadContext context = context();
-        when(publicationResolver.resolveContext("orders")).thenReturn(context);
+        when(publicationResolver.resolveContext(eq("orders"), any(QueryExecutionDeadline.class))).thenReturn(context);
         when(definitionResolver.resolveExact("orders", "orders.search", "v1"))
                 .thenReturn(definition(context.contractIdentity()));
         QueryExecutionService service = new QueryExecutionService(publicationResolver, definitionResolver, () -> null);
@@ -131,7 +134,7 @@ class QueryExecutionServiceTest {
         PublishedDatasetReadResolutionService publicationResolver = mock(PublishedDatasetReadResolutionService.class);
         QueryDefinitionResolver definitionResolver = mock(QueryDefinitionResolver.class);
         ResolvedDatasetReadContext context = context();
-        when(publicationResolver.resolveContext("orders")).thenReturn(context);
+        when(publicationResolver.resolveContext(eq("orders"), any(QueryExecutionDeadline.class))).thenReturn(context);
         when(definitionResolver.resolveExact("orders", "orders.search", "v1"))
                 .thenReturn(definition(context.contractIdentity()));
         PhysicalReader reader = plan -> new PhysicalReadResult(
@@ -150,7 +153,7 @@ class QueryExecutionServiceTest {
         PublishedDatasetReadResolutionService publicationResolver = mock(PublishedDatasetReadResolutionService.class);
         QueryDefinitionResolver definitionResolver = mock(QueryDefinitionResolver.class);
         ResolvedDatasetReadContext context = context();
-        when(publicationResolver.resolveContext("orders")).thenReturn(context);
+        when(publicationResolver.resolveContext(eq("orders"), any(QueryExecutionDeadline.class))).thenReturn(context);
         when(definitionResolver.resolveExact("orders", "orders.search", "v1"))
                 .thenReturn(definition(context.contractIdentity()));
         PhysicalReader reader = plan -> new PhysicalReadResult(
@@ -171,7 +174,8 @@ class QueryExecutionServiceTest {
         QueryDefinitionResolver definitionResolver = mock(QueryDefinitionResolver.class);
         ResolvedDatasetReadContext context = context();
         java.util.concurrent.atomic.AtomicLong clock = new java.util.concurrent.atomic.AtomicLong();
-        when(publicationResolver.resolveContext("orders")).thenAnswer(invocation -> {
+        when(publicationResolver.resolveContext(eq("orders"), any(QueryExecutionDeadline.class)))
+                .thenAnswer(invocation -> {
             clock.set(3_100_000_000L);
             return context;
         });
@@ -196,7 +200,8 @@ class QueryExecutionServiceTest {
         java.util.concurrent.atomic.AtomicLong clock = new java.util.concurrent.atomic.AtomicLong();
         QueryExecutionTimeoutProperties properties = new QueryExecutionTimeoutProperties();
         properties.setMaxRequestDuration(java.time.Duration.ofSeconds(1));
-        when(publicationResolver.resolveContext("orders")).thenAnswer(invocation -> {
+        when(publicationResolver.resolveContext(eq("orders"), any(QueryExecutionDeadline.class)))
+                .thenAnswer(invocation -> {
             clock.set(1_000_000_000L);
             return context();
         });
@@ -208,6 +213,31 @@ class QueryExecutionServiceTest {
                 new QueryRequestValidator.QueryRequest(Map.of(), List.of(), List.of(), 1, 20)))
                 .isInstanceOf(QueryExecutionService.QueryExecutionTimeoutException.class);
         verify(definitionResolver, never()).resolveExact("orders", "orders.search", "v1");
+    }
+
+    /** 发布解析拿到的是入口预算；此时 Definition 的 3000 毫秒时限尚未收紧这份预算。 */
+    @Test
+    void shouldPassEntryDeadlineToPublicationBeforeApplyingDefinitionTimeout() {
+        PublishedDatasetReadResolutionService publicationResolver = mock(PublishedDatasetReadResolutionService.class);
+        QueryDefinitionResolver definitionResolver = mock(QueryDefinitionResolver.class);
+        ResolvedDatasetReadContext context = context();
+        java.util.concurrent.atomic.AtomicLong clock = new java.util.concurrent.atomic.AtomicLong();
+        QueryExecutionTimeoutProperties properties = new QueryExecutionTimeoutProperties();
+        properties.setMaxRequestDuration(Duration.ofSeconds(5));
+        when(publicationResolver.resolveContext(eq("orders"), any(QueryExecutionDeadline.class)))
+                .thenAnswer(invocation -> {
+                    QueryExecutionDeadline passed = invocation.getArgument(1);
+                    assertThat(passed.remainingNanos()).isEqualTo(Duration.ofSeconds(5).toNanos());
+                    return context;
+                });
+        when(definitionResolver.resolveExact("orders", "orders.search", "v1"))
+                .thenReturn(definition(context.contractIdentity()));
+        PhysicalReader reader = plan -> new PhysicalReadResult(List.of(Map.of("field.order-id", "A-100")), 1);
+        QueryExecutionService service = new QueryExecutionService(
+                publicationResolver, definitionResolver, plan -> reader, properties, clock::get);
+
+        service.execute("orders", "orders.search", "v1",
+                new QueryRequestValidator.QueryRequest(Map.of(), List.of(), List.of(), 1, 20));
     }
 
     private static QueryDefinition definition(DatasetReadContractIdentity identity) {

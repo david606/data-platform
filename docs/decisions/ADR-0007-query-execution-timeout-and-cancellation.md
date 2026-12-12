@@ -86,8 +86,23 @@ Query Definition 已声明 timeoutMillis，但当前 PhysicalReader.read(plan) �
 
 ## 6. 当前实现状态与前置工作
 
-当前 PhysicalReader 仍为同步 read(plan)，QueryExecutionService 尚未执行 timeoutMillis。Data Service 当前 application.yml 也没有服务级前置请求时长配置。因此，本 ADR 为待评审提议，不表示超时/取消能力已实现。
+本 ADR 仍为待评审提议。截至 2026-12-12，执行预算只贯通到 Publication HTTP 客户端，不表示查询超时与取消能力已经完成。
 
-进入执行预算代码实现前，必须先确定并实现服务级前置保护上限的配置项、默认值、合法范围和客户端超时传递方式；同时确定超时异常到 HTTP 504 的统一映射。随后再演进执行预算和 Reader 契约，再实现 Mock 行为及测试，最后在通过 Gate 0 的隔离 Doris 环境验证真实驱动取消。
+已落地的部分：
+
+- 服务级前置保护上限由 `QueryExecutionTimeoutProperties` 提供，配置键为 `platform.data-service.query-execution.max-request-duration`，默认 30 秒，合法范围 1 秒到 120 秒。`application.yml` 当前没有覆盖该默认值。
+- `QueryExecutionService.execute` 在入口用单调时钟创建 `QueryExecutionDeadline`。Query Definition 解析成功后用 `withMaximumDuration` 按入口时刻收紧，不从解析完成时重新计算完整 `timeoutMillis`。
+- 该入口 Deadline 的同一个实例传入 `PublishedDatasetReadResolutionService`，再传入 Publication 与 Contract 两个 HTTP 客户端。两次请求都在发起前重新读取剩余纳秒；剩余为零时不发起该次 HTTP。
+- 生产传输使用 JDK `HttpClient.Builder.connectTimeout` 和 Spring Framework 7.0.1 `JdkClientHttpRequestFactory.setReadTimeout`。两者都设置为该次请求开始时的剩余 `Duration`，不使用固定超时，也不把剩余预算向上取整。
+- 原因链中的 `HttpTimeoutException`（含 `HttpConnectTimeoutException`）归类为 `QueryExecutionTimeoutException`。连接拒绝、DNS 失败和 HTTP 状态错误保持原异常。HTTP 404 的既有业务语义保持不变。
+- 测试注入的 `RestClient` 继续绑定 `MockRestServiceServer`，动态 JDK 请求工厂只走生产传输路径。
+
+尚未落地，不能据此宣称超时机制已经完成：
+
+- Spring 7.0.1 的 `JdkClientHttpRequestFactory` 在内部结束读取等待。本实现没有再包一层 Future、定时器或线程中断。请求结束后关闭本次 `HttpClient` 只释放为该次预算创建的客户端，不作为底层 HTTP 请求已被取消的证据。
+- `PhysicalReader` 仍是同步 `read(plan)`，没有收到 Deadline，也没有驱动级超时或取消。
+- 执行超时尚未映射为 HTTP 504 和 `QUERY_EXECUTION_TIMEOUT`。
+- 独立的数据集读取解析 API 不在 QueryExecution 入口预算之内。
+- Doris / JDBC 的语句超时、取消确认、连接回收和资源隔离尚未验证。
 
 本 ADR 不授权连接旧生产 Doris，也不代表 Doris Reader 已具备开发或验证条件。

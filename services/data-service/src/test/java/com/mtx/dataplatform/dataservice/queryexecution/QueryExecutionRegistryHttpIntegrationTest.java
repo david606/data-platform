@@ -27,6 +27,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -85,7 +87,8 @@ class QueryExecutionRegistryHttpIntegrationTest {
 
         PublishedDatasetReadResolutionService publicationResolver =
                 mock(PublishedDatasetReadResolutionService.class);
-        when(publicationResolver.resolveContext(datasetId)).thenReturn(readContext);
+        when(publicationResolver.resolveContext(eq(datasetId), any(QueryExecutionDeadline.class)))
+                .thenReturn(readContext);
 
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("order_id", "ORDER-DB-001");

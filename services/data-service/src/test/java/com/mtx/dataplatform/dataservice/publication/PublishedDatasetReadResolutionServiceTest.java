@@ -8,9 +8,12 @@ import com.mtx.dataplatform.contracts.LogicalObjectDefinition;
 import com.mtx.dataplatform.contracts.PhysicalMapping;
 import com.mtx.dataplatform.contracts.QueryCapability;
 import com.mtx.dataplatform.contracts.PublishedDatasetSnapshot;
+import com.mtx.dataplatform.dataservice.queryexecution.QueryExecutionDeadline;
+import com.mtx.dataplatform.dataservice.queryexecution.QueryExecutionService;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.client.ResourceAccessException;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -19,6 +22,7 @@ import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -144,6 +148,58 @@ class PublishedDatasetReadResolutionServiceTest {
         assertThatThrownBy(() -> service.resolveContext("orders"))
                 .isInstanceOf(ResourceAccessException.class)
                 .hasMessageContaining("metadata unavailable");
+    }
+
+    /** 两次 HTTP 必须收到调用方传入的同一个 Deadline，不能在 Contract 请求前另起预算。 */
+    @Test
+    void shouldPassTheSameDeadlineFromSnapshotRequestToContractRequest() {
+        var contract = contract("orders", "orders-read", "v1", "schema-v1", SCHEMA_DIGEST);
+        var snapshot = snapshot("orders", "orders-read", "v1", "schema-v1",
+                contract.identity().contractDigest(), "orders");
+        var deadline = QueryExecutionDeadline.start(Duration.ofSeconds(2), () -> 0L);
+        var publishedClient = mock(PlatformManagementPublishedDatasetClient.class);
+        var contractClient = mock(PlatformManagementDatasetReadContractClient.class);
+        when(publishedClient.findPublished("orders", deadline)).thenReturn(Optional.of(snapshot));
+        when(contractClient.resolveExact(contract.identity(), deadline)).thenReturn(contract);
+        var service = new PublishedDatasetReadResolutionService(publishedClient, contractClient);
+
+        assertThat(service.resolveContext("orders", deadline).contract()).isSameAs(contract);
+
+        var order = inOrder(publishedClient, contractClient);
+        order.verify(publishedClient).findPublished("orders", deadline);
+        order.verify(contractClient).resolveExact(contract.identity(), deadline);
+        verify(publishedClient, never()).findPublished("orders");
+        verify(contractClient, never()).resolveExact(contract.identity());
+    }
+
+    @Test
+    void shouldNotResolveContractWhenDeadlineFindsDatasetUnpublished() {
+        var deadline = QueryExecutionDeadline.start(Duration.ofSeconds(2), () -> 0L);
+        var publishedClient = mock(PlatformManagementPublishedDatasetClient.class);
+        var contractClient = mock(PlatformManagementDatasetReadContractClient.class);
+        when(publishedClient.findPublished("orders", deadline)).thenReturn(Optional.empty());
+        var service = new PublishedDatasetReadResolutionService(publishedClient, contractClient);
+
+        assertThatThrownBy(() -> service.resolveContext("orders", deadline))
+                .isInstanceOf(PublishedDatasetReadResolutionService.DatasetNotPublishedException.class);
+        verify(contractClient, never()).resolveExact(org.mockito.ArgumentMatchers.any());
+        verify(contractClient, never()).resolveExact(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void shouldNotResolveContractWhenSnapshotRequestExceedsDeadline() {
+        var deadline = QueryExecutionDeadline.start(Duration.ofSeconds(2), () -> 0L);
+        var publishedClient = mock(PlatformManagementPublishedDatasetClient.class);
+        var contractClient = mock(PlatformManagementDatasetReadContractClient.class);
+        when(publishedClient.findPublished("orders", deadline))
+                .thenThrow(new QueryExecutionService.QueryExecutionTimeoutException());
+        var service = new PublishedDatasetReadResolutionService(publishedClient, contractClient);
+
+        assertThatThrownBy(() -> service.resolveContext("orders", deadline))
+                .isInstanceOf(QueryExecutionService.QueryExecutionTimeoutException.class);
+        verify(contractClient, never()).resolveExact(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
     }
 
     private PublishedDatasetReadResolutionService service(
