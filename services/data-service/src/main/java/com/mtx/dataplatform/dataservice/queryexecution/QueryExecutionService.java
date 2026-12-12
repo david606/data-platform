@@ -45,7 +45,7 @@ public final class QueryExecutionService {
     /**
      * 保留集成测试及显式构造场景使用的兼容入口；生产 Spring Bean 使用带配置参数的构造器。
      */
-    QueryExecutionService(
+    public QueryExecutionService(
             PublishedDatasetReadResolutionService publishedDatasetResolver,
             QueryDefinitionResolver queryDefinitionResolver,
             PhysicalReaderRegistry physicalReaderRegistry
