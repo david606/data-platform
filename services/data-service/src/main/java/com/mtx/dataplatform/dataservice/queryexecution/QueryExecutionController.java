@@ -42,6 +42,17 @@ public final class QueryExecutionController {
         return queryExecutionService.execute(datasetId, queryId, queryVersion, request);
     }
 
+    /**
+     * 将查询执行预算耗尽映射为网关超时；响应只表达请求未能按时完成，不代表底层查询已确认取消。
+     */
+    @ExceptionHandler(QueryExecutionService.QueryExecutionTimeoutException.class)
+    public ResponseEntity<ApiError> handleExecutionTimeout(
+            QueryExecutionService.QueryExecutionTimeoutException exception
+    ) {
+        return ResponseEntity.status(HttpStatus.GATEWAY_TIMEOUT)
+                .body(new ApiError("QUERY_EXECUTION_TIMEOUT", "Query execution exceeded its time budget"));
+    }
+
     @ExceptionHandler(QueryRequestValidator.QueryRequestValidationException.class)
     public ResponseEntity<ApiError> handleInvalidRequest(
             QueryRequestValidator.QueryRequestValidationException exception

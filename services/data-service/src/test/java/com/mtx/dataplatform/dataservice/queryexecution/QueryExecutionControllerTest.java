@@ -94,6 +94,24 @@ class QueryExecutionControllerTest {
     }
 
     @Test
+    void shouldReturnGatewayTimeoutWhenQueryExecutionBudgetExpires() throws Exception {
+        when(queryExecutionService.execute(eq("orders"), eq("orders.search"), eq("v1"), any()))
+                .thenThrow(new QueryExecutionService.QueryExecutionTimeoutException());
+
+        mockMvc.perform(post("/internal/datasets/orders/queries/orders.search/versions/v1/execute")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "parameterValues": {},
+                                  "filterTemplateIds": [],
+                                  "sortTemplateIds": []
+                                }
+                                """))
+                .andExpect(status().isGatewayTimeout())
+                .andExpect(jsonPath("$.code").value("QUERY_EXECUTION_TIMEOUT"));
+    }
+
+    @Test
     void shouldReturnServiceUnavailableWhenNoReaderIsConfigured() throws Exception {
         when(queryExecutionService.execute(eq("orders"), eq("orders.search"), eq("v1"), any()))
                 .thenThrow(new QueryExecutionService.PhysicalReaderUnavailableException());
