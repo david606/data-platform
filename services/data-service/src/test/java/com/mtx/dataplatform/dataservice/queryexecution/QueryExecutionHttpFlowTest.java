@@ -12,6 +12,7 @@ import com.mtx.dataplatform.dataservice.publication.PublishedDatasetReadResoluti
 import com.mtx.dataplatform.dataservice.publication.ResolvedDatasetReadContext;
 import com.mtx.dataplatform.dataservice.queryexecution.reader.MockPhysicalReader;
 import com.mtx.dataplatform.dataservice.queryregistry.QueryDefinitionResolver;
+import com.mtx.dataplatform.dataservice.queryregistry.QueryDefinitionRegistryRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
@@ -107,5 +108,24 @@ class QueryExecutionHttpFlowTest {
                 .andExpect(jsonPath("$.rows.length()").value(1))
                 .andExpect(jsonPath("$.rows[0]['field.order-id']").value("A-102"))
                 .andExpect(jsonPath("$.totalRows").value(3));
+
+        // 通过真实 Service 的 Definition JDBC 超时归一化路径，验证 HTTP 边界返回 504。
+        when(definitionResolver.resolveExact(eq("orders"), eq("orders.search"), eq("v1"),
+                any(QueryExecutionDeadline.class)))
+                .thenThrow(new QueryDefinitionRegistryRepository.QueryDefinitionLookupTimeoutException());
+
+        mockMvc.perform(post("/internal/datasets/orders/queries/orders.search/versions/v1/execute")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "parameterValues": {},
+                                  "filterTemplateIds": [],
+                                  "sortTemplateIds": [],
+                                  "pageNumber": 2,
+                                  "pageSize": 2
+                                }
+                                """))
+                .andExpect(status().isGatewayTimeout())
+                .andExpect(jsonPath("$.code").value("QUERY_EXECUTION_TIMEOUT"));
     }
 }
