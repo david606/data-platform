@@ -120,7 +120,7 @@ Query Definition 已声明 `timeoutMillis`。查询执行预算已从 `QueryExec
 - Query Definition 精确解析将入口 Deadline 传入 Resolver/Repository；Repository 在获取连接前检查剩余预算，并在创建 JDBC Statement 后再次计算剩余时间，按整秒向下取整设置 `Statement.setQueryTimeout`。不足一秒时拒绝启动 SQL。
 - Repository Deadline 自动化测试覆盖了 Statement 创建后重新计算预算并向下取整（例如剩余 2.9 秒设置为 2 秒）、连接池获取失败但预算仍有剩余时保留资源获取异常、JDBC 超时原因链归类、连接等待期间预算耗尽的超时归类，以及 Statement 配置失败时关闭资源并保留 suppressed exception。Spring 集成测试还验证实际 Hikari DataSource 的 `connection-timeout` 与 Repository 注入值均为 1000ms。上述 Mockito 用例验证 Repository 的控制流和异常语义；Hikari 集成用例验证配置装配，不等同于真实连接池耗尽压力测试或真实驱动取消测试。
 - Publication Snapshot 与 Contract 解析共用入口 Deadline。两次 HTTP 请求分别在发起前读取剩余预算；预算耗尽时不发起对应请求。
-- Publication/Contract 生产 HTTP 传输使用 JDK `HttpClient.Builder.connectTimeout` 和 Spring Framework 7.0.1 `JdkClientHttpRequestFactory.setReadTimeout`，按请求开始时的剩余预算设置超时。
+- Publication/Contract 生产 HTTP 传输使用 JDK `HttpClient.Builder.connectTimeout` 和 Spring Framework 7.0.1 `JdkClientHttpRequestFactory.setReadTimeout`，按请求开始时的剩余预算设置超时。每次请求结束后发起非阻塞客户端关闭；若客户端尚未终止则调用 `shutdownNow()`，不在请求线程等待清理，以免在 Deadline 耗尽后再叠加固定等待。JDK 文档将 `shutdownNow()` 定义为尽力立即关闭，不保证正在执行的操作一定终止，因此这不是远端请求取消或资源回收完成的证据。
 - 原因链中的 `HttpTimeoutException`（包括 `HttpConnectTimeoutException`）归类为 `QueryExecutionTimeoutException`；连接拒绝、DNS 失败和 HTTP 状态错误保持原异常。HTTP 404 的既有业务语义保持不变。
 - 测试注入的 `RestClient` 继续绑定 `MockRestServiceServer`；动态 JDK 请求工厂用于生产传输路径。
 - `PhysicalReader.read` 接收逻辑计划和经 Definition timeout 收紧后的 Deadline。Service 不在 Reader 调用处重新创建预算。
@@ -133,6 +133,7 @@ Query Definition 已声明 `timeoutMillis`。查询执行预算已从 `QueryExec
 - Data Service `application.yml` 中的 Hikari `connection-timeout: 1000` 是连接池借出连接的最长等待配置，单位毫秒；它不是 SQL 执行超时。Repository 读取该配置并预留完整等待窗口，不修改连接池全局参数。
 - 仓库没有 Doris/JDBC PhysicalReader；没有配置 Doris JDBC 连接超时或 Statement 查询超时，没有调用 `Statement.cancel`，也没有服务端停止执行或连接安全回收的证据。
 - HTTP 504 和 `QUERY_EXECUTION_TIMEOUT` 已实现，并由 Definition JDBC、Published Snapshot HTTP、Dataset Read Contract HTTP 三条 HTTP Flow 测试覆盖；这些测试不证明底层请求已取消。
+- JDK HTTP 客户端清理已改为非阻塞关闭：请求线程发起 `shutdown()`，若尚未终止则发起 `shutdownNow()`，不等待客户端终止。该行为避免清理等待继续拉长 API 响应，但 JDK 仅承诺尽力关闭，不保证正在执行的操作一定终止；后台资源最终释放仍需运行时验证。
 - 同步请求校验、计划生成和其他同步阶段的阶段前后 Deadline 检查，不等于阶段内可中断；需要按实际阻塞风险决定是否需要原生限时。
 - 独立的数据集读取解析 API 不在 QueryExecution 入口预算之内。
 - 本 ADR 不授权连接旧生产 Doris，也不代表 Doris Reader 已具备开发或验证条件。

@@ -16,6 +16,7 @@ import java.net.ConnectException;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.http.HttpClient;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -23,6 +24,10 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * 验证 JDK HttpClient 连接超时和 JdkClientHttpRequestFactory 读取超时来自当次剩余预算。
@@ -32,6 +37,18 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * 客户端关闭只释放本次 HttpClient，本测试不把它当作 HTTP 请求已取消的证据。</p>
  */
 class JdkPublicationHttpTransportTest {
+
+    @Test
+    void shouldInitiateClientShutdownWithoutWaitingAfterRequestCompletion() {
+        HttpClient httpClient = mock(HttpClient.class);
+        when(httpClient.isTerminated()).thenReturn(false);
+
+        JdkPublicationHttpTransport.release(httpClient);
+
+        verify(httpClient).shutdown();
+        verify(httpClient).shutdownNow();
+        verify(httpClient, never()).awaitTermination(org.mockito.ArgumentMatchers.any(Duration.class));
+    }
 
     @Test
     void shouldApplyEachSuppliedBudgetToConnectAndReadTimeouts() throws Exception {

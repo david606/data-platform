@@ -23,12 +23,6 @@ import java.util.function.Function;
  */
 final class JdkPublicationHttpTransport implements PublicationHttpTransport {
 
-    /**
-     * 请求已经返回后，等待本次客户端退出的上限。
-     * 它不是查询预算，也不表示远程请求已经停止。
-     */
-    private static final Duration CLIENT_RELEASE_WAIT = Duration.ofSeconds(1);
-
     @Override
     public <T> T execute(String baseUrl, Duration remaining, Function<RestClient, T> request) {
         try (ConfiguredDeadlineRequest configured = open(remaining)) {
@@ -84,17 +78,19 @@ final class JdkPublicationHttpTransport implements PublicationHttpTransport {
 
         @Override
         public void close() {
-            // JDK HttpClient.close() 会一直等到客户端终止，不能拿它当请求取消手段。
-            httpClient.shutdown();
-            try {
-                if (!httpClient.awaitTermination(CLIENT_RELEASE_WAIT)) {
-                    httpClient.shutdownNow();
-                    httpClient.awaitTermination(CLIENT_RELEASE_WAIT);
-                }
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                httpClient.shutdownNow();
-            }
+            release(httpClient);
         }
+    }
+
+    /**
+     * 发起非阻塞客户端关闭，避免请求线程在 Deadline 已耗尽后继续等待资源清理。
+     * shutdownNow 只是 JDK 提供的尽力终止请求，不保证远端操作已经停止或资源已完成回收。
+     */
+    static void release(HttpClient httpClient) {
+        httpClient.shutdown();
+        if (!httpClient.isTerminated()) {
+            httpClient.shutdownNow();
+        }
+    }
     }
 }
