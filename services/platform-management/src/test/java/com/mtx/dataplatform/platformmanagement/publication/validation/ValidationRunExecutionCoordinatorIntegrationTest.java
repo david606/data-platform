@@ -105,7 +105,7 @@ class ValidationRunExecutionCoordinatorIntegrationTest {
     @Test
     void shouldKeepRealMysqlValidationRunAliveDuringLongRuleEvaluationAndCompleteIt() {
         var result = coordinator.execute(new ValidationRunExecutionCoordinator.ExecuteValidationRunCommand(
-                intentId, "coordinator-heartbeat", "v1", Duration.ofMillis(300),
+                intentId, "coordinator-heartbeat", "v1", Duration.ofSeconds(2),
                 "coordinator-integration-test", intentId
         ));
 
@@ -133,8 +133,8 @@ class ValidationRunExecutionCoordinatorIntegrationTest {
                 @Override
                 public ValidationRuleResult evaluate(ValidationRuleContext context) {
                     try {
-                        // The initial lease is 300 ms. A 1.2 s rule can finish only if heartbeat renews it.
-                        Thread.sleep(1_200);
+                        // Run longer than the initial lease; a 6 s rule can finish only while heartbeats renew it.
+                        Thread.sleep(6_000);
                     } catch (InterruptedException interrupted) {
                         Thread.currentThread().interrupt();
                         throw new IllegalStateException("Heartbeat probe interrupted", interrupted);
