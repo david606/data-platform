@@ -99,7 +99,7 @@ Query Definition 已声明 `timeoutMillis`。查询执行预算已从 `QueryExec
 | 5 | Reader 收到收紧后的 Deadline，并传递到真实驱动/服务端 | 部分完成 | PhysicalReader SPI 已接收 Deadline，Mock Reader 在读取前检查。仓库没有真实 Doris/JDBC Reader，驱动/服务端传递待验证。 |
 | 6 | 真实适配器超时后取消底层查询，并验证取消确认和连接资源处置 | 未完成 / 待真实 Doris POC 验证 | 当前没有 Doris/JDBC Reader；没有 Statement query timeout、Statement.cancel、取消确认或连接安全回收证据。 |
 | 7 | Reader 迟到返回时，Data Service 不返回成功结果 | 已完成（代码/测试范围） | Reader 返回后 Service 再次检查 Deadline；Mock/确定性测试不能证明底层任务已经停止。 |
-| 8 | API 执行超时返回 HTTP 504 和 QUERY_EXECUTION_TIMEOUT | 已完成（代码/HTTP Flow 测试范围） | Controller 映射统一超时异常；HTTP Flow 测试覆盖 Definition JDBC 超时经真实 Service 归一化后返回 504。Publication/Contract HTTP 超时的异常归一化由 DeadlineBoundPublicationCaller 实现，仍需补充对应 HTTP Flow 覆盖。 |
+| 8 | API 执行超时返回 HTTP 504 和 QUERY_EXECUTION_TIMEOUT | 已完成（代码/HTTP Flow 测试范围） | Controller 映射统一超时异常；HTTP Flow 测试覆盖 Definition JDBC、Published Snapshot HTTP 和 Dataset Read Contract HTTP 超时经真实 Service 归一化后返回 504。传输层使用确定性替身注入超时原因，不证明真实网络请求已取消。 |
 | 9 | 超时不自动重试，取消未知不误记为取消成功 | 部分完成 / 待验证 | ADR 已规定语义；真实适配器的取消状态记录、资源隔离及无自动重试行为仍需测试。 |
 | 10 | Mock 测试与真实 Doris 验证的证据边界明确 | 已完成（文档约束） | 本 ADR 明确区分 Deadline 传递、驱动超时、取消调用、取消确认、服务端停止和连接回收；真实 Doris 证据仍待 POC。 |
 
@@ -132,7 +132,7 @@ Query Definition 已声明 `timeoutMillis`。查询执行预算已从 `QueryExec
 - **Query Definition MySQL 查询仍未形成完整的端到端硬超时**：Resolver/Repository 已接收 Deadline。Repository 在借连接前按 Hikari `connection-timeout` 预留完整连接等待上限（默认 1 秒）和至少一秒 JDBC 查询预算；不足时拒绝启动连接获取。连接取得并创建 Statement 后，再按实际剩余整秒数设置 query timeout。但这只是保守准入，不能动态缩短 Hikari 等待；Statement 创建开销仍可能进一步消耗预算，且 JDBC 驱动超时不等于服务端执行停止或连接已安全回收。
 - Data Service `application.yml` 中的 Hikari `connection-timeout: 1000` 是连接池借出连接的最长等待配置，单位毫秒；它不是 SQL 执行超时。Repository 读取该配置并预留完整等待窗口，不修改连接池全局参数。
 - 仓库没有 Doris/JDBC PhysicalReader；没有配置 Doris JDBC 连接超时或 Statement 查询超时，没有调用 `Statement.cancel`，也没有服务端停止执行或连接安全回收的证据。
-- 执行超时尚未映射为 HTTP 504 和 `QUERY_EXECUTION_TIMEOUT`。
+- HTTP 504 和 `QUERY_EXECUTION_TIMEOUT` 已实现，并由 Definition JDBC、Published Snapshot HTTP、Dataset Read Contract HTTP 三条 HTTP Flow 测试覆盖；这些测试不证明底层请求已取消。
 - 同步请求校验、计划生成和其他同步阶段的阶段前后 Deadline 检查，不等于阶段内可中断；需要按实际阻塞风险决定是否需要原生限时。
 - 独立的数据集读取解析 API 不在 QueryExecution 入口预算之内。
 - 本 ADR 不授权连接旧生产 Doris，也不代表 Doris Reader 已具备开发或验证条件。
@@ -152,8 +152,8 @@ Query Definition 已声明 `timeoutMillis`。查询执行预算已从 `QueryExec
 - 实现提交：`29110f7677caba42dfc2a9f75d9f401b63795e4f`（`feat(data-service): map query execution timeout to HTTP 504`）。
 - Controller 将统一的 `QueryExecutionTimeoutException` 映射为 HTTP 504，错误码为 `QUERY_EXECUTION_TIMEOUT`；响应不暴露底层异常信息，也不声称底层查询已取消。
 - GitHub Actions：[#621](https://github.com/david606/data-platform/actions/runs/48991527578)，Job `verify` 结果为 success；Compose、Maven Reactor、服务健康、Nacos 注册/注销及 Task Control → Worker Runtime 集成链路通过。
-- Controller 单元测试覆盖 504 状态码和错误码。后续 HTTP Flow 测试通过真实 `QueryExecutionService`，让 Query Definition Repository 超时异常经过 Service 归一化，再验证 Controller 返回 504；Publication/Contract HTTP 超时路径仍需对应的 HTTP Flow 覆盖。
-- 上述 CI 与 Mock/HTTP Flow 测试不证明底层 HTTP/JDBC 请求在超时响应时已停止，也不证明 Doris 查询取消或连接安全回收。
+- HTTP Flow 测试通过真实 `QueryExecutionService` 和真实 Publication/Contract 客户端，分别覆盖 Published Snapshot 请求超时、Snapshot 成功后 Contract 请求超时，验证两条路径均归一化为 504。测试传输端口以确定性替身注入 `ResourceAccessException` / `HttpTimeoutException` 原因链；另验证连接拒绝类非超时异常不会被错误归类为执行超时。
+- 该替身测试验证客户端、服务和 Controller 之间的异常映射，不验证 JDK 网络栈的真实连接/读取超时行为，也不证明底层 HTTP 请求已取消；更不证明 Doris 查询取消或连接安全回收。
 
 ## 7. 批准与后续工作
 
