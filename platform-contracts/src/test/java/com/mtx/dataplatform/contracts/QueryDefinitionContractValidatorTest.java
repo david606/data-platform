@@ -23,6 +23,30 @@ class QueryDefinitionContractValidatorTest {
     }
 
     @Test
+    void shouldAllowTemplateCatalogToExceedPerRequestSelectionLimits() {
+        DatasetReadContract contract = contract();
+        QueryDefinition definition = new QueryDefinition(
+                "orders.search", "v1", contract.identity(), "orders",
+                List.of("field.order-id"),
+                List.of(new QueryDefinition.ParameterDefinition("orderId", FieldDefinition.LogicalType.STRING,
+                        true, 64, null)),
+                List.of(
+                        new QueryDefinition.FilterTemplate("by-order-equals", "field.order-id",
+                                QueryCapability.FilterOperator.EQUALS, "orderId"),
+                        new QueryDefinition.FilterTemplate("by-order-prefix", "field.order-id",
+                                QueryCapability.FilterOperator.EQUALS, "orderId")),
+                List.of(
+                        new QueryDefinition.SortTemplate("by-order-asc", "field.order-id",
+                                QueryDefinition.SortDirection.ASC),
+                        new QueryDefinition.SortTemplate("by-order-desc", "field.order-id",
+                                QueryDefinition.SortDirection.DESC)),
+                new QueryDefinition.PagePolicy(20, 100),
+                new QueryDefinition.ExecutionLimits(1000, 3000, 1, 1));
+
+        assertThatCode(() -> validator.validate(definition, contract)).doesNotThrowAnyException();
+    }
+
+    @Test
     void shouldRejectProjectionOfNonProjectableField() {
         DatasetReadContract contract = contract();
         QueryDefinition definition = new QueryDefinition(

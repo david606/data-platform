@@ -56,12 +56,6 @@ public record QueryDefinition(
                         + filter.parameterName());
             }
         }
-        if (filterTemplates.size() > executionLimits.maxFilterCount()) {
-            throw new IllegalArgumentException("filter template count exceeds execution limit");
-        }
-        if (sortTemplates.size() > executionLimits.maxSortCount()) {
-            throw new IllegalArgumentException("sort template count exceeds execution limit");
-        }
     }
 
     public record ParameterDefinition(
