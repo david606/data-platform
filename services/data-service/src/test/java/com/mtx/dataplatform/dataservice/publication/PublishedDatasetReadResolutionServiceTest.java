@@ -50,6 +50,32 @@ class PublishedDatasetReadResolutionServiceTest {
     }
 
     @Test
+    void shouldValidateEveryManifestMemberWhenLogicalObjectHasMultiplePhysicalMembers() {
+        var contract = contract("orders", "orders-read", "v1", "schema-v1", SCHEMA_DIGEST);
+        var snapshot = snapshotWithMembers(contract.identity().contractDigest(), List.of(
+                member("part-1", SCHEMA_DIGEST),
+                member("part-2", SCHEMA_DIGEST)
+        ));
+        var service = service(snapshot, contract);
+
+        assertThat(service.resolveContext("orders").snapshot().members()).hasSize(2);
+    }
+
+    @Test
+    void shouldFailClosedWhenAnyManifestMemberHasDifferentSchemaDigest() {
+        var contract = contract("orders", "orders-read", "v1", "schema-v1", SCHEMA_DIGEST);
+        var snapshot = snapshotWithMembers(contract.identity().contractDigest(), List.of(
+                member("part-1", SCHEMA_DIGEST),
+                member("part-2", "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd")
+        ));
+        var service = service(snapshot, contract);
+
+        assertThatThrownBy(() -> service.resolveContext("orders"))
+                .isInstanceOf(PublishedDatasetReadResolutionService.ContractBindingException.class)
+                .hasMessageContaining("schema digest");
+    }
+
+    @Test
     void shouldNotResolveContractWhenDatasetIsNotPublished() {
         var publishedClient = mock(PlatformManagementPublishedDatasetClient.class);
         var contractClient = mock(PlatformManagementDatasetReadContractClient.class);
@@ -128,6 +154,17 @@ class PublishedDatasetReadResolutionServiceTest {
         when(publishedClient.findPublished("orders")).thenReturn(Optional.of(snapshot));
         when(contractClient.resolveExact(contract.identity())).thenReturn(contract);
         return new PublishedDatasetReadResolutionService(publishedClient, contractClient);
+    }
+
+    private PublishedDatasetSnapshot snapshotWithMembers(String digest, List<PublishedDatasetSnapshot.Member> members) {
+        return new PublishedDatasetSnapshot("orders", "version-1", "v1", "publication-1", "PUBLISH",
+                1L, "manifest-1", MANIFEST_DIGEST, "1", 1L, "schema-v1", "orders-read", "v1",
+                digest, members.size(), LocalDateTime.parse("2026-12-11T10:00:00"), members);
+    }
+
+    private PublishedDatasetSnapshot.Member member(String objectKey, String schemaDigest) {
+        return new PublishedDatasetSnapshot.Member(objectKey, "orders", "TABLE",
+                "doris://warehouse/orders_" + objectKey, "object-v1", schemaDigest, null, 10L, 100L);
     }
 
     private PublishedDatasetSnapshot snapshot(

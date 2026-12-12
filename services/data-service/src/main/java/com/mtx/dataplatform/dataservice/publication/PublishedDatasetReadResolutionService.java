@@ -10,7 +10,6 @@ import org.springframework.stereotype.Service;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
@@ -69,8 +68,10 @@ public class PublishedDatasetReadResolutionService {
     }
 
     private void verifyManifestBindings(PublishedDatasetSnapshot snapshot, DatasetReadContract contract) {
-        Map<String, PublishedDatasetSnapshot.Member> manifestMembers = snapshot.members().stream()
-                .collect(Collectors.toMap(PublishedDatasetSnapshot.Member::logicalObjectId, Function.identity()));
+        // One logical object may be represented by multiple physical members (for example, partitions).
+        // Validate every member rather than collapsing the manifest to a single row per logical object.
+        Map<String, java.util.List<PublishedDatasetSnapshot.Member>> manifestMembers = snapshot.members().stream()
+                .collect(Collectors.groupingBy(PublishedDatasetSnapshot.Member::logicalObjectId));
         Map<String, LogicalObjectDefinition> contractObjects = contract.logicalObjects().stream()
                 .collect(Collectors.toMap(LogicalObjectDefinition::logicalObjectId, Function.identity()));
 
@@ -80,12 +81,13 @@ public class PublishedDatasetReadResolutionService {
         }
 
         for (Map.Entry<String, LogicalObjectDefinition> entry : contractObjects.entrySet()) {
-            PublishedDatasetSnapshot.Member member = manifestMembers.get(entry.getKey());
             String expectedSchemaDigest = entry.getValue().physicalMapping().schemaDigest();
-            if (!expectedSchemaDigest.equals(member.schemaDigest())) {
-                throw new ContractBindingException(
-                        "Published Manifest schema digest does not match the Dataset Read Contract for logical object: "
-                                + entry.getKey());
+            for (PublishedDatasetSnapshot.Member member : manifestMembers.get(entry.getKey())) {
+                if (!expectedSchemaDigest.equals(member.schemaDigest())) {
+                    throw new ContractBindingException(
+                            "Published Manifest schema digest does not match the Dataset Read Contract for logical object: "
+                                    + entry.getKey());
+                }
             }
         }
     }
