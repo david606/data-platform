@@ -1,110 +1,153 @@
 # ADR-0007：查询执行超时与取消边界
 
-- **状态**：Proposed（待评审批准）
+- **状态**：Proposed（第 2 轮审查后仍待批准）
 - **日期**：2026-12-12
-- **决策范围**：Data Service 查询执行预算、物理读取超时、取消语义、超时错误映射与资源隔离
-- **相关实现**：QueryDefinition.ExecutionLimits.timeoutMillis、QueryExecutionService、PhysicalReader
+- **决策范围**：Data Service 查询执行预算、前置解析限时、物理读取超时、取消语义、超时错误映射与资源隔离
+- **相关实现**：QueryDefinition.ExecutionLimits.timeoutMillis、QueryExecutionDeadline、QueryExecutionService、PhysicalReader
 - **相关决策**：[ADR-0001：首期服务间 HTTP 客户端选型](ADR-0001-http-client-selection.md)
 
 ## 1. 背景
 
-Query Definition 已声明 timeoutMillis。执行预算已进入 Publication HTTP 客户端和 PhysicalReader SPI；JDBC 驱动超时、查询取消和 HTTP 504 仍未完成。仅使用 Future 超时或线程中断包装同步 Reader，不能证明底层 JDBC/HTTP/存储请求已经停止；调用方收到超时响应时，后台工作仍可能占用连接、线程和存储资源。
+Query Definition 已声明 `timeoutMillis`。查询执行预算已从 `QueryExecutionService.execute` 入口创建，并传入 Publication/Contract HTTP 客户端和 PhysicalReader SPI；但预算传递不等于所有同步阶段都能被硬性终止。
 
-在引入真实存储 Reader 前，需要明确超时预算与底层取消责任，避免把“HTTP 已返回超时”误认为“查询已停止”。
+当前仍有以下实现缺口：
+
+- Query Definition 精确解析通过 Data Service 的 `JdbcTemplate` 读取 MySQL，但 Deadline 尚未传入 Resolver/Repository，查询语句也没有基于剩余预算设置 JDBC query timeout。
+- Hikari `connection-timeout` 只约束从连接池获取连接的等待，不等于 SQL 执行超时。
+- 当前仓库没有 Doris/JDBC PhysicalReader，无法证明真实物理查询的驱动超时、取消确认或连接安全回收。
+- 执行超时尚未映射为 HTTP 504 和 `QUERY_EXECUTION_TIMEOUT`。
+
+仅使用 Future 超时或线程中断包装同步 Reader，不能证明底层 JDBC/HTTP/存储请求已经停止；调用方收到超时响应时，后台工作仍可能占用连接、线程和存储资源。
+
+本 ADR 需要明确统一预算、各阶段的原生超时责任、取消与资源回收责任，以及对外错误语义。当前实现状态与设计目标必须分开描述。
 
 ## 2. 决策问题
 
-1. timeoutMillis 从查询请求的哪个阶段开始计时？
-2. Query Definition 尚未解析、无法读取其 timeoutMillis 时，如何限制前置解析阶段？
-3. Publication/Contract 解析、Query Definition 解析、计划生成和物理读取是否共用同一预算？
-4. Data Service 如何把剩余预算传递给物理 Reader？
+1. `timeoutMillis` 从查询请求的哪个阶段开始计时？
+2. Query Definition 尚未解析、无法读取其 `timeoutMillis` 时，如何限制前置解析阶段？
+3. Publication/Contract 解析、Query Definition 解析、请求校验、计划生成和物理读取是否共用同一预算？
+4. 如何将剩余预算传递到各阶段的原生客户端，而不是只在阶段前后检查？
 5. 超时后如何确认底层查询已取消，避免后台任务和连接泄漏？
 6. 如何区分超时、客户端断开、适配器故障与普通查询失败？
+7. 对不支持可靠超时/取消的依赖或 Reader，如何限制其生产准入？
 
 ## 3. 提议决策
 
 ### 3.1 单调时钟、前置保护上限与统一执行预算
 
-- 每次 QueryExecutionService.execute 入口处立即记录单调时钟起点；不得使用系统墙上时钟计算耗时或判断截止时间。
-- **Query Definition 解析前存在一个必要的配置前置保护上限**：因为 timeoutMillis 存储在 Query Definition 内，在解析完成前服务无法读取该值。Data Service 必须提供正数的服务级最大请求时长配置，并在 Publication/Contract 解析和 Query Definition 解析期间使用该上限限制可阻塞操作。该配置尚未实现，不能假定当前服务已经具备此保护。
-- Query Definition 精确解析成功后，以 execute 入口记录的单调时钟起点为基准，计算 definitionDeadline = start + timeoutMillis。不得从 Query Definition 解析完成时重新开始完整的 timeoutMillis。
-- 本次查询的有效截止时间为服务级前置保护截止时间与 definitionDeadline 中较早者。由此，Query Definition timeoutMillis 覆盖从 execute 入口开始的整个同步查询流程，而服务级配置同时限制尚未解析 Definition 时的前置阶段。
-- 同一有效截止时间覆盖 Published Snapshot/Contract 解析、Query Definition 解析、请求校验、逻辑计划生成和物理读取，禁止每个阶段重新获得完整超时时间。
-- Query Definition 解析成功后应立即检查以入口时刻为基准计算出的截止时间；若前置解析已耗尽该预算，不得继续校验、计划或物理读取。
+- 每次 `QueryExecutionService.execute` 入口处立即记录单调时钟起点；不得使用系统墙上时钟计算耗时或判断截止时间。
+- Data Service 必须配置正数的服务级最大请求时长，作为 Query Definition 尚未解析时的前置预算上限。当前配置为 `platform.data-service.query-execution.max-request-duration`，默认 30 秒，允许范围 1 秒至 120 秒。
+- Query Definition 精确解析成功后，以 execute 入口记录的单调时钟起点为基准，计算 Definition timeout 对应的有效预算；不得从 Definition 解析完成时重新开始完整的 `timeoutMillis`。
+- 本次查询的有效预算不得超过服务级前置上限与 Definition `timeoutMillis` 中较短者。同一预算概念覆盖 Published Snapshot/Contract 解析、Query Definition 解析、请求校验、逻辑计划生成和物理读取，禁止每个阶段重新获得完整超时时间。
 - 在进入每个可阻塞阶段前计算剩余预算；预算耗尽后不得启动后续阶段。
-- 依赖客户端（HTTP、JDBC、Doris 等）必须将剩余预算转换为其原生请求/语句超时。仅在外层等待线程上设置超时不构成底层超时实现。
+- **阶段前后检查不等于阶段内硬超时**：每个可能阻塞的 HTTP、JDBC 或物理存储调用，必须把剩余预算转换为该客户端/驱动支持的原生超时。若当前阶段尚未实现原生超时，服务只能在调用返回后发现预算已耗尽，不能声称调用已在预算内终止。
+- Query Definition Repository 读取必须纳入上述约束。后续实现应将剩余预算传入 Resolver/Repository，并为 JDBC Statement 设置不超过剩余预算的查询超时；连接池获取连接的等待时间与 SQL 执行时间必须分别治理。
 - 所有剩余时间计算应避免溢出，并明确纳秒精度与毫秒配置之间的向下取整规则；剩余预算不足一个驱动可表达的时间单位时，不得将其向上取整成更长预算。
+- Definition timeout 在解析成功后按入口时刻收紧预算；如果解析耗时已经耗尽有效预算，不得继续校验、计划或物理读取。
 
 ### 3.2 Reader 截止时间契约
 
-- 后续演进 PhysicalReader SPI，使每次读取能够获得不可变的执行截止时间/剩余预算上下文。
-- Reader 必须在提交物理请求前检查预算，并将剩余时间设置到驱动或服务端支持的超时参数。
-- Reader 必须在执行期间响应截止时间，使用底层驱动提供的取消能力终止查询，并在返回前完成必要的取消确认与资源回收。
-- 不支持可靠超时/取消的 Reader 不得注册为生产可用适配器；不得通过通用线程池包装将其标记为具备超时保障。
-- Reader 返回后，Data Service 仍须再次检查截止时间，拒绝已经超过预算的迟到结果。
+- `PhysicalReader.read` 接收逻辑计划和从 execute 入口创建、经 Definition timeout 收紧后的 `QueryExecutionDeadline`。Reader 不得重新创建预算或重开完整时长。
+- Reader 必须在创建连接或提交物理请求前检查预算；预算耗尽时不得访问存储。
+- Reader 必须把剩余预算设置到驱动或服务端支持的原生超时参数，并在执行期间使用底层驱动提供的取消能力响应截止时间。
+- Reader 必须在返回前处理取消结果并完成必要的资源回收。
+- 不支持可靠超时/取消的 Reader 不得注册为生产可用适配器；不得通过通用线程池包装、`Future.cancel(true)` 或线程中断将其标记为具备超时保障。
+- Reader 返回后，Data Service 仍须再次检查 Deadline，拒绝已经超过预算的迟到结果。
+- Deadline 已传递、驱动超时已设置、取消 API 已调用、取消已确认、服务端执行已停止、连接已安全回收是不同证据等级，不得互相替代。
 
 ### 3.3 取消与资源回收
 
 - 超时取消由具体 Reader/驱动适配器负责执行；Data Service 负责传递截止时间、识别超时并执行统一错误映射。
 - 适配器必须定义取消成功、取消失败和取消结果未知的行为。取消结果未知时，不得将连接立即归还可复用连接池；应按驱动能力隔离或废弃相关连接，并记录不含凭据和敏感 SQL 参数的诊断信息。
-- 不允许把 Thread.interrupt()、Future.cancel(true) 或 HTTP 请求返回 504 单独视为底层查询已停止的证据。
+- 不允许把 `Thread.interrupt()`、`Future.cancel(true)` 或 HTTP 请求返回 504 单独视为底层查询已停止的证据。
 - 客户端断开连接可触发取消请求，但取消确认仍由 Reader 负责；客户端断开与执行超时应保持不同的内部原因码。
+- 取消状态未知时可以向调用方返回超时，但必须记录取消状态未知并执行资源隔离；不得声称物理执行已停止。
 
 ### 3.4 API 错误语义
 
-- 执行预算耗尽映射为 HTTP 504，错误码 QUERY_EXECUTION_TIMEOUT。
+- 执行预算耗尽映射为 HTTP 504，错误码 `QUERY_EXECUTION_TIMEOUT`。
 - 客户端取消/断开不应伪装成服务端超时；内部记录独立取消原因，具体 HTTP 响应遵循 Web 容器连接生命周期。
-- 适配器无法确认取消时，仍可向调用方返回超时，但必须记录取消状态未知并执行资源隔离；不得声称物理执行已停止。
 - 超时不触发 Data Service 自动重试。查询是否可安全重试由调用方基于请求幂等性和业务语义决定。
+- HTTP 504 只表示服务端未能在约定预算内完成请求，不代表底层查询已停止；底层取消状态必须独立记录。
 
 ### 3.5 与 POC 的关系
 
-- 当前 Mock Reader 可用于验证截止时间传递、预算耗尽和错误映射，但 Mock 测试不能证明 Doris/JDBC 的真实取消能力。
+- Mock Reader 可用于验证 Deadline 传递、预算耗尽、迟到结果拒绝和 API 错误映射，但 Mock 测试不能证明 JDBC/Doris 的真实超时或取消能力。
 - Doris Reader 开发前，必须在隔离 Doris 环境验证服务端语句超时、取消确认、连接池回收、超时后资源释放及并发压力下的隔离效果。
 - Doris POC Gate 0 未通过前，不连接旧生产 Doris，不执行真实 Doris 查询验证。
+- 真实 Doris/JDBC 验证必须记录驱动与服务端版本、超时配置、取消调用结果、服务端停止执行证据、连接处置结果；不得只以客户端收到超时异常作为验收结论。
 
-## 4. 不在本 ADR 冻结的事项
+## 4. 尚待明确的设计与准入问题
 
-- Doris JDBC Driver 的具体取消 API、超时参数和版本兼容性。
-- 物理读取的最大并发数、队列等待时间和全局资源配额；应由独立资源治理设计确定。
-- 客户端断开时各 Web 容器和代理的具体回调行为。
-- 取消失败后的连接池具体处置参数和熔断阈值。
-- 是否增加独立的查询执行状态持久化；首期同步 API 不因此自动引入异步任务模型。
+以下问题尚未形成足以冻结的完整决策，因此本 ADR 当前保持 Proposed：
 
-## 5. 验收条件
+1. **Query Definition MySQL 查询的原生超时实现**：需要明确 Deadline 如何从 Service 传到 Resolver/Repository、如何将剩余预算设置到 JDBC Statement，以及超时异常如何归类。当前只有阶段前后检查，尚无 SQL 执行超时。
+2. **取消未知时的连接处置契约**：原则上不得立即复用连接，但具体 JDBC 驱动、连接池及 Doris 行为需要隔离 POC 证据支持。
+3. **真实 Reader 的生产准入证据**：必须定义哪些驱动能力和验证证据足以证明超时、取消与连接回收可靠，不能仅凭 SPI 接收 Deadline 放行。
+4. **客户端断开取消**：需结合 Web 容器生命周期确定可用回调与取消触发边界；不得与执行超时混为一类。
 
-1. 同一次查询的各阶段共享一个以 execute 入口为起点的单调时钟截止时间，不得重置预算。
-2. Query Definition 解析前，服务级最大请求时长能够限制 Publication/Contract 与 Definition 解析阶段。
-3. Query Definition 解析后，Definition timeoutMillis 以 execute 入口时刻为基准计算；若此时预算已耗尽，不再启动后续阶段。
-4. 任一阶段开始前预算已耗尽时，不再启动下一阶段。
-5. Reader 能收到剩余预算，并将其传递到真实驱动/服务端。
-6. 真实适配器超时后能够取消底层查询，并验证取消确认和连接资源处置。
-7. Reader 迟到返回时，Data Service 不向调用方返回成功结果。
-8. API 对执行超时返回 HTTP 504 和 QUERY_EXECUTION_TIMEOUT。
-9. 超时不会自动重试，也不会把取消未知误记为取消成功。
-10. Mock 测试与真实 Doris 验证的证据边界明确区分。
+以下具体事项不在本 ADR 冻结：Doris JDBC Driver 的具体取消 API、驱动版本兼容矩阵、最大物理读取并发数、队列等待时间、全局资源配额、取消失败后的连接池参数与熔断阈值，以及是否引入独立查询执行状态持久化。
 
-## 6. 当前实现状态与前置工作
+## 5. 验收条件与当前状态
 
-本 ADR 仍为待评审提议。截至 2026-12-12，执行预算已贯通 Publication HTTP 客户端和 PhysicalReader SPI。这不表示查询超时与取消能力已经完成。
+| # | 验收条件 | 当前状态 | 证据边界 / 后续要求 |
+|---|---|---|---|
+| 1 | 同一次查询使用以 execute 入口为起点的单调时钟预算，不重置预算 | 部分完成 | Service 创建入口 Deadline；Publication/Contract HTTP 和 Reader 接收预算。Definition Repository 尚未接收 Deadline，不能证明该 JDBC 调用在执行期间受预算约束。 |
+| 2 | Definition 解析前的服务级上限能限制前置阻塞操作 | 部分完成 | 配置默认 30 秒、范围 1～120 秒；Publication/Contract HTTP 按剩余预算设置传输超时。Definition MySQL 查询只有阶段前后检查，尚无 Statement query timeout。 |
+| 3 | Definition timeout 从 execute 入口时刻起算，解析后收紧预算 | 已完成（代码/测试范围） | `withMaximumDuration` 保留入口时刻；预算耗尽时后续阶段不应继续。 |
+| 4 | 阶段开始前预算耗尽时，不再启动下一阶段 | 部分完成 | Service 在主要阶段边界检查预算；同步阶段内部尚未实现的原生超时不能被阶段边界检查中断。 |
+| 5 | Reader 收到收紧后的 Deadline，并传递到真实驱动/服务端 | 部分完成 | PhysicalReader SPI 已接收 Deadline，Mock Reader 在读取前检查。仓库没有真实 Doris/JDBC Reader，驱动/服务端传递待验证。 |
+| 6 | 真实适配器超时后取消底层查询，并验证取消确认和连接资源处置 | 未完成 / 待真实 Doris POC 验证 | 当前没有 Doris/JDBC Reader；没有 Statement query timeout、Statement.cancel、取消确认或连接安全回收证据。 |
+| 7 | Reader 迟到返回时，Data Service 不返回成功结果 | 已完成（代码/测试范围） | Reader 返回后 Service 再次检查 Deadline；Mock/确定性测试不能证明底层任务已经停止。 |
+| 8 | API 执行超时返回 HTTP 504 和 QUERY_EXECUTION_TIMEOUT | 未完成 | QueryExecutionController 尚无该超时异常映射。 |
+| 9 | 超时不自动重试，取消未知不误记为取消成功 | 部分完成 / 待验证 | ADR 已规定语义；真实适配器的取消状态记录、资源隔离及无自动重试行为仍需测试。 |
+| 10 | Mock 测试与真实 Doris 验证的证据边界明确 | 已完成（文档约束） | 本 ADR 明确区分 Deadline 传递、驱动超时、取消调用、取消确认、服务端停止和连接回收；真实 Doris 证据仍待 POC。 |
 
-已落地的部分：
+状态说明：
+- **已完成（代码/测试范围）**仅表示当前代码和对应自动化测试覆盖了所述边界，不代表生产级端到端能力完成。
+- **部分完成**表示存在代码实现，但仍有关键阶段或真实驱动能力未覆盖。
+- **待真实 Doris POC 验证**必须在隔离环境完成，不得使用旧生产 Doris。
+- 本表状态随代码与测试证据变化更新；不得仅因文档要求已写明而把实现验收标为完成。
 
-- 服务级前置保护上限由 `QueryExecutionTimeoutProperties` 提供，配置键为 `platform.data-service.query-execution.max-request-duration`，默认 30 秒，合法范围 1 秒到 120 秒。`application.yml` 当前没有覆盖该默认值。
-- `QueryExecutionService.execute` 在入口用单调时钟创建 `QueryExecutionDeadline`。Query Definition 解析成功后用 `withMaximumDuration` 按入口时刻收紧，不从解析完成时重新计算完整 `timeoutMillis`。
-- 该入口 Deadline 的同一个实例传入 `PublishedDatasetReadResolutionService`，再传入 Publication 与 Contract 两个 HTTP 客户端。两次请求都在发起前重新读取剩余纳秒；剩余为零时不发起该次 HTTP。
-- 生产传输使用 JDK `HttpClient.Builder.connectTimeout` 和 Spring Framework 7.0.1 `JdkClientHttpRequestFactory.setReadTimeout`。两者都设置为该次请求开始时的剩余 `Duration`，不使用固定超时，也不把剩余预算向上取整。
-- 原因链中的 `HttpTimeoutException`（含 `HttpConnectTimeoutException`）归类为 `QueryExecutionTimeoutException`。连接拒绝、DNS 失败和 HTTP 状态错误保持原异常。HTTP 404 的既有业务语义保持不变。
-- 测试注入的 `RestClient` 继续绑定 `MockRestServiceServer`，动态 JDK 请求工厂只走生产传输路径。
-- `PhysicalReader.read` 接收逻辑计划和经 `withMaximumDuration` 收紧后的同一份 `QueryExecutionDeadline`。`QueryExecutionService` 在 Reader 调用处不再 `start` 新预算。Reader 返回后服务仍检查这份 Deadline，拒绝迟到结果。
-- `MockPhysicalReader` 在读取合成行之前检查剩余预算；耗尽时抛出 `QueryExecutionTimeoutException`，不继续按 locator 取测试数据。locator 只定位合成行，不选择连接或凭据。`PhysicalReaderRegistry` 仍只按存储引擎和 Storage Profile 标识路由。
+## 6. 当前实现状态与证据
 
-尚未落地，不能据此宣称超时机制已经完成：
+截至 2026-12-12，当前代码实现情况如下。
 
-- Spring 7.0.1 的 `JdkClientHttpRequestFactory` 在内部结束读取等待。本实现没有再包一层 Future、定时器或线程中断。请求结束后关闭本次 `HttpClient` 只释放为该次预算创建的客户端，不作为底层 HTTP 请求已被取消的证据。
-- 仓库没有 Doris/JDBC Reader。Deadline 已传到 Reader，只能证明 SPI 收到预算；没有配置 JDBC 连接超时或 Statement 查询超时，没有调用 `Statement.cancel`，也没有验证服务端停止执行或连接归还连接池。
-- 执行超时尚未映射为 HTTP 504 和 `QUERY_EXECUTION_TIMEOUT`。该映射留待后续独立任务。
+### 6.1 已实现
+
+- 服务级预算配置由 `QueryExecutionTimeoutProperties` 提供，配置键为 `platform.data-service.query-execution.max-request-duration`，默认 30 秒，合法范围 1 秒到 120 秒。Data Service 的 `application.yml` 未覆盖该默认值。
+- `QueryExecutionService.execute` 在入口使用单调时钟创建 `QueryExecutionDeadline`。Query Definition 解析成功后使用 `withMaximumDuration` 按入口时刻收紧预算，不从解析完成时重新开始完整 `timeoutMillis`。
+- Publication Snapshot 与 Contract 解析共用入口 Deadline。两次 HTTP 请求分别在发起前读取剩余预算；预算耗尽时不发起对应请求。
+- Publication/Contract 生产 HTTP 传输使用 JDK `HttpClient.Builder.connectTimeout` 和 Spring Framework 7.0.1 `JdkClientHttpRequestFactory.setReadTimeout`，按请求开始时的剩余预算设置超时。
+- 原因链中的 `HttpTimeoutException`（包括 `HttpConnectTimeoutException`）归类为 `QueryExecutionTimeoutException`；连接拒绝、DNS 失败和 HTTP 状态错误保持原异常。HTTP 404 的既有业务语义保持不变。
+- 测试注入的 `RestClient` 继续绑定 `MockRestServiceServer`；动态 JDK 请求工厂用于生产传输路径。
+- `PhysicalReader.read` 接收逻辑计划和经 Definition timeout 收紧后的 Deadline。Service 不在 Reader 调用处重新创建预算。
+- `MockPhysicalReader` 在读取合成行之前检查预算；耗尽时抛出 `QueryExecutionTimeoutException`，不继续按 locator 取测试数据。locator 只定位合成数据，不选择连接或凭据。
+- Reader 返回后 Service 再次检查 Deadline，拒绝迟到结果。Reader Registry 仍只按存储引擎和 Storage Profile 标识路由。
+
+### 6.2 尚未实现或尚无证据
+
+- **Query Definition MySQL 查询未受原生执行超时约束**：`QueryDefinitionResolver.resolveExact` 没有接收 Deadline；Repository 使用 `JdbcTemplate.queryForObject` 读取 Definition，没有基于剩余预算设置 Statement query timeout。Service 只能在调用前后检查 Deadline，无法证明正在执行的 SQL 会在预算耗尽时终止。
+- Data Service `application.yml` 中的 Hikari `connection-timeout: 5000` 仅限制连接池获取连接的等待，不是 SQL 执行超时，也不能弥补上述缺口。
+- 仓库没有 Doris/JDBC PhysicalReader；没有配置 Doris JDBC 连接超时或 Statement 查询超时，没有调用 `Statement.cancel`，也没有服务端停止执行或连接安全回收的证据。
+- 执行超时尚未映射为 HTTP 504 和 `QUERY_EXECUTION_TIMEOUT`。
+- 同步请求校验、计划生成和其他同步阶段的阶段前后 Deadline 检查，不等于阶段内可中断；需要按实际阻塞风险决定是否需要原生限时。
 - 独立的数据集读取解析 API 不在 QueryExecution 入口预算之内。
-- Doris / JDBC 的语句超时、取消确认、连接回收和资源隔离尚未验证。
+- 本 ADR 不授权连接旧生产 Doris，也不代表 Doris Reader 已具备开发或验证条件。
 
-本 ADR 不授权连接旧生产 Doris，也不代表 Doris Reader 已具备开发或验证条件。
+## 7. 批准与后续工作
+
+本 ADR 当前保持 **Proposed**。第 2 轮审查确认了统一预算、Reader 责任、取消证据分级和 API 错误语义的目标方向，但 Query Definition JDBC 查询的原生限时与取消未知时的资源处置仍存在待明确的设计问题，尚不满足批准条件。
+
+批准前至少需要：
+1. 明确并评审 Query Definition Repository 的 Deadline 传递和 JDBC Statement 超时契约。
+2. 明确真实 Reader 的生产准入条件，以及取消未知时连接隔离/废弃的最低要求。
+3. 对客户端断开与服务端执行超时的责任边界形成可实施约定。
+
+后续实现顺序建议：
+1. 为 Query Definition Resolver/Repository 增加 Deadline 传递和 JDBC 查询超时，并以确定性测试验证。
+2. 单独实现 QueryExecutionController 的 HTTP 504 / `QUERY_EXECUTION_TIMEOUT` 映射。
+3. 在 Doris POC Gate 允许的隔离环境中开发并验证 Doris/JDBC Reader 的连接超时、语句超时、取消确认和连接回收。
+4. 完成端到端预算与资源释放验收后，再评审本 ADR 的批准状态。
+
+**在上述条件满足前，不得宣称查询超时与取消机制整体完成。**
