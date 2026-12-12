@@ -26,6 +26,7 @@ jobs:
       TASK_CONTROL_DB_PASSWORD: ci-task-control-db-password
       WORKER_RUNTIME_DB_PASSWORD: ci-worker-runtime-db-password
       PLATFORM_MANAGEMENT_DB_PASSWORD: ci-platform-management-db-password
+      DATA_SERVICE_DB_PASSWORD: ci-data-service-db-password
       KAFKA_CLUSTER_ID: 5L6g3nShT-eMCtK--X86sw
       # Single-broker CI values only; production topic topology remains environment-specific.
       TASK_EXECUTION_REQUEST_TOPIC_PARTITIONS: 3
@@ -107,6 +108,15 @@ jobs:
           exit 1
       - name: Verify idempotent Platform Management database provisioning
         run: docker compose exec -T mysql bash /opt/data-platform/mysql-upgrade/01-provision-platform-management.sh
+      - name: Provision Data Service databases for existing MySQL volumes
+        run: |
+          docker compose exec -T mysql bash /opt/data-platform/mysql-upgrade/02-provision-data-service.sh
+          docker compose exec -T mysql bash /opt/data-platform/mysql-upgrade/02-provision-data-service.sh
+          docker compose exec -T mysql bash -c '
+            set -euo pipefail
+            mysql --protocol=socket -udata_service_app --password="$DATA_SERVICE_DB_PASSWORD" -D data_service_db -e "SELECT 1" >/dev/null
+            mysql --protocol=socket -udata_service_test_app --password="$DATA_SERVICE_DB_PASSWORD" -D data_service_test_db -e "SELECT 1" >/dev/null
+          '
       - name: Start Kafka and provision Task Execution topics
         shell: bash
         run: |

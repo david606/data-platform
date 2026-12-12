@@ -172,6 +172,16 @@ services:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.service
       args: { MODULE_PATH: services/data-service, ARTIFACT_ID: data-service }
+    depends_on:
+      nacos:
+        condition: service_healthy
+      mysql:
+        condition: service_healthy
+    environment:
+      <<: *app-environment
+      DATA_SERVICE_DB_URL: "jdbc:mysql://mysql:3306/data_service_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8"
+      DATA_SERVICE_DB_USERNAME: data_service_app
+      DATA_SERVICE_DB_PASSWORD: ${DATA_SERVICE_DB_PASSWORD:?DATA_SERVICE_DB_PASSWORD is required}
     ports: ["127.0.0.1:8089:8089"]
 
 networks:
