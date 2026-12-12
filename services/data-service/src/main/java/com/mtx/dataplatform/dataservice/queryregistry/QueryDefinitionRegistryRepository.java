@@ -118,6 +118,74 @@ public class QueryDefinitionRegistryRepository {
         return findExact(FIND_EXACT_SQL, datasetId, queryId, queryVersion);
     }
 
+
+    /**
+     * Advances lifecycle state for one exact immutable version.
+     *
+     * <p>The row lock serializes competing transitions. The caller's revision is checked while
+     * holding that lock, so stale operators cannot overwrite a newer lifecycle decision.</p>
+     */
+    public StoredQueryDefinition transitionLifecycle(
+            String datasetId,
+            String queryId,
+            String queryVersion,
+            LifecycleStatus targetStatus,
+            long expectedStateRevision
+    ) {
+        requireText(datasetId, "datasetId");
+        requireText(queryId, "queryId");
+        requireText(queryVersion, "queryVersion");
+        Objects.requireNonNull(targetStatus, "targetStatus");
+        if (expectedStateRevision < 0) {
+            throw new IllegalArgumentException("expectedStateRevision must not be negative");
+        }
+
+        StoredQueryDefinition updated = transactionTemplate.execute(status -> {
+            StoredQueryDefinition current = findExact(LOCK_EXACT_SQL, datasetId, queryId, queryVersion)
+                    .orElseThrow(() -> new QueryDefinitionVersionNotFoundException(
+                            datasetId, queryId, queryVersion));
+            if (current.stateRevision() != expectedStateRevision) {
+                throw new LifecycleRevisionConflictException(
+                        expectedStateRevision, current.stateRevision());
+            }
+            if (!isAllowedTransition(current.status(), targetStatus)) {
+                throw new InvalidLifecycleTransitionException(current.status(), targetStatus);
+            }
+
+            // Only enum-approved column names reach SQL formatting; values remain bound parameters.
+            String timestampColumn = switch (targetStatus) {
+                case PUBLISHED -> "published_at";
+                case DEPRECATED -> "deprecated_at";
+                case RETIRED -> "retired_at";
+                case DRAFT -> throw new InvalidLifecycleTransitionException(current.status(), targetStatus);
+            };
+            String updateSql = """
+                    UPDATE query_definition_version
+                    SET status = ?, state_revision = state_revision + 1,
+                        updated_at = UTC_TIMESTAMP(6), %s = UTC_TIMESTAMP(6)
+                    WHERE dataset_id = ? AND query_id = ? AND query_version = ?
+                    """.formatted(timestampColumn);
+            int changed = jdbcTemplate.update(updateSql, targetStatus.name(),
+                    datasetId, queryId, queryVersion);
+            if (changed != 1) {
+                throw new IllegalStateException("Locked Query Definition version was not updated");
+            }
+            return findExact(FIND_EXACT_SQL, datasetId, queryId, queryVersion)
+                    .orElseThrow(() -> new IllegalStateException(
+                            "Query Definition version missing after lifecycle transition"));
+        });
+        if (updated == null) {
+            throw new IllegalStateException("Query Definition lifecycle transaction produced no result");
+        }
+        return updated;
+    }
+
+    private static boolean isAllowedTransition(LifecycleStatus current, LifecycleStatus target) {
+        return (current == LifecycleStatus.DRAFT && target == LifecycleStatus.PUBLISHED)
+                || (current == LifecycleStatus.PUBLISHED && target == LifecycleStatus.DEPRECATED)
+                || (current == LifecycleStatus.DEPRECATED && target == LifecycleStatus.RETIRED);
+    }
+
     private Optional<StoredQueryDefinition> findExact(
             String sql,
             String datasetId,
