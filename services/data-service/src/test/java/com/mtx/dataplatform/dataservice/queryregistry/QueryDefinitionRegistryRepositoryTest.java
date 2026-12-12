@@ -12,6 +12,10 @@ import org.springframework.test.context.ActiveProfiles;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -76,6 +80,91 @@ class QueryDefinitionRegistryRepositoryTest {
         assertThatThrownBy(() -> repository.findExact(" ", "orders.search", "v1"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("datasetId must not be blank");
+    }
+
+
+    @Test
+    void shouldAdvanceOnlyTheThreeAllowedLifecycleTransitionsAndIncrementRevision() {
+        String datasetId = "dataset." + UUID.randomUUID();
+        QueryDefinition definition = definition(datasetId, "v1", 100);
+        repository.register(definition);
+
+        var published = repository.transitionLifecycle(datasetId, definition.queryId(), "v1",
+                QueryDefinitionRegistryRepository.LifecycleStatus.PUBLISHED, 0);
+        assertThat(published.status()).isEqualTo(QueryDefinitionRegistryRepository.LifecycleStatus.PUBLISHED);
+        assertThat(published.stateRevision()).isEqualTo(1);
+        assertThat(published.publishedAt()).isNotNull();
+
+        var deprecated = repository.transitionLifecycle(datasetId, definition.queryId(), "v1",
+                QueryDefinitionRegistryRepository.LifecycleStatus.DEPRECATED, 1);
+        assertThat(deprecated.status()).isEqualTo(QueryDefinitionRegistryRepository.LifecycleStatus.DEPRECATED);
+        assertThat(deprecated.stateRevision()).isEqualTo(2);
+        assertThat(deprecated.deprecatedAt()).isNotNull();
+
+        var retired = repository.transitionLifecycle(datasetId, definition.queryId(), "v1",
+                QueryDefinitionRegistryRepository.LifecycleStatus.RETIRED, 2);
+        assertThat(retired.status()).isEqualTo(QueryDefinitionRegistryRepository.LifecycleStatus.RETIRED);
+        assertThat(retired.stateRevision()).isEqualTo(3);
+        assertThat(retired.retiredAt()).isNotNull();
+        assertThat(retired.canonicalContent()).isEqualTo(
+                new com.mtx.dataplatform.contracts.QueryDefinitionDigestCalculator().canonicalContent(definition));
+    }
+
+    @Test
+    void shouldRejectIllegalTransitionsAndStaleExpectedRevision() {
+        String datasetId = "dataset." + UUID.randomUUID();
+        QueryDefinition definition = definition(datasetId, "v1", 100);
+        repository.register(definition);
+
+        assertThatThrownBy(() -> repository.transitionLifecycle(datasetId, definition.queryId(), "v1",
+                QueryDefinitionRegistryRepository.LifecycleStatus.DEPRECATED, 0))
+                .isInstanceOf(QueryDefinitionRegistryRepository.InvalidLifecycleTransitionException.class);
+
+        repository.transitionLifecycle(datasetId, definition.queryId(), "v1",
+                QueryDefinitionRegistryRepository.LifecycleStatus.PUBLISHED, 0);
+        assertThatThrownBy(() -> repository.transitionLifecycle(datasetId, definition.queryId(), "v1",
+                QueryDefinitionRegistryRepository.LifecycleStatus.DEPRECATED, 0))
+                .isInstanceOf(QueryDefinitionRegistryRepository.LifecycleRevisionConflictException.class);
+
+        var stored = repository.findExact(datasetId, definition.queryId(), "v1").orElseThrow();
+        assertThat(stored.status()).isEqualTo(QueryDefinitionRegistryRepository.LifecycleStatus.PUBLISHED);
+        assertThat(stored.stateRevision()).isEqualTo(1);
+    }
+
+    @Test
+    void concurrentTransitionsWithSameExpectedRevisionMustHaveExactlyOneWinner() throws Exception {
+        String datasetId = "dataset." + UUID.randomUUID();
+        QueryDefinition definition = definition(datasetId, "v1", 100);
+        repository.register(definition);
+
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+            Future<Boolean> first = executor.submit(() -> attemptPublish(datasetId, definition, ready, start));
+            Future<Boolean> second = executor.submit(() -> attemptPublish(datasetId, definition, ready, start));
+            ready.await();
+            start.countDown();
+
+            assertThat(first.get()).isNotEqualTo(second.get());
+        }
+
+        var stored = repository.findExact(datasetId, definition.queryId(), "v1").orElseThrow();
+        assertThat(stored.status()).isEqualTo(QueryDefinitionRegistryRepository.LifecycleStatus.PUBLISHED);
+        assertThat(stored.stateRevision()).isEqualTo(1);
+    }
+
+    private boolean attemptPublish(
+            String datasetId, QueryDefinition definition, CountDownLatch ready, CountDownLatch start
+    ) throws InterruptedException {
+        ready.countDown();
+        start.await();
+        try {
+            repository.transitionLifecycle(datasetId, definition.queryId(), "v1",
+                    QueryDefinitionRegistryRepository.LifecycleStatus.PUBLISHED, 0);
+            return true;
+        } catch (QueryDefinitionRegistryRepository.LifecycleRevisionConflictException exception) {
+            return false;
+        }
     }
 
     private static QueryDefinition definition(String datasetId, String version, int maxPageSize) {

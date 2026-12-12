@@ -197,6 +197,25 @@ public class QueryDefinitionRegistryRepository {
     ) {
     }
 
+
+    public static class QueryDefinitionVersionNotFoundException extends RuntimeException {
+        public QueryDefinitionVersionNotFoundException(String datasetId, String queryId, String queryVersion) {
+            super("Query Definition version not found: " + datasetId + "/" + queryId + "/" + queryVersion);
+        }
+    }
+
+    public static class LifecycleRevisionConflictException extends RuntimeException {
+        public LifecycleRevisionConflictException(long expected, long actual) {
+            super("Query Definition lifecycle revision conflict: expected " + expected + " but was " + actual);
+        }
+    }
+
+    public static class InvalidLifecycleTransitionException extends RuntimeException {
+        public InvalidLifecycleTransitionException(LifecycleStatus current, LifecycleStatus target) {
+            super("Invalid Query Definition lifecycle transition: " + current + " -> " + target);
+        }
+    }
+
     public static class QueryDefinitionVersionConflictException extends RuntimeException {
         public QueryDefinitionVersionConflictException(String datasetId, String queryId, String queryVersion) {
             super("Query Definition version already exists with different content: "
