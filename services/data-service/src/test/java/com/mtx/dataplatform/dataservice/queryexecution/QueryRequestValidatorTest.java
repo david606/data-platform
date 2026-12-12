@@ -67,6 +67,22 @@ class QueryRequestValidatorTest {
 
 
     @Test
+    void shouldApplyMaxResultRowsIndependentlyOfPagePolicyMaximum() {
+        var base = definition();
+        var limited = new QueryDefinition(base.queryId(), base.queryVersion(), base.contractIdentity(),
+                base.logicalObjectId(), base.outputFieldIds(), base.parameters(), base.filterTemplates(),
+                base.sortTemplates(), base.pagePolicy(),
+                new QueryDefinition.ExecutionLimits(10, 3_000, 1, 1));
+
+        var result = validator.validate(limited, request(Map.of("orderId", "A"),
+                List.of(), List.of(), 1, 10));
+
+        assertThat(result.pageSize()).isEqualTo(10);
+        assertInvalid("INVALID_PAGE_SIZE", () -> validator.validate(limited,
+                request(Map.of("orderId", "A"), List.of(), List.of(), 1, 11)));
+    }
+
+    @Test
     void shouldAllowUnaryNullCheckFiltersWithoutParameterShapeGroupingFailure() {
         var base = definition();
         var withNullChecks = new QueryDefinition(base.queryId(), base.queryVersion(), base.contractIdentity(),
