@@ -21,6 +21,10 @@ platform:
   integrations:
     platform-management:
       base-url: ${PLATFORM_MANAGEMENT_BASE_URL:http://127.0.0.1:8083}
+  data-service:
+    # Empty by default: no physical storage adapter is enabled in this deployment.
+    # A configured profile must have exactly one matching RoutedPhysicalReader bean.
+    storage-profiles: []
 server:
   port: ${SERVER_PORT:8089}
 management:

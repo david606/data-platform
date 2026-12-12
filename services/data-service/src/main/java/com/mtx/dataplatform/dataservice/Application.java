@@ -1,7 +1,9 @@
 package com.mtx.dataplatform.dataservice;
 
+import com.mtx.dataplatform.dataservice.queryexecution.reader.StorageProfileProperties;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 
 /**
  * <pre>
@@ -10,6 +12,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
  * </pre>
  */
 @SpringBootApplication
+@EnableConfigurationProperties(StorageProfileProperties.class)
 public class Application {
     /**
      * <pre>
