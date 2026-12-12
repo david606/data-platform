@@ -1,0 +1,54 @@
+package com.mtx.dataplatform.dataservice.queryexecution;
+
+import java.time.Duration;
+import java.util.Objects;
+import java.util.function.LongSupplier;
+
+/**
+ * 基于单调时钟的不可变执行时长预算。
+ *
+ * <p>对象保存起始时刻和允许时长，而不是计算可能溢出的绝对截止时间；
+ * 通过单调时钟经过时长判断剩余预算，不受系统墙上时钟调整影响。</p>
+ */
+public final class QueryExecutionDeadline {
+
+    private final long startedAtNanos;
+    private final long budgetNanos;
+    private final LongSupplier nanoTime;
+
+    private QueryExecutionDeadline(Duration budget, LongSupplier nanoTime) {
+        Objects.requireNonNull(budget, "budget");
+        this.nanoTime = Objects.requireNonNull(nanoTime, "nanoTime");
+        if (budget.isZero() || budget.isNegative()) {
+            throw new IllegalArgumentException("budget must be positive");
+        }
+        this.startedAtNanos = nanoTime.getAsLong();
+        this.budgetNanos = budget.toNanos();
+    }
+
+    public static QueryExecutionDeadline start(Duration budget) {
+        return new QueryExecutionDeadline(budget, System::nanoTime);
+    }
+
+    static QueryExecutionDeadline start(Duration budget, LongSupplier nanoTime) {
+        return new QueryExecutionDeadline(budget, nanoTime);
+    }
+
+    /** 返回剩余纳秒；预算耗尽后固定返回零。 */
+    public long remainingNanos() {
+        long elapsed = nanoTime.getAsLong() - startedAtNanos;
+        if (elapsed <= 0) {
+            return budgetNanos;
+        }
+        return elapsed >= budgetNanos ? 0 : budgetNanos - elapsed;
+    }
+
+    /** 毫秒按向下取整，避免把不足一毫秒的预算扩大后交给下游。 */
+    public long remainingMillis() {
+        return remainingNanos() / 1_000_000L;
+    }
+
+    public boolean isExpired() {
+        return remainingNanos() == 0;
+    }
+}
