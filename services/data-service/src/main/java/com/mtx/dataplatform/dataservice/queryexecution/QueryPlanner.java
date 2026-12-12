@@ -10,8 +10,6 @@ import com.mtx.dataplatform.dataservice.publication.ResolvedDatasetReadContext;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.function.Function;
-import java.util.stream.Collectors;
 
 /**
  * Builds a storage-neutral logical plan from a validated request and one exact published read context.
@@ -54,10 +52,6 @@ public final class QueryPlanner {
                 .orElseThrow(() -> new IllegalArgumentException("query definition references an unknown logical object"));
 
         Map<String, String> physicalColumns = logicalObject.physicalMapping().fieldColumns();
-        Map<String, PublishedDatasetSnapshot.Member> membersByKey = readContext.snapshot().members().stream()
-                .filter(member -> member.logicalObjectId().equals(definition.logicalObjectId()))
-                .collect(Collectors.toMap(PublishedDatasetSnapshot.Member::objectKey, Function.identity()));
-
         List<PhysicalMember> members = readContext.snapshot().members().stream()
                 .filter(member -> member.logicalObjectId().equals(definition.logicalObjectId()))
                 .map(member -> new PhysicalMember(member.objectKey(), member.objectKind(), member.physicalLocator(),
@@ -150,7 +144,7 @@ public final class QueryPlanner {
             projections = List.copyOf(projections);
             filters = List.copyOf(filters);
             sorts = List.copyOf(sorts);
-            parameterValues = Map.copyOf(parameterValues);
+            parameterValues = QueryParameterValues.immutableCopy(parameterValues);
             if (pointerRevision < 1 || pageNumber < 1 || pageSize < 1 || members.isEmpty() || projections.isEmpty()) {
                 throw new IllegalArgumentException("logical query plan has invalid snapshot or paging bounds");
             }

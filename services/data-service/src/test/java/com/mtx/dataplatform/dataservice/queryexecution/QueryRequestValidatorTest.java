@@ -65,6 +65,56 @@ class QueryRequestValidatorTest {
                 request(Map.of("orderId", "A"), List.of(), List.of(), 1, 101)));
     }
 
+
+    @Test
+    void shouldRejectOneParameterUsedByBothInAndScalarFilters() {
+        var identity = new DatasetReadContractIdentity(
+                "dataset.orders", "orders-read", "contract-v1", "schema-v1", "a".repeat(64));
+        var definition = new QueryDefinition(
+                "orders.search", "v1", identity, "orders", List.of("field.order-id"),
+                List.of(new QueryDefinition.ParameterDefinition(
+                        "orderId", FieldDefinition.LogicalType.STRING, true, 10, 10)),
+                List.of(
+                        new QueryDefinition.FilterTemplate("by-order", "field.order-id",
+                                QueryCapability.FilterOperator.EQUALS, "orderId"),
+                        new QueryDefinition.FilterTemplate("by-orders", "field.order-id",
+                                QueryCapability.FilterOperator.IN, "orderId")),
+                List.of(), new QueryDefinition.PagePolicy(20, 100),
+                new QueryDefinition.ExecutionLimits(100, 3_000, 2, 1));
+
+        assertInvalid("AMBIGUOUS_PARAMETER_USAGE", () -> validator.validate(definition,
+                request(Map.of("orderId", "A-100"), List.of("by-order", "by-orders"), List.of(), 1, 20)));
+    }
+
+    @Test
+    void shouldDetachAndDeepFreezeNestedParameterValues() {
+        var nested = new java.util.ArrayList<Object>();
+        nested.add("before");
+        var source = new java.util.LinkedHashMap<String, Object>();
+        source.put("payload", nested);
+        var request = new QueryRequestValidator.QueryRequest(source, List.of(), List.of(), 1, 20);
+        nested.add("after");
+        source.put("later", "not-captured");
+
+        assertThat(request.parameterValues()).containsOnlyKeys("payload");
+        assertThat((List<?>) request.parameterValues().get("payload")).containsExactly("before");
+        assertThatThrownBy(() -> ((List<Object>) request.parameterValues().get("payload")).add("mutate"))
+                .isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
+    void shouldRejectCyclicAndNonStringKeyParameterObjects() {
+        var cyclic = new java.util.LinkedHashMap<String, Object>();
+        cyclic.put("self", cyclic);
+        assertThatThrownBy(() -> request(Map.of("orderId", cyclic), List.of(), List.of(), 1, 20))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("cyclic");
+        var invalidKeys = new java.util.LinkedHashMap<Object, Object>();
+        invalidKeys.put(1, "value");
+        assertThatThrownBy(() -> new QueryRequestValidator.QueryRequest(
+                Map.of("payload", invalidKeys), List.of(), List.of(), 1, 20))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("keys");
+    }
+
     private static void assertInvalid(String code, Runnable action) {
         assertThatThrownBy(action::run)
                 .isInstanceOf(QueryRequestValidator.QueryRequestValidationException.class)

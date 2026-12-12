@@ -50,9 +50,19 @@ public final class QueryRequestValidator {
         List<QueryDefinition.SortTemplate> selectedSorts = selectTemplates(
                 request.sortTemplateIds(), sorts, definition.executionLimits().maxSortCount(), "sort");
 
-        Set<String> inParameters = selectedFilters.stream()
-                .filter(filter -> filter.operator() == QueryCapability.FilterOperator.IN)
-                .map(QueryDefinition.FilterTemplate::parameterName)
+        Map<String, Set<Boolean>> parameterShapes = selectedFilters.stream()
+                .collect(Collectors.groupingBy(QueryDefinition.FilterTemplate::parameterName,
+                        Collectors.mapping(filter -> filter.operator() == QueryCapability.FilterOperator.IN,
+                                Collectors.toSet())));
+        for (Map.Entry<String, Set<Boolean>> entry : parameterShapes.entrySet()) {
+            if (entry.getValue().size() > 1) {
+                throw invalid("AMBIGUOUS_PARAMETER_USAGE",
+                        "A query parameter cannot be used by both IN and scalar filters: " + entry.getKey());
+            }
+        }
+        Set<String> inParameters = parameterShapes.entrySet().stream()
+                .filter(entry -> entry.getValue().contains(Boolean.TRUE))
+                .map(Map.Entry::getKey)
                 .collect(Collectors.toSet());
 
         for (QueryDefinition.ParameterDefinition parameter : definition.parameters()) {
@@ -204,7 +214,7 @@ public final class QueryRequestValidator {
             Objects.requireNonNull(parameterValues, "parameterValues");
             Objects.requireNonNull(filterTemplateIds, "filterTemplateIds");
             Objects.requireNonNull(sortTemplateIds, "sortTemplateIds");
-            parameterValues = Collections.unmodifiableMap(new LinkedHashMap<>(parameterValues));
+            parameterValues = QueryParameterValues.immutableCopy(parameterValues);
             filterTemplateIds = List.copyOf(filterTemplateIds);
             sortTemplateIds = List.copyOf(sortTemplateIds);
         }
@@ -218,7 +228,7 @@ public final class QueryRequestValidator {
             int pageSize
     ) {
         public ValidatedQueryRequest {
-            parameterValues = Collections.unmodifiableMap(new LinkedHashMap<>(parameterValues));
+            parameterValues = QueryParameterValues.immutableCopy(parameterValues);
             filters = List.copyOf(filters);
             sorts = List.copyOf(sorts);
         }

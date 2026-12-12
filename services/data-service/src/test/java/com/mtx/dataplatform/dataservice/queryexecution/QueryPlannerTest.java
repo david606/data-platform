@@ -85,6 +85,31 @@ class QueryPlannerTest {
                 .hasMessageContaining("not owned");
     }
 
+
+    @Test
+    void shouldDeepFreezeNestedParameterValuesInLogicalPlan() {
+        var context = context();
+        var definition = new QueryDefinition("orders.search", "v1", context.contractIdentity(), "orders",
+                List.of("field.order-id", "field.created-at"),
+                List.of(new QueryDefinition.ParameterDefinition(
+                        "criteria", FieldDefinition.LogicalType.JSON, true, null, null)),
+                List.of(), List.of(), new QueryDefinition.PagePolicy(20, 100),
+                new QueryDefinition.ExecutionLimits(100, 3000, 0, 0));
+        var nested = new java.util.ArrayList<Object>();
+        nested.add("before");
+        var payload = new java.util.LinkedHashMap<String, Object>();
+        payload.put("items", nested);
+        var request = new QueryRequestValidator().validate(definition,
+                new QueryRequestValidator.QueryRequest(Map.of("criteria", payload), List.of(), List.of(), 1, 20));
+        nested.add("after");
+
+        var plan = planner.plan(context, definition, request);
+        var captured = (Map<?, ?>) plan.parameterValues().get("criteria");
+        assertThat((List<?>) captured.get("items")).containsExactly("before");
+        assertThatThrownBy(() -> ((List<Object>) captured.get("items")).add("mutate"))
+                .isInstanceOf(UnsupportedOperationException.class);
+    }
+
     private static QueryDefinition definition(DatasetReadContractIdentity identity) {
         return new QueryDefinition("orders.search", "v1", identity, "orders",
                 List.of("field.order-id", "field.created-at"),
