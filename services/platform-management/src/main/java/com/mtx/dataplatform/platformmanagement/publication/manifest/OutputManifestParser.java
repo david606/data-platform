@@ -32,7 +32,8 @@ public final class OutputManifestParser {
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
             .build();
     private static final String DIGEST_PATTERN = "[0-9a-fA-F]{64}";
-    private static final String SUPPORTED_MANIFEST_VERSION = "1";
+    private static final String LEGACY_MANIFEST_VERSION = "1";
+    private static final String SUPPORTED_MANIFEST_VERSION = "2";
 
     private final AttemptPhysicalLocatorValidator physicalLocatorValidator;
 
@@ -81,7 +82,8 @@ public final class OutputManifestParser {
 
         String manifestId = requiredText(root, "manifestId", 64);
         String manifestVersion = requiredText(root, "manifestVersion", 128);
-        if (!SUPPORTED_MANIFEST_VERSION.equals(manifestVersion)) {
+        if (!LEGACY_MANIFEST_VERSION.equals(manifestVersion)
+                && !SUPPORTED_MANIFEST_VERSION.equals(manifestVersion)) {
             throw invalid("Unsupported manifestVersion: " + manifestVersion);
         }
         String taskId = requiredText(root, "taskId", 64);
@@ -123,6 +125,16 @@ public final class OutputManifestParser {
             String contentDigest = optionalDigest(memberNode, "contentDigest");
             Long rowCount = optionalNonNegativeLong(memberNode, "rowCount");
             Long byteSize = optionalNonNegativeLong(memberNode, "byteSize");
+            String storageEngine = null;
+            String storageProfileId = null;
+            if (SUPPORTED_MANIFEST_VERSION.equals(manifestVersion)) {
+                storageEngine = requiredText(memberNode, "storageEngine", 64);
+                storageProfileId = requiredText(memberNode, "storageProfileId", 128);
+                if (!storageEngine.matches("[A-Z][A-Z0-9_]{0,63}"))
+                    throw invalid("storageEngine must be a canonical uppercase identifier");
+                if (!storageProfileId.matches("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}"))
+                    throw invalid("storageProfileId must be a valid profile identifier");
+            }
 
             if (!physicalLocatorValidator.isAllowedForAttempt(
                     physicalLocator, taskId, attemptId, fencingToken, claimGeneration
@@ -141,7 +153,9 @@ public final class OutputManifestParser {
                     schemaDigest,
                     contentDigest,
                     rowCount,
-                    byteSize
+                    byteSize,
+                    storageEngine,
+                    storageProfileId
             ));
         }
 

@@ -6,7 +6,7 @@ import com.mtx.dataplatform.dataservice.publication.ResolvedDatasetReadContext;
 import com.mtx.dataplatform.dataservice.queryexecution.reader.PhysicalReadResult;
 import com.mtx.dataplatform.dataservice.queryexecution.reader.PhysicalReader;
 import com.mtx.dataplatform.dataservice.queryregistry.QueryDefinitionResolver;
-import org.springframework.beans.factory.ObjectProvider;
+import com.mtx.dataplatform.dataservice.queryexecution.reader.PhysicalReaderRegistry;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -35,16 +36,16 @@ public final class QueryExecutionService {
     private final QueryDefinitionResolver queryDefinitionResolver;
     private final QueryRequestValidator requestValidator = new QueryRequestValidator();
     private final QueryPlanner planner = new QueryPlanner();
-    private final Supplier<PhysicalReader> physicalReaderSupplier;
+    private final Function<QueryPlanner.LogicalQueryPlan, PhysicalReader> physicalReaderResolver;
 
     @Autowired
     public QueryExecutionService(
             PublishedDatasetReadResolutionService publishedDatasetResolver,
             QueryDefinitionResolver queryDefinitionResolver,
-            ObjectProvider<PhysicalReader> physicalReaders
+            PhysicalReaderRegistry physicalReaderRegistry
     ) {
         this(publishedDatasetResolver, queryDefinitionResolver,
-                () -> Objects.requireNonNull(physicalReaders, "physicalReaders").getIfAvailable());
+                Objects.requireNonNull(physicalReaderRegistry, "physicalReaderRegistry")::resolve);
     }
 
     QueryExecutionService(
@@ -52,9 +53,17 @@ public final class QueryExecutionService {
             QueryDefinitionResolver queryDefinitionResolver,
             Supplier<PhysicalReader> physicalReaderSupplier
     ) {
+        this(publishedDatasetResolver, queryDefinitionResolver, plan -> physicalReaderSupplier.get());
+    }
+
+    QueryExecutionService(
+            PublishedDatasetReadResolutionService publishedDatasetResolver,
+            QueryDefinitionResolver queryDefinitionResolver,
+            Function<QueryPlanner.LogicalQueryPlan, PhysicalReader> physicalReaderResolver
+    ) {
         this.publishedDatasetResolver = Objects.requireNonNull(publishedDatasetResolver, "publishedDatasetResolver");
         this.queryDefinitionResolver = Objects.requireNonNull(queryDefinitionResolver, "queryDefinitionResolver");
-        this.physicalReaderSupplier = Objects.requireNonNull(physicalReaderSupplier, "physicalReaderSupplier");
+        this.physicalReaderResolver = Objects.requireNonNull(physicalReaderResolver, "physicalReaderResolver");
     }
 
     /**
@@ -91,7 +100,7 @@ public final class QueryExecutionService {
         QueryRequestValidator.ValidatedQueryRequest validated = requestValidator.validate(definition, request);
         QueryPlanner.LogicalQueryPlan plan = planner.plan(readContext, definition, validated);
 
-        PhysicalReader reader = physicalReaderSupplier.get();
+        PhysicalReader reader = physicalReaderResolver.apply(plan);
         if (reader == null) {
             throw new PhysicalReaderUnavailableException();
         }

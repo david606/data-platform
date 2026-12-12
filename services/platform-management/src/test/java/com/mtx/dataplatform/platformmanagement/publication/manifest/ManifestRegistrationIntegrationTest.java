@@ -177,6 +177,12 @@ class ManifestRegistrationIntegrationTest {
                   AND object_kind = 'TABLE'
                 """, Integer.class, first.manifestId())).isEqualTo(1);
         assertThat(jdbcTemplate.queryForObject("""
+                SELECT storage_engine FROM dataset_manifest_object WHERE manifest_id = ?
+                """, String.class, first.manifestId())).isEqualTo("DORIS");
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT storage_profile_id FROM dataset_manifest_object WHERE manifest_id = ?
+                """, String.class, first.manifestId())).isEqualTo("doris-poc");
+        assertThat(jdbcTemplate.queryForObject("""
                 SELECT status FROM dataset_write_intent WHERE write_intent_id = ?
                 """, String.class, writeIntentId)).isEqualTo("OUTPUT_REGISTERED");
         assertThat(jdbcTemplate.queryForObject("""
@@ -381,7 +387,7 @@ class ManifestRegistrationIntegrationTest {
         return """
                 {
                   "manifestId": "%s",
-                  "manifestVersion": "1",
+                  "manifestVersion": "2",
                   "taskId": "%s",
                   "attemptId": "%s",
                   "fencingToken": 1,
@@ -391,6 +397,8 @@ class ManifestRegistrationIntegrationTest {
                       "logicalObjectId": "orders-table",
                       "objectKind": "TABLE",
                       "physicalLocator": "teststore://%s/%s/1/orders",
+                      "storageEngine": "DORIS",
+                      "storageProfileId": "doris-poc",
                       "physicalObjectVersion": "%s",
                       "schemaDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
                       "contentDigest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",

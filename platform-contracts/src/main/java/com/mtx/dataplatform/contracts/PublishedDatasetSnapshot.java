@@ -64,20 +64,38 @@ public record PublishedDatasetSnapshot(
             String schemaDigest,
             String contentDigest,
             Long rowCount,
-            Long byteSize
+            Long byteSize,
+            String storageEngine,
+            String storageProfileId
     ) {
+        public Member(String objectKey, String logicalObjectId, String objectKind, String physicalLocator,
+                      String physicalObjectVersion, String schemaDigest, String contentDigest,
+                      Long rowCount, Long byteSize) {
+            this(objectKey, logicalObjectId, objectKind, physicalLocator, physicalObjectVersion,
+                    schemaDigest, contentDigest, rowCount, byteSize, null, null);
+        }
+
         public Member {
             requireText(objectKey, "objectKey");
             requireText(logicalObjectId, "logicalObjectId");
             requireText(objectKind, "objectKind");
             requireText(physicalLocator, "physicalLocator");
             requireText(physicalObjectVersion, "physicalObjectVersion");
+            validateStorageRoute(storageEngine, storageProfileId);
             requireDigest(schemaDigest, "schemaDigest");
             if (contentDigest != null) requireDigest(contentDigest, "contentDigest");
             if ((rowCount != null && rowCount < 0) || (byteSize != null && byteSize < 0)) {
                 throw new IllegalArgumentException("Manifest member counts and sizes must not be negative");
             }
         }
+    }
+
+    private static void validateStorageRoute(String engine, String profileId) {
+        if (engine == null && profileId == null) return;
+        if (engine == null || !engine.matches("[A-Z][A-Z0-9_]{0,63}"))
+            throw new IllegalArgumentException("storageEngine must be a canonical uppercase identifier");
+        if (profileId == null || !profileId.matches("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}"))
+            throw new IllegalArgumentException("storageProfileId must be a valid profile identifier");
     }
 
     private static void requireDigest(String value, String name) {

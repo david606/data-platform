@@ -126,6 +126,10 @@ public class ManifestRegistrationService {
                         intent.taskId(), intent.attemptId(), intent.fencingToken(), resolved.claimGeneration()
                 )
         );
+        if (!"2".equals(manifest.manifestVersion())) {
+            throw new OutputManifestParser.OutputManifestParseException(
+                    "New Manifest registrations must use manifestVersion 2 with explicit storage routing");
+        }
 
         try {
             ManifestRegistrationResult result = transactionTemplate.execute(status ->
@@ -195,8 +199,9 @@ public class ManifestRegistrationService {
                     INSERT INTO dataset_manifest_object (
                         manifest_object_id, manifest_id, object_key, logical_object_id,
                         object_kind, physical_locator, physical_object_version,
-                        schema_digest, content_digest, row_count, byte_size, registered_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6))
+                        schema_digest, content_digest, row_count, byte_size,
+                        storage_engine, storage_profile_id, registered_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6))
                     """,
                     newId(),
                     manifest.manifestId(),
@@ -208,7 +213,9 @@ public class ManifestRegistrationService {
                     HexFormat.of().parseHex(member.schemaDigest()),
                     member.contentDigest() == null ? null : HexFormat.of().parseHex(member.contentDigest()),
                     member.rowCount(),
-                    member.byteSize()
+                    member.byteSize(),
+                    member.storageEngine(),
+                    member.storageProfileId()
             );
         }
 

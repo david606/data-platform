@@ -76,6 +76,20 @@ class OutputManifestParserTest {
     }
 
     @Test
+    void shouldParseManifestV2WithExplicitStorageRoute() {
+        String v2 = VALID_MANIFEST
+                .replace("\"manifestVersion\": \"1\"", "\"manifestVersion\": \"2\"")
+                .replace("\"physicalLocator\": \"teststore://task-1/attempt-1/7/orders\",",
+                        "\"physicalLocator\": \"teststore://task-1/attempt-1/7/orders\",\n"
+                                + "  \"storageEngine\": \"DORIS\",\n"
+                                + "  \"storageProfileId\": \"doris-poc\",");
+        OutputManifest.Member member = parser.parse(v2.getBytes(StandardCharsets.UTF_8), IDENTITY)
+                .members().getFirst();
+        assertThat(member.storageEngine()).isEqualTo("DORIS");
+        assertThat(member.storageProfileId()).isEqualTo("doris-poc");
+    }
+
+    @Test
     void shouldParseClaimGenerationAndRequireMatchingPhysicalNamespace() {
         String claimManifest = VALID_MANIFEST
                 .replace("\"fencingToken\": 7,", "\"fencingToken\": 7,\n  \"claimGeneration\": 3,")
@@ -133,7 +147,7 @@ class OutputManifestParserTest {
     @Test
     void shouldRejectUnsupportedManifestVersion() {
         String unsupportedVersion = VALID_MANIFEST.replace(
-                "\"manifestVersion\": \"1\"", "\"manifestVersion\": \"2\""
+                "\"manifestVersion\": \"1\"", "\"manifestVersion\": \"3\""
         );
         assertThatThrownBy(() -> parser.parse(
                 unsupportedVersion.getBytes(StandardCharsets.UTF_8), IDENTITY

@@ -54,7 +54,15 @@ public record OutputManifest(
             String schemaDigest,
             String contentDigest,
             Long rowCount,
-            Long byteSize
+            Long byteSize,
+            String storageEngine,
+            String storageProfileId
     ) {
+        public Member(String objectKey, String logicalObjectId, ObjectKind objectKind, String physicalLocator,
+                      String physicalObjectVersion, String schemaDigest, String contentDigest,
+                      Long rowCount, Long byteSize) {
+            this(objectKey, logicalObjectId, objectKind, physicalLocator, physicalObjectVersion,
+                    schemaDigest, contentDigest, rowCount, byteSize, null, null);
+        }
     }
 }

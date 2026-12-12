@@ -64,7 +64,7 @@ public final class QueryPlanner {
                 .filter(member -> member.logicalObjectId().equals(definition.logicalObjectId()))
                 .map(member -> new PhysicalMember(member.objectKey(), member.objectKind(), member.physicalLocator(),
                         member.physicalObjectVersion(), member.schemaDigest(), member.contentDigest(),
-                        member.rowCount(), member.byteSize()))
+                        member.rowCount(), member.byteSize(), member.storageEngine(), member.storageProfileId()))
                 .toList();
         if (members.isEmpty()) {
             throw new IllegalArgumentException("published snapshot has no members for the query logical object");
@@ -167,8 +167,17 @@ public final class QueryPlanner {
             String schemaDigest,
             String contentDigest,
             Long rowCount,
-            Long byteSize
-    ) { }
+            Long byteSize,
+            String storageEngine,
+            String storageProfileId
+    ) {
+        public PhysicalMember(String objectKey, String objectKind, String physicalLocator,
+                              String physicalObjectVersion, String schemaDigest, String contentDigest,
+                              Long rowCount, Long byteSize) {
+            this(objectKey, objectKind, physicalLocator, physicalObjectVersion, schemaDigest,
+                    contentDigest, rowCount, byteSize, null, null);
+        }
+    }
 
     public record FieldBinding(String fieldId, String physicalColumn) { }
 
