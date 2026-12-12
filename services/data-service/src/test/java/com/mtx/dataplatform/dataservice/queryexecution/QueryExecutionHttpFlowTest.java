@@ -72,7 +72,7 @@ class QueryExecutionHttpFlowTest {
         QueryDefinitionResolver definitionResolver = mock(QueryDefinitionResolver.class);
         when(publicationResolver.resolveContext(eq("orders"), any(QueryExecutionDeadline.class)))
                 .thenReturn(readContext);
-        when(definitionResolver.resolveExact("orders", "orders.search", "v1")).thenReturn(definition);
+        when(definitionResolver.resolveExact(eq("orders"), eq("orders.search"), eq("v1"),\n                any(QueryExecutionDeadline.class))).thenReturn(definition);
 
         Map<String, Object> first = new LinkedHashMap<>();
         first.put("order_id", "A-100");
