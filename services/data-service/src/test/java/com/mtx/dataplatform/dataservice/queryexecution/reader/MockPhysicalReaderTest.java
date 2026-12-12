@@ -1,0 +1,67 @@
+package com.mtx.dataplatform.dataservice.queryexecution.reader;
+import com.mtx.dataplatform.contracts.QueryCapability;
+import com.mtx.dataplatform.contracts.QueryDefinition;
+import com.mtx.dataplatform.dataservice.queryexecution.QueryPlanner;
+import org.junit.jupiter.api.Test;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+class MockPhysicalReaderTest {
+    @Test void shouldFilterAcrossMembersSortPageAndProjectLogicalFieldIds() {
+        var plan = plan(List.of(
+                new QueryPlanner.FilterBinding("active","field.active","active",QueryCapability.FilterOperator.EQUALS,"active"),
+                new QueryPlanner.FilterBinding("min","field.amount","amount",QueryCapability.FilterOperator.GREATER_THAN_OR_EQUAL,"minimum")),
+                List.of(new QueryPlanner.SortBinding("by-amount","field.amount","amount",QueryDefinition.SortDirection.DESC)),
+                Map.of("active",true,"minimum",10),1,2);
+        var reader = new MockPhysicalReader(Map.of("member://one",List.of(row("A",true,12),row("B",true,25)),
+                "member://two",List.of(row("C",true,18),row("D",false,99))));
+        var result = reader.read(plan);
+        assertThat(result.totalRows()).isEqualTo(3);
+        assertThat(result.rows()).containsExactly(Map.of("field.id","B","field.amount",25),Map.of("field.id","C","field.amount",18));
+    }
+    @Test void shouldReturnEmptyOutOfRangePageAndKeepFilteredTotal() {
+        var result = new MockPhysicalReader(Map.of("member://one",List.of(row("A",true,1)),
+                "member://two",List.of(row("B",true,2)))).read(plan(List.of(),List.of(),Map.of(),3,2));
+        assertThat(result.rows()).isEmpty(); assertThat(result.totalRows()).isEqualTo(2);
+    }
+    @Test void shouldSupportInAndUnaryNullFilters() {
+        var in = plan(List.of(new QueryPlanner.FilterBinding("ids","field.id","id",QueryCapability.FilterOperator.IN,"ids")),
+                List.of(),Map.of("ids",List.of("A","C")),1,10);
+        var inResult = new MockPhysicalReader(Map.of("member://one",List.of(row("A",true,1),row("B",true,2)),
+                "member://two",List.of(row("C",true,3)))).read(in);
+        assertThat(inResult.totalRows()).isEqualTo(2);
+        var isNull = plan(List.of(new QueryPlanner.FilterBinding("null","field.amount","amount",QueryCapability.FilterOperator.IS_NULL,null)),
+                List.of(),Map.of(),1,10);
+        var nullResult = new MockPhysicalReader(Map.of("member://one",List.of(row("A",true,null)),
+                "member://two",List.of(row("B",true,2)))).read(isNull);
+        assertThat(nullResult.rows()).containsExactly(rowResult("A",null));
+    }
+    @Test void shouldRejectMissingMemberData() {
+        assertThatThrownBy(() -> new MockPhysicalReader(Map.of()).read(plan(List.of(),List.of(),Map.of(),1,10)))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("missing for planned member");
+    }
+    @Test void shouldRejectIncomparableOrderedValues() {
+        var p = plan(List.of(new QueryPlanner.FilterBinding("greater","field.amount","amount",QueryCapability.FilterOperator.GREATER_THAN,"minimum")),
+                List.of(),Map.of("minimum","ten"),1,10);
+        var reader = new MockPhysicalReader(Map.of("member://one",List.of(row("A",true,12)),"member://two",List.of()));
+        assertThatThrownBy(() -> reader.read(p)).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("cannot compare values");
+    }
+    private static QueryPlanner.LogicalQueryPlan plan(List<QueryPlanner.FilterBinding> filters,List<QueryPlanner.SortBinding> sorts,
+            Map<String,Object> params,int page,int size) {
+        return new QueryPlanner.LogicalQueryPlan("orders.search","v1","orders","version-1","publication-1",1,"orders","ods_orders",
+                List.of(member("part-1","member://one"),member("part-2","member://two")),
+                List.of(new QueryPlanner.FieldBinding("field.id","id"),new QueryPlanner.FieldBinding("field.amount","amount")),
+                filters,sorts,params,page,size);
+    }
+    private static QueryPlanner.PhysicalMember member(String key,String locator) {
+        return new QueryPlanner.PhysicalMember(key,"TABLE",locator,"v1","a".repeat(64),null,null,null);
+    }
+    private static Map<String,Object> row(String id,boolean active,Integer amount) {
+        var m=new LinkedHashMap<String,Object>(); m.put("id",id);m.put("active",active);m.put("amount",amount);return m;
+    }
+    private static Map<String,Object> rowResult(String id,Integer amount) {
+        var m=new LinkedHashMap<String,Object>();m.put("field.id",id);m.put("field.amount",amount);return m;
+    }
+}
