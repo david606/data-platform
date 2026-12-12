@@ -1,0 +1,176 @@
+package com.mtx.dataplatform.dataservice.queryexecution;
+
+import com.mtx.dataplatform.contracts.DatasetReadContract;
+import com.mtx.dataplatform.contracts.DatasetReadContractIdentity;
+import com.mtx.dataplatform.contracts.FieldDefinition;
+import com.mtx.dataplatform.contracts.LogicalObjectDefinition;
+import com.mtx.dataplatform.contracts.PhysicalMapping;
+import com.mtx.dataplatform.contracts.QueryCapability;
+import com.mtx.dataplatform.contracts.QueryDefinition;
+import com.mtx.dataplatform.contracts.PublishedDatasetSnapshot;
+import com.mtx.dataplatform.dataservice.publication.PublishedDatasetReadResolutionService;
+import com.mtx.dataplatform.dataservice.publication.ResolvedDatasetReadContext;
+import com.mtx.dataplatform.dataservice.queryexecution.reader.PhysicalReadResult;
+import com.mtx.dataplatform.dataservice.queryexecution.reader.PhysicalReader;
+import com.mtx.dataplatform.dataservice.queryregistry.QueryDefinitionResolver;
+import org.junit.jupiter.api.Test;
+
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class QueryExecutionServiceTest {
+
+    private static final String CONTRACT_DIGEST = "a".repeat(64);
+    private static final String SCHEMA_DIGEST = "b".repeat(64);
+
+    @Test
+    void shouldExecuteExactDefinitionAgainstResolvedPublishedSnapshot() {
+        PublishedDatasetReadResolutionService publicationResolver = mock(PublishedDatasetReadResolutionService.class);
+        QueryDefinitionResolver definitionResolver = mock(QueryDefinitionResolver.class);
+        ResolvedDatasetReadContext context = context();
+        QueryDefinition definition = definition(context.contractIdentity());
+        when(publicationResolver.resolveContext("orders")).thenReturn(context);
+        when(definitionResolver.resolveExact("orders", "orders.search", "v1")).thenReturn(definition);
+
+        AtomicReference<QueryPlanner.LogicalQueryPlan> receivedPlan = new AtomicReference<>();
+        PhysicalReader reader = plan -> {
+            receivedPlan.set(plan);
+            return new PhysicalReadResult(List.of(Map.of("field.order-id", "A-100")), 3);
+        };
+        QueryExecutionService service = new QueryExecutionService(
+                publicationResolver, definitionResolver, () -> reader);
+
+        QueryExecutionService.QueryExecutionResult result = service.execute(
+                "orders", "orders.search", "v1",
+                new QueryRequestValidator.QueryRequest(Map.of(), List.of(), List.of(), 1, 20));
+
+        assertThat(receivedPlan.get()).isNotNull();
+        assertThat(receivedPlan.get().datasetVersionId()).isEqualTo("dataset-version-7");
+        assertThat(receivedPlan.get().members()).extracting(QueryPlanner.PhysicalMember::physicalLocator)
+                .containsExactly("doris://poc/orders-part-1");
+        assertThat(result.queryId()).isEqualTo("orders.search");
+        assertThat(result.queryVersion()).isEqualTo("v1");
+        assertThat(result.datasetVersionId()).isEqualTo("dataset-version-7");
+        assertThat(result.pointerRevision()).isEqualTo(7L);
+        assertThat(result.rows()).containsExactly(Map.of("field.order-id", "A-100"));
+        assertThat(result.totalRows()).isEqualTo(3L);
+
+        var order = inOrder(publicationResolver, definitionResolver);
+        order.verify(publicationResolver).resolveContext("orders");
+        order.verify(definitionResolver).resolveExact("orders", "orders.search", "v1");
+    }
+
+    @Test
+    void shouldNotInvokeReaderWhenRequestValidationFails() {
+        PublishedDatasetReadResolutionService publicationResolver = mock(PublishedDatasetReadResolutionService.class);
+        QueryDefinitionResolver definitionResolver = mock(QueryDefinitionResolver.class);
+        ResolvedDatasetReadContext context = context();
+        QueryDefinition definition = definition(context.contractIdentity());
+        when(publicationResolver.resolveContext("orders")).thenReturn(context);
+        when(definitionResolver.resolveExact("orders", "orders.search", "v1")).thenReturn(definition);
+        PhysicalReader reader = mock(PhysicalReader.class);
+        QueryExecutionService service = new QueryExecutionService(
+                publicationResolver, definitionResolver, () -> reader);
+
+        assertThatThrownBy(() -> service.execute("orders", "orders.search", "v1",
+                new QueryRequestValidator.QueryRequest(Map.of("unexpected", "x"), List.of(), List.of(), 1, 20)))
+                .isInstanceOf(QueryRequestValidator.QueryRequestValidationException.class)
+                .hasMessageContaining("Unknown query parameter");
+        verify(reader, never()).read(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void shouldFailClosedWhenNoPhysicalReaderIsConfigured() {
+        PublishedDatasetReadResolutionService publicationResolver = mock(PublishedDatasetReadResolutionService.class);
+        QueryDefinitionResolver definitionResolver = mock(QueryDefinitionResolver.class);
+        ResolvedDatasetReadContext context = context();
+        when(publicationResolver.resolveContext("orders")).thenReturn(context);
+        when(definitionResolver.resolveExact("orders", "orders.search", "v1"))
+                .thenReturn(definition(context.contractIdentity()));
+        QueryExecutionService service = new QueryExecutionService(publicationResolver, definitionResolver, () -> null);
+
+        assertThatThrownBy(() -> service.execute("orders", "orders.search", "v1",
+                new QueryRequestValidator.QueryRequest(Map.of(), List.of(), List.of(), 1, 20)))
+                .isInstanceOf(QueryExecutionService.PhysicalReaderUnavailableException.class);
+    }
+
+    @Test
+    void shouldRejectReaderRowsOutsideGovernedProjection() {
+        PublishedDatasetReadResolutionService publicationResolver = mock(PublishedDatasetReadResolutionService.class);
+        QueryDefinitionResolver definitionResolver = mock(QueryDefinitionResolver.class);
+        ResolvedDatasetReadContext context = context();
+        when(publicationResolver.resolveContext("orders")).thenReturn(context);
+        when(definitionResolver.resolveExact("orders", "orders.search", "v1"))
+                .thenReturn(definition(context.contractIdentity()));
+        PhysicalReader reader = plan -> new PhysicalReadResult(
+                List.of(Map.of("field.order-id", "A-100", "physical_secret", "must-not-escape")), 1);
+        QueryExecutionService service = new QueryExecutionService(
+                publicationResolver, definitionResolver, () -> reader);
+
+        assertThatThrownBy(() -> service.execute("orders", "orders.search", "v1",
+                new QueryRequestValidator.QueryRequest(Map.of(), List.of(), List.of(), 1, 20)))
+                .isInstanceOf(QueryExecutionService.ReaderContractViolationException.class)
+                .hasMessageContaining("projection");
+    }
+
+    @Test
+    void shouldRejectReaderReturningMoreRowsThanRequestedPage() {
+        PublishedDatasetReadResolutionService publicationResolver = mock(PublishedDatasetReadResolutionService.class);
+        QueryDefinitionResolver definitionResolver = mock(QueryDefinitionResolver.class);
+        ResolvedDatasetReadContext context = context();
+        when(publicationResolver.resolveContext("orders")).thenReturn(context);
+        when(definitionResolver.resolveExact("orders", "orders.search", "v1"))
+                .thenReturn(definition(context.contractIdentity()));
+        PhysicalReader reader = plan -> new PhysicalReadResult(
+                List.of(Map.of("field.order-id", "A"), Map.of("field.order-id", "B")), 2);
+        QueryExecutionService service = new QueryExecutionService(
+                publicationResolver, definitionResolver, () -> reader);
+
+        assertThatThrownBy(() -> service.execute("orders", "orders.search", "v1",
+                new QueryRequestValidator.QueryRequest(Map.of(), List.of(), List.of(), 1, 1)))
+                .isInstanceOf(QueryExecutionService.ReaderContractViolationException.class)
+                .hasMessageContaining("page size");
+    }
+
+    private static QueryDefinition definition(DatasetReadContractIdentity identity) {
+        return new QueryDefinition("orders.search", "v1", identity, "orders",
+                List.of("field.order-id"), List.of(), List.of(), List.of(),
+                new QueryDefinition.PagePolicy(20, 100),
+                new QueryDefinition.ExecutionLimits(100, 3000, 0, 0));
+    }
+
+    private static ResolvedDatasetReadContext context() {
+        DatasetReadContractIdentity identity = new DatasetReadContractIdentity(
+                "orders", "orders-read", "v1", "schema-v1", CONTRACT_DIGEST);
+        List<FieldDefinition> fields = List.of(new FieldDefinition(
+                "field.order-id", "orderId", FieldDefinition.LogicalType.STRING, false, null, null));
+        LogicalObjectDefinition logicalObject = new LogicalObjectDefinition("orders", fields,
+                new PhysicalMapping("ods_order", SCHEMA_DIGEST,
+                        Map.of("field.order-id", "order_id")));
+        QueryCapability capability = new QueryCapability("orders", Map.of(
+                "field.order-id", new QueryCapability.FieldCapability(true, false, Set.of())));
+        DatasetReadContract contract = new DatasetReadContract(identity, DatasetReadContract.Status.PUBLISHED,
+                "JCS-SHA256/1", List.of(logicalObject), List.of(capability),
+                new DatasetReadContract.CompatibilityDeclaration("STRICT", "No implicit coercion"));
+        PublishedDatasetSnapshot.Member member = new PublishedDatasetSnapshot.Member(
+                "part-1", "orders", "TABLE", "doris://poc/orders-part-1",
+                "object-v1", SCHEMA_DIGEST, null, 10L, 1024L);
+        PublishedDatasetSnapshot snapshot = new PublishedDatasetSnapshot(
+                "orders", "dataset-version-7", "v7", "publication-7", "PUBLISH",
+                7L, "manifest-7", CONTRACT_DIGEST, "1", 1L, "schema-v1",
+                "orders-read", "v1", CONTRACT_DIGEST, 1,
+                LocalDateTime.parse("2026-12-12T08:00:00"), List.of(member));
+        return new ResolvedDatasetReadContext(snapshot, contract, identity);
+    }
+}
