@@ -42,6 +42,18 @@ public final class QueryExecutionService {
     private final QueryExecutionTimeoutProperties timeoutProperties;
     private final LongSupplier nanoTime;
 
+    /**
+     * 保留集成测试及显式构造场景使用的兼容入口；生产 Spring Bean 使用带配置参数的构造器。
+     */
+    QueryExecutionService(
+            PublishedDatasetReadResolutionService publishedDatasetResolver,
+            QueryDefinitionResolver queryDefinitionResolver,
+            PhysicalReaderRegistry physicalReaderRegistry
+    ) {
+        this(publishedDatasetResolver, queryDefinitionResolver, physicalReaderRegistry,
+                new QueryExecutionTimeoutProperties());
+    }
+
     @Autowired
     public QueryExecutionService(
             PublishedDatasetReadResolutionService publishedDatasetResolver,
