@@ -94,7 +94,7 @@ public final class QueryExecutionService {
             throw new IllegalStateException("resolved Query Definition does not match the requested exact identity");
         }
         if (!readContext.contractIdentity().equals(definition.contractIdentity())) {
-            throw new IllegalArgumentException("Query Definition is not bound to the exact published read contract");
+            throw new QueryDefinitionBindingException("Query Definition is not bound to the exact published read contract");
         }
 
         QueryRequestValidator.ValidatedQueryRequest validated = requestValidator.validate(definition, request);
@@ -164,6 +164,16 @@ public final class QueryExecutionService {
             rows = rows.stream()
                     .map(row -> Collections.unmodifiableMap(new LinkedHashMap<>(row)))
                     .toList();
+        }
+    }
+
+    /**
+     * Signals that a registered query version is valid in isolation but bound to a different
+     * immutable read contract than the dataset snapshot selected for this execution.
+     */
+    public static class QueryDefinitionBindingException extends IllegalStateException {
+        public QueryDefinitionBindingException(String message) {
+            super(message);
         }
     }
 

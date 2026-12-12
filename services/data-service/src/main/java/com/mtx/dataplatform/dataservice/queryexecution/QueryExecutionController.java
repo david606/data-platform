@@ -61,10 +61,12 @@ public final class QueryExecutionController {
 
     @ExceptionHandler({
             PublishedDatasetReadResolutionService.ContractBindingException.class,
-            QueryDefinitionResolver.QueryDefinitionNotExecutableException.class
+            QueryDefinitionResolver.QueryDefinitionNotExecutableException.class,
+            QueryExecutionService.QueryDefinitionBindingException.class
     })
     public ResponseEntity<ApiError> handleConflict(RuntimeException exception) {
         String code = exception instanceof PublishedDatasetReadResolutionService.ContractBindingException
+                || exception instanceof QueryExecutionService.QueryDefinitionBindingException
                 ? "PUBLISHED_CONTRACT_BINDING_CONFLICT" : "QUERY_DEFINITION_NOT_EXECUTABLE";
         return ResponseEntity.status(HttpStatus.CONFLICT).body(new ApiError(code, exception.getMessage()));
     }

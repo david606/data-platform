@@ -75,6 +75,25 @@ class QueryExecutionControllerTest {
     }
 
     @Test
+    void shouldReturnConflictWhenQueryDefinitionUsesAnotherPublishedContract() throws Exception {
+        when(queryExecutionService.execute(eq("orders"), eq("orders.search"), eq("v1"), any()))
+                .thenThrow(new QueryExecutionService.QueryDefinitionBindingException(
+                        "Query Definition is not bound to the exact published read contract"));
+
+        mockMvc.perform(post("/internal/datasets/orders/queries/orders.search/versions/v1/execute")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "parameterValues": {},
+                                  "filterTemplateIds": [],
+                                  "sortTemplateIds": []
+                                }
+                                """))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("PUBLISHED_CONTRACT_BINDING_CONFLICT"));
+    }
+
+    @Test
     void shouldReturnServiceUnavailableWhenNoReaderIsConfigured() throws Exception {
         when(queryExecutionService.execute(eq("orders"), eq("orders.search"), eq("v1"), any()))
                 .thenThrow(new QueryExecutionService.PhysicalReaderUnavailableException());

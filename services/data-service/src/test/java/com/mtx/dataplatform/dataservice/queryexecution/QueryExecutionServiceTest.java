@@ -72,6 +72,27 @@ class QueryExecutionServiceTest {
     }
 
     @Test
+    void shouldRejectQueryDefinitionBoundToAnotherPublishedContract() {
+        PublishedDatasetReadResolutionService publicationResolver = mock(PublishedDatasetReadResolutionService.class);
+        QueryDefinitionResolver definitionResolver = mock(QueryDefinitionResolver.class);
+        ResolvedDatasetReadContext context = context();
+        DatasetReadContractIdentity otherIdentity = new DatasetReadContractIdentity(
+                "orders", "orders-read", "v1", "schema-v1", "c".repeat(64));
+        when(publicationResolver.resolveContext("orders")).thenReturn(context);
+        when(definitionResolver.resolveExact("orders", "orders.search", "v1"))
+                .thenReturn(definition(otherIdentity));
+        PhysicalReader reader = mock(PhysicalReader.class);
+        QueryExecutionService service = new QueryExecutionService(
+                publicationResolver, definitionResolver, () -> reader);
+
+        assertThatThrownBy(() -> service.execute("orders", "orders.search", "v1",
+                new QueryRequestValidator.QueryRequest(Map.of(), List.of(), List.of(), 1, 20)))
+                .isInstanceOf(QueryExecutionService.QueryDefinitionBindingException.class)
+                .hasMessageContaining("exact published read contract");
+        verify(reader, never()).read(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
     void shouldNotInvokeReaderWhenRequestValidationFails() {
         PublishedDatasetReadResolutionService publicationResolver = mock(PublishedDatasetReadResolutionService.class);
         QueryDefinitionResolver definitionResolver = mock(QueryDefinitionResolver.class);
