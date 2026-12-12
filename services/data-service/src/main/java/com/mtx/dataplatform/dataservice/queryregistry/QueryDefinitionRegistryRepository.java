@@ -4,6 +4,7 @@ import com.mtx.dataplatform.contracts.DatasetReadContractIdentity;
 import com.mtx.dataplatform.contracts.QueryDefinition;
 import com.mtx.dataplatform.contracts.QueryDefinitionDigestCalculator;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryExecutionDeadline;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.jdbc.core.ResultSetExtractor;
@@ -60,6 +61,10 @@ public class QueryDefinitionRegistryRepository {
 
     private final JdbcTemplate jdbcTemplate;
     private final TransactionTemplate transactionTemplate;
+
+    /** Hikari 从连接池借出连接时允许等待的最长时间，单位为毫秒。 */
+    @Value("${spring.datasource.hikari.connection-timeout:5000}")
+    private long hikariConnectionTimeoutMillis = 5000L;
     private final QueryDefinitionDigestCalculator digestCalculator = new QueryDefinitionDigestCalculator();
 
     public QueryDefinitionRegistryRepository(
@@ -130,7 +135,8 @@ public class QueryDefinitionRegistryRepository {
 
 
     /**
-     * 在查询执行预算内解析精确版本；预算检查在获取连接前及创建 Statement 时各执行一次。
+     * 在查询执行预算内解析精确版本；先为连接池最长等待时间和至少一秒 JDBC 查询时间预留预算，
+     * 获取连接后再按实际剩余时间设置 Statement 超时。
      */
     public Optional<StoredQueryDefinition> findExact(
             String datasetId,
@@ -143,8 +149,10 @@ public class QueryDefinitionRegistryRepository {
         requireText(queryVersion, "queryVersion");
         Objects.requireNonNull(deadline, "deadline");
 
-        // 先在获取连接前拒绝已耗尽或不足一秒的预算，避免启动无法准确限时的 JDBC 查询。
-        queryTimeoutSeconds(deadline);
+        // Hikari 的 connection-timeout 是连接池级固定等待上限，不能按单次请求动态修改。
+        // 因此在借连接前预留完整连接等待上限及至少一秒的 JDBC 查询预算；预算不足时保守拒绝，
+        // 避免连接池等待耗尽请求预算后，仍然启动一个无法设置有效整秒超时的 SQL。
+        requireConnectionAcquisitionBudget(deadline, hikariConnectionTimeoutMillis);
         try {
             StoredQueryDefinition stored = jdbcTemplate.query(connection -> {
                 PreparedStatement statement = connection.prepareStatement(FIND_EXACT_SQL);
@@ -168,10 +176,38 @@ public class QueryDefinitionRegistryRepository {
                     rs.next() ? mapStoredQueryDefinition(rs) : null);
             return Optional.ofNullable(stored);
         } catch (DataAccessException exception) {
-            if (isTimeoutException(exception)) {
+            // JDBC Statement 超时可由驱动异常链识别；若连接池等待或其他 JDBC 阶段返回时预算已耗尽，
+            // 本次请求同样已经无法在约定时限内完成。预算仍充足的连接池耗尽错误则保留为普通数据访问失败，
+            // 不误报为查询执行超时。
+            if (isTimeoutException(exception) || deadline.isExpired()) {
                 throw new QueryDefinitionLookupTimeoutException(exception);
             }
             throw exception;
+        }
+    }
+
+    /**
+     * Hikari 不能为单次请求动态缩短 connection-timeout，因此准入时预留其完整等待上限，
+     * 并额外保留至少一秒给 JDBC Statement。连接提前取得时，未消耗的预算会自然留给 SQL。
+     */
+    static void requireConnectionAcquisitionBudget(
+            QueryExecutionDeadline deadline,
+            long connectionTimeoutMillis
+    ) {
+        Objects.requireNonNull(deadline, "deadline");
+        if (connectionTimeoutMillis <= 0) {
+            throw new IllegalArgumentException("connectionTimeoutMillis must be positive");
+        }
+        long connectionWaitNanos = java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(connectionTimeoutMillis);
+        long requiredNanos;
+        try {
+            requiredNanos = Math.addExact(connectionWaitNanos, 1_000_000_000L);
+        } catch (ArithmeticException exception) {
+            // 配置值极大导致纳秒换算溢出时，按预算永远不足处理，避免溢出后错误放行。
+            requiredNanos = Long.MAX_VALUE;
+        }
+        if (deadline.remainingNanos() <= requiredNanos) {
+            throw new QueryDefinitionLookupTimeoutException();
         }
     }
 

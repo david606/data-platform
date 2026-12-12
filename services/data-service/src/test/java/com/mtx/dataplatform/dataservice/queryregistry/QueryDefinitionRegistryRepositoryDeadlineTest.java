@@ -10,8 +10,31 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.assertThatCode;
 
 class QueryDefinitionRegistryRepositoryDeadlineTest {
+
+    @Test
+    void shouldReserveThePoolWaitLimitAndAtLeastOneJdbcSecondBeforeBorrowingAConnection() {
+        AtomicLong clock = new AtomicLong();
+        QueryExecutionDeadline exactlyAtReserve = QueryExecutionDeadline.start(Duration.ofSeconds(6), clock::get);
+        QueryExecutionDeadline aboveReserve = QueryExecutionDeadline.start(Duration.ofMillis(6001), clock::get);
+
+        assertThatThrownBy(() -> QueryDefinitionRegistryRepository.requireConnectionAcquisitionBudget(
+                exactlyAtReserve, 5000))
+                .isInstanceOf(QueryDefinitionRegistryRepository.QueryDefinitionLookupTimeoutException.class);
+        assertThatCode(() -> QueryDefinitionRegistryRepository.requireConnectionAcquisitionBudget(
+                aboveReserve, 5000)).doesNotThrowAnyException();
+    }
+
+    @Test
+    void shouldRejectInvalidConnectionPoolWaitConfiguration() {
+        QueryExecutionDeadline deadline = QueryExecutionDeadline.start(Duration.ofSeconds(10));
+
+        assertThatThrownBy(() -> QueryDefinitionRegistryRepository.requireConnectionAcquisitionBudget(
+                deadline, 0))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
 
     @Test
     void shouldRoundJdbcTimeoutDownWithoutExpandingTheRemainingBudget() {
