@@ -170,14 +170,14 @@ class QueryExecutionServiceTest {
         PublishedDatasetReadResolutionService publicationResolver = mock(PublishedDatasetReadResolutionService.class);
         QueryDefinitionResolver definitionResolver = mock(QueryDefinitionResolver.class);
         ResolvedDatasetReadContext context = context();
+        java.util.concurrent.atomic.AtomicLong clock = new java.util.concurrent.atomic.AtomicLong();
         when(publicationResolver.resolveContext("orders")).thenAnswer(invocation -> {
-            clock.set(2_500_000_000L);
+            clock.set(3_100_000_000L);
             return context;
         });
         when(definitionResolver.resolveExact("orders", "orders.search", "v1"))
                 .thenReturn(definition(context.contractIdentity()));
         PhysicalReader reader = mock(PhysicalReader.class);
-        java.util.concurrent.atomic.AtomicLong clock = new java.util.concurrent.atomic.AtomicLong();
         QueryExecutionService service = new QueryExecutionService(
                 publicationResolver, definitionResolver, plan -> reader,
                 new QueryExecutionTimeoutProperties(), clock::get);
