@@ -21,6 +21,7 @@ import java.util.Objects;
 public final class QueryPlanner {
 
     private final QueryDefinitionContractValidator contractValidator;
+    private final QueryRequestValidator requestValidator = new QueryRequestValidator();
 
     public QueryPlanner() {
         this(new QueryDefinitionContractValidator());
@@ -45,6 +46,13 @@ public final class QueryPlanner {
 
         DatasetReadContract contract = readContext.contract();
         contractValidator.validate(definition, contract);
+        // ValidatedQueryRequest is a public record, so callers can construct one without using the
+        // request boundary. Re-resolve template IDs and revalidate values and limits at this trust boundary.
+        QueryRequestValidator.ValidatedQueryRequest validatedRequest = requestValidator.validate(definition,
+                new QueryRequestValidator.QueryRequest(request.parameterValues(),
+                        request.filters().stream().map(QueryDefinition.FilterTemplate::templateId).toList(),
+                        request.sorts().stream().map(QueryDefinition.SortTemplate::templateId).toList(),
+                        request.pageNumber(), request.pageSize()));
 
         LogicalObjectDefinition logicalObject = contract.logicalObjects().stream()
                 .filter(candidate -> candidate.logicalObjectId().equals(definition.logicalObjectId()))
@@ -66,7 +74,7 @@ public final class QueryPlanner {
                 .map(fieldId -> new FieldBinding(fieldId, requirePhysicalColumn(physicalColumns, fieldId)))
                 .toList();
 
-        List<FilterBinding> filters = request.filters().stream()
+        List<FilterBinding> filters = validatedRequest.filters().stream()
                 .map(filter -> {
                     requireSelectedTemplate(definition.filterTemplates(), filter.templateId(), filter);
                     return new FilterBinding(filter.templateId(), filter.fieldId(),
@@ -75,7 +83,7 @@ public final class QueryPlanner {
                 })
                 .toList();
 
-        List<SortBinding> sorts = request.sorts().stream()
+        List<SortBinding> sorts = validatedRequest.sorts().stream()
                 .map(sort -> {
                     requireSelectedTemplate(definition.sortTemplates(), sort.templateId(), sort);
                     return new SortBinding(sort.templateId(), sort.fieldId(),
@@ -88,8 +96,8 @@ public final class QueryPlanner {
                 readContext.snapshot().datasetId(), readContext.snapshot().datasetVersionId(),
                 readContext.snapshot().publicationId(), readContext.snapshot().pointerRevision(),
                 definition.logicalObjectId(), logicalObject.physicalMapping().physicalObjectName(),
-                members, projections, filters, sorts, request.parameterValues(),
-                request.pageNumber(), request.pageSize());
+                members, projections, filters, sorts, validatedRequest.parameterValues(),
+                validatedRequest.pageNumber(), validatedRequest.pageSize());
     }
 
     private static String requirePhysicalColumn(Map<String, String> mapping, String fieldId) {

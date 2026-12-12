@@ -51,6 +51,7 @@ public final class QueryRequestValidator {
                 request.sortTemplateIds(), sorts, definition.executionLimits().maxSortCount(), "sort");
 
         Map<String, Set<Boolean>> parameterShapes = selectedFilters.stream()
+                .filter(filter -> filter.parameterName() != null)
                 .collect(Collectors.groupingBy(QueryDefinition.FilterTemplate::parameterName,
                         Collectors.mapping(filter -> filter.operator() == QueryCapability.FilterOperator.IN,
                                 Collectors.toSet())));

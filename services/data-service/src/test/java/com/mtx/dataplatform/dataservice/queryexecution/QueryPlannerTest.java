@@ -82,9 +82,34 @@ class QueryPlannerTest {
 
         assertThatThrownBy(() -> planner.plan(context, definition, forged))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("not owned");
+                .hasMessageContaining("Unknown filter template");
     }
 
+
+    @Test
+    void shouldRevalidateDirectlyConstructedValidatedRequestBeforePlanning() {
+        var context = context();
+        var definition = definition(context.contractIdentity());
+        var forged = new QueryRequestValidator.ValidatedQueryRequest(
+                Map.of("orderId", 123), List.of(definition.filterTemplates().getFirst()),
+                List.of(), 1, 20);
+
+        assertThatThrownBy(() -> planner.plan(context, definition, forged))
+                .isInstanceOf(QueryRequestValidator.QueryRequestValidationException.class)
+                .hasMessageContaining("invalid type");
+    }
+
+    @Test
+    void shouldRejectDirectlyConstructedValidatedRequestOutsidePageLimits() {
+        var context = context();
+        var definition = definition(context.contractIdentity());
+        var forged = new QueryRequestValidator.ValidatedQueryRequest(
+                Map.of("orderId", "A"), List.of(), List.of(), 1, 101);
+
+        assertThatThrownBy(() -> planner.plan(context, definition, forged))
+                .isInstanceOf(QueryRequestValidator.QueryRequestValidationException.class)
+                .hasMessageContaining("pageSize");
+    }
 
     @Test
     void shouldDeepFreezeNestedParameterValuesInLogicalPlan() {

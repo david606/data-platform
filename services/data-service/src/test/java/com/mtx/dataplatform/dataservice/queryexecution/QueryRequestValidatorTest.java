@@ -67,6 +67,26 @@ class QueryRequestValidatorTest {
 
 
     @Test
+    void shouldAllowUnaryNullCheckFiltersWithoutParameterShapeGroupingFailure() {
+        var base = definition();
+        var withNullChecks = new QueryDefinition(base.queryId(), base.queryVersion(), base.contractIdentity(),
+                base.logicalObjectId(), base.outputFieldIds(), base.parameters(),
+                List.of(new QueryDefinition.FilterTemplate("is-order-null", "field.order-id",
+                                QueryCapability.FilterOperator.IS_NULL, null),
+                        new QueryDefinition.FilterTemplate("is-order-not-null", "field.order-id",
+                                QueryCapability.FilterOperator.IS_NOT_NULL, null)),
+                base.sortTemplates(), base.pagePolicy(),
+                new QueryDefinition.ExecutionLimits(100, 3_000, 2, 1));
+
+        var result = validator.validate(withNullChecks, request(Map.of("orderId", "A"),
+                List.of("is-order-null", "is-order-not-null"), List.of(), 1, 20));
+
+        assertThat(result.filters()).extracting(QueryDefinition.FilterTemplate::operator)
+                .containsExactly(QueryCapability.FilterOperator.IS_NULL,
+                        QueryCapability.FilterOperator.IS_NOT_NULL);
+    }
+
+    @Test
     void shouldRejectOneParameterUsedByBothInAndScalarFilters() {
         var identity = new DatasetReadContractIdentity(
                 "dataset.orders", "orders-read", "contract-v1", "schema-v1", "a".repeat(64));
