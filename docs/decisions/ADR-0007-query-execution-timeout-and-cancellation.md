@@ -211,3 +211,16 @@ Query Definition 已声明 `timeoutMillis`。查询执行预算已从 `QueryExec
 - CI 日志确认 Data Service 测试共 126 项，全部通过；其中 `JdkPublicationHttpTransportTest` 的 6 项测试全部通过。测试覆盖本次客户端关闭不等待、按剩余预算设置 connect/read timeout、真实本地 Socket 读取超时异常分类、连接拒绝区分，以及 HTTP 500/404 语义保持。
 - 同一 CI 还完成 Compose 配置校验、MySQL/Kafka 初始化、Maven Reactor、Nacos 和全部服务健康检查、注册/注销，以及 Task Control → Worker Runtime 执行结果验收。
 - 以上结果是隔离 CI 环境中的自动化证据，不证明 HTTP 底层交换一定停止，也不证明真实 Doris 查询取消、服务端停止执行或 JDBC 连接安全回收。
+
+
+### 6.6 取消原因优先级与结果返回边界（2026-12-13）
+
+- 审查修复提交：`26a47e1cf1d70c72ddf2b2521282ee1354d83011`（`fix(data-service): preserve first query cancellation reason`）。
+- `QueryCancellationContext` 采用首次成功写入优先策略；执行协调层在阶段边界先检查已记录的取消原因，再检查 Deadline。这样当客户端断开等取消原因先被可信来源记录、随后预算也耗尽时，不会把先发生的取消原因改写成超时。
+- 新增确定性测试：Reader 先记录 `CLIENT_DISCONNECTED`，再推进测试单调时钟使 Deadline 耗尽并返回结果；Service 必须抛出携带原始 `CLIENT_DISCONNECTED` 原因的取消异常。
+- GitHub Actions：[#49052137829](https://github.com/david606/data-platform/actions/runs/49052137829)，Job `verify` 结果为 success。CI 覆盖 Compose 配置、MySQL、Kafka、Maven Reactor、Nacos/服务健康与 Task Control → Worker Runtime 集成验收。
+- 后续审查发现，Reader 返回后的结果校验也是同步工作阶段。本轮在校验后、构造成功响应前增加最后一次执行状态检查。该检查只能拒绝检查时已经观察到的取消或超时，不能消除检查之后发生的并发取消竞态，也不能证明底层 Reader/驱动已停止。
+- 当前 `CLIENT_DISCONNECTED` 仍没有 HTTP/Servlet 生命周期信号接入；测试通过直接操作取消上下文模拟已收到的信号，不代表真实网络断开检测已实现。
+- `QueryExecutionCancelledException` 暂不映射为 HTTP 504。超时和取消是不同语义；在可信取消来源、响应可写性及 API 取消契约明确前，不新增可能误导调用方的状态码映射。
+- Reader Registry 只负责按存储引擎与 Storage Profile 路由，不持有单次执行取消状态，也不负责取消底层驱动。取消请求的传播责任属于执行协调层与 Reader SPI；实际取消确认和资源处置属于具体 Reader/驱动适配器。
+

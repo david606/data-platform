@@ -166,6 +166,8 @@ public final class QueryExecutionService {
         }
         ensureExecutionActive(deadline, cancellationContext);
         validateReaderResult(definition, validated, readResult);
+        // 结果校验可能消耗时间；在构造成功响应前再次检查，避免校验期间已观察到的取消请求被忽略。
+        ensureExecutionActive(deadline, cancellationContext);
 
         return new QueryExecutionResult(
                 plan.queryId(), plan.queryVersion(), plan.datasetId(), plan.datasetVersionId(),
