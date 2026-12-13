@@ -37,6 +37,9 @@ jobs:
       WORKER_RUNTIME_RUNNER_HEARTBEAT_INTERVAL: 5s
       WORKER_RUNTIME_MOCK_EXECUTOR_ENABLED: "true"
       WORKER_RUNTIME_MOCK_EXECUTOR_MODE: SUCCEEDED
+      # POC-only: Worker writes structured order rows; Data Service reads the same shared volume.
+      WORKER_RUNTIME_MOCK_EXECUTOR_OUTPUT: '{"rows":[{"order_id":"CI-ORDER-001","amount":12.50},{"order_id":"CI-ORDER-002","amount":19.90}]}'
+      DATA_SERVICE_SPRING_PROFILES_ACTIVE: poc
       WORKER_OUTBOX_PUBLISHER_ENABLED: "true"
       TASK_CONTROL_OUTBOX_PUBLISHER_ENABLED: "true"
     steps:
