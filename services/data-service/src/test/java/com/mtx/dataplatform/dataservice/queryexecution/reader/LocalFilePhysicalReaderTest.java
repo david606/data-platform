@@ -46,7 +46,7 @@ class LocalFilePhysicalReaderTest {
                 "LOCAL_FILE", "local-worker-output-v1"));
 
         PhysicalReadResult result = reader.read(plan,
-                QueryExecutionDeadline.after(Duration.ofSeconds(5)), new QueryCancellationContext());
+                QueryExecutionDeadline.start(Duration.ofSeconds(5)), new QueryCancellationContext());
 
         assertThat(result.totalRows()).isEqualTo(2);
         assertThat(result.rows()).containsExactly(
@@ -68,7 +68,7 @@ class LocalFilePhysicalReaderTest {
                 "LOCAL_FILE", "local-worker-output-v1"));
 
         assertThatThrownBy(() -> reader.read(plan,
-                QueryExecutionDeadline.after(Duration.ofSeconds(5)), new QueryCancellationContext()))
+                QueryExecutionDeadline.start(Duration.ofSeconds(5)), new QueryCancellationContext()))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("CONTENT_DIGEST_MISMATCH");
     }
