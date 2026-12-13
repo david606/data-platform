@@ -1,5 +1,8 @@
 package com.mtx.dataplatform.dataservice.queryexecution.reader;
 
+import com.mtx.dataplatform.contracts.DatasetReadContractIdentity;
+import com.mtx.dataplatform.contracts.QueryDefinition;
+import com.mtx.dataplatform.contracts.QueryDefinitionDigestCalculator;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryExecutionDeadline;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryCancellationContext;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryPlanner;
@@ -93,7 +96,12 @@ class PhysicalReaderRegistryTest {
 
     private static QueryPlanner.LogicalQueryPlan plan(QueryPlanner.PhysicalMember... members) {
         return new QueryPlanner.LogicalQueryPlan("query", "v1", "dataset", "version", "publication",
-                1, "orders", "orders_table", List.of(members),
+                1, "manifest-1", "a".repeat(64), "1",
+                new DatasetReadContractIdentity("dataset", "dataset-read", "v1", "schema-v1", "b".repeat(64)),
+                QueryDefinitionDigestCalculator.PROFILE, "c".repeat(64),
+                new QueryDefinition.PagePolicy(20, 100),
+                new QueryDefinition.ExecutionLimits(100, 3000, 2, 2),
+                "orders", "orders_table", List.of(members),
                 List.of(new QueryPlanner.FieldBinding("field.id", "id")),
                 List.of(), List.of(), Map.of(), 1, 10);
     }
