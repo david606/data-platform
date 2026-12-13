@@ -79,8 +79,12 @@
 | [ADR-0005：数据集写入与发布协议](decisions/ADR-0005-dataset-write-and-publication-protocol.md) | 写入隔离、Manifest、数据集版本、Published Pointer 与回滚 | Proposed |
 | [ADR-0006：Worker Runtime 执行领取与 Runner 生命周期](decisions/ADR-0006-worker-runtime-execution-claim-and-runner-lifecycle.md) | Worker 本地 Claim、Runner 生命周期、恢复与 Executor SPI | Proposed |
 | [ADR-0007：查询执行超时与取消边界](decisions/ADR-0007-query-execution-timeout-and-cancellation.md) | 查询预算、前置解析限时、Reader 超时/取消、资源回收与 API 错误语义 | Proposed（Definition JDBC Statement 限时已实现；连接池预算、真实 Reader 取消与 504 未完成） |
+| [ADR-0008：Dataset Read Contract 唯一键与稳定分页排序语义](decisions/ADR-0008-dataset-unique-key-and-stable-pagination-ordering.md) | 逻辑对象唯一键、完整唯一性验证、稳定全序与分页快照固定 | Proposed；Schema 与实现设计评审中，稳定分页能力未实现 |
 
 Proposed 表示待评审批准，不代表已经冻结或实现。ADR 状态变化时同步更新本表。
+
+### 专题评审记录（非权威，按需加载）
+- [ADR-0008 第 8 轮 MySQL Schema 与 Migration 准入设计](investigation/adr-0008-review-round-08.md)：Candidate / Obligation / Evidence 的增量 Schema、复合约束和迁移验收草案。
 
 ### 工程开发权威文档
 
