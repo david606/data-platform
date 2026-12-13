@@ -89,6 +89,20 @@ LogicalObjectDefinition
 - 候选 Dataset Version 身份必须在唯一性验证开始前固定，并与 Manifest、Contract、成员集合不可变绑定；若现有发布时序不能在验证前分配最终 datasetVersionId，则必须定义稳定的候选发布身份，并证明其与最终 Dataset Version 一一对应且不可替换。验证通过后不得将证据复用到另一候选版本。
 - 当前 Validation Run 在 Write Intent 的 VALIDATING 阶段执行，通用 Rule Outcome 的 PASSED/FAILED/INDETERMINATE 只提供门禁状态，不单独证明扫描覆盖了逻辑对象的完整成员和完整行集合。新增唯一性规则必须提交可审计的扫描范围、成员集合身份、扫描行数和结果摘要。
 - Reader 查询时不得临时扫描并推断唯一键，也不得在发现重复时静默选择其中一行。
+ 
+### 3.3.1 与 Dataset Publication Control 的强制门禁衔接
+
+- 唯一性验证必须成为平台强制发布义务，不能仅依赖调用方选择的通用 Validation Rule Set。对候选 Dataset Version 所绑定的精确 Contract，Publication Control 必须枚举其中所有 `enforcement=PUBLISH_VALIDATION_REQUIRED` 的 unique key，并为每个 `logicalObjectId + keyId` 生成不可省略的必需验证义务。
+- 通用 Rule Set 可以承载物理完整性、结构和其他质量规则，但不得通过省略唯一性规则、将唯一性规则标记为 optional、使用 `SKIPPED` 或选择不含唯一性规则的 Rule Set 绕过本 ADR。Rule Set 登记、Validation Run 启动和完成裁决必须核对平台生成的必需义务集合；规则集合不完整、规则版本不匹配或证据缺失时不得进入 `READY_TO_PUBLISH`。
+- 唯一性验证必须产生专用、不可变、可独立校验的逐键证据。每条证据至少绑定：`validationRunId`、独立 `attemptId`、`datasetId`、候选 `datasetVersionId`、`manifestId`/`manifestDigest`/`manifestSchemaVersion`、完整 Contract Identity/Digest、`logicalObjectId`、`keyId`、有序 `fieldIds`、`comparisonProfile`、唯一性规则版本、验证器版本、完整成员集合摘要、扫描行数和结果摘要。通用 Rule Outcome 的 `PASSED` 只能表达规则状态，不能替代上述范围证明。
+- 候选 Dataset Version 身份必须在 Validation Run 启动前分配并持久化，且与 Write Intent、Manifest、Contract 和成员集合建立不可变的一一绑定。可以在物理 Dataset Version 行创建前使用独立候选身份记录；验证完成后创建 Dataset Version 时必须复用该记录中的同一个 ID。仅在验证后根据 Write Intent 确定性计算一个 ID，不构成验证前已固定的持久化身份。
+- Validation Run 必须绑定候选 Dataset Version ID、完整 Contract Identity/Digest、Manifest Schema Version/Digest、成员集合摘要、平台生成的唯一性义务集合摘要，以及不可变 Rule Set 身份/定义摘要。只绑定 `contractVersion`、Manifest ID/Digest 和调用方提供的 Rule Set ID/Version 不足以证明验证输入与候选版本一致。
+- 唯一性验证读取输入时，必须在单一一致性快照中读取候选身份、Write Intent、精确 Contract、Manifest 主记录及全部成员，并在事务结束后执行扫描。Manifest、候选身份和 Contract 在验证期间不可替换；完成提交时必须再次核对同一身份。每个 attempt 独立覆盖完整逻辑对象范围；旧 attempt 的局部扫描结果不得合并到新 attempt。
+- `VALIDATING → READY_TO_PUBLISH` 只允许在同一事务内完成以下裁决后发生：通用必需规则全部通过；每个平台生成的 unique-key 验证义务均有完整、匹配的 `PASSED` 专用证据；证据绑定的候选版本、Contract、Manifest 和成员集合摘要与当前 Write Intent 完全一致；Run 执行令牌及租约仍有效。任一键重复、键值 NULL 或类型/精度不符合规则时为 `FAILED`；扫描不完整、超时、取消、资源不足或依赖不可用时为 `INDETERMINATE`。
+- Dataset Publication Preparation 和最终 Published Pointer 提交必须重新锁定并核验选定 Run、候选身份及全部逐键证据；不能只检查通用 Run 的 `result=PASSED`、Manifest 成员数量或摘要。任何证据缺失、重复、过期、身份不匹配或候选 ID 不一致均必须拒绝准备/提交。发布准备和最终提交不得存在绕过唯一性门禁的备用入口，包括回滚以外的直接创建 Dataset Version/Publication 路径。
+- 候选身份登记、Validation Run 创建/完成、Intent 状态迁移、选定 Run 固定、Publication Preparation 和最终提交必须定义一致的行锁顺序与事务边界。状态迁移采用条件更新和状态修订号；执行租约/令牌用于隔离旧 attempt；事务冲突、死锁重试或服务重启均不得把旧 attempt 的部分结果解释为新 attempt 的完整通过。
+- 当前通用 Validation Rule Set 可由调用方登记任意规则成员；当前完成服务只按该 Rule Set 的 required 标志聚合结果。现有 Publication Preparation/最终提交只核对选定 Run 为 `COMPLETED/PASSED` 及 Manifest/Contract Version 等字段，没有核验逐键唯一性证据或强制唯一性规则覆盖。因此，当前通用 Validation 通过尚不能满足本 ADR 的稳定分页发布门禁；在上述强制衔接实现并验收前，不得启用稳定分页唯一键能力。
+
 
 ### 3.4 NULL 与键字段类型
 
@@ -201,7 +215,7 @@ LogicalObjectDefinition
 - Query Planner 的默认排序和 tie-breaker 展开；
 - Reader SPI 对比较语义的能力声明；
 - MockPhysicalReader 的确定性排序与分页测试；
-- Dataset Publication Control 的唯一性验证门禁；
+- Dataset Publication Control 的候选 Dataset Version 预分配、平台强制逐键验证义务、专用证据持久化，以及 Preparation/最终提交双重门禁；
 - 分页 API 的 page token/cursor 和快照固定机制。
 
 实施必须分阶段，先完成纯契约与规划逻辑，再接入发布门禁，最后在隔离存储环境验证真实 Reader。不得把 Mock Reader 测试结果表述为 Doris 物理查询能力已验收。
@@ -214,7 +228,7 @@ LogicalObjectDefinition
 2. 唯一键引用未知、重复或空 fieldId 时，Contract 构造/校验失败。
 3. nullable 字段或 V1 不支持的逻辑类型不能成为稳定分页键。
 4. 多个物理成员合并后的重复键可被发布前验证发现。
-5. NULL 或重复键导致候选 Dataset Version 无法通过必需发布门禁。
+5. NULL 或重复键导致候选 Dataset Version 无法通过必需发布门禁。\n6. Rule Set 不能省略、降级或跳过任一 Contract 声明的必需 unique-key 验证义务；Preparation 和最终 Pointer 提交均拒绝缺失或不匹配的逐键证据。\n7. 候选 Dataset Version ID 在验证开始前已持久化固定，Validation Run 和专用证据均绑定同一候选 ID、完整 Contract Identity/Digest、Manifest 身份及成员集合摘要；最终 Dataset Version 必须复用该 ID。
 6. 验证证据包含 Dataset Version、Manifest 身份、Contract Digest、keyId、comparisonProfile、验证规则和验证器版本；任何身份不匹配的证据均不能通过门禁。
 7. 验证超时、取消、资源不足、依赖不可用、扫描不完整或验证器崩溃产生 INDETERMINATE，且不能被解释为 PASSED。
 8. 同一验证输入的重试不会将旧 attempt 的部分扫描结果误认成完整通过。
