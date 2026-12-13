@@ -345,3 +345,66 @@ Candidate Identity
 - 批准日期：待确认。
 - 评审结论：待确认。
 - 任何 Accepted 状态变更必须记录批准人、日期、评审证据和对应实现/验收范围。
+
+
+### 3.3.3 Schema 约束、状态竞争与历史兼容边界（第 7 轮提议）
+
+本节进一步明确 3.3.2 三类逻辑对象之间必须由数据库约束和事务共同保证的身份关系。以下为提议级逻辑约束，不是已批准的物理 DDL。
+
+**A. 复合身份与引用约束**
+
+- Candidate Identity 以 `candidateDatasetVersionId` 为主键，并对 `writeIntentId` 建立唯一约束；同一 Write Intent 不得产生两个 Candidate。Candidate 必须同时引用同一 Write Intent 与其已登记 Manifest，不能只凭应用层传入的两个独立 ID 建立关联。
+- Obligation 至少具有唯一的 `obligationId`，并对 `candidateDatasetVersionId + logicalObjectId + keyId` 建立唯一约束。另提供 `obligationId + candidateDatasetVersionId` 的复合候选键，以供 Evidence 复合外键引用。
+- Validation Run 必须固定 `validationRunId + candidateDatasetVersionId + attemptId` 复合身份；`attemptId` 全局不可复用。一个 Run 只代表一个 attempt，不允许同一 Run 内重置 execution token 后覆盖旧 attempt 的最终结论。
+- Evidence 必须同时引用 Run 的 `validationRunId + candidateDatasetVersionId + attemptId`，以及 Obligation 的 `obligationId + candidateDatasetVersionId`。这两组复合外键共同保证 Run 与 Obligation 属于同一 Candidate；不能只以单列 `validationRunId` 和 `obligationId` 外键连接后再相信应用层校验。
+- Evidence 对 `validationRunId + obligationId` 建立唯一约束，确保一个 attempt 对每个 obligation 只有一条最终权威证据。若未来需要分片扫描明细或诊断事件，应使用独立非权威明细表，不能放宽最终证据唯一约束。
+- Dataset Version 必须以 Candidate ID 作为其最终版本身份，或通过唯一约束与复合外键保证一个 Candidate 最多对应一个正式 Dataset Version。Preparation 不得重新生成 ID，也不得把其他 Candidate 的 Evidence 绑定到该版本。
+- 若 MySQL 复合外键要求被引用列具有唯一索引，应显式建立对应候选键；不要用只在 Java 层校验的“等价关系”替代可表达的数据库约束。对于跨服务/跨库无法建立 FK 的关系，必须标注为事务内强校验，并明确其一致性边界。
+
+**B. 索引与访问路径最低要求**
+
+- Candidate：唯一索引 `writeIntentId`；主键索引 `candidateDatasetVersionId`；为按 Intent/Manifest 核验建立必要的复合索引。
+- Obligation：唯一索引 `candidateDatasetVersionId + logicalObjectId + keyId`；另有 `candidateDatasetVersionId + obligationId` 候选键，供 Evidence 复合 FK 使用。
+- Validation Run：唯一索引 `attemptId` 和 `validationRunId + candidateDatasetVersionId + attemptId`；Lease Recovery 需要覆盖状态、租约到期时间和稳定扫描顺序的索引；索引列顺序应结合实际查询计划验证，不能仅按字段数量堆叠。
+- Evidence：唯一索引 `validationRunId + obligationId`；复合 FK 所需索引必须存在；Preparation/最终提交应能按 Run 一次性读取该 Run 的全部最终 Evidence，并按 Candidate/Obligation 对账。
+- Evidence 的 `result`、扫描计数和摘要只能由平台可信执行器/受控恢复流程写入。普通业务 API 不得提供可直接写入 PASSED 或覆盖计数的入口。
+
+**C. 状态迁移与锁顺序**
+
+- 所有会同时修改 Write Intent 与 Validation Run 的事务统一按 `Write Intent → Candidate → Validation Run` 加锁；涉及 Publication、Dataset Version 时继续按 `Publication → Dataset Version` 追加。最终发布事务若需比较并更新 Published Pointer，则从 Pointer 开始，形成 `Pointer → Write Intent → Candidate → Validation Run → Publication → Dataset Version`。
+- Validation Start、Completion 和 Lease Recovery 不需要锁 Pointer 时，从 Write Intent 开始，之后不得反向先锁 Run 再锁 Intent。Preparation 若不修改 Pointer，也按 Intent → Candidate → Run → Publication → Dataset Version。统一顺序用于消除已识别的 Completion `Run → Intent` 反向锁序；死锁重试不能替代锁序设计。
+- 所有状态推进均使用状态前置条件、执行令牌/租约和必要的状态修订号进行条件更新。读取到状态后再无条件更新的模式，不足以隔离并发 Completion、Recovery 或重复 Preparation。
+- 物理扫描期间不得持有控制库长事务或上述行锁。扫描前固定 Candidate/Contract/Manifest/成员/Obligation 快照；扫描完成后按统一顺序重新锁定并核对身份、执行令牌及租约，再原子写入最终 Evidence、Run 结果和 Intent 状态。
+
+**D. Lease Recovery 与完成竞争**
+
+- Lease Recovery 必须先锁定 Write Intent，再锁 Candidate 和 Run；确认 Run 仍处于可恢复的执行状态、租约确已过期且执行令牌未被更新后，才可将该 attempt 终结为 `INDETERMINATE` 并将 Intent 恢复到可重试状态。
+- Completion 与 Recovery 竞争时，二者使用相同锁顺序和条件更新。先成功提交者获胜；后到者必须重新读取状态并拒绝过期提交，不能通过再次写入 PASSED 覆盖 Recovery 结果。
+- Recovery 必须使旧 execution token 失效。迟到 Worker 即使完成了物理扫描，也不能再写入该 Run 的权威 PASSED Evidence 或推进 Intent。若需要记录迟到诊断，只能写入非权威诊断记录。
+- 重试创建新的 Run 和 attemptId，但复用同一 Candidate 与不可变 Obligation 集合。旧 attempt 的 Evidence 只属于旧 Run；新 Run 的通过裁决只读取新 Run 的 Evidence，禁止跨 Run 汇总成员数、扫描行数或覆盖摘要。
+- 对 Recovery 终结时尚无完整 Evidence 的 obligation，允许记录明确的 INDETERMINATE 终结证据，或以 Run 级 INDETERMINATE 作为缺证据原因；不得伪造扫描计数、覆盖摘要或把未完成扫描标为 FAILED。采用哪种持久化形式必须在实现设计中统一，且 Preparation 一律拒绝。
+
+**E. Preparation 与最终 Pointer 提交的双重核验**
+
+- Preparation 和最终提交必须指向同一个 Candidate ID、同一个选定 Validation Run/attempt、同一个 Contract 完整身份、Manifest 身份、memberSetDigest 和 obligationSetDigest。
+- 两个边界都必须核验：平台生成的 obligation 集合与 Candidate 固定集合完全相同；每个 obligation 恰有一条属于当前 Run/attempt 的最终 Evidence；所有 Evidence 均为 PASSED；Evidence 中的 Candidate、Obligation、Contract、Manifest、成员集合及规则/验证器版本摘要与 Candidate 完全一致；不存在多余、缺失或重复证据。
+- Preparation 创建 Dataset Version 时复用 Candidate ID，并把选定 Run/attempt 身份固定到 Publication/版本审计链。最终 Pointer CAS 提交时再次读取并核验该固定身份，不得在最终提交时重新选择“最新 PASSED Run”。
+- Pointer CAS 失败、事务回滚或 Preparation 重试，不得改变 Candidate/Obligation 身份，也不得把另一个 attempt 的 Evidence 拼入当前 Publication。若需重新验证，必须创建新 Run/attempt 并重新完成完整门禁，再显式更新选定 Run。
+
+**F. 历史数据与新旧发布路径兼容**
+
+- 新增 Contract `schemaVersion`、`digestProfile` 等列时，历史行允许保持 NULL；不得仅根据 `contractVersion`、当前默认 digest profile、`outputSchemaVersion` 或相邻记录推测并回填。
+- 历史 Contract Registry 若仍保留完整、可验证的 canonical content，可在显式迁移任务中按 Registry 原始主键和原始 profile 解析；只有逐行验证身份、canonical content 和 Digest 全部一致时，才能写入对应新身份字段。无法唯一解析的记录保持 NULL 并进入 Legacy 路径，不得猜测。
+- 旧 Validation Run/通用 Rule Set 的 PASSED 只证明旧规则集合的结果，不能转换成 Candidate/Obligation/Evidence 的 PASSED，也不能成为稳定分页能力的发布门禁。
+- 为保持已有业务兼容，旧发布路径可在明确标记为 Legacy/未声明稳定分页保证的模式下继续服务既有非稳定分页消费；但必须禁止其被新 Query Definition 解释为具备已验证唯一键，亦不得签发依赖稳定排序与固定快照保证的新分页会话。
+- 新稳定分页能力仅对新流程创建、具有完整 Contract Identity、Candidate、Obligation 和当前 attempt 全量 PASSED Evidence 的 Dataset Version 开放。无 unique key 的 Contract 可以按既有非稳定语义发布，但不能获得稳定分页资格。
+- Legacy 与新流程必须有显式版本/能力判别字段或不可混淆的流程身份；不能仅靠 Evidence 表“查不到记录”来推断应走哪条路径，因为缺证据既可能代表 Legacy，也可能代表新流程错误或数据损坏。
+
+**G. Migration 与部署/回滚边界**
+
+- 采用 Expand → Deploy → Enforce 的向后兼容顺序：先只增不删地新增可空身份列、候选/义务/证据表及必要索引；再部署能识别新旧记录的新应用；确认所有写入实例均支持新模型后，通过显式能力开关启用新 Candidate 流程；最后才对新流程强制完整身份和证据门禁。
+- 旧应用只能在尚未产生新格式 Candidate/Obligation/Evidence 数据且新流程开关关闭时作为安全回滚目标。新格式数据写入后，旧应用不具备理解和保护这些不变量的能力，不得回滚到旧应用继续写入；应关闭新流程入口并以前向修复方式恢复。
+- 回滚不得删除新表、丢弃新身份列、重写历史 Digest 或把新流程记录降级为 Legacy。Migration 回滚边界以“是否已写入新格式业务数据”为准，而不是仅以 DDL 是否可逆为准。
+- 新增列长期允许历史 NULL，不要求对全表立即施加 NOT NULL。新流程完整性由新应用校验、数据库约束和发布门禁共同保证；只有历史记录完成可证明迁移且生命周期允许后，才可另行评审收紧约束。
+
+本节全部为 ADR-0008 Proposed 阶段的提议规则；在完成实现设计、Migration 评审和验收前，不代表代码或数据库已经具备这些约束。
