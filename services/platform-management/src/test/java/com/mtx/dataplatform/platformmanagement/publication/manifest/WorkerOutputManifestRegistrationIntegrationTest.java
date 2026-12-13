@@ -216,6 +216,25 @@ class WorkerOutputManifestRegistrationIntegrationTest {
                   AND physical_locator = ?
                 """, Integer.class, writeIntentId,
                 "localobject://" + taskId + "/" + attemptId + "/1/3/objects/output.json")).isEqualTo(1);
+
+        // 使用刚登记的真实 Worker 文件执行固定 POC Rule Set，验证不能只靠 Manifest 元数据放行。
+        mockMvc.perform(post("/internal/write-intents/{writeIntentId}/validation", writeIntentId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"actorId":"worker-output-integration-test","correlationId":"%s"}
+                                """.formatted(writeIntentId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.writeIntentId").value(writeIntentId))
+                .andExpect(jsonPath("$.result").value("PASSED"))
+                .andExpect(jsonPath("$.intentState").value("READY_TO_PUBLISH"));
+
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT status FROM dataset_write_intent WHERE write_intent_id = ?
+                """, String.class, writeIntentId)).isEqualTo("READY_TO_PUBLISH");
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM dataset_validation_run
+                WHERE write_intent_id = ? AND run_status = 'COMPLETED' AND result = 'PASSED'
+                """, Integer.class, writeIntentId)).isEqualTo(1);
     }
 
     private String publishReadContract(String dataset) {
