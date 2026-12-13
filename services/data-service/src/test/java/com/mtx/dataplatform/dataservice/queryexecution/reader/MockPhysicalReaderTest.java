@@ -28,31 +28,31 @@ class MockPhysicalReaderTest {
     }
     @Test void shouldReturnEmptyOutOfRangePageAndKeepFilteredTotal() {
         var result = new MockPhysicalReader(Map.of("member://one",List.of(row("A",true,1)),
-                "member://two",List.of(row("B",true,2)))).read(plan(List.of(),List.of(),Map.of(),3,2), openDeadline());
+                "member://two",List.of(row("B",true,2)))).read(plan(List.of(),List.of(),Map.of(),3,2), openDeadline(), new QueryCancellationContext());
         assertThat(result.rows()).isEmpty(); assertThat(result.totalRows()).isEqualTo(2);
     }
     @Test void shouldSupportInAndUnaryNullFilters() {
         var in = plan(List.of(new QueryPlanner.FilterBinding("ids","field.id","id",QueryCapability.FilterOperator.IN,"ids")),
                 List.of(),Map.of("ids",List.of("A","C")),1,10);
         var inResult = new MockPhysicalReader(Map.of("member://one",List.of(row("A",true,1),row("B",true,2)),
-                "member://two",List.of(row("C",true,3)))).read(in, openDeadline());
+                "member://two",List.of(row("C",true,3)))).read(in, openDeadline(), new QueryCancellationContext());
         assertThat(inResult.totalRows()).isEqualTo(2);
         var isNull = plan(List.of(new QueryPlanner.FilterBinding("null","field.amount","amount",QueryCapability.FilterOperator.IS_NULL,null)),
                 List.of(),Map.of(),1,10);
         var nullResult = new MockPhysicalReader(Map.of("member://one",List.of(row("A",true,null)),
-                "member://two",List.of(row("B",true,2)))).read(isNull, openDeadline());
+                "member://two",List.of(row("B",true,2)))).read(isNull, openDeadline(), new QueryCancellationContext());
         assertThat(nullResult.rows()).containsExactly(rowResult("A",null));
     }
     @Test void shouldRejectMissingMemberData() {
         assertThatThrownBy(() -> new MockPhysicalReader(Map.of()).read(
-                plan(List.of(),List.of(),Map.of(),1,10), openDeadline()))
+                plan(List.of(),List.of(),Map.of(),1,10), openDeadline(), new QueryCancellationContext()))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("missing for planned member");
     }
     @Test void shouldRejectIncomparableOrderedValues() {
         var p = plan(List.of(new QueryPlanner.FilterBinding("greater","field.amount","amount",QueryCapability.FilterOperator.GREATER_THAN,"minimum")),
                 List.of(),Map.of("minimum","ten"),1,10);
         var reader = new MockPhysicalReader(Map.of("member://one",List.of(row("A",true,12)),"member://two",List.of()));
-        assertThatThrownBy(() -> reader.read(p, openDeadline()))
+        assertThatThrownBy(() -> reader.read(p, openDeadline(), new QueryCancellationContext()))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("cannot compare values");
     }
 
@@ -62,7 +62,7 @@ class MockPhysicalReaderTest {
         QueryExecutionDeadline deadline = QueryExecutionDeadline.start(Duration.ofMillis(1), clock::get);
         clock.set(Duration.ofMillis(1).toNanos());
         assertThatThrownBy(() -> new MockPhysicalReader(Map.of()).read(
-                plan(List.of(), List.of(), Map.of(), 1, 10), deadline))
+                plan(List.of(), List.of(), Map.of(), 1, 10), deadline, new QueryCancellationContext()))
                 .isInstanceOf(QueryExecutionService.QueryExecutionTimeoutException.class)
                 .hasMessageContaining("time budget");
     }
