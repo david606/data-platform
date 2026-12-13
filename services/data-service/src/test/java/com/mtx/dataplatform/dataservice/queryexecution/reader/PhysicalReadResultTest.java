@@ -37,10 +37,14 @@ class PhysicalReadResultTest {
 
     @Test
     void shouldKeepRowsAndFieldMapsImmutableWhileAllowingNullFieldValues() {
-        var result = new PhysicalReadResult(
-                List.of(new java.util.LinkedHashMap<>(Map.of("field.id", "A"))), 1);
+        var row = new java.util.LinkedHashMap<String, Object>();
+        row.put("field.id", "A");
+        row.put("field.optional", null);
+        var result = new PhysicalReadResult(List.of(row), 1);
 
-        assertThat(result.rows()).containsExactly(Map.of("field.id", "A"));
+        assertThat(result.rows()).hasSize(1);
+        assertThat(result.rows().get(0)).containsEntry("field.id", "A").containsKey("field.optional");
+        assertThat(result.rows().get(0).get("field.optional")).isNull();
         assertThatThrownBy(() -> result.rows().add(Map.of()))
                 .isInstanceOf(UnsupportedOperationException.class);
         assertThatThrownBy(() -> result.rows().get(0).put("field.other", "B"))
