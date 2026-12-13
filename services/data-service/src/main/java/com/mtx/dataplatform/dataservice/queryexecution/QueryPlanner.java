@@ -1,8 +1,10 @@
 package com.mtx.dataplatform.dataservice.queryexecution;
 
 import com.mtx.dataplatform.contracts.DatasetReadContract;
+import com.mtx.dataplatform.contracts.DatasetReadContractIdentity;
 import com.mtx.dataplatform.contracts.LogicalObjectDefinition;
 import com.mtx.dataplatform.contracts.QueryDefinition;
+import com.mtx.dataplatform.contracts.QueryDefinitionDigestCalculator;
 import com.mtx.dataplatform.contracts.QueryDefinitionContractValidator;
 import com.mtx.dataplatform.contracts.PublishedDatasetSnapshot;
 import com.mtx.dataplatform.dataservice.publication.ResolvedDatasetReadContext;
@@ -21,6 +23,7 @@ import java.util.Objects;
 public final class QueryPlanner {
 
     private final QueryDefinitionContractValidator contractValidator;
+    private final QueryDefinitionDigestCalculator definitionDigestCalculator = new QueryDefinitionDigestCalculator();
     private final QueryRequestValidator requestValidator = new QueryRequestValidator();
 
     public QueryPlanner() {
@@ -91,10 +94,15 @@ public final class QueryPlanner {
                 })
                 .toList();
 
+        // 将计划绑定到唯一的物理 Manifest、完整读取契约和查询定义摘要，避免 Reader 依赖外部可变注册表补全身份。
         return new LogicalQueryPlan(
                 definition.queryId(), definition.queryVersion(),
                 readContext.snapshot().datasetId(), readContext.snapshot().datasetVersionId(),
                 readContext.snapshot().publicationId(), readContext.snapshot().pointerRevision(),
+                readContext.snapshot().manifestId(), readContext.snapshot().manifestDigest(),
+                readContext.snapshot().manifestSchemaVersion(), readContext.contractIdentity(),
+                QueryDefinitionDigestCalculator.PROFILE, definitionDigestCalculator.calculate(definition),
+                definition.pagePolicy(), definition.executionLimits(),
                 definition.logicalObjectId(), logicalObject.physicalMapping().physicalObjectName(),
                 members, projections, filters, sorts, validatedRequest.parameterValues(),
                 validatedRequest.pageNumber(), validatedRequest.pageSize());
@@ -130,6 +138,14 @@ public final class QueryPlanner {
             String datasetVersionId,
             String publicationId,
             long pointerRevision,
+            String manifestId,
+            String manifestDigest,
+            String manifestSchemaVersion,
+            DatasetReadContractIdentity contractIdentity,
+            String queryDigestProfile,
+            String queryDigest,
+            QueryDefinition.PagePolicy pagePolicy,
+            QueryDefinition.ExecutionLimits executionLimits,
             String logicalObjectId,
             String physicalObjectName,
             List<PhysicalMember> members,
@@ -146,6 +162,17 @@ public final class QueryPlanner {
             Objects.requireNonNull(datasetId, "datasetId");
             Objects.requireNonNull(datasetVersionId, "datasetVersionId");
             Objects.requireNonNull(publicationId, "publicationId");
+            Objects.requireNonNull(manifestId, "manifestId");
+            requireDigest(manifestDigest, "manifestDigest");
+            Objects.requireNonNull(manifestSchemaVersion, "manifestSchemaVersion");
+            Objects.requireNonNull(contractIdentity, "contractIdentity");
+            Objects.requireNonNull(queryDigestProfile, "queryDigestProfile");
+            requireDigest(queryDigest, "queryDigest");
+            Objects.requireNonNull(pagePolicy, "pagePolicy");
+            Objects.requireNonNull(executionLimits, "executionLimits");
+            if (!QueryDefinitionDigestCalculator.PROFILE.equals(queryDigestProfile)) {
+                throw new IllegalArgumentException("logical query plan uses an unsupported query digest profile");
+            }
             Objects.requireNonNull(logicalObjectId, "logicalObjectId");
             Objects.requireNonNull(physicalObjectName, "physicalObjectName");
             members = List.copyOf(members);
@@ -155,6 +182,12 @@ public final class QueryPlanner {
             parameterValues = QueryParameterValues.immutableCopy(parameterValues);
             if (pointerRevision < 1 || pageNumber < 1 || pageSize < 1 || members.isEmpty() || projections.isEmpty()) {
                 throw new IllegalArgumentException("logical query plan has invalid snapshot or paging bounds");
+            }
+        }
+
+        private static void requireDigest(String value, String name) {
+            if (value == null || !value.matches("[0-9a-f]{64}")) {
+                throw new IllegalArgumentException(name + " must be a lowercase SHA-256 digest");
             }
         }
     }

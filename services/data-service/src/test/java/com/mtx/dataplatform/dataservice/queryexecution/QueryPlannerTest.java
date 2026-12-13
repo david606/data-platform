@@ -39,6 +39,15 @@ class QueryPlannerTest {
         assertThat(plan.datasetVersionId()).isEqualTo("dataset-version-7");
         assertThat(plan.publicationId()).isEqualTo("publication-7");
         assertThat(plan.pointerRevision()).isEqualTo(7L);
+        assertThat(plan.manifestId()).isEqualTo("manifest-7");
+        assertThat(plan.manifestDigest()).isEqualTo(DIGEST);
+        assertThat(plan.manifestSchemaVersion()).isEqualTo("1");
+        assertThat(plan.contractIdentity()).isEqualTo(context.contractIdentity());
+        assertThat(plan.queryDigestProfile()).isEqualTo(
+                com.mtx.dataplatform.contracts.QueryDefinitionDigestCalculator.PROFILE);
+        assertThat(plan.queryDigest()).hasSize(64).matches("[0-9a-f]{64}");
+        assertThat(plan.pagePolicy()).isEqualTo(definition.pagePolicy());
+        assertThat(plan.executionLimits()).isEqualTo(definition.executionLimits());
         assertThat(plan.physicalObjectName()).isEqualTo("ods_order");
         assertThat(plan.members()).extracting(QueryPlanner.PhysicalMember::physicalLocator)
                 .containsExactly("doris://poc/orders-part-1", "doris://poc/orders-part-2");
