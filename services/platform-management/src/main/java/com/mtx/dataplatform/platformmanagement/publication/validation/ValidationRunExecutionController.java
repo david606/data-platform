@@ -48,8 +48,7 @@ public class ValidationRunExecutionController {
                 result.started().validationRunId(),
                 result.started().writeIntentId(),
                 result.completed().result(),
-                result.completed().intentState(),
-                result.completed().completedAt()
+                result.completed().intentState()
         );
     }
 
@@ -79,7 +78,7 @@ public class ValidationRunExecutionController {
     public record ExecuteValidationRequest(String actorId, String correlationId) { }
     public record ValidationRunExecutionResponse(
             String validationRunId, String writeIntentId, String result,
-            String intentState, java.time.LocalDateTime completedAt
+            String intentState
     ) { }
     public record ApiError(String code, String message) { }
 }
