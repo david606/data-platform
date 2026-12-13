@@ -79,7 +79,10 @@ class WorkerOutputManifestRegistrationIntegrationTest {
     @MockitoBean
     private TaskControlAcceptedExecutionResultClient taskControlClient;
 
-    private String suffix;
+    private String writeIntentId;
+    private String publicationId;
+    private String datasetVersionId;
+    private Path attemptDirectory;
     private String datasetId;
     private String taskId;
     private String attemptId;
@@ -87,7 +90,6 @@ class WorkerOutputManifestRegistrationIntegrationTest {
     private String manifestRef;
     private String resultDigest;
     private String manifestDigest;
-    private String writeIntentId;
     private Path attemptDirectory;
 
     @BeforeEach
@@ -140,8 +142,14 @@ class WorkerOutputManifestRegistrationIntegrationTest {
             jdbcTemplate.update("DELETE FROM dataset_validation_run WHERE write_intent_id = ?", writeIntentId);
             jdbcTemplate.update("""
                     DELETE FROM dataset_publication_state_transition
-                    WHERE aggregate_type = 'WRITE_INTENT' AND aggregate_id = ?
-                    """, writeIntentId);
+                    WHERE (aggregate_type = 'POINTER' AND aggregate_id = ?)
+                       OR (aggregate_type = 'PUBLICATION' AND aggregate_id = ?)
+                       OR (aggregate_type = 'WRITE_INTENT' AND aggregate_id = ?)
+                    """, datasetId, publicationId, writeIntentId);
+            // Pointer 引用已发布版本和 Publication，先删除 Pointer，再删除发布记录与版本。
+            jdbcTemplate.update("DELETE FROM dataset_published_pointer WHERE dataset_id = ?", datasetId);
+            jdbcTemplate.update("DELETE FROM dataset_publication WHERE write_intent_id = ?", writeIntentId);
+            jdbcTemplate.update("DELETE FROM dataset_version WHERE write_intent_id = ?", writeIntentId);
             jdbcTemplate.update("""
                     DELETE FROM dataset_manifest_object
                     WHERE manifest_id IN (
@@ -149,7 +157,6 @@ class WorkerOutputManifestRegistrationIntegrationTest {
                     )
                     """, writeIntentId);
             jdbcTemplate.update("DELETE FROM dataset_output_manifest WHERE write_intent_id = ?", writeIntentId);
-            jdbcTemplate.update("DELETE FROM dataset_published_pointer WHERE dataset_id = ?", datasetId);
             jdbcTemplate.update("DELETE FROM dataset_write_intent WHERE write_intent_id = ?", writeIntentId);
         }
         if (datasetId != null) {
@@ -248,6 +255,44 @@ class WorkerOutputManifestRegistrationIntegrationTest {
                 SELECT COUNT(*) FROM dataset_validation_run
                 WHERE write_intent_id = ? AND run_status = 'COMPLETED' AND result = 'PASSED'
                 """, Integer.class, writeIntentId)).isEqualTo(1);
+
+        // 继续通过真实内部 HTTP 接口准备并提交 Publication，不直接伪造 PREPARED 数据库夹具。
+        String preparationResponse = mockMvc.perform(post(
+                        "/internal/write-intents/{writeIntentId}/prepare-publication", writeIntentId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"actorId":"worker-output-integration-test"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.writeIntentId").value(writeIntentId))
+                .andExpect(jsonPath("$.status").value("PREPARED"))
+                .andReturn().getResponse().getContentAsString();
+        var jsonMapper = tools.jackson.databind.json.JsonMapper.builder().build();
+        var preparation = jsonMapper.readTree(preparationResponse);
+        publicationId = preparation.get("publicationId").textValue();
+        datasetVersionId = preparation.get("datasetVersionId").textValue();
+
+        mockMvc.perform(post("/internal/publications/{publicationId}/publish", publicationId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.publicationId").value(publicationId))
+                .andExpect(jsonPath("$.datasetId").value(datasetId))
+                .andExpect(jsonPath("$.datasetVersionId").value(datasetVersionId))
+                .andExpect(jsonPath("$.pointerRevision").value(1));
+
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT current_dataset_version_id = ? AND current_publication_id = ?
+                       AND pointer_revision = 1
+                FROM dataset_published_pointer WHERE dataset_id = ?
+                """, Boolean.class, datasetVersionId, publicationId, datasetId)).isTrue();
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT status = 'COMMITTED' FROM dataset_publication WHERE publication_id = ?
+                """, Boolean.class, publicationId)).isTrue();
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT content_state = 'AVAILABLE' FROM dataset_version WHERE dataset_version_id = ?
+                """, Boolean.class, datasetVersionId)).isTrue();
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT status = 'PUBLISHED' FROM dataset_write_intent WHERE write_intent_id = ?
+                """, Boolean.class, writeIntentId)).isTrue();
     }
 
     private String publishReadContract(String dataset) {
