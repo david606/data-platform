@@ -50,7 +50,7 @@ public final class LocalFilePhysicalReader implements RoutedPhysicalReader {
     ) {
         Objects.requireNonNull(root, "root must not be null");
         this.mapper = Objects.requireNonNull(mapper, "mapper must not be null");
-                try {
+        try {
             Path configuredRoot = Path.of(root).toAbsolutePath().normalize();
             Files.createDirectories(configuredRoot);
             this.rootDirectory = configuredRoot.toRealPath();
