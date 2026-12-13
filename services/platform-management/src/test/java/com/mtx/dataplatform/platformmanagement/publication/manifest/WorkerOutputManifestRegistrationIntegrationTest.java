@@ -79,10 +79,7 @@ class WorkerOutputManifestRegistrationIntegrationTest {
     @MockitoBean
     private TaskControlAcceptedExecutionResultClient taskControlClient;
 
-    private String writeIntentId;
-    private String publicationId;
-    private String datasetVersionId;
-    private Path attemptDirectory;
+    private String suffix;
     private String datasetId;
     private String taskId;
     private String attemptId;
@@ -90,6 +87,9 @@ class WorkerOutputManifestRegistrationIntegrationTest {
     private String manifestRef;
     private String resultDigest;
     private String manifestDigest;
+    private String writeIntentId;
+    private String publicationId;
+    private String datasetVersionId;
     private Path attemptDirectory;
 
     @BeforeEach
