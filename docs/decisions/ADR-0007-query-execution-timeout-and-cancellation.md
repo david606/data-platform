@@ -182,6 +182,18 @@ Query Definition 已声明 `timeoutMillis`。查询执行预算已从 `QueryExec
 - HTTP Flow 测试通过真实 `QueryExecutionService` 和真实 Publication/Contract 客户端，分别覆盖 Published Snapshot 请求超时、Snapshot 成功后 Contract 请求超时，验证两条路径均归一化为 504。测试传输端口以确定性替身注入 `ResourceAccessException` / `HttpTimeoutException` 原因链；另验证连接拒绝类非超时异常不会被错误归类为执行超时。
 - 该替身测试验证客户端、服务和 Controller 之间的异常映射，不验证 JDK 网络栈的真实连接/读取超时行为，也不证明底层 HTTP 请求已取消；更不证明 Doris 查询取消或连接安全回收。
 
+
+### 6.10 Query Definition MySQL 连接池繁忙与恢复验证（2026-12-13）
+
+- 测试提交：`a8e600407d3d6cbb5d45a05fd9207f550601345b`（`test(data-service): align isolated pool validation timeout`）。
+- 新增隔离连接池测试，复用 CI 专用 MySQL 的连接参数，创建独立 HikariCP 池，最大连接数为 1、连接等待上限为 500ms；测试不连接生产数据库，也不修改应用生产连接池配置。
+- 预算不足场景：先占满唯一连接，再以 1400ms Deadline 调用 Repository。当前预算准入策略要求剩余预算严格大于连接池固定等待上限与 1000ms JDBC 预留之和，因此该请求应在借连接前快速抛出 `QueryDefinitionLookupTimeoutException`；测试断言耗时小于 200ms、活动连接仍为 1 且没有等待连接的线程。
+- 预算充足场景：持有唯一连接，以 5 秒 Deadline 发起查询。测试验证 Repository 不把 Hikari 固定等待超时误分类为请求 Deadline 超时，连接获取失败按资源获取异常返回；等待时间落在测试允许区间内，Deadline 尚未耗尽。归还占用连接后再次查询成功完成空结果解析，连接池活动连接数回到 0。
+- GitHub Actions：[#644](https://github.com/david606/data-platform/actions/runs/49058911397)，Job `verify` 结果为 success。CI 完成 MySQL 启动与健康检查、数据库初始化、Kafka Topic 初始化、Maven Reactor 验证、Nacos/服务健康检查及 Task Control → Worker Runtime 集成验收。
+- 证据边界：该测试证明当前 Repository 预算门禁可在连接池借用前拒绝预算不足的请求，并验证 Hikari 固定等待上限、资源失败分类和连接归还后的池恢复；不证明 Hikari 等待可被单次请求 Deadline 动态中断，不证明生产连接池容量配置合理，也不证明 JDBC Statement 超时后数据库服务端停止执行或连接已安全回收。
+
+本轮结论：**Query Definition MySQL 连接池繁忙与连接归还后的恢复行为已在隔离 CI MySQL/HikariCP 场景通过自动化验证。请求级取消、驱动取消确认及超时后的连接安全回收仍未验证。**
+
 ## 7. 批准与后续工作
 
 本 ADR 当前保持 **Proposed**。第 2 轮审查确认了统一预算、Reader 责任、取消证据分级和 API 错误语义的目标方向，但 Query Definition JDBC 查询的原生限时与取消未知时的资源处置仍存在待明确的设计问题，尚不满足批准条件。
@@ -193,7 +205,7 @@ Query Definition 已声明 `timeoutMillis`。查询执行预算已从 `QueryExec
 4. 复核已实现的取消上下文幂等、原因保留、阶段边界检查和 Reader SPI 传递测试；客户端断开与驱动取消仍需独立验证。
 
 后续实现顺序建议：
-1. 补足 Query Definition MySQL 连接池繁忙场景的并发与等待边界验证；现有 CI 已验证 MySQL 集成环境中的 Repository 行为和 Hikari 配置装配，但尚未证明连接池耗尽时的请求级取消、驱动取消确认或连接回收。
+1. Query Definition MySQL 连接池繁忙与连接归还后的恢复行为已在隔离 CI 场景验证（见 6.10）；仍未证明连接池等待可被单次请求 Deadline 动态中断，也未证明 JDBC 超时后的驱动取消、服务端停止执行或连接安全回收。
 2. 已实现独立取消上下文、原因枚举、阶段边界和 Reader SPI 传递；后续补充更多执行链路取消测试。
 3. Servlet Async 生命周期已完成独立容器实验；当前 Tomcat 实验未证明客户端断开可在 Reader 执行期间及时到达。保持同步 Controller，不接入 `CLIENT_DISCONNECTED`；若未来更换容器、连接器或执行模型，再针对实际部署配置重新验证。
 4. 在 Doris POC Gate 明确允许的隔离环境中，开发并验证 Doris/JDBC Reader 的连接超时、语句超时、取消确认、取消未知时的连接隔离及资源回收。Gate 未通过前不得连接旧生产 Doris。
