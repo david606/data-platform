@@ -184,6 +184,8 @@ services:
       DATA_SERVICE_DB_URL: "jdbc:mysql://mysql:3306/data_service_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8"
       DATA_SERVICE_DB_USERNAME: data_service_app
       DATA_SERVICE_DB_PASSWORD: ${DATA_SERVICE_DB_PASSWORD:?DATA_SERVICE_DB_PASSWORD is required}
+      # 容器内必须通过 Compose 服务名访问控制面，不能使用指向自身容器的 127.0.0.1。
+      PLATFORM_MANAGEMENT_BASE_URL: http://platform-management:8083
       SPRING_PROFILES_ACTIVE: ${DATA_SERVICE_SPRING_PROFILES_ACTIVE:-default}
       PLATFORM_POC_BOOTSTRAP_ENABLED: ${PLATFORM_POC_BOOTSTRAP_ENABLED:-false}
     volumes:
