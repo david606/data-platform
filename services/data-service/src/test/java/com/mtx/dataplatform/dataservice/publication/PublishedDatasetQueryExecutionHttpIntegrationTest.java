@@ -100,7 +100,7 @@ class PublishedDatasetQueryExecutionHttpIntegrationTest {
                 new PlatformManagementDatasetReadContractClient(contractBuilder.build());
 
         byte[] outputBytes = """
-                {\"rows\":[{\"order_id\":\"ORDER-HTTP-001\"}]}
+                {"rows":[{"order_id":"ORDER-HTTP-001"}]}
                 """.strip().getBytes(StandardCharsets.UTF_8);
         String contentDigest = sha256(outputBytes);
         String taskId = "task-" + UUID.randomUUID();
