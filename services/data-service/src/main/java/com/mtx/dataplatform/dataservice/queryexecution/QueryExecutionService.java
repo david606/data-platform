@@ -119,12 +119,12 @@ public final class QueryExecutionService {
 
         // 先固定已发布快照，再按完整 Contract Identity 解析 Contract；两次 HTTP 共用入口 Deadline。
         ResolvedDatasetReadContext readContext = publishedDatasetResolver.resolveContext(datasetId, deadline);
-        ensureExecutionActive(deadline, cancellationContext)
+        ensureExecutionActive(deadline, cancellationContext);
         if (!datasetId.equals(readContext.snapshot().datasetId())) {
             throw new IllegalStateException("resolved published snapshot belongs to another dataset");
         }
 
-        ensureExecutionActive(deadline, cancellationContext)
+        ensureExecutionActive(deadline, cancellationContext);
         QueryDefinition definition;
         try {
             definition = queryDefinitionResolver.resolveExact(datasetId, queryId, queryVersion, deadline);
@@ -134,7 +134,7 @@ public final class QueryExecutionService {
         }
         // Definition 的 timeout 从 execute 入口起算，而不是从 Definition 解析完成后重新计时。
         deadline = deadline.withMaximumDuration(Duration.ofMillis(definition.executionLimits().timeoutMillis()));
-        ensureExecutionActive(deadline, cancellationContext)
+        ensureExecutionActive(deadline, cancellationContext);
         if (!queryId.equals(definition.queryId())
                 || !queryVersion.equals(definition.queryVersion())
                 || !datasetId.equals(definition.contractIdentity().datasetId())) {
@@ -145,12 +145,12 @@ public final class QueryExecutionService {
         }
 
         QueryRequestValidator.ValidatedQueryRequest validated = requestValidator.validate(definition, request);
-        ensureExecutionActive(deadline, cancellationContext)
+        ensureExecutionActive(deadline, cancellationContext);
         QueryPlanner.LogicalQueryPlan plan = planner.plan(readContext, definition, validated);
-        ensureExecutionActive(deadline, cancellationContext)
+        ensureExecutionActive(deadline, cancellationContext);
 
         PhysicalReader reader = physicalReaderResolver.apply(plan);
-        ensureExecutionActive(deadline, cancellationContext)
+        ensureExecutionActive(deadline, cancellationContext);
         if (reader == null) {
             throw new PhysicalReaderUnavailableException();
         }
@@ -164,7 +164,7 @@ public final class QueryExecutionService {
             cancellationContext.cancel(QueryCancellationReason.EXECUTION_TIMEOUT);
             throw exception;
         }
-        ensureExecutionActive(deadline, cancellationContext)
+        ensureExecutionActive(deadline, cancellationContext);
         validateReaderResult(definition, validated, readResult);
 
         return new QueryExecutionResult(

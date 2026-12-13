@@ -360,8 +360,9 @@ class QueryExecutionServiceTest {
         assertThatThrownBy(() -> service.execute("orders", "orders.search", "v1",
                 new QueryRequestValidator.QueryRequest(Map.of(), List.of(), List.of(), 1, 20)))
                 .isInstanceOf(QueryExecutionService.QueryExecutionCancelledException.class)
-                .extracting("reason")
-                .isEqualTo(QueryCancellationReason.CLIENT_DISCONNECTED);
+                .satisfies(exception -> assertThat(
+                        ((QueryExecutionService.QueryExecutionCancelledException) exception).reason())
+                        .isEqualTo(QueryCancellationReason.CLIENT_DISCONNECTED));
         assertThat(receivedCancellation.get().reason()).isEqualTo(QueryCancellationReason.CLIENT_DISCONNECTED);
     }
 
