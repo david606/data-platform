@@ -538,3 +538,47 @@ Candidate Identity
 - 新增列长期允许历史 NULL，不要求对全表立即施加 NOT NULL。新流程完整性由新应用校验、数据库约束和发布门禁共同保证；只有历史记录完成可证明迁移且生命周期允许后，才可另行评审收紧约束。
 
 本节全部为 ADR-0008 Proposed 阶段的提议规则；在完成实现设计、Migration 评审和验收前，不代表代码或数据库已经具备这些约束。
+
+
+### 3.3.6 Migration 实施设计包（第 10 轮提议）
+
+本节将 3.3.4–3.3.5 的逻辑模型转换为 Migration 实施规格，仍属于 Proposed 设计，不是正式 DDL 或已验证实现。
+
+**A. Migration 分层**
+
+- 拟按 Contract Identity 扩展、Candidate/Obligation、Validation Run/Evidence、Dataset Version 绑定四个 Expand 阶段拆分 Migration；触发器保护只有在 Runtime 最小权限不足且确有必要时才单独评审。
+- 候选版本号与文件名以当前 V10 为前提，正式实施前必须核验全部 V2–V8 Migration、最高版本号和 Flyway checksum，不能仅凭 V1/V9/V10 推断迁移序列完整。
+- MySQL DDL 可能隐式提交；每个 Migration 都必须定义失败后通过 Flyway schema history 与 information_schema 检查部分对象的恢复步骤。禁止手工修改 Flyway history。
+
+**B. Contract Identity 与 Candidate**
+
+- Write Intent 新增独立的 `contract_schema_version`、`contract_digest_profile` 和非空 `contract_identity_model`；复用 V10 已有可空 `contract_digest`。新模型分支必须显式要求所有 Contract Identity 字段 IS NOT NULL；Legacy 分支保留历史 NULL。
+- Contract Registry Version 增加六列候选唯一键：(dataset_id, contract_id, contract_version, schema_version, digest_profile, contract_digest)。Candidate 必须以同序六列 FK 引用。
+- Write Intent 增加覆盖 Dataset、Intent、Contract ID/version/schemaVersion/digestProfile/digest 和 outputSchemaVersion 的候选唯一键；Candidate 以相同列建立复合 FK，防止快照错配。
+- Candidate Identity 至少固定 Candidate ID、Dataset/Intent/Manifest、完整 Contract Identity、outputSchemaVersion、Manifest Schema/Digest、memberSetDigest、obligationSetDigest 和 Candidate Identity Digest。Candidate ID 是最终 Dataset Version ID。
+- Candidate 通过独立候选键分别服务 Validation Run 与 Dataset Version 外键；两组键的列顺序不可混用。
+
+**C. Obligation、Run 与 Evidence**
+
+- Obligation 由平台从精确 Contract 自动生成，保存有序 fieldIds、scope、nullPolicy、comparisonProfile、Contract Digest、定义摘要、规则版本和验证器版本；调用方不得裁剪。
+- Validation Run 使用独立 `validation_attempt_id`，不得复用 Write Intent 的 Worker `attempt_id`。新模型由非空 `validation_model` discriminator 区分；Legacy Run 的新增身份字段保持 NULL。
+- Evidence 同时复合引用 Run/attempt 和 Obligation/Candidate；每 Run + Obligation 最多一条最终证据。Evidence 的身份 FK 和唯一键不证明覆盖完整，Preparation/Pointer Commit 必须事务内逐条比较 Obligation ID 集合与 Evidence ID 集合。
+- Completion/Recovery 的 fencing 必须复用已核验的 Validation Run 执行令牌；若现有模型不存在适用令牌，则在正式 DDL 前单独增加 validation execution generation。不得假设或复用 Write Intent Worker attempt。
+
+**D. Dataset Version 与 Legacy**
+
+- Dataset Version 增加非空 `stable_pagination_status`，历史默认 LEGACY_UNVERIFIED；新流程无必需键为 NOT_ELIGIBLE；全部逐键 Evidence 通过才可为 VERIFIED。
+- Dataset Version 通过 (dataset_id, write_intent_id, manifest_id, dataset_version_id) 复合 FK 绑定 Candidate，确保正式版本复用 Candidate ID。
+- Legacy 历史 Contract/Run/Version 不猜测回填；旧通用 Validation PASSED 不转换成唯一性 Evidence。
+
+**E. Migration 与部署边界**
+
+- DDL 顺序：Intent/Registry 扩展 → Candidate → Obligation → Run 绑定 → Evidence → Dataset Version 绑定。
+- 写入顺序：Intent（预期版本为空）→ Manifest/成员 → Candidate/Obligations → Run/Evidence → Dataset Version（复用 Candidate ID）→ 同事务末尾更新 Intent 引用。
+- 按 Expand → Compatible Deploy → Enable → Enforce 部署。只有全部写入实例理解新 discriminator 和新约束后才启用新模型。
+- 新格式业务数据写入后，不得回滚到不理解新模型的旧写入应用；只能关闭入口并前向修复。不得删除扩展 Schema 或把新数据降级为 Legacy。
+- 完整字段表、候选约束、拟议 Migration 阶段、MySQL 8.0.46 验收矩阵及未决问题见[第 10 轮评审记录](../investigation/adr-0008-review-round-10.md)。
+
+**F. 第 10 轮准入结论**
+
+第 10 轮形成了可评审的 Migration 设计包，但未完整核验 V2–V8、Validation Run 当前 fencing 实现，也未在隔离 MySQL 8.0.46 执行 DDL。因此不批准创建正式 Migration，ADR-0008 继续 Proposed。
