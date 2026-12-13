@@ -41,6 +41,7 @@ public final class LocalFileOutputManifestStore
     private static final String MANIFEST_SCHEME = "localmanifest";
     private static final String OBJECT_SCHEME = "localobject";
     private static final String MANIFEST_FILE_NAME = "manifest.json";
+    private static final int MAX_MANIFEST_BYTES = 1024 * 1024;
     private static final String SAFE_SEGMENT = "[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}";
     private static final String POSITIVE_INTEGER = "[1-9][0-9]{0,18}";
 
@@ -102,7 +103,17 @@ public final class LocalFileOutputManifestStore
             if (!before.isRegularFile()) {
                 throw new IOException("Manifest path is not a regular file");
             }
-            byte[] content = Files.readAllBytes(file);
+            if (before.size() < 1 || before.size() > MAX_MANIFEST_BYTES) {
+                throw new IOException("Manifest size is outside the supported limit");
+            }
+            // 限制单次读取上限，避免文件在属性检查后增长导致无界内存分配。
+            byte[] content;
+            try (var input = Files.newInputStream(file)) {
+                content = input.readNBytes(MAX_MANIFEST_BYTES + 1);
+            }
+            if (content.length < 1 || content.length > MAX_MANIFEST_BYTES) {
+                throw new IOException("Manifest size is outside the supported limit");
+            }
             BasicFileAttributes after = Files.readAttributes(
                     file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS
             );

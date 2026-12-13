@@ -230,4 +230,16 @@ class LocalFileOutputManifestStoreTest {
             Files.deleteIfExists(outside);
         }
     }
+    @Test
+    void shouldRejectManifestLargerThanTheConfiguredReadLimit() throws IOException {
+        LocalFileOutputManifestStore store = new LocalFileOutputManifestStore(tempDir.toString());
+        Path manifest = tempDir.resolve("task-1/attempt-1/7/manifest.json");
+        Files.createDirectories(manifest.getParent());
+        Files.write(manifest, new byte[1024 * 1024 + 1]);
+
+        assertThatThrownBy(() ->
+                store.resolve("localmanifest://task-1/attempt-1/7/manifest.json"))
+                .isInstanceOf(OutputManifestResolver.ManifestReadException.class);
+    }
+
 }
