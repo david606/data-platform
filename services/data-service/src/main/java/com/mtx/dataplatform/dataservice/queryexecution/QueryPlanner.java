@@ -157,33 +157,51 @@ public final class QueryPlanner {
             int pageSize
     ) {
         public LogicalQueryPlan {
-            Objects.requireNonNull(queryId, "queryId");
-            Objects.requireNonNull(queryVersion, "queryVersion");
-            Objects.requireNonNull(datasetId, "datasetId");
-            Objects.requireNonNull(datasetVersionId, "datasetVersionId");
-            Objects.requireNonNull(publicationId, "publicationId");
-            Objects.requireNonNull(manifestId, "manifestId");
+            requireText(queryId, "queryId");
+            requireText(queryVersion, "queryVersion");
+            requireText(datasetId, "datasetId");
+            requireText(datasetVersionId, "datasetVersionId");
+            requireText(publicationId, "publicationId");
+            requireText(manifestId, "manifestId");
             requireDigest(manifestDigest, "manifestDigest");
-            Objects.requireNonNull(manifestSchemaVersion, "manifestSchemaVersion");
+            requireText(manifestSchemaVersion, "manifestSchemaVersion");
             Objects.requireNonNull(contractIdentity, "contractIdentity");
-            Objects.requireNonNull(queryDigestProfile, "queryDigestProfile");
+            requireText(queryDigestProfile, "queryDigestProfile");
             requireDigest(queryDigest, "queryDigest");
             Objects.requireNonNull(pagePolicy, "pagePolicy");
             Objects.requireNonNull(executionLimits, "executionLimits");
             if (!QueryDefinitionDigestCalculator.PROFILE.equals(queryDigestProfile)) {
                 throw new IllegalArgumentException("logical query plan uses an unsupported query digest profile");
             }
-            Objects.requireNonNull(logicalObjectId, "logicalObjectId");
-            Objects.requireNonNull(physicalObjectName, "physicalObjectName");
+            if (!datasetId.equals(contractIdentity.datasetId())) {
+                throw new IllegalArgumentException("logical query plan dataset does not match its contract identity");
+            }
+            requireText(logicalObjectId, "logicalObjectId");
+            requireText(physicalObjectName, "physicalObjectName");
+            Objects.requireNonNull(members, "members");
+            Objects.requireNonNull(projections, "projections");
+            Objects.requireNonNull(filters, "filters");
+            Objects.requireNonNull(sorts, "sorts");
             members = List.copyOf(members);
             projections = List.copyOf(projections);
             filters = List.copyOf(filters);
             sorts = List.copyOf(sorts);
             parameterValues = QueryParameterValues.immutableCopy(parameterValues);
-            if (pointerRevision < 1 || pageNumber < 1 || pageSize < 1 || members.isEmpty() || projections.isEmpty()) {
-                throw new IllegalArgumentException("logical query plan has invalid snapshot or paging bounds");
+            if (pointerRevision < 1 || pageNumber < 1 || pageSize < 1
+                    || pageSize > pagePolicy.maxPageSize()
+                    || pageSize > executionLimits.maxResultRows()
+                    || filters.size() > executionLimits.maxFilterCount()
+                    || sorts.size() > executionLimits.maxSortCount()
+                    || members.isEmpty() || projections.isEmpty()) {
+                throw new IllegalArgumentException("logical query plan has invalid snapshot, paging, or execution bounds");
             }
         }
+
+    private static void requireText(String value, String name) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException(name + " must not be blank");
+        }
+    }
 
         private static void requireDigest(String value, String name) {
             if (value == null || !value.matches("[0-9a-f]{64}")) {

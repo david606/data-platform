@@ -145,6 +145,84 @@ class QueryPlannerTest {
                 .isInstanceOf(UnsupportedOperationException.class);
     }
 
+
+    @Test
+    void shouldRejectPlanWhoseDatasetDoesNotMatchContractIdentity() {
+        var valid = plannedQuery();
+        var mismatchedIdentity = new DatasetReadContractIdentity(
+                "another-dataset", "orders-read", "v1", "schema-v1", DIGEST);
+
+        assertThatThrownBy(() -> copyPlan(valid, "orders", mismatchedIdentity,
+                valid.pageSize(), valid.filters(), valid.sorts()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("does not match its contract identity");
+    }
+
+    @Test
+    void shouldRejectDirectlyConstructedPlanOutsidePageAndResultLimits() {
+        var valid = plannedQuery();
+
+        assertThatThrownBy(() -> copyPlan(valid, valid.datasetId(), valid.contractIdentity(),
+                101, valid.filters(), valid.sorts()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("execution bounds");
+    }
+
+    @Test
+    void shouldRejectDirectlyConstructedPlanExceedingFilterAndSortLimits() {
+        var valid = plannedQuery();
+        var tooManyFilters = List.of(
+                valid.filters().getFirst(),
+                new QueryPlanner.FilterBinding("second", "field.order-id", "order_id",
+                        QueryCapability.FilterOperator.EQUALS, "orderId"),
+                new QueryPlanner.FilterBinding("third", "field.order-id", "order_id",
+                        QueryCapability.FilterOperator.EQUALS, "orderId"));
+
+        assertThatThrownBy(() -> copyPlan(valid, valid.datasetId(), valid.contractIdentity(),
+                valid.pageSize(), tooManyFilters, valid.sorts()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("execution bounds");
+
+        var tooManySorts = List.of(
+                valid.sorts().getFirst(),
+                new QueryPlanner.SortBinding("second", "field.created-at", "created_at",
+                        QueryDefinition.SortDirection.ASC),
+                new QueryPlanner.SortBinding("third", "field.created-at", "created_at",
+                        QueryDefinition.SortDirection.DESC));
+
+        assertThatThrownBy(() -> copyPlan(valid, valid.datasetId(), valid.contractIdentity(),
+                valid.pageSize(), valid.filters(), tooManySorts))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("execution bounds");
+    }
+
+    private static QueryPlanner.LogicalQueryPlan plannedQuery() {
+        var context = context();
+        var definition = definition(context.contractIdentity());
+        var request = new QueryRequestValidator().validate(definition,
+                new QueryRequestValidator.QueryRequest(Map.of("orderId", "A-100"),
+                        List.of("by-order"), List.of("by-created"), 1, 25));
+        return new QueryPlanner().plan(context, definition, request);
+    }
+
+    private static QueryPlanner.LogicalQueryPlan copyPlan(
+            QueryPlanner.LogicalQueryPlan source,
+            String datasetId,
+            DatasetReadContractIdentity contractIdentity,
+            int pageSize,
+            List<QueryPlanner.FilterBinding> filters,
+            List<QueryPlanner.SortBinding> sorts
+    ) {
+        return new QueryPlanner.LogicalQueryPlan(
+                source.queryId(), source.queryVersion(), datasetId, source.datasetVersionId(),
+                source.publicationId(), source.pointerRevision(), source.manifestId(),
+                source.manifestDigest(), source.manifestSchemaVersion(), contractIdentity,
+                source.queryDigestProfile(), source.queryDigest(), source.pagePolicy(),
+                source.executionLimits(), source.logicalObjectId(), source.physicalObjectName(),
+                source.members(), source.projections(), filters, sorts, source.parameterValues(),
+                source.pageNumber(), pageSize);
+    }
+
     private static QueryDefinition definition(DatasetReadContractIdentity identity) {
         return new QueryDefinition("orders.search", "v1", identity, "orders",
                 List.of("field.order-id", "field.created-at"),
