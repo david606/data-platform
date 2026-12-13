@@ -300,8 +300,8 @@ Candidate Identity
 
 约束：
 - PK (candidate_dataset_version_id)；UQ (write_intent_id)；UQ (dataset_id, candidate_dataset_version_id)。
-- 为下游复合引用增加 UQ (write_intent_id, candidate_dataset_version_id, manifest_id)。
-- FK (dataset_id, write_intent_id) → dataset_write_intent(dataset_id, write_intent_id)；FK (write_intent_id, manifest_id) → dataset_output_manifest(write_intent_id, manifest_id)。
+- 为 Run 复合引用增加 UQ (write_intent_id, candidate_dataset_version_id, manifest_id)；为 Dataset Version 复合引用另增加 UQ (dataset_id, write_intent_id, manifest_id, candidate_dataset_version_id)。两组候选键分别匹配各自 FK 的列序与列集合。
+- FK (dataset_id, write_intent_id) → dataset_write_intent(dataset_id, write_intent_id)；FK (write_intent_id, manifest_id) → dataset_output_manifest(write_intent_id, manifest_id)。另建议在 Write Intent 上建立覆盖 dataset_id、write_intent_id、contract_id、contract_version、contract_schema_version、contract_digest_profile、contract_digest、output_schema_version 的唯一候选键，由 Candidate 通过相同列建立复合 FK，防止 Candidate 与 Intent 的 Contract 快照不一致。
 - FK (dataset_id, contract_id, contract_version, contract_schema_version) → Contract Registry 完整版本主键。
 - Candidate 不复制状态机；创建后身份列不可 UPDATE/DELETE。验证重试复用 Candidate；输入变化必须新建 Intent/Candidate。
 
