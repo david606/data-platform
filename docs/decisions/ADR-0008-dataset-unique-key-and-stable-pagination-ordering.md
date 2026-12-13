@@ -70,6 +70,8 @@ LogicalObjectDefinition
 
 - Dataset Read Contract 中的 unique key 表示数据必须满足的逻辑约束，不是数据已经满足约束的证明。
 - 每个候选 Dataset Version 在发布前必须对其所有被声明为稳定分页键的唯一键执行完整逻辑对象范围验证。验证必须覆盖该逻辑对象的全部成员及合并后的完整行集合。
+- 验证证据必须包含可独立校验的完整成员集合摘要。该摘要应基于规范化排序后的成员身份生成，并覆盖逻辑对象归属、成员标识及其物理版本等足以固定扫描输入范围的信息。
+- 每个验证 attempt 必须独立证明其扫描范围完整；若无法核对成员集合、完整扫描行数或必要的输入范围证据，结果必须为 `INDETERMINATE`。不得将不同 attempt 的部分成员扫描结果拼接成 `PASSED`，除非未来另行定义可证明完整的分片证明协议。
 - V1 不允许仅凭成员内部唯一性推导逻辑对象全局唯一。分区级或成员级验证结果只有在未来能够提供可证明的键值域互斥证据时，才可作为全局验证的组合输入；本 ADR 不预先授权此类优化。
 - 验证结果采用不可变验证证据，至少包含：
   - `validationId`、`attemptId`、最终状态和完成时间；
@@ -95,24 +97,27 @@ LogicalObjectDefinition
 - 普通用户排序字段允许 nullable，但每个排序项必须显式携带 `nullOrder`，取值为 `FIRST` 或 `LAST`；不得依赖 Reader、数据库或 JVM 的默认 NULL 顺序。
 - V1 唯一键字段首批支持 INTEGER、LONG、DECIMAL、BOOLEAN、DATE、TIMESTAMP。STRING 和 JSON 暂不允许作为 V1 稳定唯一键字段；不支持类型必须在契约校验阶段拒绝，不能通过 Reader 默认 collation 或隐式转换绕过。
 - V1 比较语义标识固定为 `LOGICAL_VALUE_ORDER_V1`，其语义如下：
-  - INTEGER/LONG：按对应有符号整数的数学数值比较，不允许浮点中间转换。
-  - DECIMAL：按精确十进制数值比较；数值相等的不同 scale 表达视为同一键值（例如数值 1.0 与 1.00 相等）；不得先转为 binary floating point。
-  - BOOLEAN：`false < true`。
-  - DATE：按 ISO 日历日期对应的日期值比较，不涉及时区转换。
-  - TIMESTAMP：按 UTC instant 比较；输入必须能无歧义转换为 instant；按字段声明精度进行精确比较，超出声明精度的值必须拒绝，不得由 Reader 各自截断或舍入。
+  - 所有排序/唯一性比较必须先依据精确 Contract 的 FieldDefinition.logicalType 将 Reader 返回值解码为该逻辑类型的规范值；不得直接对任意 Java Number/Comparable 或未经类型校验的字符串调用通用比较器。类型不匹配、溢出、精度丢失或无法无歧义解释时必须拒绝执行，不得有损强制转换。
+  - INTEGER/LONG：只接受精确的有符号整数逻辑值，按数学数值比较；拒绝小数、超出类型范围的值和经过 binary floating point 中间表示的值。
+  - DECIMAL：使用精确十进制逻辑值，并满足字段声明的 precision/scale 约束；非法值必须拒绝，不得舍入修复。按精确数值比较，尾随零不改变相等关系（例如 1.0 与 1.00 相等），正零与负零视为相等；不得先转为 binary floating point。
+  - BOOLEAN：只接受布尔逻辑值，`false < true`。
+  - DATE：只接受无时区的 ISO 日历日期值，按日期比较。
+  - TIMESTAMP：输入必须带有明确 offset/zone，或已是无歧义 UTC instant；无时区 LocalDateTime 不得猜测时区。先规范化为 UTC instant，再按字段声明精度精确比较；超出声明精度必须拒绝，不得由 Reader 各自截断或舍入。
 - 对以上类型，唯一性判断中的相等关系必须与排序比较器返回 0 的条件完全一致。实现必须通过跨类型边界、精度边界和等价值测试证明这一点。
-- 普通排序字段也必须由 Query Definition 和 Reader 明确其逻辑类型比较语义及 NULL 顺序。Reader 不支持请求所需比较语义时必须拒绝执行。
+- 复合键按 unique key 的 `fieldIds` 声明顺序进行字典序比较：从第一个字段开始比较，第一个非零结果决定整体顺序；所有字段比较均为 0 才表示键元组相等。唯一性验证使用的键元组编码必须无歧义地区分逻辑类型、字段边界和规范化值，不得简单拼接字符串；编码只用于检测/摘要，不能另行定义与逻辑比较器不同的相等规则。
+- 普通排序字段也必须按精确 Contract 中 FieldDefinition.logicalType 的平台逻辑比较规则进行比较，不因其不是 unique key 字段而退回 Reader 默认排序规则。每个普通排序项必须显式指定 NULL 顺序；NULL 顺序先于 ASC/DESC 方向处理，方向只反转两个非 NULL 值的比较结果，因此 DESC 不得反转 NULLS FIRST/LAST。键字段声明为非 NULL，实际读取到 NULL 时必须失败，不能由排序器继续处理。Reader 不支持请求所需逻辑类型比较语义时必须拒绝执行。
 - 不得把 Doris、MySQL 或 JVM 的默认 collation、隐式类型转换、时区或 NULL 排序行为直接当作平台契约。
 
 ### 3.5 Query Definition 稳定排序
 
 - Query Definition 必须声明默认稳定排序策略。该策略引用当前精确 Dataset Read Contract 中一个有效的 `keyId`。
-- 用户请求选择的排序模板仍按既有规则校验字段可排序；每个排序模板必须具有明确方向和 `nullOrder`。
+- 用户请求选择的排序模板仍按既有规则校验字段可排序；每个排序模板必须具有明确方向和 `nullOrder`。普通排序字段的比较规则由其精确 Contract 字段逻辑类型决定；Reader 必须对最终排序序列中的每个字段声明支持该逻辑类型比较语义。
 - 形成最终排序序列时，先按请求中 SortTemplate 的顺序保留所有用户排序项及其方向、NULL 规则；随后按 unique key 的 `fieldIds` 声明顺序逐项检查：若该字段已经作为用户排序项出现，则保留其用户指定方向；若尚未出现，则追加该字段并固定为 ASC。键字段自身不可为 NULL，因此追加项的 NULL 规则不适用。
 - 最终排序序列中同一 fieldId 不得出现多次。请求或 Query Definition 产生重复排序字段时必须在规划阶段拒绝，不得静默选择其中一个方向。
 - 用户排序字段与唯一键字段重叠时，用户方向优先，不因其与 tie-breaker 默认 ASC 不同而报冲突；因为唯一键字段仍完整参与最终排序，方向反转不影响键组合的唯一性。唯一键字段只追加一次。
 - 只有在最终序列包含该 unique key 的全部字段、每个排序项均具有确定且一致的比较语义，且唯一键验证证据有效时，才可认为最终排序形成全序。若 Reader 的比较器可能对不同键值返回 0，必须拒绝该执行。
-- 用户没有选择排序模板时，使用 Query Definition 声明的默认排序；不得使用 Reader 输入顺序、物理表自然顺序、分区顺序或 Map 遍历顺序作为默认排序。
+- 用户没有选择排序模板时，使用 Query Definition 声明的默认排序；该默认排序必须引用有效 uniqueKey，并按其完整 `fieldIds` 声明顺序展开为 ASC；不得使用 Reader 输入顺序、物理表自然顺序、分区顺序或 Map 遍历顺序作为默认排序。
+- 用户排序模板/请求中的重复 `fieldId` 必须在 Definition 或请求校验阶段拒绝，不得依赖 Reader 在执行时消歧。
 - V1 tie-breaker 对未出现在用户排序项中的键字段固定 ASC，按 unique key 的 fieldIds 声明顺序追加。已由用户排序项覆盖的键字段保留用户方向。
 - Query Definition 引用的 keyId 必须存在于它绑定的精确 Dataset Read Contract 的对应 LogicalObjectDefinition 中；不能根据当前最新 Contract 自动补齐或替换。
 - Query Definition 的默认排序、唯一键引用、排序项 NULL 规则和排序展开语义都属于不可变查询语义，必须进入 Query Definition canonical content 和 Query Digest。
