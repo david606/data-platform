@@ -42,7 +42,6 @@ public final class LocalFilePhysicalReader implements RoutedPhysicalReader {
     private static final int MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
     private final Path rootDirectory;
     private final ObjectMapper mapper;
-    private final MockPhysicalReader queryEngine;
 
     public LocalFilePhysicalReader(
             @Value("${platform.data-service.local-file-root:/var/lib/data-platform/worker-output}") String root,
