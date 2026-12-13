@@ -276,6 +276,102 @@ jobs:
           fi
           echo "Cross-service execution passed: Task Control Outbox -> Kafka -> Worker Runtime -> Worker Outbox -> Kafka -> Task Control Accepted Result"
 
+          # 以 Task Control 返回的执行身份读取 Accepted Result；不从 Worker 数据库拼接执行凭证。
+          attempt_id="$(jq -er '.attemptId' <<< "$response")"
+          fencing_token="$(jq -er '.fencingToken' <<< "$response")"
+          event_id="$(jq -er '.eventId' <<< "$response")"
+          accepted_result="$(curl -fsS "http://127.0.0.1:8087/internal/tasks/$task_id/attempts/$attempt_id/accepted-result?fencingToken=$fencing_token&eventId=$event_id")"
+          manifest_ref="$(jq -er '.outputManifestRef' <<< "$accepted_result")"
+          result_digest="$(jq -er '.resultDigest' <<< "$accepted_result")"
+          if [ "$(jq -r '.outcome' <<< "$accepted_result")" != "SUCCEEDED" ]; then
+            echo "Accepted Result is not SUCCEEDED"
+            exit 1
+          fi
+          echo "Accepted Result resolved: $task_id / $attempt_id"
+
+          # Contract Digest 从 Registry 已发布记录只读取得，保证 Write Intent 绑定的是实际登记身份。
+          contract_digest="$(docker compose exec -T mysql mysql --protocol=socket -uroot \
+            --password="$MYSQL_ROOT_PASSWORD" --batch --skip-column-names -D platform_management_db \
+            -e "SELECT LOWER(HEX(contract_digest)) FROM dataset_read_contract_version WHERE dataset_id = 'dataset.poc.orders' AND contract_id = 'poc.worker-output' AND contract_version = 'v1' AND schema_version = 'worker-output-v1' AND status = 'PUBLISHED'")"
+          if ! [[ "$contract_digest" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "Published POC Dataset Read Contract was not found or has an invalid digest"
+            exit 1
+          fi
+
+          input_manifest_ref="ci://cross-service/$suffix"
+          input_manifest_digest="$(printf '%s' "$input_manifest_ref" | sha256sum | awk '{print $1}')"
+          write_intent_request="$(jq -n \
+            --arg datasetId "dataset.poc.orders" \
+            --arg taskId "$task_id" \
+            --arg attemptId "$attempt_id" \
+            --arg eventId "$event_id" \
+            --arg callerScope "ci-cross-service-smoke" \
+            --arg idempotencyKey "ci-write-intent-$suffix" \
+            --arg pipelineId "ci-cross-service-$suffix" \
+            --arg inputManifestRef "$input_manifest_ref" \
+            --arg inputManifestDigest "$input_manifest_digest" \
+            --arg contractId "poc.worker-output" \
+            --arg contractVersion "v1" \
+            --arg outputSchemaVersion "worker-output-v1" \
+            --arg contractDigest "$contract_digest" \
+            --arg actorId "ci-smoke" \
+            --argjson fencingToken "$fencing_token" \
+            '{datasetId:$datasetId,taskId:$taskId,attemptId:$attemptId,fencingToken:$fencingToken,eventId:$eventId,callerScope:$callerScope,idempotencyKey:$idempotencyKey,pipelineId:$pipelineId,pipelineVersion:"v1",inputManifestRef:$inputManifestRef,inputManifestDigest:$inputManifestDigest,contractId:$contractId,contractVersion:$contractVersion,outputSchemaVersion:$outputSchemaVersion,contractDigest:$contractDigest,actorId:$actorId}')"
+          write_intent="$(curl -fsS -X POST http://127.0.0.1:8083/internal/write-intents \
+            -H 'Content-Type: application/json' -d "$write_intent_request")"
+          write_intent_id="$(jq -er '.writeIntentId' <<< "$write_intent")"
+          echo "Write Intent created from Accepted Result: $write_intent_id"
+
+          # Manifest 正文由 Worker 写入共享卷；CI 只计算原始文件摘要并提交受控引用。
+          if ! [[ "$manifest_ref" =~ ^localmanifest://[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}/[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}/[1-9][0-9]{0,18}/([1-9][0-9]{0,18}/)?manifest\.json$ ]]; then
+            echo "Accepted Result contains an unsupported local Manifest reference"
+            exit 1
+          fi
+          manifest_relative="${manifest_ref#localmanifest://}"
+          manifest_path="/var/lib/data-platform/worker-output/$manifest_relative"
+          manifest_digest="$(docker compose exec -T platform-management sh -c 'sha256sum "$1" | awk "{print \\$1}"' sh "$manifest_path")"
+          if ! [[ "$manifest_digest" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "Unable to calculate the immutable Worker Manifest digest"
+            exit 1
+          fi
+          manifest_request="$(jq -n --arg manifestRef "$manifest_ref" --arg manifestDigest "$manifest_digest" --arg actorId "ci-smoke" '{manifestRef:$manifestRef,manifestDigest:$manifestDigest,actorId:$actorId}')"
+          manifest_registration="$(curl -fsS -X POST "http://127.0.0.1:8083/internal/write-intents/$write_intent_id/manifest" \
+            -H 'Content-Type: application/json' -d "$manifest_request")"
+          if [ "$(jq -r '.status' <<< "$manifest_registration")" != "REGISTERED" ]; then
+            echo "Worker Output Manifest was not registered"
+            exit 1
+          fi
+          echo "Worker Output Manifest registered: $(jq -r '.manifestId' <<< "$manifest_registration")"
+
+          validation_request="$(jq -n --arg actorId "ci-smoke" --arg correlationId "ci-validation-$suffix" '{actorId:$actorId,correlationId:$correlationId}')"
+          validation="$(curl -fsS -X POST "http://127.0.0.1:8083/internal/write-intents/$write_intent_id/validation" \
+            -H 'Content-Type: application/json' -d "$validation_request")"
+          if [ "$(jq -r '.result' <<< "$validation")" != "PASSED" ]; then
+            echo "Physical output validation did not pass"
+            echo "$validation"
+            exit 1
+          fi
+          echo "Physical output validation passed: $(jq -r '.validationRunId' <<< "$validation")"
+
+          preparation="$(curl -fsS -X POST "http://127.0.0.1:8083/internal/write-intents/$write_intent_id/prepare-publication" \
+            -H 'Content-Type: application/json' -d '{"actorId":"ci-smoke"}')"
+          publication_id="$(jq -er '.publicationId' <<< "$preparation")"
+          dataset_version_id="$(jq -er '.datasetVersionId' <<< "$preparation")"
+          publication="$(curl -fsS -X POST "http://127.0.0.1:8083/internal/publications/$publication_id/publish")"
+          published_pointer="$(curl -fsS "http://127.0.0.1:8083/internal/datasets/dataset.poc.orders/published-version")"
+          jq -e --arg publicationId "$publication_id" --arg datasetVersionId "$dataset_version_id" \
+            '.publicationId == $publicationId and .datasetVersionId == $datasetVersionId and .pointerRevision >= 1 and .memberCount == 1' \
+            <<< "$published_pointer" >/dev/null
+          echo "Publication committed and Published Pointer verified: $publication_id"
+
+          query_request='{"parameterValues":{},"filterTemplateIds":[],"sortTemplateIds":[],"pageNumber":1,"pageSize":10}'
+          query_result="$(curl -fsS -X POST \
+            http://127.0.0.1:8089/internal/datasets/dataset.poc.orders/queries/orders.search/versions/v1/execute \
+            -H 'Content-Type: application/json' -d "$query_request")"
+          jq -e '.totalRows == 2 and ([.rows[]."field.order-id"] | sort) == ["CI-ORDER-001","CI-ORDER-002"]' \
+            <<< "$query_result" >/dev/null
+          echo "End-to-end POC passed: Worker output -> Manifest -> Validation -> Publication -> Published Pointer -> Data Service rows"
+
           docker compose stop "${services[@]}"
           for service in "${services[@]}"; do
             deregistered=false
