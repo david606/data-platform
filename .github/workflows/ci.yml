@@ -26,8 +26,6 @@ jobs:
       TASK_CONTROL_DB_PASSWORD: ci-task-control-db-password
       WORKER_RUNTIME_DB_PASSWORD: ci-worker-runtime-db-password
       PLATFORM_MANAGEMENT_DB_PASSWORD: ci-platform-management-db-password
-      # Enable the real local-file Manifest and physical-output adapters in disposable CI only.
-      PLATFORM_MANIFEST_REGISTRATION_ENABLED: "true"
       DATA_SERVICE_DB_PASSWORD: ci-data-service-db-password
       KAFKA_CLUSTER_ID: 5L6g3nShT-eMCtK--X86sw
       # Single-broker CI values only; production topic topology remains environment-specific.
@@ -149,6 +147,9 @@ jobs:
       - name: Verify reactor
         run: ./mvnw -B -ntp clean verify
       - name: Start Nacos and all services
+        env:
+          # Enable real local-file adapters only for disposable Compose services, not Maven tests.
+          PLATFORM_MANIFEST_REGISTRATION_ENABLED: "true"
         run: docker compose up -d --build
       - name: Verify health, Nacos registration, and graceful deregistration
         shell: bash
