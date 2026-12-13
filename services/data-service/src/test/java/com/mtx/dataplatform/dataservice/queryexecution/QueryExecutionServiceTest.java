@@ -341,6 +341,25 @@ class QueryExecutionServiceTest {
     }
 
     @Test
+    void shouldRejectReaderTotalRowsAboveDefinitionExecutionLimit() {
+        PublishedDatasetReadResolutionService publicationResolver = mock(PublishedDatasetReadResolutionService.class);
+        QueryDefinitionResolver definitionResolver = mock(QueryDefinitionResolver.class);
+        ResolvedDatasetReadContext context = context();
+        when(publicationResolver.resolveContext(eq("orders"), any(QueryExecutionDeadline.class))).thenReturn(context);
+        when(definitionResolver.resolveExact(eq("orders"), eq("orders.search"), eq("v1"), any(QueryExecutionDeadline.class)))
+                .thenReturn(definition(context.contractIdentity(), 3000, 2));
+        PhysicalReader reader = (plan, deadline, cancellationContext) ->
+                new PhysicalReadResult(List.of(Map.of("field.order-id", "A-100")), 3);
+        QueryExecutionService service = new QueryExecutionService(
+                publicationResolver, definitionResolver, plan -> reader);
+
+        assertThatThrownBy(() -> service.execute("orders", "orders.search", "v1",
+                new QueryRequestValidator.QueryRequest(Map.of(), List.of(), List.of(), 1, 20)))
+                .isInstanceOf(QueryExecutionService.ReaderContractViolationException.class)
+                .hasMessageContaining("total row count above the query execution limit");
+    }
+
+    @Test
     void shouldStopAfterReaderReportsCancellationBeforeReturningItsResult() {
         PublishedDatasetReadResolutionService publicationResolver = mock(PublishedDatasetReadResolutionService.class);
         QueryDefinitionResolver definitionResolver = mock(QueryDefinitionResolver.class);
@@ -467,10 +486,14 @@ class QueryExecutionServiceTest {
     }
 
     private static QueryDefinition definition(DatasetReadContractIdentity identity, int timeoutMillis) {
+        return definition(identity, timeoutMillis, 100);
+    }
+
+    private static QueryDefinition definition(DatasetReadContractIdentity identity, int timeoutMillis, int maxResultRows) {
         return new QueryDefinition("orders.search", "v1", identity, "orders",
                 List.of("field.order-id"), List.of(), List.of(), List.of(),
                 new QueryDefinition.PagePolicy(20, 100),
-                new QueryDefinition.ExecutionLimits(100, timeoutMillis, 0, 0));
+                new QueryDefinition.ExecutionLimits(maxResultRows, timeoutMillis, 0, 0));
     }
 
     private static ResolvedDatasetReadContext context() {

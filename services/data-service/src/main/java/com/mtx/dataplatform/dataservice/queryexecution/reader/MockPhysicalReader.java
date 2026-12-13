@@ -58,7 +58,14 @@ public final class MockPhysicalReader implements PhysicalReader {
                 ensureActive(deadline, cancellationContext);
                 boolean matches = matches(plan, row, deadline, cancellationContext);
                 ensureActive(deadline, cancellationContext);
-                if (matches) matched.add(row);
+                if (matches) {
+                    // 只保留上限内的匹配行；发现第 N+1 行立即失败，避免排序和分页前无界累积。
+                    if (matched.size() >= plan.executionLimits().maxResultRows()) {
+                        throw new QueryExecutionService.QueryResultLimitExceededException(
+                                plan.executionLimits().maxResultRows());
+                    }
+                    matched.add(row);
+                }
             }
         }
         ensureActive(deadline, cancellationContext);

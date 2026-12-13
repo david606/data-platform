@@ -58,6 +58,26 @@ class MockPhysicalReaderTest {
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("cannot compare values");
     }
 
+    /** 超过过滤后总结果上限时必须失败，且不能把截断结果伪装成完整分页结果。 */
+    @Test void shouldRejectMatchedRowsAboveExecutionResultLimit() {
+        var reader = new MockPhysicalReader(Map.of("member://one", List.of(
+                row("A", true, 10), row("B", true, 20), row("C", true, 30))));
+        assertThatThrownBy(() -> reader.read(
+                plan(List.of(), List.of(), Map.of(), 1, 2, 2), openDeadline(), new QueryCancellationContext()))
+                .isInstanceOf(QueryExecutionService.QueryResultLimitExceededException.class)
+                .hasMessageContaining("maximum of 2 rows");
+    }
+
+    /** 上限允许精确命中；分页 totalRows 仍表示过滤后、分页前的准确总数。 */
+    @Test void shouldAllowMatchedRowsExactlyAtExecutionResultLimit() {
+        var reader = new MockPhysicalReader(Map.of("member://one", List.of(
+                row("A", true, 10), row("B", true, 20))));
+        var result = reader.read(plan(List.of(), List.of(), Map.of(), 1, 2, 2),
+                openDeadline(), new QueryCancellationContext());
+        assertThat(result.totalRows()).isEqualTo(2);
+        assertThat(result.rows()).hasSize(2);
+    }
+
     /** 预算在入口已耗尽时不得按 locator 取合成行；否则会先抛出缺数异常。 */
     @Test void shouldRejectExpiredBudgetBeforeReadingMemberRows() {
         AtomicLong clock = new AtomicLong();
@@ -88,12 +108,17 @@ class MockPhysicalReaderTest {
     }
     private static QueryPlanner.LogicalQueryPlan plan(List<QueryPlanner.FilterBinding> filters,List<QueryPlanner.SortBinding> sorts,
             Map<String,Object> params,int page,int size) {
+        return plan(filters, sorts, params, page, size, 100);
+    }
+
+    private static QueryPlanner.LogicalQueryPlan plan(List<QueryPlanner.FilterBinding> filters,List<QueryPlanner.SortBinding> sorts,
+            Map<String,Object> params,int page,int size,int maxResultRows) {
         return new QueryPlanner.LogicalQueryPlan("orders.search", "v1", "orders", "version-1", "publication-1", 1,
                 "manifest-1", "a".repeat(64), "1",
                 new DatasetReadContractIdentity("orders", "orders-read", "v1", "schema-v1", "b".repeat(64)),
                 QueryDefinitionDigestCalculator.PROFILE, "c".repeat(64),
                 new QueryDefinition.PagePolicy(20, 100),
-                new QueryDefinition.ExecutionLimits(100, 3000, 2, 2),
+                new QueryDefinition.ExecutionLimits(maxResultRows, 3000, 2, 2),
                 "orders", "ods_orders",
                 List.of(member("part-1","member://one"),member("part-2","member://two")),
                 List.of(new QueryPlanner.FieldBinding("field.id","id"),new QueryPlanner.FieldBinding("field.amount","amount")),

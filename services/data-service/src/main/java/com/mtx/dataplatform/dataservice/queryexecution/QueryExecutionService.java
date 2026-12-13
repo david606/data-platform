@@ -192,6 +192,9 @@ public final class QueryExecutionService {
             QueryRequestValidator.ValidatedQueryRequest request,
             PhysicalReadResult result
     ) {
+        if (result.totalRows() > definition.executionLimits().maxResultRows()) {
+            throw new ReaderContractViolationException("PhysicalReader returned a total row count above the query execution limit");
+        }
         if (result.rows().size() > request.pageSize()) {
             throw new ReaderContractViolationException("PhysicalReader returned more rows than the requested page size");
         }
@@ -282,6 +285,13 @@ public final class QueryExecutionService {
             this.reason = reason;
         }
         public QueryCancellationReason reason() { return reason; }
+    }
+
+    /** Reader 在过滤后的总结果超过 Query Definition 上限时拒绝继续执行。 */
+    public static class QueryResultLimitExceededException extends IllegalStateException {
+        public QueryResultLimitExceededException(int maxResultRows) {
+            super("Query result exceeds the configured maximum of " + maxResultRows + " rows");
+        }
     }
 
     public static class ReaderContractViolationException extends IllegalStateException {
