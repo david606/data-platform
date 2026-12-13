@@ -45,7 +45,9 @@ class LocalWorkerOutputWriterTest {
         assertThat(artifact.outputManifestRef())
                 .isEqualTo("localmanifest://task-1/attempt-1/7/manifest.json");
         assertThat(Files.readString(outputFile)).isEqualTo(output);
-        assertThat(manifest.path("manifestVersion").asText()).isEqualTo("1");
+        assertThat(manifest.path("manifestVersion").asText()).isEqualTo("2");
+        assertThat(member.path("storageEngine").asText()).isEqualTo("LOCAL_FILE");
+        assertThat(member.path("storageProfileId").asText()).isEqualTo("local-worker-output-v1");
         assertThat(manifest.path("taskId").asText()).isEqualTo("task-1");
         assertThat(manifest.path("attemptId").asText()).isEqualTo("attempt-1");
         assertThat(manifest.path("fencingToken").asLong()).isEqualTo(7);
