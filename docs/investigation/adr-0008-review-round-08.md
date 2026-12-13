@@ -198,3 +198,15 @@ Evidence 同时引用 Run 和 Obligation，且两处均包含 Candidate ID，因
 ## 8. 下一步
 
 第 9 轮应针对本轮设计做反向约束审查：检查 MySQL 对复合外键/候选键的可表达性、外键索引前缀和长度、Candidate/Run/Obligation/Evidence 的循环依赖、CHECK 与 NULL 三值逻辑、历史版本默认标记、MySQL DDL 元数据锁风险，以及 Flyway 失败恢复策略。通过该轮后，再决定是否拆分正式 Migration 实施任务；本轮不直接实施 Migration。
+
+
+## 9. DDL 草案一致性复核补充
+
+在提交 ADR 设计后，对 Candidate 的复合候选键与外键列集合做了再次对照，补充了两个必须成对定义的约束：
+
+1. Candidate → Validation Run 的候选键为 (write_intent_id, candidate_dataset_version_id, manifest_id)。
+2. Candidate → Dataset Version 的候选键必须单独包含 Dataset 归属，即 (dataset_id, write_intent_id, manifest_id, candidate_dataset_version_id)，以匹配 Dataset Version 侧的复合 FK。不得把第 1 组较短候选键当作第 2 组外键的目标。
+
+同时，Candidate 的 Contract 快照不能只分别引用 Intent 与 Contract Registry；Write Intent 需要新增覆盖完整 Contract Identity 和 output_schema_version 的唯一候选键，Candidate 再以相同列建立复合 FK，确保两处快照相等。ADR-0008 第 3.3.4.B 已同步修正。
+
+本补充属于设计文本自检，不是 MySQL 实际建表或外键执行验证。
