@@ -79,7 +79,7 @@ LogicalObjectDefinition
 
 ### 3.4 NULL 与键字段类型
 
-- V1 稳定分页键的所有组成字段必须在 FieldDefinition 中声明 `nullable=false)，发布验证仍必须检查实际数据不存在 NULL。
+- V1 稳定分页键的所有组成字段必须在 FieldDefinition 中声明 `nullable=false，发布验证仍必须检查实际数据不存在 NULL。
 - V1 不支持 NULL 参与唯一键。不同数据库对 NULL 唯一性约束的实现差异，不得进入平台逻辑唯一性语义。
 - 普通用户排序字段仍可 nullable；其 NULLS FIRST/LAST 行为必须由 Query Definition 显式定义或由本 ADR 后续批准的统一规则定义，不能从唯一键的 NULL 规则推导。
 - V1 唯一键字段只允许具有明确、可跨 Reader 实现的比较语义的逻辑类型。建议初始支持 INTEGER、LONG、DECIMAL、BOOLEAN、DATE、TIMESTAMP；STRING 只有在明确指定并验证 comparisonProfile 后才可使用；JSON 不作为 V1 唯一键字段。
