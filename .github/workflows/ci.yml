@@ -150,6 +150,7 @@ jobs:
         env:
           # Enable real local-file adapters only for disposable Compose services, not Maven tests.
           PLATFORM_MANIFEST_REGISTRATION_ENABLED: "true"
+          PLATFORM_POC_BOOTSTRAP_ENABLED: "true"
         run: docker compose up -d --build
       - name: Verify health, Nacos registration, and graceful deregistration
         shell: bash

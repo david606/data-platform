@@ -18,6 +18,9 @@ spring:
         username: ${NACOS_USERNAME:}
         password: ${NACOS_PASSWORD:}
 platform:
+  poc:
+    bootstrap:
+      enabled: ${PLATFORM_POC_BOOTSTRAP_ENABLED:false}
   integrations:
     platform-management:
       base-url: ${PLATFORM_MANAGEMENT_BASE_URL:http://127.0.0.1:8083}
