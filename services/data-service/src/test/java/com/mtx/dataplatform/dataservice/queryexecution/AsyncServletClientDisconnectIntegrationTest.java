@@ -4,9 +4,12 @@ import jakarta.servlet.AsyncContext;
 import jakarta.servlet.AsyncEvent;
 import jakarta.servlet.AsyncListener;
 import jakarta.servlet.ServletException;
+import jakarta.servlet.ServletOutputStream;
+import jakarta.servlet.WriteListener;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpServletResponseWrapper;
 import org.apache.catalina.Context;
 import org.apache.catalina.Wrapper;
 import org.apache.catalina.startup.Tomcat;
@@ -215,6 +218,196 @@ class AsyncServletClientDisconnectIntegrationTest {
 
             System.out.println("ASYNC_TIMEOUT_EVENTS=" + List.copyOf(events));
             assertThat(events).anyMatch(event -> event.startsWith("onTimeout@"));
+        } finally {
+            try {
+                tomcat.stop();
+            } finally {
+                tomcat.destroy();
+            }
+        }
+    }
+
+
+    @Test
+    void shouldRecordNormalAsyncCompletionWithoutDisconnectSignal() throws Exception {
+        CountDownLatch completed = new CountDownLatch(1);
+        List<String> events = new CopyOnWriteArrayList<>();
+        Path baseDirectory = Files.createTempDirectory("servlet-async-normal-probe-");
+        Tomcat tomcat = new Tomcat();
+        tomcat.setBaseDir(baseDirectory.toString());
+        tomcat.setPort(0);
+        var connector = tomcat.getConnector();
+        connector.setProperty("address", "127.0.0.1");
+
+        try {
+            Context context = tomcat.addContext("", baseDirectory.toString());
+            HttpServlet servlet = new HttpServlet() {
+                @Override
+                protected void doGet(HttpServletRequest request, HttpServletResponse response)
+                        throws ServletException, IOException {
+                    AsyncContext asyncContext = request.startAsync();
+                    asyncContext.addListener(new AsyncListener() {
+                        @Override
+                        public void onComplete(AsyncEvent event) {
+                            record("onComplete", events);
+                            completed.countDown();
+                        }
+
+                        @Override
+                        public void onTimeout(AsyncEvent event) {
+                            record("onTimeout", events);
+                        }
+
+                        @Override
+                        public void onError(AsyncEvent event) {
+                            record("onError", events);
+                        }
+
+                        @Override
+                        public void onStartAsync(AsyncEvent event) {
+                            record("onStartAsync", events);
+                        }
+                    });
+                    asyncContext.start(() -> {
+                        try {
+                            asyncContext.getResponse().getWriter().write("normal");
+                        } catch (IOException exception) {
+                            record("normal-write-IOException", events);
+                        } finally {
+                            asyncContext.complete();
+                        }
+                    });
+                }
+            };
+
+            Wrapper wrapper = Tomcat.addServlet(context, "async-normal-probe", servlet);
+            wrapper.setAsyncSupported(true);
+            context.addServletMappingDecoded("/normal", "async-normal-probe");
+            tomcat.start();
+
+            try (Socket client = new Socket()) {
+                client.connect(new InetSocketAddress("127.0.0.1", connector.getLocalPort()), 5_000);
+                client.getOutputStream().write((
+                        "GET /normal HTTP/1.1\\r\\n"
+                                + "Host: 127.0.0.1\\r\\n"
+                                + "Connection: close\\r\\n\\r\\n"
+                ).getBytes(StandardCharsets.US_ASCII));
+                client.getOutputStream().flush();
+                assertThat(completed.await(5, TimeUnit.SECONDS))
+                        .as("正常异步请求应触发 onComplete")
+                        .isTrue();
+            }
+
+            System.out.println("ASYNC_NORMAL_EVENTS=" + List.copyOf(events));
+            assertThat(events).anyMatch(event -> event.startsWith("onComplete@"));
+            assertThat(events).noneMatch(event -> event.startsWith("onError@") || event.startsWith("onTimeout@"));
+        } finally {
+            try {
+                tomcat.stop();
+            } finally {
+                tomcat.destroy();
+            }
+        }
+    }
+
+    @Test
+    void shouldRecordApplicationObservedResponseWriteFailureSeparately() throws Exception {
+        CountDownLatch writeFailureObserved = new CountDownLatch(1);
+        CountDownLatch completed = new CountDownLatch(1);
+        List<String> events = new CopyOnWriteArrayList<>();
+        Path baseDirectory = Files.createTempDirectory("servlet-async-write-failure-probe-");
+        Tomcat tomcat = new Tomcat();
+        tomcat.setBaseDir(baseDirectory.toString());
+        tomcat.setPort(0);
+        var connector = tomcat.getConnector();
+        connector.setProperty("address", "127.0.0.1");
+
+        try {
+            Context context = tomcat.addContext("", baseDirectory.toString());
+            HttpServlet servlet = new HttpServlet() {
+                @Override
+                protected void doGet(HttpServletRequest request, HttpServletResponse response)
+                        throws ServletException, IOException {
+                    HttpServletResponse failingResponse = new HttpServletResponseWrapper(response) {
+                        @Override
+                        public ServletOutputStream getOutputStream() {
+                            return new ServletOutputStream() {
+                                @Override
+                                public boolean isReady() {
+                                    return true;
+                                }
+
+                                @Override
+                                public void setWriteListener(WriteListener listener) {
+                                    // 本实验使用同步写入，不注册非阻塞写回调。
+                                }
+
+                                @Override
+                                public void write(int value) throws IOException {
+                                    throw new IOException("injected-response-write-failure");
+                                }
+                            };
+                        }
+                    };
+                    AsyncContext asyncContext = request.startAsync(request, failingResponse);
+                    asyncContext.addListener(new AsyncListener() {
+                        @Override
+                        public void onComplete(AsyncEvent event) {
+                            record("onComplete", events);
+                            completed.countDown();
+                        }
+
+                        @Override
+                        public void onTimeout(AsyncEvent event) {
+                            record("onTimeout", events);
+                        }
+
+                        @Override
+                        public void onError(AsyncEvent event) {
+                            record("onError", events);
+                        }
+
+                        @Override
+                        public void onStartAsync(AsyncEvent event) {
+                            record("onStartAsync", events);
+                        }
+                    });
+                    asyncContext.start(() -> {
+                        try {
+                            asyncContext.getResponse().getOutputStream().write(1);
+                        } catch (IOException exception) {
+                            record("application-response-write-IOException", events);
+                            writeFailureObserved.countDown();
+                        } finally {
+                            asyncContext.complete();
+                        }
+                    });
+                }
+            };
+
+            Wrapper wrapper = Tomcat.addServlet(context, "async-write-failure-probe", servlet);
+            wrapper.setAsyncSupported(true);
+            context.addServletMappingDecoded("/write-failure", "async-write-failure-probe");
+            tomcat.start();
+
+            try (Socket client = new Socket()) {
+                client.connect(new InetSocketAddress("127.0.0.1", connector.getLocalPort()), 5_000);
+                client.getOutputStream().write((
+                        "GET /write-failure HTTP/1.1\\r\\n"
+                                + "Host: 127.0.0.1\\r\\n"
+                                + "Connection: close\\r\\n\\r\\n"
+                ).getBytes(StandardCharsets.US_ASCII));
+                client.getOutputStream().flush();
+                assertThat(writeFailureObserved.await(5, TimeUnit.SECONDS))
+                        .as("注入的响应写失败应由应用写出调用观察到")
+                        .isTrue();
+                assertThat(completed.await(5, TimeUnit.SECONDS))
+                        .as("实验应显式完成异步请求")
+                        .isTrue();
+            }
+
+            System.out.println("ASYNC_WRITE_FAILURE_EVENTS=" + List.copyOf(events));
+            assertThat(events).anyMatch(event -> event.startsWith("application-response-write-IOException@"));
         } finally {
             try {
                 tomcat.stop();
