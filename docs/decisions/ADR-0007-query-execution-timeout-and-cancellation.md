@@ -224,3 +224,19 @@ Query Definition 已声明 `timeoutMillis`。查询执行预算已从 `QueryExec
 - `QueryExecutionCancelledException` 暂不映射为 HTTP 504。超时和取消是不同语义；在可信取消来源、响应可写性及 API 取消契约明确前，不新增可能误导调用方的状态码映射。
 - Reader Registry 只负责按存储引擎与 Storage Profile 路由，不持有单次执行取消状态，也不负责取消底层驱动。取消请求的传播责任属于执行协调层与 Reader SPI；实际取消确认和资源处置属于具体 Reader/驱动适配器。
 
+
+
+### 6.7 同步 Servlet 请求的客户端断开检测边界（2026-12-13）
+
+本轮基于当前 Controller、Data Service 依赖和控制器测试进行静态核验，结论如下：
+
+- `QueryExecutionController.execute` 是普通同步 Spring MVC Handler：直接调用 `QueryExecutionService.execute` 并返回结果对象。查询执行在当前请求处理调用栈内同步完成；Controller 没有返回 `Callable`、`DeferredResult`、`WebAsyncTask` 或其他异步返回类型，也没有显式启动 Servlet AsyncContext。
+- Data Service 依赖 `spring-boot-starter-webmvc`，项目使用 Spring Boot 4.0.0。当前 Controller 测试使用 `MockMvcBuilders.standaloneSetup`，覆盖路由和异常映射，不启动真实 Servlet 容器，也没有模拟客户端在 Handler 执行期间断开 TCP 连接。
+- Servlet 异步生命周期监听器依赖请求已进入异步处理模式。当前同步 Handler 没有可供本次查询执行订阅的异步生命周期；不能仅因 Servlet API 存在 `AsyncListener` 就推断同步请求可获得执行期间的客户端断开回调。
+- 对同步响应而言，客户端断开通常只能在容器后续写响应时由 I/O 错误暴露；此时业务 Handler 可能已经执行完毕。即使响应写出阶段观察到异常，也不能反向证明 Reader/数据库操作在更早时刻已停止。
+- `AsyncListener.onComplete` 表示异步请求处理完成，不是客户端断开的专用信号；`onTimeout` 表示异步请求超时，也不能单独证明客户端主动断开。普通 `IOException`、响应已提交、正常完成回调均不得直接映射为 `CLIENT_DISCONNECTED`。
+- 因此，当前同步 Controller 不增加伪造的断开检测代码，不把 `CLIENT_DISCONNECTED` 接入 Servlet Filter、拦截器或全局异常处理器。该原因目前只保留为取消上下文的扩展值，只有未来可信适配器能够提供可验证信号时才允许设置。
+- 若未来确需客户端断开时主动取消执行，应单独设计异步请求实验：使用真实嵌入式 Servlet 容器和真实网络客户端，在 Handler 阻塞期间关闭客户端连接，记录容器回调的类型、时序、线程、响应状态及取消传播结果；同时设置对照组，区分正常完成、服务端超时、客户端主动关闭和服务端写响应失败。只有实验能稳定区分这些情况，才可提出生产适配方案。
+- 即使异步实验得到 `onError` 或其他容器事件，也必须验证它是否在 Reader 执行期间及时到达；不得把“最终观察到连接错误”扩大解释为“执行期间可靠检测”。底层 Reader 取消确认和资源回收仍属于独立验收项。
+
+本轮结论：**当前同步 Spring MVC 形态下，不具备已验证的、可在查询执行期间可靠触发的客户端断开取消信号。保持同步模型，不新增 Servlet 生命周期代码。** 这是对当前证据的边界结论，不是对所有 Servlet 容器或异步模式能力的普遍否定。
