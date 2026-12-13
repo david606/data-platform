@@ -297,7 +297,7 @@ jobs:
             echo "Accepted Result is not SUCCEEDED"
             exit 1
           fi
-          echo "Accepted Result resolved: $task_id / $attempt_id"
+          echo "Accepted Result resolved: $task_id / $attempt_id (request event: $request_event_id, result event: $accepted_event_id)"
 
           # Contract Digest 从 Registry 已发布记录只读取得，保证 Write Intent 绑定的是实际登记身份。
           contract_digest="$(docker compose exec -T mysql mysql --protocol=socket -uroot \
@@ -339,7 +339,7 @@ jobs:
           fi
           manifest_relative="${manifest_ref#localmanifest://}"
           manifest_path="/var/lib/data-platform/worker-output/$manifest_relative"
-          manifest_digest="$(docker compose exec -T platform-management sh -c 'sha256sum "$1" | awk "{print \\$1}"' sh "$manifest_path")"
+          manifest_digest="$(docker compose exec -T platform-management sh -c 'sha256sum "$1" | cut -c1-64' sh "$manifest_path")"
           if ! [[ "$manifest_digest" =~ ^[0-9a-f]{64}$ ]]; then
             echo "Unable to calculate the immutable Worker Manifest digest"
             exit 1
