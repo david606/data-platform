@@ -1,6 +1,6 @@
 # ADR-0007：查询执行超时与取消边界
 
-- **状态**：Proposed（第 2 轮审查后仍待批准）
+- **状态**：Proposed（第 3 轮取消上下文设计审查后仍待批准）
 - **日期**：2026-12-12
 - **决策范围**：Data Service 查询执行预算、前置解析限时、物理读取超时、取消语义、超时错误映射与资源隔离
 - **相关实现**：QueryDefinition.ExecutionLimits.timeoutMillis、QueryExecutionDeadline、QueryExecutionService、PhysicalReader
@@ -77,6 +77,31 @@ Query Definition 已声明 `timeoutMillis`。查询执行预算已从 `QueryExec
 - Doris POC Gate 0 未通过前，不连接旧生产 Doris，不执行真实 Doris 查询验证。
 - 真实 Doris/JDBC 验证必须记录驱动与服务端版本、超时配置、取消调用结果、服务端停止执行证据、连接处置结果；不得只以客户端收到超时异常作为验收结论。
 
+### 3.6 查询取消上下文与原因语义（第 3 轮设计审查）
+
+取消上下文与 Deadline 分离。Deadline 只表达预算及其剩余时间；取消上下文表达一次执行是否收到取消请求及其原因。不得把 Deadline 本身改造成可变取消令牌，也不得让 Reader 根据 HTTP 异常自行推断客户端是否断开。
+
+建议增加独立的 QueryCancellationContext 和 QueryCancellationReason：
+
+- EXECUTION_TIMEOUT：执行预算耗尽后由执行协调层发出的取消请求。
+- CLIENT_DISCONNECTED：只有 HTTP/Servlet 生命周期适配层获得足够可信的断开信号时才能使用；不得把任意 IOException、响应已提交或异步请求完成事件直接等同于客户端断开。
+- CALLER_CANCELLED：为后续平台内部调用方主动取消预留的原因；当前没有对应调用入口，不代表该能力已实现。
+
+取消上下文应遵循以下契约：
+
+1. 每次查询执行创建独立上下文，并沿执行链路传递；不得跨请求共享。
+2. 取消请求是线程安全且幂等的。第一次成功写入的取消原因成为稳定原因，后续重复请求不得覆盖它。
+3. 上下文只表达取消请求，不表达驱动取消已调用、取消已确认、服务端执行已停止或资源已安全回收。上述状态必须由具体 Reader/驱动适配器分别提供证据。
+4. 执行协调层在阶段边界检查取消状态；取消已请求时不得启动后续阶段。预算耗尽时应先尝试以 EXECUTION_TIMEOUT 记录取消意图，再按既有超时异常语义终止协调流程。
+5. Reader 接口后续演进为同时接收 QueryExecutionDeadline 与 QueryCancellationContext。Reader 必须在启动物理访问前检查二者，并在执行期间按驱动能力响应取消；无法确认取消结果时不得将资源标记为可安全复用。
+6. HTTP 适配层只负责提供可信的取消信号，不直接调用 JDBC Statement.cancel，也不承担判断数据库端取消是否成功的责任。
+
+建议的原因优先级不是跨原因覆盖规则：先到先记录。例如 Deadline 已先触发并记录 EXECUTION_TIMEOUT，之后才观察到连接断开时，不能把本次执行原因改写为 CLIENT_DISCONNECTED。若连接断开先被可靠观察到，则保留 CLIENT_DISCONNECTED；响应可能已不可写，不应尝试把它映射成 504。
+
+当前 Data Service 使用同步 Spring MVC Controller，尚无异步请求生命周期接入，也没有可靠的执行期间客户端断开回调。因此本轮只确定取消上下文的领域边界，不批准任何“同步 Controller 可实时检测断开”的假设。是否采用 Servlet 异步请求，必须先通过实际容器集成测试证明回调语义、线程切换、超时与完成事件边界，再单独评审；不得仅为引入取消上下文而整体改造为异步模型。
+
+当前 PhysicalReader 仅接收 Deadline，以上是目标接口设计，不代表取消上下文、取消传播或驱动取消已实现。实现阶段应先增加上下文类型和单元测试，再演进 Reader SPI 与 Mock Reader；HTTP 断开信号接入作为独立后续工作，不应伪造来源。
+
 ## 4. 尚待明确的设计与准入问题
 
 以下问题尚未形成足以冻结的完整决策，因此本 ADR 当前保持 Proposed：
@@ -84,7 +109,8 @@ Query Definition 已声明 `timeoutMillis`。查询执行预算已从 `QueryExec
 1. **Query Definition MySQL 查询的完整预算边界**：Deadline 已从 Service 传到 Resolver/Repository。Repository 按 Hikari `connection-timeout` 配置，在借连接前预留完整连接等待上限（默认 1 秒）及至少一秒 JDBC 查询预算；预算不足时拒绝启动连接获取。连接取得并创建 Statement 后，按剩余整秒数设置 query timeout；`SQLTimeoutException` / Spring `QueryTimeoutException` 已归类为执行超时。该策略是保守准入，不会动态缩短 Hikari 的等待时间；驱动取消确认和连接安全回收仍需验证。
 2. **取消未知时的连接处置契约**：原则上不得立即复用连接，但具体 JDBC 驱动、连接池及 Doris 行为需要隔离 POC 证据支持。
 3. **真实 Reader 的生产准入证据**：必须定义哪些驱动能力和验证证据足以证明超时、取消与连接回收可靠，不能仅凭 SPI 接收 Deadline 放行。
-4. **客户端断开取消**：需结合 Web 容器生命周期确定可用回调与取消触发边界；不得与执行超时混为一类。
+4. **客户端断开取消信号来源**：同步 Spring MVC 当前没有已实现的执行期间断开回调。需通过实际 Servlet 容器集成测试评估异步请求生命周期事件是否足够可靠；不得将任意 I/O 异常或 onComplete 直接视为断开。
+5. **取消上下文与 Reader SPI 演进**：第 3 轮已提出独立 QueryCancellationContext、原因先到先记录、取消请求与取消确认分离的目标契约；尚未实现，也需通过接口与测试评审。
 
 以下具体事项不在本 ADR 冻结：Doris JDBC Driver 的具体取消 API、驱动版本兼容矩阵、最大物理读取并发数、队列等待时间、全局资源配额、取消失败后的连接池参数与熔断阈值，以及是否引入独立查询执行状态持久化。
 
@@ -164,12 +190,14 @@ Query Definition 已声明 `timeoutMillis`。查询执行预算已从 `QueryExec
 1. 评审已实现的 Query Definition Repository Deadline 传递和 JDBC Statement 超时契约，并明确连接池取连接等待如何纳入请求预算。
 2. 明确真实 Reader 的生产准入条件，以及取消未知时连接隔离/废弃的最低要求。
 3. 对客户端断开与服务端执行超时的责任边界形成可实施约定。
+4. 评审取消上下文的幂等、原因保留、阶段边界检查和 Reader SPI 传递契约，并通过测试验证后再实施。
 
 后续实现顺序建议：
 1. 补足 Query Definition MySQL 连接池繁忙场景的并发与等待边界验证；现有 CI 已验证 MySQL 集成环境中的 Repository 行为和 Hikari 配置装配，但尚未证明连接池耗尽时的请求级取消、驱动取消确认或连接回收。
-2. 明确并验证客户端断开连接的检测与取消触发边界，保持客户端取消与服务端执行超时的独立原因语义。
-3. 在 Doris POC Gate 明确允许的隔离环境中，开发并验证 Doris/JDBC Reader 的连接超时、语句超时、取消确认、取消未知时的连接隔离及资源回收。Gate 未通过前不得连接旧生产 Doris。
-4. 汇总真实驱动、服务端停止执行和连接处置证据，完成端到端预算与资源释放验收后，再评审本 ADR 的批准状态。
+2. 实现独立的取消上下文及原因枚举，先完成幂等、原因保留、阶段边界和 Reader SPI 传递测试；此项不宣称已经能检测客户端断开。
+3. 单独评估 Servlet 异步请求生命周期信号，并在实际容器中验证客户端断开检测；未获得可靠证据前，保持同步 Controller，不把连接断开检测能力写成已支持。
+4. 在 Doris POC Gate 明确允许的隔离环境中，开发并验证 Doris/JDBC Reader 的连接超时、语句超时、取消确认、取消未知时的连接隔离及资源回收。Gate 未通过前不得连接旧生产 Doris。
+5. 汇总真实驱动、服务端停止执行和连接处置证据，完成端到端预算与资源释放验收后，再评审本 ADR 的批准状态。
 
 **在上述条件满足前，不得宣称查询超时与取消机制整体完成。**
 
