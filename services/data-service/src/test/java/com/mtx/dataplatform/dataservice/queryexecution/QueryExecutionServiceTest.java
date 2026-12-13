@@ -173,7 +173,7 @@ class QueryExecutionServiceTest {
         assertThatThrownBy(() -> service.execute("orders", "orders.search", "v1",
                 new QueryRequestValidator.QueryRequest(Map.of(), List.of(), List.of(), 1, 1)))
                 .isInstanceOf(QueryExecutionService.ReaderContractViolationException.class)
-                .hasMessageContaining("page size");
+                .hasMessageContaining("incomplete page");
     }
 
 
