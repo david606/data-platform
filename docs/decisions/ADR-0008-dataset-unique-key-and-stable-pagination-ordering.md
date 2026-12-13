@@ -342,6 +342,58 @@ Candidate Identity
 
 以上是列、候选键、外键和唯一索引的最小设计，不是可直接运行的完整 SQL。实现前还必须：核对所有外键列的类型/长度/字符集/排序规则逐字一致；检查 Migration 当前最高版本与历史 checksum；在隔离 MySQL 8.0.46 上执行空库建库和历史库升级；验证 EXPLAIN/索引访问路径、锁等待与 DDL 元数据锁影响；补充并发集成测试。不得连接生产数据库或 Doris。
 
+
+### 3.3.5 MySQL 复合约束可实现性与 DDL 反向审查（第 9 轮提议）
+
+本节是基于现有 V1/V9/V10 Migration 的静态反向审查结论，不代表已在 MySQL 8.0.46 执行 DDL。它修正 3.3.4 中尚未充分约束的 NULL、Contract Digest 一致性和跨行门禁问题。
+
+**A. 复合外键的 NULL 旁路必须显式关闭**
+
+- MySQL/InnoDB 对复合外键采用子表任一引用列为 NULL 时不要求匹配父表的语义。因此，仅增加复合 FK，而让新流程引用列保持可空，不能形成强制身份约束。
+- 历史兼容列可继续 NULL，但必须引入非空、带明确版本语义的 discriminator，例如 Write Intent 的 contract_identity_model（LEGACY_UNRESOLVED / CONTRACT_IDENTITY_V1）和 Validation Run 的 validation_model（LEGACY_GENERIC / UNIQUE_KEY_V1）。其 CHECK 必须明确写出新模型分支下每个必需身份列 IS NOT NULL；不能依赖 UNKNOWN 被 CHECK 拒绝。
+- 新模型分支中的 Candidate 所有身份列必须 NOT NULL。Candidate 到 Intent、Manifest、Contract Registry 的 FK 才能真正强制匹配。历史 Intent/Run 继续保留 NULL，并明确标记 Legacy，不得伪装成新模型。
+- stable_pagination_status 也必须 NOT NULL，并使用受限枚举值；VERIFIED 分支必须明确要求选定 Candidate/Run/attempt 身份非 NULL。CHECK 只能检查同一行，不能证明所有 Obligation 都有 Evidence。
+
+**B. Candidate 的 Contract Digest 必须与 Registry 和 Intent 同时相等**
+
+- V9 的 Contract Registry 主键只覆盖 (dataset_id, contract_id, contract_version, schema_version)；它没有把 digest_profile 和 contract_digest 纳入候选键。
+- 因此 Candidate 仅引用 Registry 主键，仍可能保存同一版本但错误的 digestProfile/digest 快照。Registry 应增加唯一候选键 (dataset_id, contract_id, contract_version, schema_version, digest_profile, contract_digest)；Candidate 以完整六列复合 FK 引用该键。
+- Write Intent 应增加完整 Contract Identity 字段及非空 discriminator，并增加覆盖 Dataset、Intent、Contract ID/version/schemaVersion/digestProfile/digest、outputSchemaVersion 的候选键。Candidate 使用相同快照列建立复合 FK，确保 Intent 快照与 Candidate 一致。
+- 所有 ASCII 标识列的长度、字符集和 collation 必须逐列一致；摘要均为 BINARY(32)。不要依赖隐式字符集转换。
+
+**C. 复合键长度和索引前缀**
+
+- 3.3.4 提议的主要复合键均使用 ASCII 标识和 BINARY(32) 摘要，按声明长度估算远低于 InnoDB 3072-byte 索引键上限；但最终必须从真实 DDL 逐列计算，不得对 LONGTEXT/JSON 全文建立唯一键。
+- Candidate → Validation Run 候选键 (write_intent_id, candidate_dataset_version_id, manifest_id) 与 Candidate → Dataset Version 候选键 (dataset_id, write_intent_id, manifest_id, candidate_dataset_version_id) 是不同键，必须分别声明，外键列顺序与父端唯一索引顺序一致。
+- Obligation 的唯一键只索引 candidate ID、logicalObjectId、keyId；fieldIds canonical payload 不参与索引。Evidence 通过 (candidate_dataset_version_id, obligation_id) 引用 Obligation，不得把大字段放入索引。
+- 必须检查 InnoDB 生成的隐式外键索引是否已被合适的显式索引覆盖，避免重复索引；也必须检查删除/更新父记录时的 RESTRICT 路径和实际锁定扫描。
+
+**D. CHECK 三值逻辑与跨行约束边界**
+
+- MySQL CHECK 约束不能替代跨行/跨表验证。CHECK 表达式结果为 UNKNOWN 时不能当作可靠的失败关闭机制；涉及可空列的条件必须显式加入 IS NULL / IS NOT NULL 分支。
+- 可以用 CHECK 约束同一行的枚举、计数非负、状态与必需字段组合；不能用 CHECK 证明 Evidence 数量等于 Obligation 数量、全部结果 PASSED、Run 与 Candidate 快照相等或 Publication 门禁完整。
+- “每个 Obligation 恰有一条 Evidence 且均 PASSED”必须由事务内集合核验实现，并在 Preparation 与 Pointer 提交时重新核验。Evidence 唯一键和复合 FK 只保证身份/重复约束，不证明覆盖完整。
+- 不允许通过把 obligation_count、passed_count 写入 Candidate 并仅比较两个计数来代替逐条身份集合核对；相同数量的错误 Evidence 仍可能漏掉某个 Obligation。
+
+**E. 循环依赖与 Migration 顺序**
+
+- 现有 V1 已通过建表后 ALTER TABLE 处理 Write Intent ↔ Dataset Version / Validation Run 的循环引用。新增 Candidate 后会形成 Candidate → Intent/Manifest、Dataset Version → Candidate、Intent → Dataset Version 的关系环。
+- 关系环不意味着必须关闭外键。按以下顺序创建即可：先扩展 Intent/Run/Version 列和候选唯一键；创建 Candidate；创建 Obligation；补齐 Run → Candidate FK；创建 Evidence；最后 ALTER Dataset Version → Candidate FK。现有 Intent → Dataset Version FK 保留。
+- 插入顺序必须避免立即约束环：先创建 Intent（expected_dataset_version_id 为空）、Manifest、Candidate、Obligations、Validation Run/Evidence；Preparation 时创建 Dataset Version；同一事务内最后更新 Intent 的 expected_dataset_version_id 和 selected_validation_run_id。所有引用字段先满足 NOT NULL/外键条件后再提交。
+- Flyway 迁移失败后不得假设 DDL 事务整体回滚。MySQL DDL 可能隐式提交；每个 Migration 必须能在失败后通过 Flyway schema history 和实际 information_schema 状态判定是否可安全重跑。禁止手工删除部分生产对象或直接修改 Flyway 历史表。
+
+**F. 跨行并发门禁与锁定**
+
+- Completion、Lease Recovery、Preparation、Pointer Commit 的事务必须按 ADR-0007/本 ADR 约定锁定 Intent → Candidate → Run；Pointer Commit 之前先锁 Pointer，再进入 Intent → Candidate → Run → Publication → Dataset Version。
+- Preparation/Commit 核验 Evidence 时，先锁定 Candidate/Run/Obligation 集合身份，再读取该 Run 的全部 Evidence，并检查 obligation ID 集合完全相等、每条 result=PASSED、attempt 与全部 digest 一致。Obligation/Evidence 不可变约束必须由数据库权限/写入路径和事务边界共同保证。
+- Lease Recovery 终结旧 Run 时必须推进 fencing token 或等价 attempt generation。旧 Worker 即使持有旧连接，也必须因条件更新 token 不匹配而不能插入/改写最终 Evidence；唯一键和 FK 本身不能阻止迟到 Worker 提交一条看似合法的 PASSED 证据。
+- 事务发生死锁/锁等待超时后，只能从事务起点重新读取状态和锁定，不能继续使用旧内存快照做最终裁决。
+
+**G. 第 9 轮准入结论**
+
+本轮静态审查发现并补充了：复合 FK 的 NULL 旁路、Contract Registry digestProfile/digest 未纳入 FK 候选键、CHECK 三值逻辑、跨行 Evidence 完整性不能由 CHECK 保证、关系环插入顺序及 MySQL DDL 失败恢复边界。以上全部需要进入正式 Migration 和并发测试设计。
+
+在隔离 MySQL 8.0.46 完成空库安装、从现有 Migration 升级、外键负向测试、NULL 旁路测试、CHECK UNKNOWN 测试、锁竞争和 Flyway 故障恢复前，不批准创建正式 Migration。ADR-0008 继续 Proposed。
 ## 4. 明确不采用的方案
 
 1. **不在 FieldDefinition 上仅增加 isUnique/isPrimaryKey**：无法表达复合键和作用域。
