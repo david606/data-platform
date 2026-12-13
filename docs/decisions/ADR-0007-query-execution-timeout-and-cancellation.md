@@ -240,3 +240,14 @@ Query Definition 已声明 `timeoutMillis`。查询执行预算已从 `QueryExec
 - 即使异步实验得到 `onError` 或其他容器事件，也必须验证它是否在 Reader 执行期间及时到达；不得把“最终观察到连接错误”扩大解释为“执行期间可靠检测”。底层 Reader 取消确认和资源回收仍属于独立验收项。
 
 本轮结论：**当前同步 Spring MVC 形态下，不具备已验证的、可在查询执行期间可靠触发的客户端断开取消信号。保持同步模型，不新增 Servlet 生命周期代码。** 这是对当前证据的边界结论，不是对所有 Servlet 容器或异步模式能力的普遍否定。
+
+### 6.8 同步 Servlet 真实 TCP 断开实验（2026-12-13）
+
+- 实验提交：`8b196f24252345ff31434e686f3ad46944b1e581`（`test(data-service): probe synchronous servlet disconnect behavior`）。
+- 新增 `SynchronousServletClientDisconnectIntegrationTest`，使用真实嵌入式 Tomcat、真实 TCP Socket 和同步 Servlet Handler。测试在 Handler 进入阻塞区间后主动关闭客户端连接，并在释放 Handler 前观察其执行状态。
+- GitHub Actions：[#637](https://github.com/david606/data-platform/actions/runs/49054802202)，Job `verify` 结果为 success。日志确认该实验测试实际执行：1 项通过、0 失败；Data Service 共 133 项测试通过；Maven Reactor 构建成功。CI 还完成 Compose 配置、MySQL/Kafka 初始化、Nacos/服务健康检查及 Task Control → Worker Runtime 集成验收。
+- 实验观察：客户端关闭后，在 300ms 观察窗口内 Handler 仍未退出，且没有被中断；释放测试闸门后 Handler 正常退出。该结果说明在本次 Tomcat/同步 Handler 实验条件下，客户端 TCP 断开不会自动终止正在执行的 Handler。
+- 证据边界：本实验没有启用 Servlet Async，也没有注册异步生命周期监听器；没有测量容器内部所有连接事件、响应状态或 Reader/数据库取消行为。它只验证 Handler 在客户端断开后仍可继续执行，不证明所有 Tomcat 版本、连接器配置或其他 Servlet 容器的普遍行为。
+- 当前结论不变：不得把同步响应写出阶段的 I/O 错误追溯解释为查询执行期间已收到断开信号；不将 `CLIENT_DISCONNECTED` 接入生产执行链路，不修改同步 Controller。
+
+后续实验应单独评估 Servlet Async 模式：在隔离测试中增加正常完成、服务端异步超时、客户端主动关闭和服务端响应写失败等对照场景，记录监听器事件类型、发生时序、线程及取消上下文传播。只有能够稳定区分客户端主动断开，并证明信号在 Reader 执行期间及时到达，才讨论生产异步适配；该实验不得顺带改变当前业务 API 契约。
