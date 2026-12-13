@@ -67,6 +67,20 @@ class MockPhysicalReaderTest {
                 .hasMessageContaining("time budget");
     }
 
+    /** 扫描期间预算耗尽时，Reader 必须在继续处理下一行前停止。 */
+    @Test void shouldStopScanningWhenDeadlineExpiresDuringMemberRows() {
+        AtomicLong clockReads = new AtomicLong();
+        QueryExecutionDeadline deadline = QueryExecutionDeadline.start(Duration.ofMillis(1), () ->
+                clockReads.incrementAndGet() >= 4 ? Duration.ofMillis(1).toNanos() : 0L);
+        var reader = new MockPhysicalReader(Map.of(
+                "member://one", List.of(row("A", true, 10), row("B", true, 20))));
+        assertThatThrownBy(() -> reader.read(
+                plan(List.of(), List.of(), Map.of(), 1, 10), deadline, new QueryCancellationContext()))
+                .isInstanceOf(QueryExecutionService.QueryExecutionTimeoutException.class)
+                .hasMessageContaining("time budget");
+        assertThat(clockReads.get()).isGreaterThanOrEqualTo(4);
+    }
+
     private static QueryExecutionDeadline openDeadline() {
         return QueryExecutionDeadline.start(Duration.ofSeconds(5), () -> 0L);
     }

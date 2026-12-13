@@ -51,33 +51,58 @@ public final class MockPhysicalReader implements PhysicalReader {
         }
         List<Map<String,Object>> matched = new ArrayList<>();
         for (QueryPlanner.PhysicalMember member : plan.members()) {
-            if (cancellationContext.isCancellationRequested()) {
-                throw new QueryExecutionService.QueryExecutionCancelledException(cancellationContext.reason());
-            }
+            ensureActive(deadline, cancellationContext);
             List<Map<String,Object>> rows = rowsByMember.get(member.physicalLocator());
             if (rows == null) throw new IllegalArgumentException("mock data is missing for planned member: " + member.objectKey());
             for (Map<String,Object> row : rows) {
-                if (cancellationContext.isCancellationRequested()) {
-                    throw new QueryExecutionService.QueryExecutionCancelledException(cancellationContext.reason());
-                }
-                if (matches(plan, row)) matched.add(row);
+                ensureActive(deadline, cancellationContext);
+                boolean matches = matches(plan, row, deadline, cancellationContext);
+                ensureActive(deadline, cancellationContext);
+                if (matches) matched.add(row);
             }
         }
-        Comparator<Map<String,Object>> order = comparator(plan.sorts());
+        ensureActive(deadline, cancellationContext);
+        Comparator<Map<String,Object>> order = comparator(plan.sorts(), deadline, cancellationContext);
         if (order != null) matched.sort(order);
+        ensureActive(deadline, cancellationContext);
         long total = matched.size();
         long offset = ((long) plan.pageNumber() - 1L) * plan.pageSize();
         if (offset >= total) return new PhysicalReadResult(List.of(), total);
         int from = Math.toIntExact(offset), to = (int) Math.min(total, offset + plan.pageSize());
-        List<Map<String,Object>> projected = matched.subList(from, to).stream().map(row -> {
+        List<Map<String,Object>> projected = new ArrayList<>();
+        for (Map<String,Object> row : matched.subList(from, to)) {
+            ensureActive(deadline, cancellationContext);
             Map<String,Object> output = new LinkedHashMap<>();
-            for (QueryPlanner.FieldBinding field : plan.projections()) output.put(field.fieldId(), row.get(field.physicalColumn()));
-            return output;
-        }).toList();
+            for (QueryPlanner.FieldBinding field : plan.projections()) {
+                ensureActive(deadline, cancellationContext);
+                output.put(field.fieldId(), row.get(field.physicalColumn()));
+            }
+            ensureActive(deadline, cancellationContext);
+            projected.add(output);
+        }
+        ensureActive(deadline, cancellationContext);
         return new PhysicalReadResult(projected, total);
     }
-    private static boolean matches(QueryPlanner.LogicalQueryPlan plan, Map<String,Object> row) {
+
+    /** 在模拟读取的各处理边界同时检查预算与取消请求，避免长循环继续消耗已失效请求的资源。 */
+    private static void ensureActive(QueryExecutionDeadline deadline, QueryCancellationContext cancellationContext) {
+        if (cancellationContext.isCancellationRequested()) {
+            throw new QueryExecutionService.QueryExecutionCancelledException(cancellationContext.reason());
+        }
+        if (deadline.isExpired()) {
+            cancellationContext.cancel(com.mtx.dataplatform.dataservice.queryexecution.QueryCancellationReason.EXECUTION_TIMEOUT);
+            throw new QueryExecutionService.QueryExecutionTimeoutException();
+        }
+    }
+
+    private static boolean matches(
+            QueryPlanner.LogicalQueryPlan plan,
+            Map<String,Object> row,
+            QueryExecutionDeadline deadline,
+            QueryCancellationContext cancellationContext
+    ) {
         for (QueryPlanner.FilterBinding f : plan.filters()) {
+            ensureActive(deadline, cancellationContext);
             Object actual = row.get(f.physicalColumn());
             Object expected = f.parameterName() == null ? null : plan.parameterValues().get(f.parameterName());
             boolean ok = switch (f.operator()) {
@@ -92,15 +117,23 @@ public final class MockPhysicalReader implements PhysicalReader {
                 case LESS_THAN -> compare(actual, expected) < 0;
                 case LESS_THAN_OR_EQUAL -> compare(actual, expected) <= 0;
             };
+            ensureActive(deadline, cancellationContext);
             if (!ok) return false;
         }
         return true;
     }
-    private static Comparator<Map<String,Object>> comparator(List<QueryPlanner.SortBinding> sorts) {
+    private static Comparator<Map<String,Object>> comparator(
+            List<QueryPlanner.SortBinding> sorts,
+            QueryExecutionDeadline deadline,
+            QueryCancellationContext cancellationContext
+    ) {
         if (sorts.isEmpty()) return null;
         return (a,b) -> {
+            ensureActive(deadline, cancellationContext);
             for (QueryPlanner.SortBinding s : sorts) {
+                ensureActive(deadline, cancellationContext);
                 int c = compareNullable(a.get(s.physicalColumn()), b.get(s.physicalColumn()));
+                ensureActive(deadline, cancellationContext);
                 if (s.direction() == QueryDefinition.SortDirection.DESC) c = -c;
                 if (c != 0) return c;
             }
