@@ -70,8 +70,9 @@ class MockPhysicalReaderTest {
 
     /** 上限允许精确命中；分页 totalRows 仍表示过滤后、分页前的准确总数。 */
     @Test void shouldAllowMatchedRowsExactlyAtExecutionResultLimit() {
-        var reader = new MockPhysicalReader(Map.of("member://one", List.of(
-                row("A", true, 10), row("B", true, 20))));
+        var reader = new MockPhysicalReader(Map.of(
+                "member://one", List.of(row("A", true, 10), row("B", true, 20)),
+                "member://two", List.of()));
         var result = reader.read(plan(List.of(), List.of(), Map.of(), 1, 2, 2),
                 openDeadline(), new QueryCancellationContext());
         assertThat(result.totalRows()).isEqualTo(2);

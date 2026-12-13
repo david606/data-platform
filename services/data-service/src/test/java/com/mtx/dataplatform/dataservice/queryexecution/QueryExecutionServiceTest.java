@@ -354,7 +354,7 @@ class QueryExecutionServiceTest {
                 publicationResolver, definitionResolver, plan -> reader);
 
         assertThatThrownBy(() -> service.execute("orders", "orders.search", "v1",
-                new QueryRequestValidator.QueryRequest(Map.of(), List.of(), List.of(), 1, 20)))
+                new QueryRequestValidator.QueryRequest(Map.of(), List.of(), List.of(), 1, 2)))
                 .isInstanceOf(QueryExecutionService.ReaderContractViolationException.class)
                 .hasMessageContaining("total row count above the query execution limit");
     }
