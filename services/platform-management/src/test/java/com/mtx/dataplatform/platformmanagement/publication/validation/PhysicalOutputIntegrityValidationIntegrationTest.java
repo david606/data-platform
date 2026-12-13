@@ -5,6 +5,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -21,6 +23,9 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * <pre>
@@ -34,6 +39,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @ActiveProfiles("test")
 @SpringBootTest(properties = "platform.publication.manifest-registration.enabled=true")
+@AutoConfigureMockMvc
 class PhysicalOutputIntegrityValidationIntegrationTest {
 
     private static final Path OUTPUT_ROOT = Path.of(
@@ -50,6 +56,7 @@ class PhysicalOutputIntegrityValidationIntegrationTest {
     }
 
     @Autowired private ValidationRunExecutionCoordinator coordinator;
+    @Autowired private MockMvc mockMvc;
     @Autowired private ValidationRuleSetRegistryService ruleSets;
     @Autowired private ValidationRuleRegistry ruleRegistry;
     @Autowired private JdbcTemplate jdbcTemplate;
@@ -169,6 +176,33 @@ class PhysicalOutputIntegrityValidationIntegrationTest {
                 }
             }
         }
+    }
+
+    @Test
+    void shouldRegisterFixedPocRuleSetAndExecutePhysicalValidationThroughInternalHttpEndpoint() throws Exception {
+        assertThat(ruleSets.findRules(
+                PocValidationRuleSetConfiguration.RULE_SET_ID,
+                PocValidationRuleSetConfiguration.RULE_SET_VERSION
+        )).containsExactly(new ValidationRuleSetRegistryService.RuleDefinition(
+                PhysicalOutputIntegrityValidationRule.RULE_ID,
+                PhysicalOutputIntegrityValidationRule.RULE_VERSION,
+                true
+        ));
+
+        mockMvc.perform(post("/internal/write-intents/{writeIntentId}/validation", intentId)
+                        .contentType("application/json")
+                        .content("""
+                                {"actorId":"physical-output-http-test","correlationId":"%s"}
+                                """.formatted(intentId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.writeIntentId").value(intentId))
+                .andExpect(jsonPath("$.result").value("PASSED"))
+                .andExpect(jsonPath("$.intentState").value("READY_TO_PUBLISH"));
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM dataset_validation_run WHERE write_intent_id = ?",
+                Integer.class, intentId
+        )).isEqualTo(1);
     }
 
     @Test
