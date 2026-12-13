@@ -294,3 +294,52 @@ POC 结束后按以下规则形成决策建议：
 Gate 0 通过后，先执行最小只读兼容性核验，再创建 POC 专属数据库/表。POC-01/02/04/05 的小样本正确性验证通过后，再扩展到并发、失败恢复、Pointer 切换和长查询场景。DDL、Stream Load 和清理脚本必须全部限定在 POC 专属命名空间，并经人工复核后执行。
 
 **本次核验结论：Gate 0 = BLOCKED；没有连接 Doris，没有执行 SQL/DDL/Stream Load，也没有触碰生产环境。**
+
+
+## 13. Gate 0 独立复核记录（2026-12-13）
+
+复核分支：`architecture/data-write-publication-v1`  
+复核基线提交：`1145ea9c804d535e691a5ebec8ecd43e794336c4`  
+复核范围：POC 准入规格、Doris Adapter 调查记录、Data Service 配置、开发 Compose 与部署架构。  
+复核方式：Git 仓库静态检查；未连接任何 Doris 集群，未执行网络探测、SQL、DDL、Stream Load、写入、压测或清理。
+
+### 13.1 当前仓库证据
+
+| 检查项 | 当前观察 | 结论 |
+|---|---|---|
+| 开发 Compose 基础设施 | `deploy/compose/compose.infrastructure.yaml` 仅定义 MySQL 与 Kafka；没有 Doris FE/BE 服务 | BLOCKED：不能把当前 Compose 当作 Doris POC 环境 |
+| 应用 Compose | `deploy/compose/compose.yaml` 定义 Nacos 与平台应用；没有 Doris 服务、专用 Doris 网络或 Doris 数据卷 | BLOCKED：没有隔离 Doris 生命周期与资源边界 |
+| Data Service 连接配置 | `services/data-service/src/main/resources/application.yml` 只有 Data Service MySQL DataSource、Nacos 和 Platform Management HTTP 地址；`storage-profiles: []` 默认关闭物理存储适配器 | PASS（安全默认值）：当前部署不会因默认配置启用 Doris Reader；但没有 Doris 目标连接能力 |
+| Doris Reader/Writer | 当前调查记录确认尚无真实 Doris Reader、Writer 或 Verifier | BLOCKED：没有可执行适配器或真实读写验证 |
+| 专用目标身份 | 仓库没有已核验的 V2 POC 专用 Doris Database、账号及最小权限授权证据 | BLOCKED：不得借用旧系统 `doris_rw`、`doris_read_only` 或旧业务表 |
+| 隔离环境与部署形态 | 没有环境所有者确认、FE/BE 完整清单、精确 build、共享存算/存算分离形态和网络路径证据 | BLOCKED：不能确认目标版本兼容性与 FE→BE 路径 |
+| Secret 注入 | 开发环境示例明确要求本地非生产凭据，不允许提交生产端点/凭据；当前尚无已批准的 Doris POC 凭据注入与权限证明 | BLOCKED：不能通过 Git、Compose 默认值或 CI 日志传递真实凭据 |
+| POC 数据与清理 | POC 规格已定义专属命名空间、合成数据、清理审批和审计要求；没有目标环境专属对象范围及清理授权证据 | BLOCKED：不得创建或清理任何 Doris 对象 |
+
+### 13.2 复核结论
+
+**Gate 0 = BLOCKED，维持原状态，不批准任何 Doris 连接或物理 POC 操作。**
+
+当前代码的安全默认值是正确方向：Data Service 没有 Doris 连接配置，物理存储 Profile 默认空集合；开发 Compose 也没有 Doris 服务。不能为了推进 POC 而把旧生产 Doris 地址临时写入配置、把生产只读账号当成测试账号，或直接复用旧系统业务表。
+
+本次复核没有发现可以把 Gate 0 改为 READY 的新证据。此前归档的生产 Doris 版本和拓扑只能作为旧系统环境事实，不能证明 V2 POC 隔离条件成立。
+
+### 13.3 Gate 0 解除前必须取得的外部证据
+
+以下证据必须来自环境所有者或经批准的基础设施交付，不得由开发者对未知主机自行扫描来替代：
+
+1. **环境归属与隔离证明**：书面确认该 Doris 集群/命名空间专供 V2 POC，负责人、用途、生命周期和销毁审批边界明确；明确排除旧生产集群。
+2. **版本与拓扑证明**：FE/BE 精确版本、build/hash、节点清单、部署形态、网络/代理路径及目标能力兼容性。
+3. **专用身份与授权证明**：V2 POC 专用账号和独立 Database；授权范围限定在 POC 命名空间，分别说明只读核验和后续写入阶段所需权限。禁止复用旧系统账号。
+4. **网络路径证明**：由环境所有者确认执行机到 FE 的批准路径，以及后续 Stream Load 所需 FE→BE 重定向路径；未获批准前不做连通性探测。
+5. **凭据注入证明**：凭据仅通过本地受控 Secret/环境注入，不进入 Git、Markdown、Compose 示例、镜像或 CI 日志；当前 Secret 完整治理仍可后置，但 POC 凭据的最小安全注入不能省略。
+6. **资源与数据边界**：资源配额/并发限制明确；样本为可复现合成数据；目标对象使用独立 POC 标识；清理脚本只接受明确的 POC 命名空间并经人工复核。
+7. **证据留存与审计**：能够保存脱敏后的版本/拓扑、账号权限摘要、只读核验结果、Load/查询证据、执行主体和时间信息。
+
+### 13.4 允许的下一步与禁止事项
+
+Gate 0 仍为 BLOCKED 时，只允许继续静态设计、审查 POC 脚本和准备证据模板；不允许连接生产 Doris，也不允许连接尚未完成隔离证明的其他 Doris 环境。
+
+Gate 0 全部证据经复核通过后，先进行批准范围内的只读兼容性核验；只有该核验通过并获得独立操作批准，才可创建 POC 专属 Database/Table、执行小样本 DDL/Stream Load 和 POC-01/02/04/05。并发、失败恢复、Pointer 切换、长查询、清理和资源测试仍按 POC 规格分阶段授权，不因 Gate 0 通过而自动获批。
+
+**本轮未改变 Gate 状态，未触碰任何 Doris 环境。**
