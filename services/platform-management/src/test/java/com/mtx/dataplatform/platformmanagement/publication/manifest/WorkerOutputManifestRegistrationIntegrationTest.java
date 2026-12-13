@@ -125,6 +125,19 @@ class WorkerOutputManifestRegistrationIntegrationTest {
     @AfterEach
     void cleanFixtures() throws Exception {
         if (writeIntentId != null) {
+            // 先解除 Intent 对选中验证运行的引用，再按验证结果、运行、Manifest 的外键依赖顺序清理。
+            jdbcTemplate.update("""
+                    UPDATE dataset_write_intent
+                    SET selected_validation_run_id = NULL
+                    WHERE write_intent_id = ?
+                    """, writeIntentId);
+            jdbcTemplate.update("""
+                    DELETE FROM dataset_validation_rule_result
+                    WHERE validation_run_id IN (
+                        SELECT validation_run_id FROM dataset_validation_run WHERE write_intent_id = ?
+                    )
+                    """, writeIntentId);
+            jdbcTemplate.update("DELETE FROM dataset_validation_run WHERE write_intent_id = ?", writeIntentId);
             jdbcTemplate.update("""
                     DELETE FROM dataset_publication_state_transition
                     WHERE aggregate_type = 'WRITE_INTENT' AND aggregate_id = ?
