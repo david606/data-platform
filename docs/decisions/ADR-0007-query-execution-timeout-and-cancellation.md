@@ -194,6 +194,21 @@ Query Definition 已声明 `timeoutMillis`。查询执行预算已从 `QueryExec
 
 本轮结论：**Query Definition MySQL 连接池繁忙与连接归还后的恢复行为已在隔离 CI MySQL/HikariCP 场景通过自动化验证。请求级取消、驱动取消确认及超时后的连接安全回收仍未验证。**
 
+
+### 6.11 QueryExecutionCancelledException 的 API 边界审查（2026-12-13）
+
+本轮对当前 Query Execution Controller、执行协调层、取消上下文及其测试进行静态审查，结论如下：
+
+- `QueryExecutionController` 目前只显式映射执行超时、请求校验失败、资源/定义不存在、契约冲突、Reader 不可用及 Reader 契约违反；没有为 `QueryExecutionCancelledException` 定义 HTTP 状态码或 API 错误码。
+- `QueryExecutionService` 在阶段边界发现取消上下文已有原因时抛出 `QueryExecutionCancelledException`。当前执行入口创建全新的取消上下文；执行超时由独立的 `QueryExecutionTimeoutException` 路径处理，不应把两类异常合并。
+- 当前生产链路没有可信的客户端断开事件适配器，也没有调用方主动取消接口。现有取消测试由测试 Reader 直接写入 `CLIENT_DISCONNECTED`，只验证协调层能够拒绝迟到结果，不证明真实客户端断开已接入。
+- 因为当前没有可实施的取消来源和调用方协议，不新增 409、499、503 或 504 映射。尤其不能将通用取消映射为 504；504 专用于执行预算耗尽。
+- 若 `QueryExecutionCancelledException` 在当前同步 Controller 中意外穿透，Spring 默认异常处理通常会按未处理服务端异常返回 500。该行为只是当前未定义路径的默认兜底，不构成正式的取消 API 契约；不能向调用方承诺 500 表示“取消成功”，也不能把它解释为底层操作已停止。
+- 客户端已断开时通常不存在可用响应通道；服务端主动取消则必须先定义可验证的取消请求来源、身份/权限、幂等标识、执行关联方式、响应可写性及调用方可观察语义。只有这些契约明确后，才能决定是同步响应错误、独立取消资源/端点，还是仅记录内部终止状态。
+- Reader 不得仅因捕获普通 I/O 异常或写响应失败就自行设置 `CLIENT_DISCONNECTED`；取消原因必须来自可信适配器。当前 `CALLER_CANCELLED` 仅是扩展枚举值，不代表已存在调用方取消 API。
+
+本轮结论：**保持超时 504 与取消异常分离；当前不定义通用取消 HTTP 映射，不接入客户端断开或调用方取消 API。取消 API 契约属于后续独立设计项。**
+
 ## 7. 批准与后续工作
 
 本 ADR 当前保持 **Proposed**。第 2 轮审查确认了统一预算、Reader 责任、取消证据分级和 API 错误语义的目标方向，但 Query Definition JDBC 查询的原生限时与取消未知时的资源处置仍存在待明确的设计问题，尚不满足批准条件。
@@ -206,7 +221,7 @@ Query Definition 已声明 `timeoutMillis`。查询执行预算已从 `QueryExec
 
 后续实现顺序建议：
 1. Query Definition MySQL 连接池繁忙与连接归还后的恢复行为已在隔离 CI 场景验证（见 6.10）；仍未证明连接池等待可被单次请求 Deadline 动态中断，也未证明 JDBC 超时后的驱动取消、服务端停止执行或连接安全回收。
-2. 已实现独立取消上下文、原因枚举、阶段边界和 Reader SPI 传递；后续补充更多执行链路取消测试。
+2. 取消上下文、原因枚举、阶段边界和 Reader SPI 传递已实现；取消异常当前不属于 HTTP API 契约（见 6.11）。未来若增加可信取消来源或调用方取消能力，先单独定义请求来源、授权、幂等、执行关联及响应语义，再决定 API 映射。
 3. Servlet Async 生命周期已完成独立容器实验；当前 Tomcat 实验未证明客户端断开可在 Reader 执行期间及时到达。保持同步 Controller，不接入 `CLIENT_DISCONNECTED`；若未来更换容器、连接器或执行模型，再针对实际部署配置重新验证。
 4. 在 Doris POC Gate 明确允许的隔离环境中，开发并验证 Doris/JDBC Reader 的连接超时、语句超时、取消确认、取消未知时的连接隔离及资源回收。Gate 未通过前不得连接旧生产 Doris。
 5. 汇总真实驱动、服务端停止执行和连接处置证据，完成端到端预算与资源释放验收后，再评审本 ADR 的批准状态。
