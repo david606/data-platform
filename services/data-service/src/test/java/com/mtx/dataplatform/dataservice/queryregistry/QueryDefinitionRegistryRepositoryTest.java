@@ -232,7 +232,7 @@ class QueryDefinitionRegistryRepositoryTest {
         config.setMaximumPoolSize(1);
         config.setMinimumIdle(0);
         config.setConnectionTimeout(500);
-        config.setValidationTimeout(1000);
+        config.setValidationTimeout(250);
         return new HikariDataSource(config);
     }
 
