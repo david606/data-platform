@@ -137,7 +137,7 @@ Query Definition 已声明 `timeoutMillis`。查询执行预算已从 `QueryExec
 
 ## 6. 当前实现状态与证据
 
-截至 2026-12-12，当前代码实现情况如下。
+截至 2026-12-13，当前代码实现情况如下。
 
 ### 6.1 已实现
 
@@ -221,13 +221,13 @@ Query Definition 已声明 `timeoutMillis`。查询执行预算已从 `QueryExec
 | Publication HTTP 超时配置 | PASS（实现级） | 每次预算请求按当前剩余时间配置 JDK connect/read timeout；仅识别 `HttpTimeoutException` 原因链为执行超时，普通连接拒绝/DNS/I/O 错误保留原分类。真实网络取消和远端操作停止未获证明。 |
 | Query Definition JDBC 预算 | PASS（当前边界） | 借连接前预留 Hikari 固定等待上限及至少 1 秒 JDBC 预算；Statement 创建后重算整秒 timeout；CI 已验证连接池繁忙提前拒绝、固定等待和归还连接后的恢复。没有验证真实 JDBC 超时后的服务端停止与连接安全回收。 |
 | Reader SPI 取消传播 | PASS（接口/协调层） | Deadline 与 Cancellation Context 传入 Reader；Reader 返回后及结果校验后再次检查状态；取消原因首次写入优先。当前只有 Mock Reader，没有真实 Doris/JDBC Reader。 |
-| Mock Reader 执行期间 Deadline 检查 | GAP | `MockPhysicalReader` 在入口检查 Deadline，但成员/行循环仅反复检查取消上下文；大量合成行处理期间预算耗尽时，Reader 仍可能继续扫描、排序和投影，直到返回后才由 Service 拒绝结果。该行为不满足长循环及时停止的 Reader 示例预期。应在循环及昂贵后处理边界补充 Deadline 检查，并增加单调时钟推进测试。 |
+| Mock Reader 执行期间 Deadline 检查 | PASS（Mock 实现/测试范围） | 提交 `d10864ce1d9403e7ac346ece4742b5a4ed70cdab` 在成员处理、行过滤、过滤条件、排序比较及投影边界统一检查 Deadline 与取消上下文；新增可控单调时钟测试验证扫描期间预算耗尽后停止处理。GitHub Actions [#648](https://github.com/david606/data-platform/actions/runs/49065023967) success。该证据仅覆盖 Mock Reader，不代表真实 JDBC/Doris Reader 的驱动超时、取消确认或资源回收。 |
 | Controller 超时与取消 API | PASS（当前契约） | 超时单独映射 HTTP 504 / `QUERY_EXECUTION_TIMEOUT`；取消异常没有正式 HTTP 映射，且当前没有可信客户端断开或调用方取消来源。不得将取消混为 504；默认 500 只是未处理异常兜底。 |
 | 真实驱动取消与资源回收 | BLOCKED | 当前没有真实 Doris/JDBC PhysicalReader，也没有 Statement.cancel、驱动取消确认、服务端停止执行、超时后连接处置和客户端断开后 Reader 取消的端到端证据。Doris POC Gate 未通过前不得连接旧生产 Doris。 |
 
-**本轮审查结论**：执行入口预算、跨阶段传递、HTTP/JDBC 预算应用和协调层结果拒绝机制在当前实现范围内具备代码与 CI 证据；但 Reader 循环的及时 Deadline 响应存在一个可修复 GAP，真实驱动取消与资源回收仍为 BLOCKED。ADR-0007 保持 Proposed，不得宣称查询超时与取消整体完成。
+**本轮审查结论**：执行入口预算、跨阶段传递、HTTP/JDBC 预算应用、协调层结果拒绝机制，以及 Mock Reader 执行期间的 Deadline 检查，在当前实现范围内具备代码与 CI 证据。Mock Reader 的循环检查 GAP 已由提交 `d10864ce1d9403e7ac346ece4742b5a4ed70cdab` 修复，并经 GitHub Actions [#648](https://github.com/david606/data-platform/actions/runs/49065023967) 验证通过。真实驱动取消与资源回收仍为 BLOCKED。ADR-0007 保持 Proposed，不得宣称查询超时与取消整体完成。
 
-**下一步整改**：先修复 `MockPhysicalReader` 的循环与排序/投影阶段 Deadline 检查，使用可推进的单调时钟测试证明预算耗尽后不再继续处理；随后再进入 Doris POC Gate 审查和隔离环境真实 JDBC Reader 设计。不得把 Mock Reader 的修复当成真实 Doris 驱动取消证据。
+**下一步**：进入 Doris POC Gate 审查，核验隔离环境、配置隔离、连接目标保护、数据与凭据边界、验证范围及 Gate 放行证据。Gate 0 未通过前不得连接旧生产 Doris，也不得执行生产 DDL、写入、压测或清理。Mock Reader 的修复不得作为真实 Doris 驱动取消证据。
 
 ## 7. 批准与后续工作
 
