@@ -279,8 +279,18 @@ jobs:
           # 以 Task Control 返回的执行身份读取 Accepted Result；不从 Worker 数据库拼接执行凭证。
           attempt_id="$(jq -er '.attemptId' <<< "$response")"
           fencing_token="$(jq -er '.fencingToken' <<< "$response")"
-          event_id="$(jq -er '.eventId' <<< "$response")"
-          accepted_result="$(curl -fsS "http://127.0.0.1:8087/internal/tasks/$task_id/attempts/$attempt_id/accepted-result?fencingToken=$fencing_token&eventId=$event_id")"
+          request_event_id="$(jq -er '.eventId' <<< "$response")"
+          # Task Assignment 返回的是 Request Event ID；Accepted Result 有独立的 Result Event ID。
+          accepted_event_id="$(task_control_sql "SELECT event_id FROM task_accepted_execution_result WHERE task_id = '$task_id' AND attempt_id = '$attempt_id' AND fencing_token = $fencing_token")"
+          if ! [[ "$accepted_event_id" =~ ^[A-Za-z0-9._:-]{1,128}$ ]]; then
+            echo "Task Control did not expose an Accepted Result Event ID"
+            exit 1
+          fi
+          accepted_result="$(curl -fsS "http://127.0.0.1:8087/internal/tasks/$task_id/attempts/$attempt_id/accepted-result?fencingToken=$fencing_token&eventId=$accepted_event_id")"
+          if [ "$(jq -er '.eventId' <<< "$accepted_result")" != "$accepted_event_id" ]; then
+            echo "Accepted Result Event ID does not match the Task Control record"
+            exit 1
+          fi
           manifest_ref="$(jq -er '.outputManifestRef' <<< "$accepted_result")"
           result_digest="$(jq -er '.resultDigest' <<< "$accepted_result")"
           if [ "$(jq -r '.outcome' <<< "$accepted_result")" != "SUCCEEDED" ]; then
@@ -304,7 +314,7 @@ jobs:
             --arg datasetId "dataset.poc.orders" \
             --arg taskId "$task_id" \
             --arg attemptId "$attempt_id" \
-            --arg eventId "$event_id" \
+            --arg eventId "$accepted_event_id" \
             --arg callerScope "ci-cross-service-smoke" \
             --arg idempotencyKey "ci-write-intent-$suffix" \
             --arg pipelineId "ci-cross-service-$suffix" \
