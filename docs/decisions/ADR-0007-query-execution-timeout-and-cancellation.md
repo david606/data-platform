@@ -166,9 +166,20 @@ Query Definition 已声明 `timeoutMillis`。查询执行预算已从 `QueryExec
 3. 对客户端断开与服务端执行超时的责任边界形成可实施约定。
 
 后续实现顺序建议：
-1. 验证 Query Definition Repository 的连接池等待预算准入、Statement 超时行为及驱动异常归类，并以隔离 MySQL 集成测试补足真实 JDBC 证据。
-2. 补足 Publication/Contract HTTP 超时到 HTTP 504 的端到端测试，并检查其他异常类型不会被误映射为超时。
-3. 在 Doris POC Gate 允许的隔离环境中开发并验证 Doris/JDBC Reader 的连接超时、语句超时、取消确认和连接回收。
-4. 完成端到端预算与资源释放验收后，再评审本 ADR 的批准状态。
+1. 补足 Query Definition MySQL 连接池繁忙场景的并发与等待边界验证；现有 CI 已验证 MySQL 集成环境中的 Repository 行为和 Hikari 配置装配，但尚未证明连接池耗尽时的请求级取消、驱动取消确认或连接回收。
+2. 明确并验证客户端断开连接的检测与取消触发边界，保持客户端取消与服务端执行超时的独立原因语义。
+3. 在 Doris POC Gate 明确允许的隔离环境中，开发并验证 Doris/JDBC Reader 的连接超时、语句超时、取消确认、取消未知时的连接隔离及资源回收。Gate 未通过前不得连接旧生产 Doris。
+4. 汇总真实驱动、服务端停止执行和连接处置证据，完成端到端预算与资源释放验收后，再评审本 ADR 的批准状态。
 
 **在上述条件满足前，不得宣称查询超时与取消机制整体完成。**
+
+
+### 6.5 JDK HTTP transport 与完整 CI 验证证据（2026-12-12）
+
+- 非阻塞客户端清理实现提交：`acc4d3cf60f7a900635dbc6655cf89706c4b7f1d`（`fix(data-service): avoid blocking on HTTP client cleanup`）。请求完成后调用 `shutdown()`，客户端尚未终止时调用 `shutdownNow()`，不在请求线程调用 `awaitTermination()`。该实现只避免同步等待，不构成底层 HTTP 请求取消或资源最终回收的证明。
+- 随后的语法修复提交：`321be8e24a43db0cc8fd803e231114526f80fadc`（`fix(data-service): remove extra transport class brace`）。
+- 测试编译修复提交：`204ba8ff00657764b57989839a0ee1a8ed60dfdb`（`fix(data-service): declare HTTP cleanup test interruption`）。
+- GitHub Actions：[#626](https://github.com/david606/data-platform/actions/runs/48998381664)，Job `verify` 结果为 success。
+- CI 日志确认 Data Service 测试共 126 项，全部通过；其中 `JdkPublicationHttpTransportTest` 的 6 项测试全部通过。测试覆盖本次客户端关闭不等待、按剩余预算设置 connect/read timeout、真实本地 Socket 读取超时异常分类、连接拒绝区分，以及 HTTP 500/404 语义保持。
+- 同一 CI 还完成 Compose 配置校验、MySQL/Kafka 初始化、Maven Reactor、Nacos 和全部服务健康检查、注册/注销，以及 Task Control → Worker Runtime 执行结果验收。
+- 以上结果是隔离 CI 环境中的自动化证据，不证明 HTTP 底层交换一定停止，也不证明真实 Doris 查询取消、服务端停止执行或 JDBC 连接安全回收。
