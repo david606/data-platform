@@ -4,16 +4,22 @@ import com.mtx.dataplatform.contracts.DatasetReadContractIdentity;
 import com.mtx.dataplatform.contracts.FieldDefinition;
 import com.mtx.dataplatform.contracts.QueryCapability;
 import com.mtx.dataplatform.contracts.QueryDefinition;
+import com.mtx.dataplatform.dataservice.queryexecution.QueryExecutionDeadline;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import javax.sql.DataSource;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.context.ActiveProfiles;
 
+import java.sql.Connection;
+import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -165,6 +171,76 @@ class QueryDefinitionRegistryRepositoryTest {
         var stored = repository.findExact(datasetId, definition.queryId(), "v1").orElseThrow();
         assertThat(stored.status()).isEqualTo(QueryDefinitionRegistryRepository.LifecycleStatus.PUBLISHED);
         assertThat(stored.stateRevision()).isEqualTo(1);
+    }
+
+    @Test
+    void shouldRejectBeforeWaitingWhenRemainingBudgetCannotCoverPoolWaitAndJdbcReserve() throws Exception {
+        try (HikariDataSource pool = isolatedSingleConnectionPool();
+             Connection heldConnection = pool.getConnection()) {
+            QueryDefinitionRegistryRepository isolatedRepository = isolatedRepository(pool);
+            QueryExecutionDeadline deadline = QueryExecutionDeadline.start(Duration.ofMillis(1400));
+
+            long startedAt = System.nanoTime();
+            assertThatThrownBy(() -> isolatedRepository.findExact(
+                    "dataset", "query", "v1", deadline))
+                    .isInstanceOf(QueryDefinitionRegistryRepository.QueryDefinitionLookupTimeoutException.class);
+            long elapsedMillis = Duration.ofNanos(System.nanoTime() - startedAt).toMillis();
+
+            // 预算门禁必须在向 Hikari 借连接前拒绝，不能排队等待连接池的固定超时。
+            assertThat(elapsedMillis).isLessThan(200);
+            assertThat(pool.getHikariPoolMXBean().getActiveConnections()).isEqualTo(1);
+            assertThat(pool.getHikariPoolMXBean().getThreadsAwaitingConnection()).isZero();
+        }
+    }
+
+    @Test
+    void shouldRespectFixedHikariWaitLimitAndRecoverAfterConnectionIsReturned() throws Exception {
+        try (HikariDataSource pool = isolatedSingleConnectionPool();
+             Connection heldConnection = pool.getConnection()) {
+            QueryDefinitionRegistryRepository isolatedRepository = isolatedRepository(pool);
+            QueryExecutionDeadline deadline = QueryExecutionDeadline.start(Duration.ofSeconds(5));
+
+            long startedAt = System.nanoTime();
+            assertThatThrownBy(() -> isolatedRepository.findExact(
+                    "dataset", "query", "v1", deadline))
+                    .isInstanceOf(org.springframework.dao.DataAccessResourceFailureException.class)
+                    .isNotInstanceOf(QueryDefinitionRegistryRepository.QueryDefinitionLookupTimeoutException.class);
+            long elapsedMillis = Duration.ofNanos(System.nanoTime() - startedAt).toMillis();
+
+            // Hikari 的等待上限是连接池固定配置；预算充足时，连接池耗尽仍应保留资源获取失败语义。
+            assertThat(elapsedMillis).isBetween(350L, 2500L);
+            assertThat(deadline.isExpired()).isFalse();
+            assertThat(pool.getHikariPoolMXBean().getThreadsAwaitingConnection()).isZero();
+
+            heldConnection.close();
+            Optional<QueryDefinitionRegistryRepository.StoredQueryDefinition> recovered =
+                    isolatedRepository.findExact("dataset", "query", "v1",
+                            QueryExecutionDeadline.start(Duration.ofSeconds(5)));
+            assertThat(recovered).isEmpty();
+            assertThat(pool.getHikariPoolMXBean().getActiveConnections()).isZero();
+        }
+    }
+
+    private HikariDataSource isolatedSingleConnectionPool() {
+        HikariDataSource configuredPool = (HikariDataSource) dataSource;
+        HikariConfig config = new HikariConfig();
+        config.setJdbcUrl(configuredPool.getJdbcUrl());
+        config.setUsername(configuredPool.getUsername());
+        config.setPassword(configuredPool.getPassword());
+        config.setDriverClassName(configuredPool.getDriverClassName());
+        config.setPoolName("query-definition-deadline-test-" + UUID.randomUUID());
+        config.setMaximumPoolSize(1);
+        config.setMinimumIdle(0);
+        config.setConnectionTimeout(500);
+        config.setValidationTimeout(1000);
+        return new HikariDataSource(config);
+    }
+
+    private static QueryDefinitionRegistryRepository isolatedRepository(HikariDataSource pool) {
+        QueryDefinitionRegistryRepository isolatedRepository = new QueryDefinitionRegistryRepository(
+                new JdbcTemplate(pool), new DataSourceTransactionManager(pool));
+        ReflectionTestUtils.setField(isolatedRepository, "hikariConnectionTimeoutMillis", 500L);
+        return isolatedRepository;
     }
 
     private boolean attemptPublish(
