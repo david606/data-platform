@@ -2,6 +2,7 @@ package com.mtx.dataplatform.dataservice.queryexecution.reader;
 import com.mtx.dataplatform.contracts.QueryCapability;
 import com.mtx.dataplatform.contracts.QueryDefinition;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryExecutionDeadline;
+import com.mtx.dataplatform.dataservice.queryexecution.QueryCancellationContext;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryExecutionService;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryPlanner;
 import org.junit.jupiter.api.Test;
@@ -21,7 +22,7 @@ class MockPhysicalReaderTest {
                 Map.of("active",true,"minimum",10),1,2);
         var reader = new MockPhysicalReader(Map.of("member://one",List.of(row("A",true,12),row("B",true,25)),
                 "member://two",List.of(row("C",true,18),row("D",false,99))));
-        var result = reader.read(plan, openDeadline());
+        var result = reader.read(plan, openDeadline(), new QueryCancellationContext());
         assertThat(result.totalRows()).isEqualTo(3);
         assertThat(result.rows()).containsExactly(Map.of("field.id","B","field.amount",25),Map.of("field.id","C","field.amount",18));
     }

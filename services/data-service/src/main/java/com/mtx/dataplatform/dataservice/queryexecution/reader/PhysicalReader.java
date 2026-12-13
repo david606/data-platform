@@ -1,6 +1,7 @@
 package com.mtx.dataplatform.dataservice.queryexecution.reader;
 
 import com.mtx.dataplatform.dataservice.queryexecution.QueryExecutionDeadline;
+import com.mtx.dataplatform.dataservice.queryexecution.QueryCancellationContext;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryPlanner;
 
 /**
@@ -15,5 +16,6 @@ import com.mtx.dataplatform.dataservice.queryexecution.QueryPlanner;
  */
 public interface PhysicalReader {
 
-    PhysicalReadResult read(QueryPlanner.LogicalQueryPlan plan, QueryExecutionDeadline deadline);
+    PhysicalReadResult read(QueryPlanner.LogicalQueryPlan plan, QueryExecutionDeadline deadline,
+                            QueryCancellationContext cancellationContext);
 }

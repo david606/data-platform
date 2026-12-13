@@ -2,6 +2,7 @@ package com.mtx.dataplatform.dataservice.queryexecution.reader;
 import com.mtx.dataplatform.contracts.QueryCapability;
 import com.mtx.dataplatform.contracts.QueryDefinition;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryExecutionDeadline;
+import com.mtx.dataplatform.dataservice.queryexecution.QueryCancellationContext;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryExecutionService;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryPlanner;
 import java.math.BigDecimal;
@@ -35,9 +36,14 @@ public final class MockPhysicalReader implements PhysicalReader {
         this.rowsByMember = Map.copyOf(copy);
     }
     @Override
-    public PhysicalReadResult read(QueryPlanner.LogicalQueryPlan plan, QueryExecutionDeadline deadline) {
+    public PhysicalReadResult read(QueryPlanner.LogicalQueryPlan plan, QueryExecutionDeadline deadline,
+                                  QueryCancellationContext cancellationContext) {
         Objects.requireNonNull(plan, "plan");
         Objects.requireNonNull(deadline, "deadline");
+        Objects.requireNonNull(cancellationContext, "cancellationContext");
+        if (cancellationContext.isCancellationRequested()) {
+            throw new QueryExecutionService.QueryExecutionCancelledException(cancellationContext.reason());
+        }
         // 读取合成行之前检查剩余预算。预算耗尽时不得继续按 locator 取数，也没有连接可以创建。
         // 这里不设置 JDBC 超时，不调用 Statement.cancel，不能证明服务端查询已停止或连接已归还连接池。
         if (deadline.isExpired()) {
@@ -45,9 +51,17 @@ public final class MockPhysicalReader implements PhysicalReader {
         }
         List<Map<String,Object>> matched = new ArrayList<>();
         for (QueryPlanner.PhysicalMember member : plan.members()) {
+            if (cancellationContext.isCancellationRequested()) {
+                throw new QueryExecutionService.QueryExecutionCancelledException(cancellationContext.reason());
+            }
             List<Map<String,Object>> rows = rowsByMember.get(member.physicalLocator());
             if (rows == null) throw new IllegalArgumentException("mock data is missing for planned member: " + member.objectKey());
-            for (Map<String,Object> row : rows) if (matches(plan, row)) matched.add(row);
+            for (Map<String,Object> row : rows) {
+                if (cancellationContext.isCancellationRequested()) {
+                    throw new QueryExecutionService.QueryExecutionCancelledException(cancellationContext.reason());
+                }
+                if (matches(plan, row)) matched.add(row);
+            }
         }
         Comparator<Map<String,Object>> order = comparator(plan.sorts());
         if (order != null) matched.sort(order);

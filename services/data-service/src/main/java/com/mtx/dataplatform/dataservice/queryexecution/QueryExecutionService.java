@@ -111,6 +111,7 @@ public final class QueryExecutionService {
         // 在入口立即启动预算，确保前置解析耗时也计入 Definition 的执行时限。
         QueryExecutionDeadline deadline = QueryExecutionDeadline.start(
                 timeoutProperties.getMaxRequestDuration(), nanoTime);
+        QueryCancellationContext cancellationContext = new QueryCancellationContext();
         requireText(datasetId, "datasetId");
         requireText(queryId, "queryId");
         requireText(queryVersion, "queryVersion");
@@ -118,21 +119,22 @@ public final class QueryExecutionService {
 
         // 先固定已发布快照，再按完整 Contract Identity 解析 Contract；两次 HTTP 共用入口 Deadline。
         ResolvedDatasetReadContext readContext = publishedDatasetResolver.resolveContext(datasetId, deadline);
-        ensureWithinDeadline(deadline);
+        ensureExecutionActive(deadline, cancellationContext)
         if (!datasetId.equals(readContext.snapshot().datasetId())) {
             throw new IllegalStateException("resolved published snapshot belongs to another dataset");
         }
 
-        ensureWithinDeadline(deadline);
+        ensureExecutionActive(deadline, cancellationContext)
         QueryDefinition definition;
         try {
             definition = queryDefinitionResolver.resolveExact(datasetId, queryId, queryVersion, deadline);
         } catch (QueryDefinitionRegistryRepository.QueryDefinitionLookupTimeoutException exception) {
+            cancellationContext.cancel(QueryCancellationReason.EXECUTION_TIMEOUT);
             throw new QueryExecutionTimeoutException(exception);
         }
         // Definition 的 timeout 从 execute 入口起算，而不是从 Definition 解析完成后重新计时。
         deadline = deadline.withMaximumDuration(Duration.ofMillis(definition.executionLimits().timeoutMillis()));
-        ensureWithinDeadline(deadline);
+        ensureExecutionActive(deadline, cancellationContext)
         if (!queryId.equals(definition.queryId())
                 || !queryVersion.equals(definition.queryVersion())
                 || !datasetId.equals(definition.contractIdentity().datasetId())) {
@@ -143,20 +145,26 @@ public final class QueryExecutionService {
         }
 
         QueryRequestValidator.ValidatedQueryRequest validated = requestValidator.validate(definition, request);
-        ensureWithinDeadline(deadline);
+        ensureExecutionActive(deadline, cancellationContext)
         QueryPlanner.LogicalQueryPlan plan = planner.plan(readContext, definition, validated);
-        ensureWithinDeadline(deadline);
+        ensureExecutionActive(deadline, cancellationContext)
 
         PhysicalReader reader = physicalReaderResolver.apply(plan);
-        ensureWithinDeadline(deadline);
+        ensureExecutionActive(deadline, cancellationContext)
         if (reader == null) {
             throw new PhysicalReaderUnavailableException();
         }
         // 传入 Definition 收紧后的同一份 Deadline，此处不再 start 新预算。
         // Reader 必须在访问存储前自行检查；返回后这里再检查，只拒绝迟到结果，不能证明底层查询已取消。
-        PhysicalReadResult readResult = Objects.requireNonNull(
-                reader.read(plan, deadline), "physical reader result");
-        ensureWithinDeadline(deadline);
+        PhysicalReadResult readResult;
+        try {
+            readResult = Objects.requireNonNull(
+                    reader.read(plan, deadline, cancellationContext), "physical reader result");
+        } catch (QueryExecutionTimeoutException exception) {
+            cancellationContext.cancel(QueryCancellationReason.EXECUTION_TIMEOUT);
+            throw exception;
+        }
+        ensureExecutionActive(deadline, cancellationContext)
         validateReaderResult(definition, validated, readResult);
 
         return new QueryExecutionResult(
@@ -165,9 +173,14 @@ public final class QueryExecutionService {
                 readResult.rows(), readResult.totalRows());
     }
 
-    private static void ensureWithinDeadline(QueryExecutionDeadline deadline) {
+    private static void ensureExecutionActive(
+            QueryExecutionDeadline deadline, QueryCancellationContext cancellationContext) {
         if (deadline.isExpired()) {
+            cancellationContext.cancel(QueryCancellationReason.EXECUTION_TIMEOUT);
             throw new QueryExecutionTimeoutException();
+        }
+        if (cancellationContext.isCancellationRequested()) {
+            throw new QueryExecutionCancelledException(cancellationContext.reason());
         }
     }
 
@@ -256,6 +269,16 @@ public final class QueryExecutionService {
         public QueryExecutionTimeoutException(Throwable cause) {
             super("Query execution exceeded its effective time budget", cause);
         }
+    }
+
+    /** 取消请求已到达协调层；不表示底层任务已停止或资源已回收。 */
+    public static class QueryExecutionCancelledException extends RuntimeException {
+        private final QueryCancellationReason reason;
+        public QueryExecutionCancelledException(QueryCancellationReason reason) {
+            super("Query execution cancellation was requested: " + Objects.requireNonNull(reason, "reason"));
+            this.reason = reason;
+        }
+        public QueryCancellationReason reason() { return reason; }
     }
 
     public static class ReaderContractViolationException extends IllegalStateException {

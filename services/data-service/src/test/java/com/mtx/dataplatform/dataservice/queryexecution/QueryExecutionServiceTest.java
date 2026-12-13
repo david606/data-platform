@@ -341,6 +341,31 @@ class QueryExecutionServiceTest {
     }
 
     @Test
+    void shouldStopAfterReaderReportsCancellationBeforeReturningItsResult() {
+        PublishedDatasetReadResolutionService publicationResolver = mock(PublishedDatasetReadResolutionService.class);
+        QueryDefinitionResolver definitionResolver = mock(QueryDefinitionResolver.class);
+        ResolvedDatasetReadContext context = context();
+        AtomicReference<QueryCancellationContext> receivedCancellation = new AtomicReference<>();
+        when(publicationResolver.resolveContext(eq("orders"), any(QueryExecutionDeadline.class))).thenReturn(context);
+        when(definitionResolver.resolveExact(eq("orders"), eq("orders.search"), eq("v1"), any(QueryExecutionDeadline.class)))
+                .thenReturn(definition(context.contractIdentity()));
+        PhysicalReader reader = (plan, deadline, cancellationContext) -> {
+            receivedCancellation.set(cancellationContext);
+            cancellationContext.cancel(QueryCancellationReason.CLIENT_DISCONNECTED);
+            return new PhysicalReadResult(List.of(Map.of("field.order-id", "A-100")), 1);
+        };
+        QueryExecutionService service = new QueryExecutionService(
+                publicationResolver, definitionResolver, plan -> reader);
+
+        assertThatThrownBy(() -> service.execute("orders", "orders.search", "v1",
+                new QueryRequestValidator.QueryRequest(Map.of(), List.of(), List.of(), 1, 20)))
+                .isInstanceOf(QueryExecutionService.QueryExecutionCancelledException.class)
+                .extracting("reason")
+                .isEqualTo(QueryCancellationReason.CLIENT_DISCONNECTED);
+        assertThat(receivedCancellation.get().reason()).isEqualTo(QueryCancellationReason.CLIENT_DISCONNECTED);
+    }
+
+    @Test
     void shouldNotClassifyOrdinaryReaderFailureAsTimeout() {
         PublishedDatasetReadResolutionService publicationResolver = mock(PublishedDatasetReadResolutionService.class);
         QueryDefinitionResolver definitionResolver = mock(QueryDefinitionResolver.class);
