@@ -23,7 +23,7 @@ import java.util.Objects;
 /**
  * <pre>
  * Worker 本地不可变输出写入器
- * 用途：把模拟执行输出和 Manifest V1 正文写入 Worker 与 Publication Control 共享的受控目录。
+ * 用途：把模拟执行输出和 Manifest V2 正文写入 Worker 与 Publication Control 共享的受控目录。
  * 1. 新 Claim 输出引用由 Task/Attempt/Fencing Token/Claim Generation 确定，不接受调用方指定路径或 URL。
  * 2. 旧版 persist 仅供现有非 Runner 联调入口兼容；Runner 必须使用 persistForClaim。
  * 3. 输出对象先于 Manifest 持久化；两个文件均采用只创建、不覆盖语义，相同内容可幂等重试。
@@ -73,7 +73,7 @@ public class LocalWorkerOutputWriter implements WorkerOutputWriter {
     /**
      * <pre>
      * 持久化一次成功执行的输出对象和 Manifest
-     * 用途：根据执行身份生成固定路径，先保存对象，再保存描述该对象的 Manifest V1。
+     * 用途：根据执行身份生成固定路径，先保存对象，再保存描述该对象的 Manifest V2。
      * 1. 同一身份和相同输出内容返回相同引用及摘要；不同内容不得覆盖已有 Attempt 输出。
      * 2. 文件创建采用同目录临时文件与硬链接发布，避免读取方观察到半写入文件。
      * 3. 若对象文件已存在而 Manifest 尚未创建，重试可补齐 Manifest；反向覆盖不允许。
@@ -165,6 +165,9 @@ public class LocalWorkerOutputWriter implements WorkerOutputWriter {
         member.put("objectKey", OUTPUT_FILE);
         member.put("logicalObjectId", "worker-output");
         member.put("objectKind", "OBJECT");
+        // V2 将物理引擎与部署内 Storage Profile 写入成员快照，供验证和查询路由使用。
+        member.put("storageEngine", "LOCAL_FILE");
+        member.put("storageProfileId", "local-worker-output-v1");
         member.put("physicalLocator", physicalLocator);
         member.put("physicalObjectVersion", "sha256:" + contentDigest);
         member.put("schemaDigest", SCHEMA_DIGEST);
@@ -173,7 +176,7 @@ public class LocalWorkerOutputWriter implements WorkerOutputWriter {
 
         Map<String, Object> manifest = new LinkedHashMap<>();
         manifest.put("manifestId", manifestId);
-        manifest.put("manifestVersion", "1");
+        manifest.put("manifestVersion", "2");
         manifest.put("taskId", taskId);
         manifest.put("attemptId", attemptId);
         manifest.put("fencingToken", fencingToken);
