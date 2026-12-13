@@ -264,6 +264,84 @@ Candidate Identity
 
 具体 API 错误码与 HTTP 状态由后续 API 兼容性设计确定；本 ADR 不擅自新增 HTTP 状态码。
 
+
+### 3.3.4 MySQL 8 / InnoDB 最小 Schema 设计提议
+
+本节把 3.3.2–3.3.3 的逻辑身份链映射到当前 Publication Control 已有的 MySQL 模型。它是 DDL 评审基线，不是已执行 Migration，也不表示稳定分页能力已实现。
+
+**现有 Schema 基线（代码证据）**
+
+- V1__create_dataset_publication_control_tables.sql 已创建九张控制表。ID 使用 VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin，摘要使用 BINARY(32)，时间使用 DATETIME(6)。
+- V9__create_dataset_read_contract_registry.sql 的 Contract Version 主键为 (dataset_id, contract_id, contract_version, schema_version)，并保存 digest_profile、contract_digest 和 canonical_content。
+- V10__add_dataset_read_contract_identity_to_publication.sql 只为 Write Intent 增加可空 contract_digest，为 Dataset Version 增加可空 contract_id / contract_digest。两处仍缺独立 Contract schema_version 与 digest_profile；不得用输出 output_schema_version/schema_version 替代。
+- 现有 DDL 位于 services/platform-management/src/main/resources/db/migration/。以下所有新增字段和表均为建议。
+
+**A. Expand 阶段需要补齐的现有表字段**
+
+| 表 | 新增字段（均先允许 NULL） | 原因 |
+|---|---|---|
+| dataset_write_intent | contract_schema_version VARCHAR(128) ASCII、contract_digest_profile VARCHAR(64) ASCII | 保存 Registry 的完整 Contract Version 身份 |
+| dataset_version | 同上；另加 stable_pagination_status VARCHAR(32) ASCII | 固定 Contract 身份并显式标记分页保证 |
+| dataset_validation_run | candidate_dataset_version_id VARCHAR(64) ASCII、validation_attempt_id VARCHAR(64) ASCII、candidate_identity_digest BINARY(32)、contract_schema_version、contract_digest_profile、contract_digest BINARY(32)、manifest_schema_version、member_set_digest BINARY(32)、obligation_set_digest BINARY(32)、rule_set_definition_digest BINARY(32) | 将每个新 Run 绑定到唯一 Candidate、独立验证 attempt 和完整输入摘要 |
+
+这些列在 Expand 阶段必须允许历史行保持 NULL。新流程完整性由应用门禁、候选外键和新流程约束共同保证；不得批量推测历史值。
+
+**B. Candidate Identity 表**
+
+建议表：dataset_version_candidate。
+
+关键列：
+- candidate_dataset_version_id VARCHAR(64) ASCII：主键，值即未来正式 dataset_version.dataset_version_id，验证前分配。
+- dataset_id VARCHAR(64) ASCII、write_intent_id VARCHAR(64) ASCII、manifest_id VARCHAR(64) ASCII：固定所属 Dataset、Intent 和 Manifest。
+- Contract 快照：contract_id VARCHAR(64)、contract_version VARCHAR(128)、contract_schema_version VARCHAR(128)、contract_digest_profile VARCHAR(64)、contract_digest BINARY(32)。
+- 输出 Schema：output_schema_version VARCHAR(128)，与 Contract Schema Version 分列。
+- 摘要：manifest_schema_version VARCHAR(128)、manifest_digest BINARY(32)、member_set_digest BINARY(32)、member_set_digest_profile VARCHAR(64)、obligation_set_digest BINARY(32)、obligation_set_digest_profile VARCHAR(64)、candidate_identity_digest BINARY(32)、candidate_identity_digest_profile VARCHAR(64)。
+- 可选快照：claim_generation BIGINT UNSIGNED NULL；审计时间 created_at DATETIME(6)。
+
+约束：
+- PK (candidate_dataset_version_id)；UQ (write_intent_id)；UQ (dataset_id, candidate_dataset_version_id)。
+- 为下游复合引用增加 UQ (write_intent_id, candidate_dataset_version_id, manifest_id)。
+- FK (dataset_id, write_intent_id) → dataset_write_intent(dataset_id, write_intent_id)；FK (write_intent_id, manifest_id) → dataset_output_manifest(write_intent_id, manifest_id)。
+- FK (dataset_id, contract_id, contract_version, contract_schema_version) → Contract Registry 完整版本主键。
+- Candidate 不复制状态机；创建后身份列不可 UPDATE/DELETE。验证重试复用 Candidate；输入变化必须新建 Intent/Candidate。
+
+**C. Obligation 表**
+
+建议表：dataset_unique_key_validation_obligation。
+
+关键列：obligation_id VARCHAR(64) ASCII、candidate_dataset_version_id VARCHAR(64) ASCII、logical_object_id VARCHAR(128) ASCII、key_id VARCHAR(128) ASCII、field_ids_canonical LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin、scope VARCHAR(32) ASCII、null_policy VARCHAR(32) ASCII、comparison_profile VARCHAR(64) ASCII、contract_digest BINARY(32)、obligation_definition_digest BINARY(32)、rule_version VARCHAR(128) ASCII、validator_version VARCHAR(128) ASCII、created_at DATETIME(6)。
+
+约束：
+- PK (obligation_id)；UQ (candidate_dataset_version_id, logical_object_id, key_id)；UQ (candidate_dataset_version_id, obligation_id)。
+- FK candidate_dataset_version_id → Candidate。
+- field_ids_canonical 必须保留声明顺序；不使用无序集合或按字段 ID 排序后的 JSON。Obligation 创建后不可修改/删除。
+- obligation 集合允许为空，但空集合摘要必须有确定的 canonical 规则；空集合不授予稳定分页能力。
+
+**D. Validation Run 与 Evidence 的复合身份约束**
+
+- Validation Run 新增的 validation_attempt_id 专指验证执行尝试，不能复用 Write Intent 上表示 Worker 执行身份的 attempt_id。二者语义不同，列名必须区分。
+- 新 Run 要求 candidate_dataset_version_id、validation_attempt_id 和所有输入摘要非 NULL；历史 Run 保持 NULL。建立 UQ (validation_run_id, candidate_dataset_version_id, validation_attempt_id)，并以 (write_intent_id, candidate_dataset_version_id, manifest_id) 复合 FK 绑定 Candidate。
+- 建议 Evidence 表：dataset_unique_key_validation_evidence。至少包含 evidence_id、validation_run_id、candidate_dataset_version_id、validation_attempt_id、obligation_id、result、Candidate/Contract/Manifest/member-set/obligation-set 摘要、expected_member_count、scanned_member_count、scanned_row_count、重复键/NULL/类型错误计数、coverage_digest、result_digest 及开始/完成时间。
+- Evidence PK (evidence_id)；UQ (validation_run_id, obligation_id)；FK (validation_run_id, candidate_dataset_version_id, validation_attempt_id) → Run 对应复合候选键；FK (candidate_dataset_version_id, obligation_id) → Obligation 对应复合候选键。两条复合 FK 共同阻止跨 Candidate 证据错配。
+- 进度/分片诊断若需持久化，另建非权威记录；不进入 Evidence 唯一结果。Evidence 由可信执行器写入且不可 UPDATE/DELETE。
+
+**E. Dataset Version 与显式能力标记**
+
+- Dataset Version 的 dataset_version_id 必须等于 Candidate ID。建议增加复合 FK (dataset_id, write_intent_id, manifest_id, dataset_version_id) → Candidate 对应候选键，避免正式版本重新生成身份或混用其他 Intent/Manifest。
+- stable_pagination_status 采用显式值：LEGACY_UNVERIFIED、NOT_ELIGIBLE、VERIFIED。历史行通过 Expand 默认进入 LEGACY_UNVERIFIED；新流程无必需 unique key 时为 NOT_ELIGIBLE；只有全部 Obligations 在选定 Run/attempt 中具有匹配的 PASSED Evidence 时才可写为 VERIFIED。Query 只允许 VERIFIED 进入稳定分页路径，不得用“Evidence 不存在”推断 Legacy 或通过。
+
+**F. Migration 与部署阶段**
+
+1. Expand：新增可空 Contract Identity 列；创建 Candidate、Obligation、Evidence 表；为 Run 增加可空新身份列；为 Dataset Version 增加显式 Legacy 默认标记及 Candidate 关系约束。旧流程仍运行，新能力关闭。
+2. Compatible Deploy：先部署能读 Legacy、识别新表/列但不创建新数据的兼容应用；确保所有写入实例升级。不得让旧实例与新实例同时写入新模型。
+3. Enable：开启 Candidate/Obligation/Run/Evidence 新流程。每个新 Intent 必须完整解析精确 Contract Registry 版本并在 Validation 前创建 Candidate；每次验证创建新 Run/attempt。
+4. Enforce：Preparation 与最终 Pointer 提交双重核验全部 Evidence；Query 只接受 VERIFIED。
+5. 回滚：新格式数据尚未写入时，可关闭开关并回退应用，保留 Expand Schema；一旦写入新格式数据，不得回滚到不理解新不变量的旧写入应用，只能关闭新入口并前向修复。Flyway 不执行破坏性 down migration。
+
+**G. 本节 DDL 准入边界**
+
+以上是列、候选键、外键和唯一索引的最小设计，不是可直接运行的完整 SQL。实现前还必须：核对所有外键列的类型/长度/字符集/排序规则逐字一致；检查 Migration 当前最高版本与历史 checksum；在隔离 MySQL 8.0.46 上执行空库建库和历史库升级；验证 EXPLAIN/索引访问路径、锁等待与 DDL 元数据锁影响；补充并发集成测试。不得连接生产数据库或 Doris。
+
 ## 4. 明确不采用的方案
 
 1. **不在 FieldDefinition 上仅增加 isUnique/isPrimaryKey**：无法表达复合键和作用域。
