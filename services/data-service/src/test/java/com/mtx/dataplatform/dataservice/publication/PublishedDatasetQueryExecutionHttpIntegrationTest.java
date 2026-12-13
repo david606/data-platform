@@ -14,13 +14,14 @@ import com.mtx.dataplatform.dataservice.queryexecution.QueryExecutionController;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryExecutionDeadline;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryCancellationContext;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryExecutionService;
-import com.mtx.dataplatform.dataservice.queryexecution.reader.MockPhysicalReader;
+import com.mtx.dataplatform.dataservice.queryexecution.reader.LocalFilePhysicalReader;
 import com.mtx.dataplatform.dataservice.queryexecution.reader.PhysicalReaderRegistry;
 import com.mtx.dataplatform.dataservice.queryexecution.reader.RoutedPhysicalReader;
 import com.mtx.dataplatform.dataservice.queryexecution.reader.StorageProfileProperties;
 import com.mtx.dataplatform.dataservice.queryregistry.QueryDefinitionRegistryRepository;
 import com.mtx.dataplatform.dataservice.queryregistry.QueryDefinitionResolver;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpMethod;
@@ -30,12 +31,16 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.client.RestClient;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.time.LocalDateTime;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.HexFormat;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
@@ -50,8 +55,8 @@ import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standal
  * 验证已发布数据集解析、持久化查询定义解析和查询 HTTP 执行之间的完整组合边界。
  *
  * <p>Query Definition Registry 使用隔离测试 MySQL；Published Snapshot 与 Read Contract
- * 通过真实 HTTP 客户端访问独立的模拟服务；查询控制器、执行服务、规划器和 Mock Reader
- * 使用生产实现。本测试不连接 Doris，也不代表真实 Platform Management 服务端集成。</p>
+ * 通过真实 HTTP 客户端访问独立的模拟服务；查询控制器、执行服务、规划器和 Local File Reader
+ * 使用生产实现。首个场景从临时 Worker 协议文件读取真实字节并核验摘要；Published Snapshot 与 Contract HTTP 仍为模拟服务。</p>
  */
 @ActiveProfiles("test")
 @SpringBootTest(properties = "spring.cloud.nacos.discovery.enabled=false")
@@ -69,6 +74,9 @@ class PublishedDatasetQueryExecutionHttpIntegrationTest {
 
     @Autowired
     private QueryDefinitionResolver queryDefinitionResolver;
+
+    @TempDir
+    private Path localFileRoot;
 
     @Test
     void shouldExecutePersistedQueryAgainstContractBoundPublishedSnapshotOverHttp() throws Exception {
@@ -91,10 +99,24 @@ class PublishedDatasetQueryExecutionHttpIntegrationTest {
         PlatformManagementDatasetReadContractClient contractClient =
                 new PlatformManagementDatasetReadContractClient(contractBuilder.build());
 
+        byte[] outputBytes = """
+                {\"rows\":[{\"order_id\":\"ORDER-HTTP-001\"}]}
+                """.strip().getBytes(StandardCharsets.UTF_8);
+        String contentDigest = sha256(outputBytes);
+        String taskId = "task-" + UUID.randomUUID();
+        String attemptId = "attempt-" + UUID.randomUUID();
+        Path outputFile = localFileRoot.resolve(taskId).resolve(attemptId).resolve("7").resolve("1")
+                .resolve("objects").resolve("output.json");
+        Files.createDirectories(outputFile.getParent());
+        Files.write(outputFile, outputBytes);
+        String physicalLocator = "localobject://" + taskId + "/" + attemptId
+                + "/7/1/objects/output.json";
+
         publicationServer.expect(requestTo(
                         "http://platform-management/internal/datasets/" + datasetId + "/published-version"))
                 .andExpect(method(HttpMethod.GET))
-                .andRespond(withSuccess(snapshotJson(datasetId, identity.contractDigest()), MediaType.APPLICATION_JSON));
+                .andRespond(withSuccess(localSnapshotJson(datasetId, identity.contractDigest(),
+                        physicalLocator, contentDigest, outputBytes.length), MediaType.APPLICATION_JSON));
 
         contractServer.expect(requestTo("http://platform-management/internal/datasets/" + datasetId
                         + "/read-contract?contractId=" + CONTRACT_ID
@@ -107,34 +129,12 @@ class PublishedDatasetQueryExecutionHttpIntegrationTest {
         PublishedDatasetReadResolutionService publicationResolver =
                 new PublishedDatasetReadResolutionService(publicationClient, contractClient);
 
-        Map<String, Object> sourceRow = new LinkedHashMap<>();
-        sourceRow.put("order_id", "ORDER-HTTP-001");
-        MockPhysicalReader delegate = new MockPhysicalReader(Map.of(
-                "mock://orders/" + datasetId, List.of(sourceRow)));
-        RoutedPhysicalReader routedReader = new RoutedPhysicalReader() {
-            @Override
-            public String storageEngine() {
-                return STORAGE_ENGINE;
-            }
-
-            @Override
-            public String storageProfileId() {
-                return STORAGE_PROFILE_ID;
-            }
-
-            @Override
-            public com.mtx.dataplatform.dataservice.queryexecution.reader.PhysicalReadResult read(
-                    com.mtx.dataplatform.dataservice.queryexecution.QueryPlanner.LogicalQueryPlan plan,
-                    QueryExecutionDeadline deadline,
-                    QueryCancellationContext cancellationContext
-            ) {
-                return delegate.read(plan, deadline, cancellationContext);
-            }
-        };
+        LocalFilePhysicalReader localFileReader = new LocalFilePhysicalReader(
+                localFileRoot.toString(), new ObjectMapper());
         PhysicalReaderRegistry readerRegistry = new PhysicalReaderRegistry(
-                List.of(routedReader),
+                List.of(localFileReader),
                 new StorageProfileProperties(List.of(
-                        new StorageProfileProperties.Profile(STORAGE_ENGINE, STORAGE_PROFILE_ID))));
+                        new StorageProfileProperties.Profile("LOCAL_FILE", "local-worker-output-v1"))));
 
         QueryExecutionService executionService = new QueryExecutionService(
                 publicationResolver, queryDefinitionResolver, readerRegistry);
@@ -290,6 +290,29 @@ class PublishedDatasetQueryExecutionHttpIntegrationTest {
                 List.of("field.order-id"), List.of(), List.of(), List.of(),
                 new QueryDefinition.PagePolicy(10, 100),
                 new QueryDefinition.ExecutionLimits(100, 3000, 0, 0));
+    }
+
+    private static String localSnapshotJson(
+            String datasetId, String contractDigest, String physicalLocator, String contentDigest, int byteSize
+    ) {
+        return snapshotJson(datasetId, contractDigest)
+                .replace("mock://orders/" + datasetId, physicalLocator)
+                .replace("\"objectKind\":\"TABLE\"", "\"objectKind\":\"OBJECT\"")
+                .replace("\"physicalObjectVersion\":\"object-v7\"",
+                        "\"physicalObjectVersion\":\"sha256:" + contentDigest + "\"")
+                .replace("\"contentDigest\":null", "\"contentDigest\":\"" + contentDigest + "\"")
+                .replace("\"byteSize\":1200", "\"byteSize\":" + byteSize)
+                .replace("\"storageEngine\":\"MOCK\"", "\"storageEngine\":\"LOCAL_FILE\"")
+                .replace("\"storageProfileId\":\"poc-mock\"",
+                        "\"storageProfileId\":\"local-worker-output-v1\"");
+    }
+
+    private static String sha256(byte[] bytes) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (java.security.NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("SHA-256 is unavailable", exception);
+        }
     }
 
     private static String snapshotJson(String datasetId, String contractDigest) {
