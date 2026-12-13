@@ -69,63 +69,94 @@ LogicalObjectDefinition
 ### 3.3 唯一性声明与数据验证分离
 
 - Dataset Read Contract 中的 unique key 表示数据必须满足的逻辑约束，不是数据已经满足约束的证明。
-- 每个候选 Dataset Version 在发布前必须验证其所有被契约声明为必需的唯一键。
-- 验证必须覆盖逻辑对象完整数据范围，并绑定精确的 Dataset Version、Contract Identity/Digest、keyId 和验证规则版本。
-- 验证至少检查：键字段存在、字段值符合类型、键字段无 NULL、组合键无重复。
-- 验证结果不得跨 Dataset Version、Contract Digest 或 key 定义复用。
-- 必需唯一性验证失败时，候选 Dataset Version 不得进入可发布状态；验证依赖不可用或结果不确定时也不得视为通过。
+- 每个候选 Dataset Version 在发布前必须对其所有被声明为稳定分页键的唯一键执行完整逻辑对象范围验证。验证必须覆盖该逻辑对象的全部成员及合并后的完整行集合。
+- V1 不允许仅凭成员内部唯一性推导逻辑对象全局唯一。分区级或成员级验证结果只有在未来能够提供可证明的键值域互斥证据时，才可作为全局验证的组合输入；本 ADR 不预先授权此类优化。
+- 验证结果采用不可变验证证据，至少包含：
+  - `validationId`、`attemptId`、最终状态和完成时间；
+  - `datasetId`、`datasetVersionId`、`manifestId`、`manifestDigest`、`manifestSchemaVersion`；
+  - 完整 Contract Identity/Digest、`logicalObjectId`、`keyId`、有序 `fieldIds`；
+  - `comparisonProfile`、唯一性规则版本、验证器实现版本；
+  - 被检查的成员集合身份、扫描行数和验证结果摘要。
+- 验证状态至少区分 `PASSED`、`FAILED`、`INDETERMINATE`。只有所有身份字段与当前候选版本完全匹配的 `PASSED` 证据，才可满足发布门禁。
+- 重复键、NULL、类型不匹配属于 `FAILED`。超时、取消、资源不足、依赖不可用、验证器崩溃、结果不完整或无法证明覆盖完整数据范围，属于 `INDETERMINATE`；二者均不得通过发布门禁。
+- 新的 Dataset Version、Manifest、Contract Digest、key 定义、comparisonProfile 或验证器规则版本，均使不匹配的旧证据失效。重试必须产生新的 attempt 身份，不能将前一次部分扫描结果合并成通过结论，除非验证器能够证明该组合完整且属于同一不可变输入身份。
+- V1 的发布门禁要求完整验证；不得因成本、超时或资源压力跳过验证，也不得把未知状态转换为通过。异步执行可以作为实现方式，但候选版本在证据达到 PASSED 前不可发布。
+- 验证成本、并发配额、资源隔离、扫描策略和可证明的增量验证方式由后续实现设计量化；这些优化不得改变全逻辑对象唯一性语义。
 - 唯一性验证应作为 Dataset Publication Control 的发布门禁能力设计；在 ADR-0005 仍为 Proposed 且物理写入链路未验收的阶段，本 ADR 不声称该门禁已经实现。
 - Reader 查询时不得临时扫描并推断唯一键，也不得在发现重复时静默选择其中一行。
 
 ### 3.4 NULL 与键字段类型
 
-- V1 稳定分页键的所有组成字段必须在 FieldDefinition 中声明 `nullable=false，发布验证仍必须检查实际数据不存在 NULL。
+- V1 稳定分页键的所有组成字段必须在 FieldDefinition 中声明 `nullable=false`；发布验证仍必须检查实际数据不存在 NULL。
 - V1 不支持 NULL 参与唯一键。不同数据库对 NULL 唯一性约束的实现差异，不得进入平台逻辑唯一性语义。
-- 普通用户排序字段仍可 nullable；其 NULLS FIRST/LAST 行为必须由 Query Definition 显式定义或由本 ADR 后续批准的统一规则定义，不能从唯一键的 NULL 规则推导。
-- V1 唯一键字段只允许具有明确、可跨 Reader 实现的比较语义的逻辑类型。建议初始支持 INTEGER、LONG、DECIMAL、BOOLEAN、DATE、TIMESTAMP；STRING 只有在明确指定并验证 comparisonProfile 后才可使用；JSON 不作为 V1 唯一键字段。
-- DECIMAL 必须按逻辑数值比较，且遵守字段声明的 precision/scale；DATE/TIMESTAMP 必须明确时区和精度语义。具体边界、规范化和支持矩阵必须在实现设计中固化并测试。
+- 普通用户排序字段允许 nullable，但每个排序项必须显式携带 `nullOrder`，取值为 `FIRST` 或 `LAST`；不得依赖 Reader、数据库或 JVM 的默认 NULL 顺序。
+- V1 唯一键字段首批支持 INTEGER、LONG、DECIMAL、BOOLEAN、DATE、TIMESTAMP。STRING 和 JSON 暂不允许作为 V1 稳定唯一键字段；不支持类型必须在契约校验阶段拒绝，不能通过 Reader 默认 collation 或隐式转换绕过。
+- V1 比较语义标识固定为 `LOGICAL_VALUE_ORDER_V1`，其语义如下：
+  - INTEGER/LONG：按对应有符号整数的数学数值比较，不允许浮点中间转换。
+  - DECIMAL：按精确十进制数值比较；数值相等的不同 scale 表达视为同一键值（例如数值 1.0 与 1.00 相等）；不得先转为 binary floating point。
+  - BOOLEAN：`false < true`。
+  - DATE：按 ISO 日历日期对应的日期值比较，不涉及时区转换。
+  - TIMESTAMP：按 UTC instant 比较；输入必须能无歧义转换为 instant；按字段声明精度进行精确比较，超出声明精度的值必须拒绝，不得由 Reader 各自截断或舍入。
+- 对以上类型，唯一性判断中的相等关系必须与排序比较器返回 0 的条件完全一致。实现必须通过跨类型边界、精度边界和等价值测试证明这一点。
+- 普通排序字段也必须由 Query Definition 和 Reader 明确其逻辑类型比较语义及 NULL 顺序。Reader 不支持请求所需比较语义时必须拒绝执行。
 - 不得把 Doris、MySQL 或 JVM 的默认 collation、隐式类型转换、时区或 NULL 排序行为直接当作平台契约。
 
 ### 3.5 Query Definition 稳定排序
 
 - Query Definition 必须声明默认稳定排序策略。该策略引用当前精确 Dataset Read Contract 中一个有效的 `keyId`。
-- 用户请求选择的排序模板仍按既有规则校验字段可排序；执行排序时，在用户排序字段之后追加唯一键的全部字段，作为 tie-breaker。
-- 若用户排序字段已经包含唯一键的部分或全部字段，规划器必须避免重复追加，并保证最终排序字段序列仍能形成确定全序。
+- 用户请求选择的排序模板仍按既有规则校验字段可排序；每个排序模板必须具有明确方向和 `nullOrder`。
+- 形成最终排序序列时，先按请求中 SortTemplate 的顺序保留所有用户排序项及其方向、NULL 规则；随后按 unique key 的 `fieldIds` 声明顺序逐项检查：若该字段已经作为用户排序项出现，则保留其用户指定方向；若尚未出现，则追加该字段并固定为 ASC。键字段自身不可为 NULL，因此追加项的 NULL 规则不适用。
+- 最终排序序列中同一 fieldId 不得出现多次。请求或 Query Definition 产生重复排序字段时必须在规划阶段拒绝，不得静默选择其中一个方向。
+- 用户排序字段与唯一键字段重叠时，用户方向优先，不因其与 tie-breaker 默认 ASC 不同而报冲突；因为唯一键字段仍完整参与最终排序，方向反转不影响键组合的唯一性。唯一键字段只追加一次。
+- 只有在最终序列包含该 unique key 的全部字段、每个排序项均具有确定且一致的比较语义，且唯一键验证证据有效时，才可认为最终排序形成全序。若 Reader 的比较器可能对不同键值返回 0，必须拒绝该执行。
 - 用户没有选择排序模板时，使用 Query Definition 声明的默认排序；不得使用 Reader 输入顺序、物理表自然顺序、分区顺序或 Map 遍历顺序作为默认排序。
-- V1 tie-breaker 的方向固定为 ASC，按 unique key 的 fieldIds 声明顺序追加。若未来需要可配置方向，必须作为显式 Query Definition 语义版本化。
-- 用户排序字段的方向来自已选 SortTemplate。NULL 排序规则和比较语义必须明确，不得交给各 Reader 默认值。
+- V1 tie-breaker 对未出现在用户排序项中的键字段固定 ASC，按 unique key 的 fieldIds 声明顺序追加。已由用户排序项覆盖的键字段保留用户方向。
 - Query Definition 引用的 keyId 必须存在于它绑定的精确 Dataset Read Contract 的对应 LogicalObjectDefinition 中；不能根据当前最新 Contract 自动补齐或替换。
-- Query Definition 的默认排序和唯一键引用都属于不可变查询语义，必须进入 Query Definition canonical content 和 Query Digest。
+- Query Definition 的默认排序、唯一键引用、排序项 NULL 规则和排序展开语义都属于不可变查询语义，必须进入 Query Definition canonical content 和 Query Digest。
 
 ### 3.6 比较语义与 Reader 一致性
 
-- 唯一性判断与排序比较必须使用一致的逻辑比较语义。不得出现两个值在唯一性验证中被视为相同、在排序中却被视为不同，或相反的情况。
-- Contract 必须引用明确的 comparisonProfile。该 profile 应有稳定标识和版本，不得只写“使用数据库默认排序”。
-- Reader 必须声明支持所需的 comparisonProfile；无法实现时，Query Planner 或 Reader capability 校验必须拒绝执行，不得静默降级。
-- 对 STRING，comparisonProfile 必须明确大小写、Unicode 规范化和排序规则；对 DECIMAL、DATE/TIMESTAMP、整数和布尔值，必须定义一致的规范化及比较行为。
-- 本 ADR 不在未验证前指定 Doris 的具体 collation、JDBC 类型转换或执行计划行为。目标 Doris 版本和驱动上的实现证据留待隔离 POC。
+- V1 稳定唯一键统一使用 `LOGICAL_VALUE_ORDER_V1`。该标识绑定本 ADR 定义的逻辑类型比较规则，不代表任意数据库排序规则。
+- 唯一性判断与排序比较必须使用同一等价关系。若两个键字段值在唯一性验证中视为相等，则 Reader 排序比较必须返回 0；反之亦然。
+- V1 稳定键首批仅支持 INTEGER、LONG、DECIMAL、BOOLEAN、DATE、TIMESTAMP。STRING 和 JSON 不属于 V1 稳定键支持范围。未来支持 STRING 必须另行定义 Unicode 规范化、大小写、locale/collation 与排序规则，并以新的比较语义版本验证。
+- DECIMAL、DATE、TIMESTAMP 等值必须遵循第 3.4 节的规范化和精度规则。不得依赖数据库隐式类型转换。
+- Reader 必须声明并实现所需的逻辑比较语义。无法实现 `LOGICAL_VALUE_ORDER_V1` 或用户排序字段所需的比较规则时，Query Planner 或 Reader capability 校验必须拒绝执行，不得静默降级。
+- 同一 comparisonProfile 的实现升级若改变规范化、相等关系或排序顺序，必须使用新的 profile 标识；不得将语义变化作为透明性能优化发布。
+- 本 ADR 不指定 Doris 的具体 JDBC 类型映射、执行计划或存储比较行为。目标 Doris 版本和驱动上的实现证据留待隔离 POC。
 - MockPhysicalReader 测试只能验证平台排序展开和比较器实现，不构成 Doris Reader 比较语义已通过验收的证据。
 
 ### 3.7 分页会话固定 Dataset Version
 
 - 稳定 tie-breaker 只保证同一数据快照内的确定排序；它不能单独防止分页期间数据集版本变化造成 offset 位移。
-- 一个分页会话的所有页面必须读取同一个不可变 Dataset Version 和同一 Contract Identity/Digest。
-- 首次分页请求解析 Published Dataset Snapshot 后，后续页面必须携带或引用该快照身份；不得在每一页重新解析“当前最新 Published Pointer”并混入新版本。
-- 如果现有分页 API 尚无快照会话标识，后续实现必须新增受服务端校验的 page token/cursor 或等价机制，绑定至少 query identity/version、Query Digest、Dataset Version、Contract Identity/Digest、排序语义和分页位置。
-- page token/cursor 必须防篡改，且不得包含凭据、原始敏感查询参数或可直接访问存储的秘密信息。
-- token 失效、快照不可用或绑定身份不匹配时必须明确失败，不得自动切换到新 Dataset Version。
-- 本 ADR 不指定 token 的最终编码、签名算法、有效期或存储方式；这些属于 API 与安全实现设计，但必须保持上述绑定不变量。
+- 一个分页会话必须固定到首次请求解析出的同一个 Published Dataset Snapshot、同一个 Query Definition 版本和同一套最终排序语义。
+- 当前执行 API 使用 pageNumber/pageSize，每次调用都会重新解析 Published Dataset Snapshot；当前没有 page token/cursor 或服务端分页会话标识。因此当前 API 尚不具备跨请求固定快照能力，在新协议实现前不得宣称跨请求稳定分页。
+- 后续实现必须新增受服务端校验的 page token/cursor 或等价会话机制。会话首次请求解析快照并建立会话；后续请求必须从会话绑定身份恢复同一快照，不得重新解析“当前最新 Published Pointer”来替换快照。
+- token/会话必须绑定至少以下字段：
+  - 请求范围：datasetId、queryId、queryVersion；
+  - 查询语义：Query Digest 及其 schema/profile 身份、参数值的安全摘要或服务端会话引用、完整最终排序项序列（fieldId、direction、nullOrder）、comparisonProfile、pageSize；
+  - 数据发布事实：datasetVersionId、publicationId、manifestId、manifestDigest、manifestSchemaVersion；
+  - 契约身份：完整 DatasetReadContractIdentity（datasetId、contractId、contractVersion、schemaVersion、contractDigest）；
+  - 分页位置：下一页位置或 cursor；若 V1 使用 pageNumber，则必须绑定 pageSize 和当前页位置；
+  - 会话控制：会话创建时间、过期时间及 token/session 版本。
+- `pointerRevision` 必须作为首次解析时的发布解析证据绑定进会话，供审计和诊断使用；逻辑内容身份仍由不可变 Dataset Version、Manifest 身份和 Contract Identity 表达。后续请求不得因当前 Pointer Revision 改变而重绑定或替换会话快照。
+- manifestDigest 必须覆盖该 Published Snapshot 的完整成员清单语义；如果当前 Manifest Digest 不能证明成员集合和物理版本完整固定，则在实现前必须扩展其身份定义，不能只依赖 datasetVersionId。
+- token 必须防篡改并校验调用方对该 dataset/query 的访问权限；不得包含凭据、原始敏感参数或可直接访问存储的秘密信息。签名/加密算法、密钥轮换、服务端存储方式和 token 编码由独立 API 安全设计确定。
+- token/session 有效期不得超过对应 Dataset Version 及其物理成员可保证读取的保留期限。快照过期、物理数据不可用、token 过期或绑定身份不匹配时必须明确失败，不得自动切换到新 Dataset Version。
+- V1 可先使用绑定快照的 pageNumber/pageSize 会话协议；是否采用 keyset pagination、服务端 session store 或自包含 token，属于后续实现设计。无论选择哪种方式，都必须满足上述身份绑定和固定快照不变量。
 
 ### 3.8 Digest 与历史版本兼容
 
-- uniqueKeys 的 keyId、fieldIds 顺序、scope、nullPolicy、comparisonProfile 和 enforcement 必须进入 Dataset Read Contract 的 canonical semantic content。
-- 唯一键定义或比较语义变化必须改变 Contract Digest；不得通过修改已登记正文或沿用旧摘要掩盖语义变化。
-- Query Definition 的默认排序、unique key 引用、排序 NULL 语义和相关比较配置必须进入 Query Definition canonical content 和 Query Digest。
-- `QueryDefinitionContractValidator` 必须校验唯一键引用、键字段类型/可空性、排序能力和精确 Contract Identity。
-- `QueryDefinitionCodec` 必须解码并验证新语义；缺失、未知或不匹配的排序字段不能通过 Jackson 默认值静默补齐。
-- 当前 Contract 与 Query Definition Digest Calculator 使用 `RFC8785_JCS_SHA256_V1`。新增字段后是否升级 Digest Profile，必须在实现 ADR/兼容方案中明确；不能假设旧 canonical content 可直接按新语义重算。
-- 历史 Contract 和 Query Definition 必须保留原始 Identity、Digest 和原始解释方式。建议通过显式 schema/profile 版本化及旧版解码路径兼容；历史定义不能被静默升级成具有稳定分页保证的新定义。
-- 新语义应通过新的 Contract Version/Schema Version 和 Query Definition Version 发布。是否需要新的 Digest Profile，以及旧版本读取支持期限，留待实现前兼容性专项确认。
+- 必须区分契约/定义结构版本与 Digest Profile：
+  - `schemaVersion`（Query Definition 对应显式定义结构版本）选择 canonical semantic content 的字段集合和解释规则；
+  - `digestProfile` 只标识 canonicalization 与摘要算法，例如 RFC 8785 JCS + SHA-256。
+- 对 Contract，新增 uniqueKeys 语义必须进入新 Contract schemaVersion 对应的 canonical semantic content。对 Query Definition，必须在持久化 envelope 中引入明确的 Query Definition schema version，并由 Codec 按版本选择模型和 canonicalizer；不得依赖当前 Java record 的默认字段值推断历史版本。
+- 若 canonicalization/hash 算法未改变，新增 schema 语义本身不要求升级 Digest Profile；可继续使用 `RFC8785_JCS_SHA256_V1`，但新 schemaVersion 必须选择包含新字段的 canonical semantic projection。只有 canonicalization 或 hash 算法本身改变时才引入新的 Digest Profile。
+- 历史 Contract/Query Definition 必须按其原始 schemaVersion 和 digestProfile 选择对应 canonicalizer，使用原始语义字段集合验证原始 Digest。旧版 canonical content 不得被静默补入 uniqueKeys、默认排序、nullOrder 或 comparisonProfile 后再重算。
+- 新版内容必须显式携带新 schemaVersion 和必需的新字段；缺失字段、未知字段、profile/schema 组合不支持或 canonical 内容与摘要不匹配时必须拒绝。
+- Registry/Codec 必须保留可验证的原始 schemaVersion、digestProfile、canonical content 或等价的不可变内容表示，以及原始 Digest。历史定义迁移必须生成新的版本身份和摘要，不得覆盖旧身份。
+- 历史 Query Definition 若不具备稳定分页语义，不得因读取新版本代码而自动获得稳定分页保证。是否继续执行历史查询、是否要求迁移或停用，由显式兼容策略决定；在新稳定分页 API 中，不符合新契约的定义必须拒绝。
+- Contract 的 uniqueKeys 中，keyId、fieldIds 顺序、scope、nullPolicy、comparisonProfile 和 enforcement 均进入对应新 schemaVersion 的 canonical semantic content。Query Definition 的默认排序、unique key 引用、排序项 nullOrder 和排序语义版本进入对应新 schemaVersion 的 canonical semantic content。
+- QueryDefinitionContractValidator 必须校验唯一键引用、键字段类型/可空性、排序能力和精确 Contract Identity。
 
 ### 3.9 失败语义
 
@@ -174,30 +205,39 @@ LogicalObjectDefinition
 3. nullable 字段或 V1 不支持的逻辑类型不能成为稳定分页键。
 4. 多个物理成员合并后的重复键可被发布前验证发现。
 5. NULL 或重复键导致候选 Dataset Version 无法通过必需发布门禁。
-6. 唯一性验证证据绑定 Dataset Version、Contract Digest、keyId 和规则版本。
-7. Query Definition 引用无效 keyId 或不支持的 comparisonProfile 时校验失败。
-8. 用户排序字段值相同时，唯一键 tie-breaker 产生确定顺序；tie-breaker 不重复添加。
-9. 无用户排序时执行 Query Definition 默认排序，不依赖 Reader 输入顺序。
-10. NULL、字符串、DECIMAL、DATE/TIMESTAMP 和数值比较在支持的 Reader 中有一致且可测试的语义。
-11. 不支持所需 comparisonProfile 的 Reader 被拒绝执行。
-12. Contract 唯一键语义变化导致 Contract Digest 变化。
-13. Query Definition 默认排序或 unique key 引用变化导致 Query Digest 变化。
-14. 历史 canonical content 按显式旧版兼容策略解码，不被静默重写。
-15. 同一分页会话跨请求固定 Dataset Version、Contract Identity/Digest 和排序语义。
-16. 新 Published Dataset Version 不会被自动混入既有分页会话。
-17. Mock 测试与真实 Reader/存储验证证据分开记录，不能相互替代。
+6. 验证证据包含 Dataset Version、Manifest 身份、Contract Digest、keyId、comparisonProfile、验证规则和验证器版本；任何身份不匹配的证据均不能通过门禁。
+7. 验证超时、取消、资源不足、依赖不可用、扫描不完整或验证器崩溃产生 INDETERMINATE，且不能被解释为 PASSED。
+8. 同一验证输入的重试不会将旧 attempt 的部分扫描结果误认成完整通过。
+9. Query Definition 引用无效 keyId 或不支持的 comparisonProfile 时校验失败。
+10. LOGICAL_VALUE_ORDER_V1 对 INTEGER、LONG、DECIMAL、BOOLEAN、DATE、TIMESTAMP 的相等和排序比较有一致测试；DECIMAL 不同 scale 的数值等价、TIMESTAMP 时区换算和精度边界均有测试。
+11. V1 STRING/JSON 稳定键在契约校验阶段被拒绝。
+12. 用户排序字段值相同时，完整唯一键 tie-breaker 产生确定顺序；已出现的键字段保留用户方向且不重复追加。
+13. 重复排序 fieldId、无法形成确定比较关系或 Reader 不支持比较语义时，执行计划被拒绝。
+14. 普通 nullable 排序字段的 NULLS FIRST/LAST 由请求语义显式决定，Reader 结果一致。
+15. 无用户排序时执行 Query Definition 默认排序，不依赖 Reader 输入顺序。
+16. Contract 唯一键语义变化导致新 schemaVersion 的 Contract Digest 按对应 canonical projection 变化。
+17. Query Definition 默认排序或 unique key 引用变化导致新 schemaVersion 的 Query Digest 按对应 canonical projection 变化。
+18. 历史 canonical content 按原始 schemaVersion/profile 解码验证，不被静默补字段或重写。
+19. 同一分页会话跨请求固定 Dataset Version、Publication、Manifest、Contract Identity/Digest、Query Digest 和排序语义。
+20. 新 Published Dataset Version 发布或 Pointer Revision 变化不会被自动混入既有分页会话。
+21. token/session 被篡改、跨 dataset/query 复用、过期或绑定身份不匹配时明确失败，不自动切换快照。
+22. 分页会话有效期不超过快照物理数据的保证保留期。
+23. Mock 测试与真实 Reader/存储验证证据分开记录，不能相互替代。
 
 ## 7. 待评审事项
 
-以下事项在批准前必须得到明确结论：
+以下事项仍需评审确认；本轮将原则性不变量收敛为提议规则，但不代表已经获批：
 
-1. 是否接受 V1 仅支持 `LOGICAL_OBJECT` 唯一性作用域。
-2. 是否接受 V1 稳定键字段必须 `nullable=false` 且拒绝实际 NULL。
-3. V1 comparisonProfile 的首批支持类型、STRING 比较语义、TIMESTAMP 时区/精度规则。
-4. 是否接受默认排序必须存在，以及 tie-breaker 固定 ASC。
-5. 分页 page token/cursor 的绑定字段、签名方式、有效期和快照保留策略。
-6. Contract/Query Digest Profile 升级策略及历史 canonical content 的兼容期限。
-7. 唯一性验证门禁在 Dataset Publication Control 中的接口、运行成本和失败处置。
+1. 是否接受 V1 仅支持 `LOGICAL_OBJECT` 唯一性作用域，且发布前必须完整验证。
+2. 是否接受 V1 稳定键类型集合为 INTEGER、LONG、DECIMAL、BOOLEAN、DATE、TIMESTAMP，并暂不支持 STRING/JSON。
+3. 是否接受 `LOGICAL_VALUE_ORDER_V1` 的类型比较规则，特别是 DECIMAL 数值等价和 TIMESTAMP UTC instant/精度要求。
+4. 是否接受用户排序字段方向优先、缺失唯一键字段按声明顺序 ASC 追加的规则。
+5. 是否接受分页会话绑定 datasetVersionId、publicationId、manifestId/digest、Contract Identity/Digest、Query Digest 及 pointerRevision 审计证据。
+6. 是否接受验证证据 PASSED/FAILED/INDETERMINATE 三态和只有完全匹配 PASSED 可通过门禁。
+7. 是否接受 schemaVersion 选择语义结构、digestProfile 选择 canonicalization/hash 算法的分层兼容策略。
+8. 分页 token/session 的具体编码、签名/加密、服务端存储、有效期和 API 形态由哪个后续 ADR/设计任务负责。
+9. 唯一性验证全量扫描的资源配额、并发隔离、异步执行和可证明增量优化的实现方案。
+10. Doris 目标版本、驱动和比较语义的隔离验证仍须等待 Doris POC Gate 0 获准。
 
 ## 8. 评审记录
 
