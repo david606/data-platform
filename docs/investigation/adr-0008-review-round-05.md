@@ -9,7 +9,7 @@
 
 ## 1. 结论
 
-<badge>BLOCKED：唯一性发布门禁尚未实现</badge>
+**审查结论：BLOCKED（唯一性发布门禁尚未实现）**
 
 现有 Publication Control 已具备可复用的通用验证生命周期：Manifest 登记不可变、Validation Rule Set 版本化、Run 执行令牌/租约、Repeatable Read 上下文快照、规则结果完整覆盖、PASSED/FAILED/INDETERMINATE 裁决，以及发布准备和最终 Pointer 原子提交。
 
