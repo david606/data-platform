@@ -288,9 +288,9 @@ class AsyncServletClientDisconnectIntegrationTest {
             try (Socket client = new Socket()) {
                 client.connect(new InetSocketAddress("127.0.0.1", connector.getLocalPort()), 5_000);
                 client.getOutputStream().write((
-                        "GET /normal HTTP/1.1\\r\\n"
-                                + "Host: 127.0.0.1\\r\\n"
-                                + "Connection: close\\r\\n\\r\\n"
+                        "GET /normal HTTP/1.1\r\n"
+                                + "Host: 127.0.0.1\r\n"
+                                + "Connection: close\r\n\r\n"
                 ).getBytes(StandardCharsets.US_ASCII));
                 client.getOutputStream().flush();
                 assertThat(completed.await(5, TimeUnit.SECONDS))
@@ -393,9 +393,9 @@ class AsyncServletClientDisconnectIntegrationTest {
             try (Socket client = new Socket()) {
                 client.connect(new InetSocketAddress("127.0.0.1", connector.getLocalPort()), 5_000);
                 client.getOutputStream().write((
-                        "GET /write-failure HTTP/1.1\\r\\n"
-                                + "Host: 127.0.0.1\\r\\n"
-                                + "Connection: close\\r\\n\\r\\n"
+                        "GET /write-failure HTTP/1.1\r\n"
+                                + "Host: 127.0.0.1\r\n"
+                                + "Connection: close\r\n\r\n"
                 ).getBytes(StandardCharsets.US_ASCII));
                 client.getOutputStream().flush();
                 assertThat(writeFailureObserved.await(5, TimeUnit.SECONDS))
