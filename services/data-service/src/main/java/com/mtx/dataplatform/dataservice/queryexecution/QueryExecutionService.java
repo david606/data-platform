@@ -175,12 +175,13 @@ public final class QueryExecutionService {
 
     private static void ensureExecutionActive(
             QueryExecutionDeadline deadline, QueryCancellationContext cancellationContext) {
+        // 先尊重已经记录的取消原因，避免迟到的 Deadline 覆盖先发生的客户端断开等取消语义。
+        if (cancellationContext.isCancellationRequested()) {
+            throw new QueryExecutionCancelledException(cancellationContext.reason());
+        }
         if (deadline.isExpired()) {
             cancellationContext.cancel(QueryCancellationReason.EXECUTION_TIMEOUT);
             throw new QueryExecutionTimeoutException();
-        }
-        if (cancellationContext.isCancellationRequested()) {
-            throw new QueryExecutionCancelledException(cancellationContext.reason());
         }
     }
 
