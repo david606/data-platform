@@ -162,6 +162,7 @@ services:
       WORKER_RUNTIME_RUNNER_HEARTBEAT_INTERVAL: ${WORKER_RUNTIME_RUNNER_HEARTBEAT_INTERVAL:-}
       WORKER_RUNTIME_MOCK_EXECUTOR_ENABLED: ${WORKER_RUNTIME_MOCK_EXECUTOR_ENABLED:-false}
       WORKER_RUNTIME_MOCK_EXECUTOR_MODE: ${WORKER_RUNTIME_MOCK_EXECUTOR_MODE:-SUCCEEDED}
+      WORKER_RUNTIME_MOCK_EXECUTOR_OUTPUT: ${WORKER_RUNTIME_MOCK_EXECUTOR_OUTPUT:-mock-executor-output}
       WORKER_OUTPUT_ROOT: /var/lib/data-platform/worker-output
     volumes:
       - worker-output-data:/var/lib/data-platform/worker-output
@@ -182,6 +183,9 @@ services:
       DATA_SERVICE_DB_URL: "jdbc:mysql://mysql:3306/data_service_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8"
       DATA_SERVICE_DB_USERNAME: data_service_app
       DATA_SERVICE_DB_PASSWORD: ${DATA_SERVICE_DB_PASSWORD:?DATA_SERVICE_DB_PASSWORD is required}
+      SPRING_PROFILES_ACTIVE: ${DATA_SERVICE_SPRING_PROFILES_ACTIVE:-default}
+    volumes:
+      - worker-output-data:/var/lib/data-platform/worker-output:ro
     ports: ["127.0.0.1:8089:8089"]
 
 networks:
