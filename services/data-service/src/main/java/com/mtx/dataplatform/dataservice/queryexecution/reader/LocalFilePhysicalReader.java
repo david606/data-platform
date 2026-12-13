@@ -153,7 +153,7 @@ public final class LocalFilePhysicalReader implements RoutedPhysicalReader {
             throw new IllegalArgumentException("LOCAL_FILE_LOCATOR_INVALID");
         }
         String[] parts = rawPath.substring(1).split("/", -1);
-        if (parts.length != 5 && parts.length != 6) {
+        if (parts.length != 4 && parts.length != 5) {
             throw new IllegalArgumentException("LOCAL_FILE_LOCATOR_INVALID");
         }
         for (String part : parts) {
@@ -161,17 +161,17 @@ public final class LocalFilePhysicalReader implements RoutedPhysicalReader {
                 throw new IllegalArgumentException("LOCAL_FILE_LOCATOR_INVALID");
             }
         }
-        if (!parts[1].matches("[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}")
-                || !parts[2].matches("[1-9][0-9]{0,18}")
-                || (parts.length == 6 && !parts[3].matches("[1-9][0-9]{0,18}"))) {
+        if (!parts[0].matches("[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}")
+                || !parts[1].matches("[1-9][0-9]{0,18}")
+                || (parts.length == 5 && !parts[2].matches("[1-9][0-9]{0,18}"))) {
             throw new IllegalArgumentException("LOCAL_FILE_LOCATOR_INVALID");
         }
         int objectsIndex = parts.length - 2;
         if (!"objects".equals(parts[objectsIndex]) || !"output.json".equals(parts[objectsIndex + 1])) {
             throw new IllegalArgumentException("LOCAL_FILE_LOCATOR_INVALID");
         }
-        Path candidate = rootDirectory.resolve(parts[0]).resolve(parts[1]).resolve(parts[2]);
-        if (parts.length == 6) candidate = candidate.resolve(parts[3]);
+        Path candidate = rootDirectory.resolve(uri.getRawAuthority()).resolve(parts[0]).resolve(parts[1]);
+        if (parts.length == 5) candidate = candidate.resolve(parts[2]);
         candidate = candidate.resolve("objects").resolve("output.json").normalize();
         if (!candidate.startsWith(rootDirectory)) {
             throw new IllegalArgumentException("LOCAL_FILE_LOCATOR_OUTSIDE_ROOT");
