@@ -195,8 +195,11 @@ public final class QueryExecutionService {
         if (result.totalRows() > definition.executionLimits().maxResultRows()) {
             throw new ReaderContractViolationException("PhysicalReader returned a total row count above the query execution limit");
         }
-        if (result.rows().size() > request.pageSize()) {
-            throw new ReaderContractViolationException("PhysicalReader returned more rows than the requested page size");
+        long expectedPageRows = expectedPageRowCount(request.pageNumber(), request.pageSize(), result.totalRows());
+        if (result.rows().size() != expectedPageRows) {
+            throw new ReaderContractViolationException(
+                    "PhysicalReader returned an incomplete page: expected " + expectedPageRows
+                            + " rows but received " + result.rows().size());
         }
         Set<String> expectedFields = new LinkedHashSet<>(definition.outputFieldIds());
         for (Map<String, Object> row : result.rows()) {
@@ -205,6 +208,14 @@ public final class QueryExecutionService {
                         "PhysicalReader row fields do not exactly match the Query Definition projection");
             }
         }
+    }
+
+    /**
+     * 根据准确总数计算当前页应返回的行数；超出末页的请求必须返回空页。
+     */
+    private static long expectedPageRowCount(int pageNumber, int pageSize, long totalRows) {
+        long offset = ((long) pageNumber - 1L) * pageSize;
+        return offset >= totalRows ? 0L : Math.min((long) pageSize, totalRows - offset);
     }
 
     private static void requireText(String value, String name) {
@@ -235,11 +246,17 @@ public final class QueryExecutionService {
                 throw new IllegalArgumentException("query execution result has invalid snapshot or paging metadata");
             }
             Objects.requireNonNull(rows, "rows");
-            if (rows.size() > pageSize || rows.size() > totalRows) {
-                throw new IllegalArgumentException("query execution result row counts are inconsistent");
+            long expectedPageRows = expectedPageRowCount(pageNumber, pageSize, totalRows);
+            if (rows.size() != expectedPageRows) {
+                throw new IllegalArgumentException("query execution result does not contain the complete requested page");
             }
             rows = rows.stream()
-                    .map(row -> Collections.unmodifiableMap(new LinkedHashMap<>(row)))
+                    .map(row -> {
+                        if (row == null) {
+                            throw new IllegalArgumentException("query execution result rows must not contain null elements");
+                        }
+                        return Collections.unmodifiableMap(new LinkedHashMap<>(row));
+                    })
                     .toList();
         }
     }

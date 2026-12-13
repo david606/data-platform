@@ -52,7 +52,10 @@ class QueryExecutionServiceTest {
         AtomicReference<QueryPlanner.LogicalQueryPlan> receivedPlan = new AtomicReference<>();
         PhysicalReader reader = (plan, deadline, cancellationContext) -> {
             receivedPlan.set(plan);
-            return new PhysicalReadResult(List.of(Map.of("field.order-id", "A-100")), 3);
+            return new PhysicalReadResult(List.of(
+                    Map.of("field.order-id", "A-100"),
+                    Map.of("field.order-id", "A-101"),
+                    Map.of("field.order-id", "A-102")), 3);
         };
         QueryExecutionService service = new QueryExecutionService(
                 publicationResolver, definitionResolver, () -> reader);
@@ -69,7 +72,10 @@ class QueryExecutionServiceTest {
         assertThat(result.queryVersion()).isEqualTo("v1");
         assertThat(result.datasetVersionId()).isEqualTo("dataset-version-7");
         assertThat(result.pointerRevision()).isEqualTo(7L);
-        assertThat(result.rows()).containsExactly(Map.of("field.order-id", "A-100"));
+        assertThat(result.rows()).containsExactly(
+                Map.of("field.order-id", "A-100"),
+                Map.of("field.order-id", "A-101"),
+                Map.of("field.order-id", "A-102"));
         assertThat(result.totalRows()).isEqualTo(3L);
 
         var order = inOrder(publicationResolver, definitionResolver);
@@ -170,6 +176,46 @@ class QueryExecutionServiceTest {
                 .hasMessageContaining("page size");
     }
 
+
+    @Test
+    void shouldRejectReaderReturningAnIncompletePage() {
+        PublishedDatasetReadResolutionService publicationResolver = mock(PublishedDatasetReadResolutionService.class);
+        QueryDefinitionResolver definitionResolver = mock(QueryDefinitionResolver.class);
+        ResolvedDatasetReadContext context = context();
+        when(publicationResolver.resolveContext(eq("orders"), any(QueryExecutionDeadline.class))).thenReturn(context);
+        when(definitionResolver.resolveExact(eq("orders"), eq("orders.search"), eq("v1"), any(QueryExecutionDeadline.class)))
+                .thenReturn(definition(context.contractIdentity()));
+        PhysicalReader reader = (plan, deadline, cancellationContext) -> new PhysicalReadResult(
+                List.of(Map.of("field.order-id", "A")), 3);
+        QueryExecutionService service = new QueryExecutionService(
+                publicationResolver, definitionResolver, () -> reader);
+
+        assertThatThrownBy(() -> service.execute("orders", "orders.search", "v1",
+                new QueryRequestValidator.QueryRequest(Map.of(), List.of(), List.of(), 1, 2)))
+                .isInstanceOf(QueryExecutionService.ReaderContractViolationException.class)
+                .hasMessageContaining("incomplete page")
+                .hasMessageContaining("expected 2 rows but received 1");
+    }
+
+    @Test
+    void shouldRejectNonEmptyRowsForAnOutOfRangePage() {
+        PublishedDatasetReadResolutionService publicationResolver = mock(PublishedDatasetReadResolutionService.class);
+        QueryDefinitionResolver definitionResolver = mock(QueryDefinitionResolver.class);
+        ResolvedDatasetReadContext context = context();
+        when(publicationResolver.resolveContext(eq("orders"), any(QueryExecutionDeadline.class))).thenReturn(context);
+        when(definitionResolver.resolveExact(eq("orders"), eq("orders.search"), eq("v1"), any(QueryExecutionDeadline.class)))
+                .thenReturn(definition(context.contractIdentity()));
+        PhysicalReader reader = (plan, deadline, cancellationContext) -> new PhysicalReadResult(
+                List.of(Map.of("field.order-id", "unexpected")), 1);
+        QueryExecutionService service = new QueryExecutionService(
+                publicationResolver, definitionResolver, () -> reader);
+
+        assertThatThrownBy(() -> service.execute("orders", "orders.search", "v1",
+                new QueryRequestValidator.QueryRequest(Map.of(), List.of(), List.of(), 2, 1)))
+                .isInstanceOf(QueryExecutionService.ReaderContractViolationException.class)
+                .hasMessageContaining("incomplete page")
+                .hasMessageContaining("expected 0 rows but received 1");
+    }
 
     @Test
     void shouldApplyDefinitionTimeoutFromExecuteEntryAndSkipReaderWhenAlreadyExpired() {
