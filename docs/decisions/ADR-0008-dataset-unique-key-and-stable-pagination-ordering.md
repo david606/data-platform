@@ -83,6 +83,9 @@ LogicalObjectDefinition
 - V1 的发布门禁要求完整验证；不得因成本、超时或资源压力跳过验证，也不得把未知状态转换为通过。异步执行可以作为实现方式，但候选版本在证据达到 PASSED 前不可发布。
 - 验证成本、并发配额、资源隔离、扫描策略和可证明的增量验证方式由后续实现设计量化；这些优化不得改变全逻辑对象唯一性语义。
 - 唯一性验证应作为 Dataset Publication Control 的发布门禁能力设计；在 ADR-0005 仍为 Proposed 且物理写入链路未验收的阶段，本 ADR 不声称该门禁已经实现。
+- 本 ADR 所要求的唯一性验证证据是**新增的专用证据模型/规则上下文**，不能视为当前通用 Validation Run 已具备的能力。当前实现的 Validation Run 固定 Write Intent、Manifest、Contract Version 和 Rule Set；现有 Context Loader 虽加载 Manifest 成员及 datasetId 等属性，但尚未结构化提供完整 Contract Identity/Digest、logicalObjectId、keyId、有序 fieldIds、comparisonProfile、唯一性规则版本和验证器实现版本，也没有实现全逻辑对象唯一性扫描。
+- 候选 Dataset Version 身份必须在唯一性验证开始前固定，并与 Manifest、Contract、成员集合不可变绑定；若现有发布时序不能在验证前分配最终 datasetVersionId，则必须定义稳定的候选发布身份，并证明其与最终 Dataset Version 一一对应且不可替换。验证通过后不得将证据复用到另一候选版本。
+- 当前 Validation Run 在 Write Intent 的 VALIDATING 阶段执行，通用 Rule Outcome 的 PASSED/FAILED/INDETERMINATE 只提供门禁状态，不单独证明扫描覆盖了逻辑对象的完整成员和完整行集合。新增唯一性规则必须提交可审计的扫描范围、成员集合身份、扫描行数和结果摘要。
 - Reader 查询时不得临时扫描并推断唯一键，也不得在发现重复时静默选择其中一行。
 
 ### 3.4 NULL 与键字段类型
@@ -143,17 +146,19 @@ LogicalObjectDefinition
 - token 必须防篡改并校验调用方对该 dataset/query 的访问权限；不得包含凭据、原始敏感参数或可直接访问存储的秘密信息。签名/加密算法、密钥轮换、服务端存储方式和 token 编码由独立 API 安全设计确定。
 - token/session 有效期不得超过对应 Dataset Version 及其物理成员可保证读取的保留期限。快照过期、物理数据不可用、token 过期或绑定身份不匹配时必须明确失败，不得自动切换到新 Dataset Version。
 - V1 可先使用绑定快照的 pageNumber/pageSize 会话协议；是否采用 keyset pagination、服务端 session store 或自包含 token，属于后续实现设计。无论选择哪种方式，都必须满足上述身份绑定和固定快照不变量。
+- 分页会话与 ADR-0007 定义的单次 `QueryExecutionService.execute` Deadline/取消上下文属于不同生命周期。每个页面 HTTP 请求仍须创建并遵守自己的执行 Deadline，并由该次 Reader 负责其物理调用超时/取消；分页会话有效期不得延长单次执行预算。单页执行超时本身不应被解释为分页会话已过期或底层 Reader 已确认停止。
 
 ### 3.8 Digest 与历史版本兼容
 
-- 必须区分契约/定义结构版本与 Digest Profile：
-  - `schemaVersion`（Query Definition 对应显式定义结构版本）选择 canonical semantic content 的字段集合和解释规则；
+- 必须区分三种不同身份，不得复用同名字段：
+  - Contract 的 `contractIdentity.schemaVersion` 选择 Dataset Read Contract 语义结构版本及其 canonical semantic content 字段集合；
+  - Query Definition 必须有独立的 `queryDefinitionSchemaVersion`，选择 Query Definition 自身的结构版本、模型和 canonical semantic content 字段集合；它不等于 Contract 的 `schemaVersion`，也不得复用当前 Registry 行中保存 Contract Identity 的 `schema_version`；
   - `digestProfile` 只标识 canonicalization 与摘要算法，例如 RFC 8785 JCS + SHA-256。
-- 对 Contract，新增 uniqueKeys 语义必须进入新 Contract schemaVersion 对应的 canonical semantic content。对 Query Definition，必须在持久化 envelope 中引入明确的 Query Definition schema version，并由 Codec 按版本选择模型和 canonicalizer；不得依赖当前 Java record 的默认字段值推断历史版本。
+- 对 Contract，新增 uniqueKeys 语义必须进入新 Contract schemaVersion 对应的 canonical semantic content。对 Query Definition，必须在持久化 envelope 中引入独立的 `queryDefinitionSchemaVersion`，并由 Codec 按该版本选择模型和 canonicalizer；不得依赖当前 Java record 的默认字段值推断历史版本。当前 Query Definition Codec 尚无该版本分派能力，当前 Registry 的 `schema_version` 表示 Contract schemaVersion，不能被当作 Query Definition schemaVersion。
 - 若 canonicalization/hash 算法未改变，新增 schema 语义本身不要求升级 Digest Profile；可继续使用 `RFC8785_JCS_SHA256_V1`，但新 schemaVersion 必须选择包含新字段的 canonical semantic projection。只有 canonicalization 或 hash 算法本身改变时才引入新的 Digest Profile。
-- 历史 Contract/Query Definition 必须按其原始 schemaVersion 和 digestProfile 选择对应 canonicalizer，使用原始语义字段集合验证原始 Digest。旧版 canonical content 不得被静默补入 uniqueKeys、默认排序、nullOrder 或 comparisonProfile 后再重算。
+- 历史 Contract 必须按原始 Contract schemaVersion 和 digestProfile 选择对应 canonicalizer；历史 Query Definition 必须按原始 queryDefinitionSchemaVersion 和 digestProfile 选择对应 canonicalizer，分别使用原始语义字段集合验证原始 Digest。旧版 canonical content 不得被静默补入 uniqueKeys、默认排序、nullOrder 或 comparisonProfile 后再重算。
 - 新版内容必须显式携带新 schemaVersion 和必需的新字段；缺失字段、未知字段、profile/schema 组合不支持或 canonical 内容与摘要不匹配时必须拒绝。
-- Registry/Codec 必须保留可验证的原始 schemaVersion、digestProfile、canonical content 或等价的不可变内容表示，以及原始 Digest。历史定义迁移必须生成新的版本身份和摘要，不得覆盖旧身份。
+- Registry/Codec 必须保留可验证的原始 Contract schemaVersion 或 queryDefinitionSchemaVersion（按对应对象类型）、digestProfile、canonical content 或等价的不可变内容表示，以及原始 Digest。历史定义迁移必须生成新的版本身份和摘要，不得覆盖旧身份。
 - 历史 Query Definition 若不具备稳定分页语义，不得因读取新版本代码而自动获得稳定分页保证。是否继续执行历史查询、是否要求迁移或停用，由显式兼容策略决定；在新稳定分页 API 中，不符合新契约的定义必须拒绝。
 - Contract 的 uniqueKeys 中，keyId、fieldIds 顺序、scope、nullPolicy、comparisonProfile 和 enforcement 均进入对应新 schemaVersion 的 canonical semantic content。Query Definition 的默认排序、unique key 引用、排序项 nullOrder 和排序语义版本进入对应新 schemaVersion 的 canonical semantic content。
 - QueryDefinitionContractValidator 必须校验唯一键引用、键字段类型/可空性、排序能力和精确 Contract Identity。
