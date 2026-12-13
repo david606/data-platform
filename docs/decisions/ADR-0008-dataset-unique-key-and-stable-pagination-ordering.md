@@ -104,6 +104,75 @@ LogicalObjectDefinition
 - 当前通用 Validation Rule Set 可由调用方登记任意规则成员；当前完成服务只按该 Rule Set 的 required 标志聚合结果。现有 Publication Preparation/最终提交只核对选定 Run 为 `COMPLETED/PASSED` 及 Manifest/Contract Version 等字段，没有核验逐键唯一性证据或强制唯一性规则覆盖。因此，当前通用 Validation 通过尚不能满足本 ADR 的稳定分页发布门禁；在上述强制衔接实现并验收前，不得启用稳定分页唯一键能力。
 
 
+
+### 3.3.2 候选版本身份、验证义务与逐键证据模型
+
+以下为本 ADR 的建议控制面模型。表名为逻辑设计名称，最终物理表名、列类型和 Migration 顺序在实现设计评审中确认；本节不表示模型或运行时代码已经实现。
+
+**A. Candidate Dataset Version Identity**
+
+- 在首次 Validation Run 启动前，Publication Control 必须为当前 Write Intent 创建一条不可变 Candidate Identity 记录，并分配最终将用于 `dataset_version.dataset_version_id` 的 `candidateDatasetVersionId`。
+- 一个 Write Intent 最多对应一个 Candidate Identity。验证重试复用同一候选 ID；如果 Manifest、Contract、成员集合或输出 Schema 发生变化，必须创建新的 Write Intent 和候选身份，不得修改旧候选记录。
+- Candidate Identity 至少固定：
+  - `candidateDatasetVersionId`、`datasetId`、`writeIntentId`；
+  - Manifest 的 `manifestId`、`manifestSchemaVersion`、`manifestDigest`、`claimGeneration`（若存在）；
+  - 完整 Contract Identity：`datasetId`、`contractId`、`contractVersion`、Contract `schemaVersion`、`digestProfile`、`contractDigest`；
+  - 独立的输出 `outputSchemaVersion`；
+  - `memberSetDigest` 及其规范化算法版本；
+  - Candidate Identity 自身的规范化摘要及算法版本。
+- Contract `schemaVersion` 与输出 `outputSchemaVersion` 是不同概念，必须使用不同字段持久化。不得复用当前 Write Intent/Dataset Version 中表示输出 Schema 的 `schema_version` 来冒充 Contract schemaVersion。
+- `memberSetDigest` 从 Manifest 完整成员集合生成。成员先按稳定的逻辑对象与成员身份排序，再对规范化成员投影计算摘要；投影至少覆盖 `logicalObjectId`、`objectKey`、`objectKind`、存储引擎/Profile、物理对象版本、Schema Digest、可用的 Content Digest、行数/字节数及物理定位符的摘要。摘要必须能检测成员增删、替换、路由或物理版本变化；不得把含凭据的原始定位符复制进新的审计字段。
+- Candidate Identity 记录是验证输入的固定锚点，不另行复制一套 Write Intent 状态机。Candidate 的验证/发布阶段由关联 Write Intent、Validation Run、Publication 的权威状态表达。
+- Publication Preparation 创建正式 Dataset Version 时，必须使用 Candidate Identity 已分配的 `candidateDatasetVersionId`；不得重新生成 ID。Dataset Version 必须通过数据库约束或事务内强校验引用同一 Candidate Identity，并核对其 Manifest/Contract/成员摘要。
+- Candidate Identity 一经创建不可更新或删除。验证失败、超时或取消后，重试仍使用同一候选身份；若输入身份发生变化则新建 Write Intent，不得在旧候选上覆盖身份字段。
+
+**B. Platform-generated Unique Key Validation Obligation**
+
+- Candidate Identity 创建时，Publication Control 使用该候选绑定的精确 Contract canonical content，按 `logicalObjectId + keyId` 枚举所有 `enforcement=PUBLISH_VALIDATION_REQUIRED` 的 unique key，并生成不可变 obligation 集合。
+- 每条 obligation 至少固定 `obligationId`、`candidateDatasetVersionId`、`logicalObjectId`、`keyId`、有序 `fieldIds`、`scope`、`nullPolicy`、`comparisonProfile`、Contract Identity/Digest、唯一性规则版本和验证器版本。键定义摘要必须覆盖这些语义字段。
+- obligation 集合摘要按 `logicalObjectId + keyId` 的稳定顺序计算，并写入 Candidate Identity 和 Validation Run。集合生成后不可增删改；契约中必需键集合发生变化必须产生新 Contract 身份和新候选。
+- 没有任何必需 unique key 的 Contract 可以正常发布，但不能据此宣称该逻辑对象具备 ADR-0008 稳定分页键保证；查询绑定仍须检查是否存在可用且已验证的键。
+- Unique Key Obligation 不作为调用方可裁剪的普通 Rule Set 成员。通用 Rule Set 继续负责其自身的物理完整性/质量规则；唯一性义务由平台独立生成、执行和裁决，Rule Set 的 optional/SKIPPED 语义不能作用于这些义务。
+
+**C. Validation Run 与 attempt 绑定**
+
+- 每次 Validation Run 创建时固定 `candidateDatasetVersionId`、Candidate Identity Digest、完整 Contract Identity/Digest、Manifest Schema Version/Digest、`memberSetDigest`、`obligationSetDigest`、Rule Set ID/Version/Definition Digest，并分配新的不可复用 `attemptId`。
+- 一个 Run 对应一个 attempt。重试创建新的 Run ID 和 attemptId，但继续引用同一 Candidate Identity 和同一不可变 obligation 集合；旧 attempt 的结果不得计入新 attempt 的覆盖率或通过结论。
+- Snapshot Loader 必须在单一一致性快照中加载 Candidate、Contract Registry 的精确版本、Manifest 主记录和完整成员、obligations、Rule Set 定义及其摘要，并核对所有摘要与候选身份一致。不得使用 latest、版本回退或调用方传入的身份字段覆盖数据库事实。
+- Contract Registry 已保存 canonical content、schemaVersion、digestProfile 和 contractDigest；Publication Control 必须持久化并传递完整身份。当前 Write Intent 缺少独立 Contract schemaVersion/digestProfile 字段，不能把 outputSchemaVersion 当作替代字段。该缺口须在实现前通过向后兼容 Migration 补齐。
+- 每次 Validation Run 有独立单次执行 Deadline/取消上下文；Deadline 和取消只作用于该 attempt，不改变 Candidate Identity 或 obligation 身份。会话分页生命周期不属于该验证 attempt 的执行预算。
+
+**D. Unique Key Validation Evidence**
+
+- 每个 `attemptId + obligationId` 最多生成一条最终不可变证据。证据至少包含 `evidenceId`、`validationRunId`、`attemptId`、`candidateDatasetVersionId`、`obligationId`、候选/Contract/Manifest/member-set/obligation-set 摘要、keyId 与字段定义、comparisonProfile、规则/验证器版本、成员覆盖摘要、预期与实际成员数、扫描行数、重复键/NULL/类型错误计数、开始/结束时间、结果状态和结果摘要。
+- 证据状态为 `PASSED`、`FAILED` 或 `INDETERMINATE`。只有完整扫描所有逻辑对象成员及其全部行、输入摘要一致且无重复/NULL/类型错误时才允许 PASSED。重复键、NULL 或确定性类型违规为 FAILED；超时、取消、资源不足、依赖故障、崩溃或覆盖不完整为 INDETERMINATE。
+- Evidence 只允许由平台内部已注册的唯一性验证执行器写入；不得接受调用方直接提交的 PASSED 结果、扫描行数或覆盖摘要作为可信证据。若执行中断且没有完整最终证据，Run 必须为 INDETERMINATE，不能从部分扫描进度推导 PASSED。
+- 数据库唯一约束应保证同一 `validationRunId + attemptId + obligationId` 只能有一条最终证据；复合外键或等价事务约束必须保证 Evidence 的 Candidate ID 与 Run、Obligation 的 Candidate ID 相同。
+- 完成裁决必须确认每个平台生成的 obligation 恰好有一条本 attempt 的最终证据，且全部 PASSED、证据摘要与 Candidate/Contract/Manifest/member set/obligation set 完全匹配。任何缺失、重复、身份不匹配或 INDETERMINATE 均不能进入 READY_TO_PUBLISH。
+- Evidence 一经提交不可更新或删除。诊断日志/扫描进度如需保存，应作为独立非权威记录，绝不能参与 PASSED 裁决或跨 attempt 合并。
+
+**E. 逻辑关系与事务顺序**
+
+```text
+Write Intent
+  └── Candidate Identity (one, immutable)
+        ├── Unique Key Obligations (zero or more, immutable)
+        └── Validation Runs (one per attempt)
+              └── Unique Key Evidence (one final result per obligation)
+
+Candidate Identity
+  └── Dataset Version (created at Preparation using the same candidate ID)
+        └── Publication
+              └── Published Pointer
+```
+
+- 首次 Validation Start 的本地事务必须先锁定 Write Intent，确认 OUTPUT_REGISTERED、Manifest 已固定且 Contract 完整；随后创建/核验 Candidate Identity 和 obligations，再创建 Run/attempt 并推进 Intent 至 VALIDATING。候选身份与 obligations 的生成必须原子提交。
+- Validation 扫描在事务外执行；快照读取只固定不可变输入，不得在长时间物理扫描期间持有控制库行锁。
+- Validation Complete 必须原子持久化普通 Rule Outcomes、全部唯一性 Evidence、Run 最终状态、selected Run 和 Intent 状态迁移。只有全部必需义务证据通过才允许 VALIDATING → READY_TO_PUBLISH。
+- Preparation 与最终 Pointer 提交必须分别重新核验 Candidate、selected Run/attempt、完整 obligation 集合及 Evidence。最终 Dataset Version ID 必须等于 Candidate ID。
+- 全链路锁顺序必须统一。建议涉及发布的事务按 Pointer → Write Intent → Candidate → Validation Run → Publication → Dataset Version 的顺序获取锁；不涉及 Pointer 的 Validation Start/Complete 从 Write Intent 开始并保持后续相同顺序。当前完成服务若先锁 Run 再锁 Intent，必须在实现阶段调整或证明不存在反向锁竞争，不能把死锁重试当作身份一致性的替代。
+- Candidate/Obligation/Evidence 是控制面证据，不等同于物理对象锁。物理输入不可变性仍由 Manifest 固定的物理对象版本、存储端不可变读取能力及扫描器校验共同保证；如果物理版本不可读取或无法验证，结果必须 INDETERMINATE。
+
 ### 3.4 NULL 与键字段类型
 
 - V1 稳定分页键的所有组成字段必须在 FieldDefinition 中声明 `nullable=false`；发布验证仍必须检查实际数据不存在 NULL。
@@ -216,6 +285,7 @@ LogicalObjectDefinition
 - Reader SPI 对比较语义的能力声明；
 - MockPhysicalReader 的确定性排序与分页测试；
 - Dataset Publication Control 的候选 Dataset Version 预分配、平台强制逐键验证义务、专用证据持久化，以及 Preparation/最终提交双重门禁；
+- Publication Control 新增 Candidate Identity、平台生成 Unique Key Obligation 和逐 attempt Evidence 的不可变身份模型，并补齐 Contract schemaVersion/digestProfile 的持久化绑定；
 - 分页 API 的 page token/cursor 和快照固定机制。
 
 实施必须分阶段，先完成纯契约与规划逻辑，再接入发布门禁，最后在隔离存储环境验证真实 Reader。不得把 Mock Reader 测试结果表述为 Doris 物理查询能力已验收。
@@ -229,6 +299,10 @@ LogicalObjectDefinition
 3. nullable 字段或 V1 不支持的逻辑类型不能成为稳定分页键。
 4. 多个物理成员合并后的重复键可被发布前验证发现。
 5. NULL 或重复键导致候选 Dataset Version 无法通过必需发布门禁。\n6. Rule Set 不能省略、降级或跳过任一 Contract 声明的必需 unique-key 验证义务；Preparation 和最终 Pointer 提交均拒绝缺失或不匹配的逐键证据。\n7. 候选 Dataset Version ID 在验证开始前已持久化固定，Validation Run 和专用证据均绑定同一候选 ID、完整 Contract Identity/Digest、Manifest 身份及成员集合摘要；最终 Dataset Version 必须复用该 ID。
+8. Candidate Identity、Unique Key Obligation、Validation Run/attempt 与 Evidence 之间存在不可歧义的数据库关联；不同 attempt 的 Evidence 不可混用，且每个 obligation 在单次 attempt 中恰有一条最终证据。
+9. Candidate Identity 和 Validation Run 持久化 Contract 的独立 schemaVersion、digestProfile、contractDigest；不得将输出 outputSchemaVersion 作为 Contract schemaVersion。
+10. Snapshot Loader 在单一一致性快照中核验 Candidate、Contract、Manifest、成员集合、obligation 集合和 Rule Set 摘要；物理扫描期间不持有长事务或控制库行锁。
+11. 没有必需 unique key 的 Contract 不得被误判为已具备稳定分页键保证；对应 Query Definition 必须在稳定分页绑定时拒绝无有效 key 的定义。
 6. 验证证据包含 Dataset Version、Manifest 身份、Contract Digest、keyId、comparisonProfile、验证规则和验证器版本；任何身份不匹配的证据均不能通过门禁。
 7. 验证超时、取消、资源不足、依赖不可用、扫描不完整或验证器崩溃产生 INDETERMINATE，且不能被解释为 PASSED。
 8. 同一验证输入的重试不会将旧 attempt 的部分扫描结果误认成完整通过。
