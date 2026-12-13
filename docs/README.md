@@ -86,6 +86,7 @@ Proposed 表示待评审批准，不代表已经冻结或实现。ADR 状态变�
 ### 专题评审记录（非权威，按需加载）
 - [ADR-0008 第 8 轮 MySQL Schema 与 Migration 准入设计](investigation/adr-0008-review-round-08.md)：Candidate / Obligation / Evidence 的增量 Schema、复合约束和迁移验收草案。
 - [ADR-0008 第 9 轮 MySQL 复合约束可实现性审查](investigation/adr-0008-review-round-09.md)：复合外键 NULL 语义、Contract Digest 绑定、CHECK 三值逻辑及 DDL 失败恢复边界。
+- [ADR-0008 第 10 轮 Migration 实施设计包](investigation/adr-0008-review-round-10.md)：逐表字段规格、复合键/FK、CHECK discriminator、候选 Migration 拆分、部署回滚边界及隔离 MySQL 验收矩阵。
 
 ### 工程开发权威文档
 
