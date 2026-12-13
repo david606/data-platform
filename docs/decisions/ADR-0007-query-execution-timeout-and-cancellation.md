@@ -195,7 +195,7 @@ Query Definition 已声明 `timeoutMillis`。查询执行预算已从 `QueryExec
 后续实现顺序建议：
 1. 补足 Query Definition MySQL 连接池繁忙场景的并发与等待边界验证；现有 CI 已验证 MySQL 集成环境中的 Repository 行为和 Hikari 配置装配，但尚未证明连接池耗尽时的请求级取消、驱动取消确认或连接回收。
 2. 已实现独立取消上下文、原因枚举、阶段边界和 Reader SPI 传递；后续补充更多执行链路取消测试。
-3. 单独评估 Servlet 异步请求生命周期信号，并在实际容器中验证客户端断开检测；未获得可靠证据前，保持同步 Controller，不把连接断开检测能力写成已支持。
+3. Servlet Async 生命周期已完成独立容器实验；当前 Tomcat 实验未证明客户端断开可在 Reader 执行期间及时到达。保持同步 Controller，不接入 `CLIENT_DISCONNECTED`；若未来更换容器、连接器或执行模型，再针对实际部署配置重新验证。
 4. 在 Doris POC Gate 明确允许的隔离环境中，开发并验证 Doris/JDBC Reader 的连接超时、语句超时、取消确认、取消未知时的连接隔离及资源回收。Gate 未通过前不得连接旧生产 Doris。
 5. 汇总真实驱动、服务端停止执行和连接处置证据，完成端到端预算与资源释放验收后，再评审本 ADR 的批准状态。
 
@@ -251,3 +251,19 @@ Query Definition 已声明 `timeoutMillis`。查询执行预算已从 `QueryExec
 - 当前结论不变：不得把同步响应写出阶段的 I/O 错误追溯解释为查询执行期间已收到断开信号；不将 `CLIENT_DISCONNECTED` 接入生产执行链路，不修改同步 Controller。
 
 后续实验应单独评估 Servlet Async 模式：在隔离测试中增加正常完成、服务端异步超时、客户端主动关闭和服务端响应写失败等对照场景，记录监听器事件类型、发生时序、线程及取消上下文传播。只有能够稳定区分客户端主动断开，并证明信号在 Reader 执行期间及时到达，才讨论生产异步适配；该实验不得顺带改变当前业务 API 契约。
+
+
+### 6.9 Servlet Async 生命周期真实容器对照实验（2026-12-13）
+
+- 实验提交：`92465badb8c4b97f24466f414f3237d89aa2933c`（`test(data-service): probe async servlet disconnect lifecycle`）；补充对照提交：`35014dba79cea2dd4f7c9b19818e4e6c46f75668`（`test(data-service): add async servlet lifecycle control cases`）；请求报文修正提交：`57cd5a3e5b5a05a5cae6f3bfe9c59c6da8d0b27b`（`fix(data-service): correct async servlet probe request framing`）。
+- 新增/扩展 `AsyncServletClientDisconnectIntegrationTest`，使用真实嵌入式 Tomcat 和 TCP Socket，覆盖异步请求正常完成、服务端异步超时、客户端主动断开，以及应用响应写出失败的对照。
+- GitHub Actions：[#640](https://github.com/david606/data-platform/actions/runs/49057131853)，Job `verify` 结果为 success。Data Service 测试共 137 项，全部通过；Maven Reactor `BUILD SUCCESS`。
+- 正常完成场景记录到 `onComplete`，没有观察到 `onError` 或 `onTimeout`。
+- 服务端异步超时场景记录到 `onTimeout`，随后记录 `onComplete`。这验证了本次实验配置下服务端异步超时的独立生命周期事件。
+- 客户端主动断开场景在响应写出前的观察窗口内，事件列表为空（`ASYNC_DISCONNECT_EVENTS_BEFORE_RESPONSE_WRITE=[]`）。服务端随后尝试写响应时，应用写出线程观察到 Tomcat `ClientAbortException`；之后容器回调记录 `onError: IOException`。因此，本次实验中的断开信号是在响应写出阶段才暴露，不是在异步业务工作执行期间及时到达。
+- 应用响应写失败对照通过包装响应对象注入写出异常，记录到应用层 `IOException`，随后异步请求正常完成并记录 `onComplete`，未观察到 `onError`。这表明本测试注入的应用层写失败与客户端断开场景的容器事件表现不同；但该对照是应用层故障注入，不等价于网络栈、代理或真实连接器产生的所有写失败形态。
+- 以上事件日志记录事件名、线程名和单调时钟时间值。它们可用于比较本次测试中的先后顺序，不构成跨线程时钟校准或所有容器实现的通用保证。
+- 证据边界：实验使用当前 CI 中的嵌入式 Tomcat 与指定测试代码，不代表其他 Servlet 容器、Tomcat 版本、连接器参数、代理拓扑或真实生产网络必然表现相同。没有把 AsyncListener 的 `onError` 当作客户端断开的专用事件；它只在响应写出阶段、且本次断开场景中观察到。
+- 本轮没有修改生产 Controller、API 契约或取消上下文，没有接入 `CLIENT_DISCONNECTED`，也没有证明 Reader/数据库驱动已停止或资源已回收。
+
+本轮结论：**在本次验证的 Tomcat Async 模式下，客户端断开没有在异步业务工作执行期间及时触发 AsyncListener 事件；只有后续响应写出时才观察到写异常及 `onError`。因此当前证据不足以支持把 AsyncListener 事件接入生产查询取消链路。保持同步 Controller，不启用客户端断开取消。** 如未来采用不同容器/连接器或明确改变执行模型，应在对应部署配置下重做实验，而不能直接沿用本次结论。
