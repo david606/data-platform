@@ -347,7 +347,7 @@ jobs:
           manifest_request="$(jq -n --arg manifestRef "$manifest_ref" --arg manifestDigest "$manifest_digest" --arg actorId "ci-smoke" '{manifestRef:$manifestRef,manifestDigest:$manifestDigest,actorId:$actorId}')"
           manifest_registration="$(curl -fsS -X POST "http://127.0.0.1:8083/internal/write-intents/$write_intent_id/manifest" \
             -H 'Content-Type: application/json' -d "$manifest_request")"
-          if [ "$(jq -r '.status' <<< "$manifest_registration")" != "REGISTERED" ]; then
+          if [ "$(jq -r '.status' <<< "$manifest_registration")" != "OUTPUT_REGISTERED" ]; then
             echo "Worker Output Manifest was not registered"
             exit 1
           fi
