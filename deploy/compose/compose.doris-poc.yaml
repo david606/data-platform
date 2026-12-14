@@ -1,0 +1,40 @@
+# 独立 Doris 本地 POC 环境。
+# 与平台默认 Compose 解耦；仅供 Mac/Docker Desktop 开发验证，不代表生产部署。
+name: data-platform-doris-poc
+
+services:
+  doris:
+    image: apache/doris:all-in-one-4.1.5
+    platform: linux/arm64
+    restart: unless-stopped
+    # 本机 Docker Desktop 当前约 8 GiB；限制 Doris 资源，避免挤占整个 Docker VM。
+    cpus: 4.0
+    mem_limit: 4g
+    environment:
+      TZ: UTC
+      # 小规模正确性 POC 使用受限堆配置；不用于容量或性能结论。
+      FE_HEAP: ${DORIS_FE_HEAP:-1024m}
+      BE_HEAP: ${DORIS_BE_HEAP:-512m}
+      BE_CONFIG_EXTRA: ${DORIS_BE_CONFIG_EXTRA:-mem_limit = 40%}
+    ports:
+      # 只绑定本机回环地址，不暴露到局域网。
+      - "127.0.0.1:9030:9030"
+      - "127.0.0.1:8030:8030"
+      - "127.0.0.1:8040:8040"
+    volumes:
+      # 保留 FE 元数据和 BE 数据；普通 compose down 不删除命名卷。
+      - doris-poc-fe-meta:/opt/apache-doris/fe/doris-meta
+      - doris-poc-be-storage:/opt/apache-doris/be/storage
+    networks:
+      - doris-poc
+
+volumes:
+  doris-poc-fe-meta:
+    name: data-platform-doris-poc-fe-meta
+  doris-poc-be-storage:
+    name: data-platform-doris-poc-be-storage
+
+networks:
+  doris-poc:
+    name: data-platform-doris-poc-network
+    driver: bridge

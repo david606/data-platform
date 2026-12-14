@@ -307,12 +307,12 @@ Gate 0 通过后，先执行最小只读兼容性核验，再创建 POC 专属�
 
 | 检查项 | 当前观察 | 结论 |
 |---|---|---|
-| 开发 Compose 基础设施 | `deploy/compose/compose.infrastructure.yaml` 仅定义 MySQL 与 Kafka；没有 Doris FE/BE 服务 | BLOCKED：不能把当前 Compose 当作 Doris POC 环境 |
-| 应用 Compose | `deploy/compose/compose.yaml` 定义 Nacos 与平台应用；没有 Doris 服务、专用 Doris 网络或 Doris 数据卷 | BLOCKED：没有隔离 Doris 生命周期与资源边界 |
+| 开发 Compose 基础设施 | 平台默认 `compose.infrastructure.yaml` 仍只定义 MySQL 与 Kafka；新增独立 `compose.doris-poc.yaml`，不改变默认平台栈 | PASS（配置存在）；尚未启动验证 |
+| Doris POC Compose | `deploy/compose/compose.doris-poc.yaml` 使用官方 `apache/doris:all-in-one-4.1.5`，固定 ARM64，单容器 FE+BE，独立网络/命名卷，端口仅绑定 `127.0.0.1` | PASS（静态配置）；运行态未验证 |
 | Data Service 连接配置 | `services/data-service/src/main/resources/application.yml` 只有 Data Service MySQL DataSource、Nacos 和 Platform Management HTTP 地址；`storage-profiles: []` 默认关闭物理存储适配器 | PASS（安全默认值）：当前部署不会因默认配置启用 Doris Reader；但没有 Doris 目标连接能力 |
 | Doris Reader/Writer | 当前调查记录确认尚无真实 Doris Reader、Writer 或 Verifier | BLOCKED：没有可执行适配器或真实读写验证 |
 | 专用目标身份 | 仓库没有已核验的 V2 POC 专用 Doris Database、账号及最小权限授权证据 | BLOCKED：不得借用旧系统 `doris_rw`、`doris_read_only` 或旧业务表 |
-| 隔离环境与部署形态 | 没有环境所有者确认、FE/BE 完整清单、精确 build、共享存算/存算分离形态和网络路径证据 | BLOCKED：不能确认目标版本兼容性与 FE→BE 路径 |
+| 本地环境资源 | 用户确认 Mac ARM64；物理内存 16 GiB；Docker Desktop 8 CPU、约 7.75 GiB 内存；根卷可用约 45 GiB | PASS（资源信息已提供）；容器尚未启动 |
 | Secret 注入 | 开发环境示例明确要求本地非生产凭据，不允许提交生产端点/凭据；当前尚无已批准的 Doris POC 凭据注入与权限证明 | BLOCKED：不能通过 Git、Compose 默认值或 CI 日志传递真实凭据 |
 | POC 数据与清理 | POC 规格已定义专属命名空间、合成数据、清理审批和审计要求；没有目标环境专属对象范围及清理授权证据 | BLOCKED：不得创建或清理任何 Doris 对象 |
 
@@ -343,3 +343,66 @@ Gate 0 仍为 BLOCKED 时，只允许继续静态设计、审查 POC 脚本和�
 Gate 0 全部证据经复核通过后，先进行批准范围内的只读兼容性核验；只有该核验通过并获得独立操作批准，才可创建 POC 专属 Database/Table、执行小样本 DDL/Stream Load 和 POC-01/02/04/05。并发、失败恢复、Pointer 切换、长查询、清理和资源测试仍按 POC 规格分阶段授权，不因 Gate 0 通过而自动获批。
 
 **本轮未改变 Gate 状态，未触碰任何 Doris 环境。**
+
+
+## 14. Mac 本地 Docker Doris POC 环境（2026-12-14）
+
+### 14.1 本机资源核验
+
+用户提供的本机只读信息：
+
+| 项目 | 实测值 | 判断 |
+|---|---:|---|
+| CPU 架构 | `arm64` | 与 Doris ARM64 镜像匹配 |
+| 物理内存 | 16 GiB | 可用于轻量本地 POC；不等同生产资源 |
+| Docker CPU | 8 | 足以运行单 FE + 单 BE 测试实例 |
+| Docker 内存 | 8,319,776,624 bytes（约 7.75 GiB） | 需要限制 Doris 容器资源，并避免同时启动过多其他容器 |
+| 根卷可用空间 | 约 45 GiB | 足以开始小规模 POC；需观察镜像与数据卷增长 |
+
+### 14.2 固定的本地部署方案
+
+新增独立配置：`deploy/compose/compose.doris-poc.yaml`。
+
+- 镜像：`apache/doris:all-in-one-4.1.5`；官方 Docker Hub 提供 `linux/arm64` 镜像。
+- 拓扑：单容器内运行 1 FE + 1 BE；仅用于功能与集成 POC。
+- 资源上限：4 CPU、4 GiB 容器内存；FE Heap 默认 1 GiB、BE Heap 默认 512 MiB，可通过本地环境变量覆盖。
+- 网络：独立 Docker bridge network，不加入平台默认网络。
+- 端口：9030（MySQL 协议）、8030（FE HTTP）、8040（BE HTTP），均只绑定宿主机回环地址。
+- 持久化：FE 元数据与 BE 数据分别使用独立命名卷；普通 `docker compose down` 不删除数据，明确执行 `down -v` 才会删除卷。
+- 镜像默认单副本、单节点，不具备生产高可用或副本容错能力。
+
+官方 all-in-one 镜像是 Doris 官方提供的 CI/开发测试夹具，支持 ARM64，并内置健康检查；其默认单副本与本地资源调优不代表生产部署。Docker Desktop 上 Stream Load 的 FE→BE 重定向不应从宿主机直接发起，后续写入验证应从同一 Docker 网络内的客户端执行。
+
+### 14.3 启动前提与命令
+
+在仓库根目录执行：
+
+```bash
+docker compose -f deploy/compose/compose.doris-poc.yaml config
+docker compose -f deploy/compose/compose.doris-poc.yaml up -d --wait
+docker compose -f deploy/compose/compose.doris-poc.yaml ps
+```
+
+首次启动会拉取 ARM64 镜像。启动后先检查容器健康状态和 Doris FE/BE 存活状态；未通过前不得创建 POC 数据库/表或执行 Stream Load。宿主机可通过 `127.0.0.1:9030` 进行只读连接核验；Stream Load 后续从容器网络内执行。
+
+停止但保留数据：
+
+```bash
+docker compose -f deploy/compose/compose.doris-poc.yaml down
+```
+
+仅在确认需要销毁本地 POC 数据时，才显式执行：
+
+```bash
+docker compose -f deploy/compose/compose.doris-poc.yaml down -v
+```
+
+### 14.4 当前状态
+
+- 本机 ARM64 与 Docker 资源信息已核验。
+- 独立 Doris Compose 配置已加入仓库；平台默认 Compose 与既有最小 POC 不受影响。
+- 尚未在用户 Mac 上拉取镜像、启动容器或核验 FE/BE 健康状态。
+- 尚未执行 Doris SQL、DDL、账号创建、Stream Load 或数据清理。
+- **Gate 0 仍为 BLOCKED（等待本机启动与健康核验）；不得把配置存在视为 Doris 已部署。**
+- 该本地单节点环境只用于 POC 功能正确性；不用于生产容量、HA、性能或容错结论。
+
