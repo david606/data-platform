@@ -80,10 +80,10 @@ jobs:
           # The official image loads /home/nacos/init.d/custom.properties as Spring configuration.
           nacos_token="$(openssl rand -base64 48 | tr -d '\n')"
           nacos_identity_value="$(openssl rand -hex 24)"
-          write_secret nacos_server_auth.properties "$(printf 'nacos.core.auth.plugin.nacos.token.secret.key=%s\nnacos.core.auth.server.identity.key=%s\nnacos.core.auth.server.identity.value=%s\n' "$nacos_token" "nacosServerIdentity" "$nacos_identity_value")"
+          write_secret nacos_server_auth.properties "$(printf 'nacos.plugin.auth.nacos.token.secret.key=%s\nnacos.core.auth.server.identity.key=%s\nnacos.core.auth.server.identity.value=%s\n' "$nacos_token" "nacosServerIdentity" "$nacos_identity_value")"
           chmod 444 "$secret_dir/nacos_server_auth.properties"
           test -s "$secret_dir/nacos_server_auth.properties"
-          grep -q '^nacos.core.auth.plugin.nacos.token.secret.key=.' "$secret_dir/nacos_server_auth.properties"
+          grep -q '^nacos.plugin.auth.nacos.token.secret.key=.' "$secret_dir/nacos_server_auth.properties"
           grep -q '^nacos.core.auth.server.identity.key=.' "$secret_dir/nacos_server_auth.properties"
           grep -q '^nacos.core.auth.server.identity.value=.' "$secret_dir/nacos_server_auth.properties"
           # File-backed Compose secrets preserve source-file permissions; application containers run as UID 10001.
