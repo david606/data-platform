@@ -4,7 +4,14 @@
 
 ## 当前阶段
 
-工程已进入骨架初始化阶段：Maven 多模块、九个应用启动入口、基础健康检查配置和开发 Compose 已提交。本地构建、九个服务进程健康检查、Docker/Compose 运行，以及 Wrapper CI 已完成。文档中的规划能力不代表生产能力已交付。
+工程骨架和首个端到端最小 POC 已通过 GitHub Actions 验证。当前 POC 覆盖：
+
+- MySQL 事务持久化、Kafka 跨服务消息、Nacos 2.5.1 服务发现。
+- Task Control → Worker Runtime 的任务请求与结果接受。
+- Worker 输出 → Manifest Registration → Validation → Publication → Published Pointer → Data Service 实际读取。
+- CI 启用 Nacos 认证，并验证未认证请求被拒绝、有效 Token 请求成功。
+
+POC 使用 CI 临时基础设施和 Mock Executor 生成的两条测试数据；不代表已接入真实业务数据源、Doris 或生产环境，也不代表完整数据平台能力已经交付。
 
 ## 架构方向
 

@@ -205,5 +205,19 @@ distributionSha256Sum=4ec3f26fb1a692473aea0235c300bd20f0f9fe741947c82c1234cefd76
 | 九服务健康检查 | 通过 | 九个服务 Actuator readiness 全部通过 |
 | 九服务 Nacos 注册与实例健康 | 通过 | CI 查询 Nacos 实例列表并确认每个服务存在健康实例 |
 | 优雅关闭与实例注销 | 通过 | 停止九个服务后，CI 确认每个服务的实例列表为空 |
-| Nacos 认证开启/错误凭据拒绝 | POC 已验证 | 独立兼容性 POC 已验证；本仓库 CI 默认关闭认证，未纳入认证自动化矩阵 |
+| Nacos 认证边界 | CI 已验证 | Build #734 启用认证；未认证请求返回 403，有效 Token 请求成功，管理员初始化/登录通过 |
 | 生产 Nacos 接入 | 未实施 | 需独立 Namespace、账号、权限和网络审批 |
+
+
+## 9. 08-04 端到端最小 POC 与 Nacos 认证验收
+
+本节只记录当前 CI 已实际验证的闭环，不代表生产部署或完整数据平台交付。
+
+- **提交**：`1deeecc7f8b3d6208ea924dff7b561dcd65dc193`（修正 Nacos 2.5.1 Secret 环境变量注入）。
+- **CI**：[Build #734](https://github.com/david606/data-platform/actions/runs/49198138005)，结论 `success`。
+- **环境**：CI 临时 Compose 环境，MySQL、Kafka、Nacos 2.5.1 与平台应用；CI 显式开启 Nacos 认证，JWT Token、节点身份值和管理员密码均为临时生成值。
+- **认证验收**：管理员初始化/登录成功；未认证请求返回 403；携带有效 Token 的请求成功；服务注册、健康实例检查和优雅注销通过。
+- **执行闭环**：Task Control Outbox → Kafka → Worker Runtime → Worker Outbox → Kafka → Task Control Accepted Result；随后创建 Write Intent、注册 Worker Output Manifest、完成物理输出校验、提交 Publication 并验证 Published Pointer；Data Service 成功读取 Worker 实际输出的两条 CI 测试数据。
+- **明确边界**：Worker 使用 CI Mock Executor；未接入真实 POS/外卖等业务数据源、Doris 或生产基础设施；不据此宣称生产 Secret 管理、生产认证授权或完整数据平台已交付。
+
+本轮更新 README 与本记录，不新增文档；后续优先推进最小 POC 的真实组件适配与验收，不扩展无关功能。
