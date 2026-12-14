@@ -27,6 +27,8 @@ jobs:
       WORKER_RUNTIME_DB_PASSWORD: ci-worker-runtime-db-password
       PLATFORM_MANAGEMENT_DB_PASSWORD: ci-platform-management-db-password
       DATA_SERVICE_DB_PASSWORD: ci-data-service-db-password
+      # 验证 Nacos 真实客户端认证；仅使用每次 CI 临时生成的管理员凭据。
+      NACOS_AUTH_ENABLE: "true"
       KAFKA_CLUSTER_ID: 5L6g3nShT-eMCtK--X86sw
       # Single-broker CI values only; production topic topology remains environment-specific.
       TASK_EXECUTION_REQUEST_TOPIC_PARTITIONS: 3
@@ -69,8 +71,11 @@ jobs:
           write_secret worker_runtime_db_password "$WORKER_RUNTIME_DB_PASSWORD"
           write_secret platform_management_db_password "$PLATFORM_MANAGEMENT_DB_PASSWORD"
           write_secret data_service_db_password "$DATA_SERVICE_DB_PASSWORD"
-          write_secret nacos_username "ci_nacos"
-          write_secret nacos_password "ci-nacos-password"
+          nacos_admin_password="$(openssl rand -hex 32)"
+          echo "::add-mask::$nacos_admin_password"
+          echo "NACOS_ADMIN_PASSWORD=$nacos_admin_password" >> "$GITHUB_ENV"
+          write_secret nacos_username "nacos"
+          write_secret nacos_password "$nacos_admin_password"
           # Nacos v2.5.1 does not document *_FILE variants for server auth parameters.
           # The official image loads /home/nacos/init.d/custom.properties as Spring configuration.
           nacos_token="$(openssl rand -base64 48 | tr -d '\n')"
@@ -181,7 +186,48 @@ jobs:
           exit 1
       - name: Verify reactor
         run: ./mvnw -B -ntp clean verify
-      - name: Start Nacos and all services
+      - name: Start Nacos and verify authentication boundary
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker compose up -d nacos
+
+          ready=false
+          for attempt in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:8848/nacos/v1/console/health/readiness >/dev/null; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ready" != true ]; then
+            echo "Nacos did not become ready with authentication enabled"
+            docker compose logs nacos --no-color || true
+            exit 1
+          fi
+
+          # 首次启动时初始化管理员；重复执行时先尝试现有凭据登录，保持脚本幂等。
+          NACOS_ACCESS_TOKEN_FILE="$RUNNER_TEMP/nacos-access-token" \
+            bash deploy/compose/initialize-local-nacos-auth.sh
+          nacos_access_token="$(cat "$RUNNER_TEMP/nacos-access-token")"
+          test -n "$nacos_access_token"
+          echo "::add-mask::$nacos_access_token"
+          echo "NACOS_ACCESS_TOKEN=$nacos_access_token" >> "$GITHUB_ENV"
+
+          # 未携带 Token 的客户端请求必须被拒绝，携带有效 Token 的请求必须成功。
+          unauthenticated_status="$(curl -sS -o "$RUNNER_TEMP/nacos-unauthorized.json" \
+            -w '%{http_code}' \
+            "http://127.0.0.1:8848/nacos/v1/ns/instance/list?serviceName=ci-auth-boundary")"
+          if [ "$unauthenticated_status" != "403" ]; then
+            echo "Expected unauthenticated Nacos request to return HTTP 403; got $unauthenticated_status"
+            cat "$RUNNER_TEMP/nacos-unauthorized.json"
+            exit 1
+          fi
+          curl -fsS "http://127.0.0.1:8848/nacos/v1/ns/instance/list?serviceName=ci-auth-boundary&accessToken=$nacos_access_token" \
+            | jq -e '(.hosts // []) | length == 0' >/dev/null
+          echo "Nacos authentication boundary passed: unauthenticated request rejected; authenticated request accepted"
+
+      - name: Start all services
         env:
           # Enable real local-file adapters only for disposable Compose services, not Maven tests.
           PLATFORM_MANIFEST_REGISTRATION_ENABLED: "true"
@@ -220,7 +266,7 @@ jobs:
 
             registered=false
             for attempt in $(seq 1 90); do
-              registry="$(curl -fsS "http://127.0.0.1:8848/nacos/v1/ns/instance/list?serviceName=${service}&groupName=DEFAULT_GROUP")"
+              registry="$(curl -fsS "http://127.0.0.1:8848/nacos/v1/ns/instance/list?serviceName=${service}&groupName=DEFAULT_GROUP&accessToken=${NACOS_ACCESS_TOKEN}")"
               if jq -e '[.hosts[]? | select(.healthy == true)] | length > 0' <<< "$registry" >/dev/null; then
                 registered=true
                 break
@@ -421,7 +467,7 @@ jobs:
           for service in "${services[@]}"; do
             deregistered=false
             for attempt in $(seq 1 30); do
-              registry="$(curl -fsS "http://127.0.0.1:8848/nacos/v1/ns/instance/list?serviceName=${service}&groupName=DEFAULT_GROUP")"
+              registry="$(curl -fsS "http://127.0.0.1:8848/nacos/v1/ns/instance/list?serviceName=${service}&groupName=DEFAULT_GROUP&accessToken=${NACOS_ACCESS_TOKEN}")"
               if jq -e '(.hosts // []) | length == 0' <<< "$registry" >/dev/null; then
                 deregistered=true
                 break
