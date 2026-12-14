@@ -76,16 +76,17 @@ jobs:
           echo "NACOS_ADMIN_PASSWORD=$nacos_admin_password" >> "$GITHUB_ENV"
           write_secret nacos_username "nacos"
           write_secret nacos_password "$nacos_admin_password"
-          # Nacos v2.5.1 does not document *_FILE variants for server auth parameters.
-          # The official image loads /home/nacos/init.d/custom.properties as Spring configuration.
+          # Nacos 2.5.1 官方 Docker 启动脚本要求通过环境变量提供 JWT 与节点身份密钥。
+          # env_file 只从 CI 临时 Secret 文件注入，不把密钥写入仓库或公开配置。
           nacos_token="$(openssl rand -base64 48 | tr -d '\n')"
           nacos_identity_value="$(openssl rand -hex 24)"
-          write_secret nacos-server-auth.properties "$(printf 'nacos.core.auth.plugin.nacos.token.secret.key=%s\nnacos.core.auth.server.identity.key=%s\nnacos.core.auth.server.identity.value=%s\n' "$nacos_token" "nacosServerIdentity" "$nacos_identity_value")"
-          chmod 444 "$secret_dir/nacos-server-auth.properties"
-          test -s "$secret_dir/nacos-server-auth.properties"
-          grep -q '^nacos.core.auth.plugin.nacos.token.secret.key=.' "$secret_dir/nacos-server-auth.properties"
-          grep -q '^nacos.core.auth.server.identity.key=.' "$secret_dir/nacos-server-auth.properties"
-          grep -q '^nacos.core.auth.server.identity.value=.' "$secret_dir/nacos-server-auth.properties"
+          write_secret nacos-server.env "$(printf 'NACOS_AUTH_TOKEN=%s\nNACOS_AUTH_IDENTITY_KEY=%s\nNACOS_AUTH_IDENTITY_VALUE=%s\n' "$nacos_token" "nacosServerIdentity" "$nacos_identity_value")"
+          test -s "$secret_dir/nacos-server.env"
+          grep -q '^NACOS_AUTH_TOKEN=.' "$secret_dir/nacos-server.env"
+          grep -q '^NACOS_AUTH_IDENTITY_KEY=.' "$secret_dir/nacos-server.env"
+          grep -q '^NACOS_AUTH_IDENTITY_VALUE=.' "$secret_dir/nacos-server.env"
+          decoded_token_bytes="$(printf '%s' "$nacos_token" | base64 --decode | wc -c | tr -d '[:space:]')"
+          test "$decoded_token_bytes" -ge 32
           # File-backed Compose secrets preserve source-file permissions; application containers run as UID 10001.
           # Keep the host directory private while making only mounted application credentials readable in-container.
           chmod 444 "$secret_dir/ingestion_db_password" "$secret_dir/task_control_db_password" \

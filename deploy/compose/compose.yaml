@@ -34,10 +34,11 @@ services:
       NACOS_AUTH_ENABLE: ${NACOS_AUTH_ENABLE:-false}
     ports:
       - "127.0.0.1:8848:8848"
+    env_file:
+      # Nacos 2.5.1 官方镜像通过环境变量读取 JWT 与节点身份密钥；文件仅保存在本机 Secret 目录。
+      - ./secrets/nacos-server.env
     volumes:
       - nacos-data:/home/nacos/data
-      # Nacos 官方镜像支持从 init.d/custom.properties 加载高优先级 Spring 配置。
-      - ./secrets/nacos-server-auth.properties:/home/nacos/init.d/custom.properties:ro
     # Nacos may take over a minute to finish standalone startup. Do not start
     # application clients merely because the container process has started.
     healthcheck:
