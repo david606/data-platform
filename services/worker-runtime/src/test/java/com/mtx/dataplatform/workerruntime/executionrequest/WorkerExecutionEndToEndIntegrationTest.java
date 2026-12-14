@@ -128,7 +128,9 @@ class WorkerExecutionEndToEndIntegrationTest {
         assertThat(row.get("broker_partition")).isNotNull();
         assertThat(row.get("broker_offset")).isNotNull();
 
-        JsonNode published = awaitPublishedResult(taskId);
+        JsonNode published = awaitPublishedResult(
+                ((Number) row.get("broker_partition")).intValue(),
+                ((Number) row.get("broker_offset")).longValue());
         assertThat(published.path("eventType").asText()).isEqualTo("task.execution.succeeded");
         assertThat(published.path("eventId").asText()).isEqualTo(row.get("result_event_id"));
         assertThat(published.path("payload").path("taskId").asText()).isEqualTo(taskId);
@@ -177,24 +179,35 @@ class WorkerExecutionEndToEndIntegrationTest {
         return jdbc.queryForObject(sql, Integer.class, value);
     }
 
-    private JsonNode awaitPublishedResult(String expectedTaskId) throws Exception {
+    /**
+     * 按 Outbox 已确认的分区和位点读取本次成功事件。
+     * 结果主题是共享的，earliest 上存在无法解析的历史记录；从主题开头扫描会在读到本次记录之前失败。
+     */
+    private JsonNode awaitPublishedResult(int partition, long offset) throws Exception {
         Properties properties = new Properties();
         properties.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
         properties.put(ConsumerConfig.GROUP_ID_CONFIG, "worker-runtime-e2e-" + UUID.randomUUID());
-        properties.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
         properties.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, "false");
+        TopicPartition topicPartition = new TopicPartition(RESULT_TOPIC, partition);
         try (KafkaConsumer<String, byte[]> consumer = new KafkaConsumer<>(
                 properties, new StringDeserializer(), new ByteArrayDeserializer())) {
-            consumer.subscribe(List.of(RESULT_TOPIC));
+            consumer.assign(List.of(topicPartition));
+            consumer.seek(topicPartition, offset);
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
             while (System.nanoTime() < deadline) {
                 for (var message : consumer.poll(Duration.ofMillis(250))) {
-                    JsonNode json = objectMapper.readTree(message.value());
-                    if (expectedTaskId.equals(json.path("payload").path("taskId").asText())) return json;
+                    if (message.partition() != partition || message.offset() != offset) {
+                        throw new AssertionError("Kafka record partition " + message.partition()
+                                + " offset " + message.offset()
+                                + " does not match Outbox partition " + partition
+                                + " offset " + offset);
+                    }
+                    return objectMapper.readTree(message.value());
                 }
             }
         }
-        throw new AssertionError("Published result event was not readable from Kafka for task " + expectedTaskId);
+        throw new AssertionError("Published result event was not readable from Kafka at partition "
+                + partition + " offset " + offset);
     }
 
     private void awaitIngressCommitted(org.apache.kafka.clients.producer.RecordMetadata metadata)
