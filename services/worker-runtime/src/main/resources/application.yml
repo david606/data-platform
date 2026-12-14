@@ -83,3 +83,7 @@ worker-runtime:
     lease-duration: ${WORKER_RUNTIME_RUNNER_LEASE_DURATION:}
     heartbeat-interval: ${WORKER_RUNTIME_RUNNER_HEARTBEAT_INTERVAL:}
     shutdown-timeout: ${WORKER_RUNTIME_RUNNER_SHUTDOWN_TIMEOUT:30s}
+platform:
+  doris:
+    # 默认关闭。地址只放在对应 Profile，避免未激活 local 时连到 Alienware。
+    enabled: false

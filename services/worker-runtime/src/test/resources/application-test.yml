@@ -10,6 +10,10 @@ spring:
     nacos:
       discovery:
         enabled: false
+platform:
+  doris:
+    # 测试进程固定关闭 Doris，避免本机 local 环境变量把测试带到 Alienware。
+    enabled: false
 worker-runtime:
   executor:
     mock:

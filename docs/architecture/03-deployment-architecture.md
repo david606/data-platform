@@ -207,7 +207,7 @@ docker compose --env-file deploy/compose/.env \
 ## 6. 配置与密钥管理
 
 - 镜像中不得写入环境专属地址、密码、Token 或证书私钥。
-- 配置按 `local`、`test`、`production` 等环境注入；环境差异不得通过分叉代码实现。
+- 配置只按 `local`、`dev`、`test`、`prod` 四种 Spring Profile 注入；环境差异不得通过分叉代码实现。Alienware 上的 Doris 属于 local 基础设施，不单独建 Profile。`data_platform_poc` 是数据库名，不是运行环境。
 - Nacos Discovery 的 `server-addr`、Namespace、用户名和密码通过环境变量或环境配置注入；服务实例注册到指定 Namespace。
 - 开发/集成测试使用独立 Nacos 2.5.1；未来生产接入现有 Nacos Server 时，必须使用独立 Namespace、账号和最小权限，不得复用 OIS 的业务 Namespace 或凭据。
 - 敏感配置通过 Secret、受控环境变量或密钥管理系统注入；不得提交真实密钥到 Git。

@@ -1,4 +1,4 @@
-# 仅用于本地端到端 POC 与 CI 的物理文件读取配置；生产环境不得激活此 Profile。
+# local 环境的文件读取配置。Docker 与局域网基础设施都属于 local，不单独建 Profile。
 platform:
   data-service:
     local-file-reader-enabled: true
