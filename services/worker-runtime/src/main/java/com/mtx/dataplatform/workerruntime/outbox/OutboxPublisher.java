@@ -1,5 +1,8 @@
 package com.mtx.dataplatform.workerruntime.outbox;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.clients.producer.RecordMetadata;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -24,9 +27,11 @@ import java.util.concurrent.TimeUnit;
 public class OutboxPublisher {
     private static final String SUCCEEDED_TOPIC = "dp.task.execution-succeeded.v1";
     private static final String FAILED_TOPIC = "dp.task.execution-failed.v1";
+    private static final String CONTENT_TYPE = "application/json";
 
     private final OutboxStore store;
     private final KafkaTemplate<String, byte[]> kafka;
+    private final ObjectMapper objectMapper;
     private final boolean enabled;
     private final Duration leaseDuration;
     private final Duration sendTimeout;
@@ -39,12 +44,14 @@ public class OutboxPublisher {
      * </pre>
      */
     public OutboxPublisher(OutboxStore store, KafkaTemplate<String, byte[]> kafka,
+            ObjectMapper objectMapper,
             @Value("${worker-runtime.outbox.publisher.enabled:true}") boolean enabled,
             @Value("${worker-runtime.outbox.publisher.lease-duration:30s}") Duration leaseDuration,
             @Value("${worker-runtime.outbox.publisher.send-timeout:10s}") Duration sendTimeout,
             @Value("${worker-runtime.outbox.publisher.batch-size:20}") int batchSize) {
         this.store = store;
         this.kafka = kafka;
+        this.objectMapper = objectMapper;
         this.enabled = enabled;
         this.leaseDuration = leaseDuration;
         this.sendTimeout = sendTimeout;
@@ -70,14 +77,59 @@ public class OutboxPublisher {
                     case "task.execution.failed" -> FAILED_TOPIC;
                     default -> throw new IllegalArgumentException("UNSUPPORTED_OUTBOX_EVENT_TYPE");
                 };
-                RecordMetadata metadata = kafka.send(topic, claim.taskId(),
-                        claim.eventPayload().getBytes(StandardCharsets.UTF_8))
+                byte[] value = claim.eventPayload().getBytes(StandardCharsets.UTF_8);
+                ProducerRecord<String, byte[]> record = new ProducerRecord<>(topic, claim.taskId(), value);
+                addStandardHeaders(record, claim);
+                RecordMetadata metadata = kafka.send(record)
                         .get(sendTimeout.toMillis(), TimeUnit.MILLISECONDS).getRecordMetadata();
                 store.markSent(claim, metadata.partition(), metadata.offset());
             } catch (Exception exception) {
                 store.markRetry(claim, safeErrorCode(exception));
             }
         }
+    }
+
+    /**
+     * 写入已持久化事件的标准 Header。
+     * schemaVersion 和 correlationId 没有独立 Outbox 列，只存在于已生成的 JSON 中；此处只读取，不重新序列化。
+     */
+    private void addStandardHeaders(ProducerRecord<String, byte[]> record, OutboxStore.Claim claim)
+            throws Exception {
+        requireText(claim.eventId(), "OUTBOX_EVENT_ID_MISSING");
+        requireText(claim.eventType(), "OUTBOX_EVENT_TYPE_MISSING");
+        JsonNode envelope = objectMapper.readTree(claim.eventPayload());
+        String schemaVersion = schemaVersionText(envelope.get("schemaVersion"));
+        JsonNode correlationId = envelope.get("correlationId");
+        if (correlationId == null || !correlationId.isTextual()) {
+            throw new IllegalArgumentException("OUTBOX_CORRELATION_ID_MISSING");
+        }
+        requireText(correlationId.asText(), "OUTBOX_CORRELATION_ID_MISSING");
+        record.headers()
+                .add("eventId", claim.eventId().getBytes(StandardCharsets.UTF_8))
+                .add("eventType", claim.eventType().getBytes(StandardCharsets.UTF_8))
+                .add("schemaVersion", schemaVersion.getBytes(StandardCharsets.UTF_8))
+                .add("correlationId", correlationId.asText().getBytes(StandardCharsets.UTF_8))
+                .add("content-type", CONTENT_TYPE.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static String schemaVersionText(JsonNode schemaVersion) {
+        if (schemaVersion == null || schemaVersion.isNull()) {
+            throw new IllegalArgumentException("OUTBOX_SCHEMA_VERSION_MISSING");
+        }
+        if (schemaVersion.isIntegralNumber()) {
+            return schemaVersion.bigIntegerValue().toString();
+        }
+        if (schemaVersion.isTextual()) {
+            return requireText(schemaVersion.asText(), "OUTBOX_SCHEMA_VERSION_MISSING");
+        }
+        throw new IllegalArgumentException("OUTBOX_SCHEMA_VERSION_INVALID");
+    }
+
+    private static String requireText(String value, String errorCode) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException(errorCode);
+        }
+        return value;
     }
 
     /**
