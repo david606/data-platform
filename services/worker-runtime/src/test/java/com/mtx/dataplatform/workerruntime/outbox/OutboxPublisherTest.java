@@ -103,6 +103,127 @@ class OutboxPublisherTest {
         verify(store, never()).markSent(any(), anyInt(), anyLong());
     }
 
+    @Test
+    void doesNotPublishWhenSchemaVersionIsMissing() {
+        assertHeaderRejected(payloadWithout("schemaVersion"));
+    }
+
+    @Test
+    void doesNotPublishWhenSchemaVersionIsNull() {
+        assertHeaderRejected(payload("schemaVersion", "null", "\"" + CORRELATION_ID + "\""));
+    }
+
+    @Test
+    void doesNotPublishWhenSchemaVersionIsString() {
+        assertHeaderRejected(payload("schemaVersion", "\"1\"", "\"" + CORRELATION_ID + "\""));
+    }
+
+    @Test
+    void doesNotPublishWhenSchemaVersionIsDecimal() {
+        assertHeaderRejected(payload("schemaVersion", "1.5", "\"" + CORRELATION_ID + "\""));
+    }
+
+    @Test
+    void doesNotPublishWhenSchemaVersionIsBoolean() {
+        assertHeaderRejected(payload("schemaVersion", "true", "\"" + CORRELATION_ID + "\""));
+    }
+
+    @Test
+    void doesNotPublishWhenSchemaVersionIsObject() {
+        assertHeaderRejected(payload("schemaVersion", "{}", "\"" + CORRELATION_ID + "\""));
+    }
+
+    @Test
+    void doesNotPublishWhenSchemaVersionIsArray() {
+        assertHeaderRejected(payload("schemaVersion", "[]", "\"" + CORRELATION_ID + "\""));
+    }
+
+    @Test
+    void doesNotPublishWhenCorrelationIdIsNull() {
+        assertHeaderRejected(payload("correlationId", "null", "1"));
+    }
+
+    @Test
+    void doesNotPublishWhenCorrelationIdIsNumber() {
+        assertHeaderRejected(payload("correlationId", "1", "1"));
+    }
+
+    @Test
+    void doesNotPublishWhenCorrelationIdIsBoolean() {
+        assertHeaderRejected(payload("correlationId", "true", "1"));
+    }
+
+    @Test
+    void doesNotPublishWhenCorrelationIdIsBlank() {
+        assertHeaderRejected(payload("correlationId", "\" \"", "1"));
+    }
+
+    @Test
+    void doesNotPublishWhenPayloadIsInvalidJson() {
+        assertRejected("not-json", "JSONPARSEEXCEPTION");
+    }
+
+    @Test
+    void marksRetryWhenKafkaSendFails() {
+        OutboxStore store = mock(OutboxStore.class);
+        KafkaTemplate<String, byte[]> kafka = mock(KafkaTemplate.class);
+        OutboxStore.Claim claim = new OutboxStore.Claim(
+                9L, EVENT_ID, EVENT_TYPE, TASK_ID, PAYLOAD, "token-9");
+        when(store.claimNext(any())).thenReturn(claim, (OutboxStore.Claim) null);
+        CompletableFuture<SendResult<String, byte[]>> failed = new CompletableFuture<>();
+        failed.completeExceptionally(new RuntimeException("send failed"));
+        when(kafka.send(any(ProducerRecord.class))).thenReturn(failed);
+
+        publisher(store, kafka).publishPending();
+
+        verify(kafka).send(any(ProducerRecord.class));
+        verify(store).markRetry(claim, "RUNTIMEEXCEPTION");
+        verify(store, never()).markSent(any(), anyInt(), anyLong());
+    }
+
+    private static void assertHeaderRejected(String payload) {
+        assertRejected(payload, "ILLEGALARGUMENTEXCEPTION");
+    }
+
+    private static void assertRejected(String payload, String errorCode) {
+        OutboxStore store = mock(OutboxStore.class);
+        KafkaTemplate<String, byte[]> kafka = mock(KafkaTemplate.class);
+        OutboxStore.Claim claim = new OutboxStore.Claim(
+                8L, EVENT_ID, EVENT_TYPE, TASK_ID, payload, "token-2");
+        when(store.claimNext(any())).thenReturn(claim, (OutboxStore.Claim) null);
+
+        publisher(store, kafka).publishPending();
+
+        verify(kafka, never()).send(any(ProducerRecord.class));
+        verify(store).markRetry(claim, errorCode);
+        verify(store, never()).markSent(any(), anyInt(), anyLong());
+    }
+
+    private static String payloadWithout(String omittedField) {
+        String schemaVersion = "schemaVersion".equals(omittedField) ? "" : "\"schemaVersion\":1,";
+        String correlationId = "correlationId".equals(omittedField)
+                ? "" : "\"correlationId\":\"" + CORRELATION_ID + "\",";
+        return "{"
+                + "\"eventId\":\"" + EVENT_ID + "\","
+                + "\"eventType\":\"" + EVENT_TYPE + "\","
+                + schemaVersion
+                + correlationId
+                + "\"payload\":{\"taskId\":\"" + TASK_ID + "\"}"
+                + "}";
+    }
+
+    private static String payload(String variedField, String variedJson, String otherJson) {
+        String schemaVersion = "schemaVersion".equals(variedField) ? variedJson : otherJson;
+        String correlationId = "correlationId".equals(variedField) ? variedJson : otherJson;
+        return "{"
+                + "\"eventId\":\"" + EVENT_ID + "\","
+                + "\"eventType\":\"" + EVENT_TYPE + "\","
+                + "\"schemaVersion\":" + schemaVersion + ","
+                + "\"correlationId\":" + correlationId + ","
+                + "\"payload\":{\"taskId\":\"" + TASK_ID + "\"}"
+                + "}";
+    }
+
     private static OutboxPublisher publisher(OutboxStore store, KafkaTemplate<String, byte[]> kafka) {
         return new OutboxPublisher(store, kafka, new ObjectMapper(), true,
                 Duration.ofSeconds(30), Duration.ofSeconds(5), 20);

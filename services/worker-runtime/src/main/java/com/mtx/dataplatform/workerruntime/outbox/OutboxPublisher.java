@@ -1,5 +1,6 @@
 package com.mtx.dataplatform.workerruntime.outbox;
 
+import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.kafka.clients.producer.ProducerRecord;
@@ -116,13 +117,16 @@ public class OutboxPublisher {
         if (schemaVersion == null || schemaVersion.isNull()) {
             throw new IllegalArgumentException("OUTBOX_SCHEMA_VERSION_MISSING");
         }
-        if (schemaVersion.isIntegralNumber()) {
-            return schemaVersion.bigIntegerValue().toString();
+        if (!schemaVersion.isNumber()) {
+            throw new IllegalArgumentException("OUTBOX_SCHEMA_VERSION_INVALID");
         }
-        if (schemaVersion.isTextual()) {
-            return requireText(schemaVersion.asText(), "OUTBOX_SCHEMA_VERSION_MISSING");
+        JsonParser.NumberType numberType = schemaVersion.numberType();
+        if (numberType != JsonParser.NumberType.INT
+                && numberType != JsonParser.NumberType.LONG
+                && numberType != JsonParser.NumberType.BIG_INTEGER) {
+            throw new IllegalArgumentException("OUTBOX_SCHEMA_VERSION_INVALID");
         }
-        throw new IllegalArgumentException("OUTBOX_SCHEMA_VERSION_INVALID");
+        return schemaVersion.bigIntegerValue().toString();
     }
 
     private static String requireText(String value, String errorCode) {
