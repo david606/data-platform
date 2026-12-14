@@ -71,6 +71,16 @@ jobs:
           write_secret data_service_db_password "$DATA_SERVICE_DB_PASSWORD"
           write_secret nacos_username "ci_nacos"
           write_secret nacos_password "ci-nacos-password"
+          # Nacos v2.5.1 does not document *_FILE variants for server auth parameters.
+          # The official image loads /home/nacos/init.d/custom.properties as Spring configuration.
+          nacos_token="$(openssl rand -base64 48 | tr -d '\n')"
+          nacos_identity_value="$(openssl rand -hex 24)"
+          write_secret nacos_server_auth.properties "$(printf 'nacos.core.auth.plugin.nacos.token.secret.key=%s\nnacos.core.auth.server.identity.key=%s\nnacos.core.auth.server.identity.value=%s\n' "$nacos_token" "nacosServerIdentity" "$nacos_identity_value")"
+          chmod 444 "$secret_dir/nacos_server_auth.properties"
+          test -s "$secret_dir/nacos_server_auth.properties"
+          grep -q '^nacos.core.auth.plugin.nacos.token.secret.key=.' "$secret_dir/nacos_server_auth.properties"
+          grep -q '^nacos.core.auth.server.identity.key=.' "$secret_dir/nacos_server_auth.properties"
+          grep -q '^nacos.core.auth.server.identity.value=.' "$secret_dir/nacos_server_auth.properties"
           # File-backed Compose secrets preserve source-file permissions; application containers run as UID 10001.
           # Keep the host directory private while making only mounted application credentials readable in-container.
           chmod 444 "$secret_dir/ingestion_db_password" "$secret_dir/task_control_db_password" \
