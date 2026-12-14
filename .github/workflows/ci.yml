@@ -51,6 +51,26 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
+      - name: Create temporary Compose secret files
+        shell: bash
+        run: |
+          set -euo pipefail
+          secret_dir=deploy/compose/secrets
+          install -d -m 700 "$secret_dir"
+          write_secret() {
+            local name="$1" value="$2"
+            test -n "$value" || { echo "Required CI secret source is empty: $name" >&2; exit 1; }
+            printf '%s' "$value" > "$secret_dir/$name"
+            chmod 600 "$secret_dir/$name"
+          }
+          write_secret mysql_root_password "$MYSQL_ROOT_PASSWORD"
+          write_secret ingestion_db_password "$INGESTION_DB_PASSWORD"
+          write_secret task_control_db_password "$TASK_CONTROL_DB_PASSWORD"
+          write_secret worker_runtime_db_password "$WORKER_RUNTIME_DB_PASSWORD"
+          write_secret platform_management_db_password "$PLATFORM_MANAGEMENT_DB_PASSWORD"
+          write_secret data_service_db_password "$DATA_SERVICE_DB_PASSWORD"
+          write_secret nacos_username "ci_nacos"
+          write_secret nacos_password "ci-nacos-password"
       - name: Validate combined Compose configuration
         run: docker compose config --quiet
       - name: Start MySQL
@@ -403,4 +423,6 @@ jobs:
         run: docker compose logs --no-color
       - name: Stop Compose environment
         if: always()
-        run: docker compose down
+        run: |
+          docker compose down
+          rm -rf deploy/compose/secrets

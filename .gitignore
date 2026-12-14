@@ -43,3 +43,6 @@ Thumbs.db
 
 # Local Worker Runtime output (normally mounted as a Docker named volume)
 data/worker-output/
+
+# Local Compose secret files (generated locally; never commit)
+deploy/compose/secrets/
