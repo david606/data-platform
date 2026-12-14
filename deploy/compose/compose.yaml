@@ -79,6 +79,12 @@ services:
         condition: service_healthy
     environment:
       <<: *app-environment
+      PLATFORM_MANAGEMENT_DB_URL: "jdbc:mysql://mysql:3306/platform_management_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8"
+      PLATFORM_MANAGEMENT_DB_USERNAME: platform_management_app
+      TASK_CONTROL_BASE_URL: http://task-control:8087
+      PLATFORM_MANIFEST_REGISTRATION_ENABLED: ${PLATFORM_MANIFEST_REGISTRATION_ENABLED:-false}
+      PLATFORM_POC_BOOTSTRAP_ENABLED: ${PLATFORM_POC_BOOTSTRAP_ENABLED:-false}
+      PLATFORM_MANIFEST_ROOT: /var/lib/data-platform/worker-output
     secrets:
       - source: nacos_username
         target: spring.cloud.nacos.discovery.username
@@ -86,12 +92,6 @@ services:
         target: spring.cloud.nacos.discovery.password
       - source: platform_management_db_password
         target: spring.datasource.password
-      PLATFORM_MANAGEMENT_DB_URL: "jdbc:mysql://mysql:3306/platform_management_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8"
-      PLATFORM_MANAGEMENT_DB_USERNAME: platform_management_app
-      TASK_CONTROL_BASE_URL: http://task-control:8087
-      PLATFORM_MANIFEST_REGISTRATION_ENABLED: ${PLATFORM_MANIFEST_REGISTRATION_ENABLED:-false}
-      PLATFORM_POC_BOOTSTRAP_ENABLED: ${PLATFORM_POC_BOOTSTRAP_ENABLED:-false}
-      PLATFORM_MANIFEST_ROOT: /var/lib/data-platform/worker-output
     volumes:
       - worker-output-data:/var/lib/data-platform/worker-output
     ports: ["127.0.0.1:8083:8083"]
@@ -108,13 +108,6 @@ services:
         condition: service_healthy
     environment:
       <<: *app-environment
-    secrets:
-      - source: nacos_username
-        target: spring.cloud.nacos.discovery.username
-      - source: nacos_password
-        target: spring.cloud.nacos.discovery.password
-      - source: ingestion_db_password
-        target: spring.datasource.password
       INGESTION_DB_URL: "jdbc:mysql://mysql:3306/ingestion_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8"
       INGESTION_DB_USERNAME: ingestion_app
     ports: ["127.0.0.1:8084:8084"]
@@ -149,13 +142,6 @@ services:
         condition: service_completed_successfully
     environment:
       <<: *app-environment
-    secrets:
-      - source: nacos_username
-        target: spring.cloud.nacos.discovery.username
-      - source: nacos_password
-        target: spring.cloud.nacos.discovery.password
-      - source: task_control_db_password
-        target: spring.datasource.password
       TASK_CONTROL_DB_URL: "jdbc:mysql://mysql:3306/task_control_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8"
       TASK_CONTROL_DB_USERNAME: task_control_app
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
@@ -175,13 +161,6 @@ services:
         condition: service_healthy
     environment:
       <<: *app-environment
-    secrets:
-      - source: nacos_username
-        target: spring.cloud.nacos.discovery.username
-      - source: nacos_password
-        target: spring.cloud.nacos.discovery.password
-      - source: worker_runtime_db_password
-        target: spring.datasource.password
       WORKER_RUNTIME_DB_URL: "jdbc:mysql://mysql:3306/worker_runtime_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8"
       WORKER_RUNTIME_DB_USERNAME: worker_runtime_app
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
@@ -193,6 +172,27 @@ services:
       WORKER_RUNTIME_MOCK_EXECUTOR_MODE: ${WORKER_RUNTIME_MOCK_EXECUTOR_MODE:-SUCCEEDED}
       WORKER_RUNTIME_MOCK_EXECUTOR_OUTPUT: ${WORKER_RUNTIME_MOCK_EXECUTOR_OUTPUT:-mock-executor-output}
       WORKER_OUTPUT_ROOT: /var/lib/data-platform/worker-output
+    secrets:
+      - source: nacos_username
+        target: spring.cloud.nacos.discovery.username
+      - source: nacos_password
+        target: spring.cloud.nacos.discovery.password
+      - source: ingestion_db_password
+        target: spring.datasource.password
+    secrets:
+      - source: nacos_username
+        target: spring.cloud.nacos.discovery.username
+      - source: nacos_password
+        target: spring.cloud.nacos.discovery.password
+      - source: task_control_db_password
+        target: spring.datasource.password
+    secrets:
+      - source: nacos_username
+        target: spring.cloud.nacos.discovery.username
+      - source: nacos_password
+        target: spring.cloud.nacos.discovery.password
+      - source: worker_runtime_db_password
+        target: spring.datasource.password
     volumes:
       - worker-output-data:/var/lib/data-platform/worker-output
     ports: ["127.0.0.1:8088:8088"]
@@ -209,6 +209,12 @@ services:
         condition: service_healthy
     environment:
       <<: *app-environment
+      DATA_SERVICE_DB_URL: "jdbc:mysql://mysql:3306/data_service_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8"
+      DATA_SERVICE_DB_USERNAME: data_service_app
+      # 容器内必须通过 Compose 服务名访问控制面，不能使用指向自身容器的 127.0.0.1。
+      PLATFORM_MANAGEMENT_BASE_URL: http://platform-management:8083
+      SPRING_PROFILES_ACTIVE: ${DATA_SERVICE_SPRING_PROFILES_ACTIVE:-default}
+      PLATFORM_POC_BOOTSTRAP_ENABLED: ${PLATFORM_POC_BOOTSTRAP_ENABLED:-false}
     secrets:
       - source: nacos_username
         target: spring.cloud.nacos.discovery.username
@@ -216,12 +222,6 @@ services:
         target: spring.cloud.nacos.discovery.password
       - source: data_service_db_password
         target: spring.datasource.password
-      DATA_SERVICE_DB_URL: "jdbc:mysql://mysql:3306/data_service_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8"
-      DATA_SERVICE_DB_USERNAME: data_service_app
-      # 容器内必须通过 Compose 服务名访问控制面，不能使用指向自身容器的 127.0.0.1。
-      PLATFORM_MANAGEMENT_BASE_URL: http://platform-management:8083
-      SPRING_PROFILES_ACTIVE: ${DATA_SERVICE_SPRING_PROFILES_ACTIVE:-default}
-      PLATFORM_POC_BOOTSTRAP_ENABLED: ${PLATFORM_POC_BOOTSTRAP_ENABLED:-false}
     volumes:
       - worker-output-data:/var/lib/data-platform/worker-output:ro
     ports: ["127.0.0.1:8089:8089"]
