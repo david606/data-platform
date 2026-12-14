@@ -110,6 +110,13 @@ services:
       <<: *app-environment
       INGESTION_DB_URL: "jdbc:mysql://mysql:3306/ingestion_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8"
       INGESTION_DB_USERNAME: ingestion_app
+    secrets:
+      - source: nacos_username
+        target: spring.cloud.nacos.discovery.username
+      - source: nacos_password
+        target: spring.cloud.nacos.discovery.password
+      - source: ingestion_db_password
+        target: spring.datasource.password
     ports: ["127.0.0.1:8084:8084"]
   pipeline:
     <<: *app-defaults
@@ -145,6 +152,13 @@ services:
       TASK_CONTROL_DB_URL: "jdbc:mysql://mysql:3306/task_control_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8"
       TASK_CONTROL_DB_USERNAME: task_control_app
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    secrets:
+      - source: nacos_username
+        target: spring.cloud.nacos.discovery.username
+      - source: nacos_password
+        target: spring.cloud.nacos.discovery.password
+      - source: task_control_db_password
+        target: spring.datasource.password
     ports: ["127.0.0.1:8087:8087"]
   worker-runtime:
     <<: *app-defaults
@@ -172,20 +186,6 @@ services:
       WORKER_RUNTIME_MOCK_EXECUTOR_MODE: ${WORKER_RUNTIME_MOCK_EXECUTOR_MODE:-SUCCEEDED}
       WORKER_RUNTIME_MOCK_EXECUTOR_OUTPUT: ${WORKER_RUNTIME_MOCK_EXECUTOR_OUTPUT:-mock-executor-output}
       WORKER_OUTPUT_ROOT: /var/lib/data-platform/worker-output
-    secrets:
-      - source: nacos_username
-        target: spring.cloud.nacos.discovery.username
-      - source: nacos_password
-        target: spring.cloud.nacos.discovery.password
-      - source: ingestion_db_password
-        target: spring.datasource.password
-    secrets:
-      - source: nacos_username
-        target: spring.cloud.nacos.discovery.username
-      - source: nacos_password
-        target: spring.cloud.nacos.discovery.password
-      - source: task_control_db_password
-        target: spring.datasource.password
     secrets:
       - source: nacos_username
         target: spring.cloud.nacos.discovery.username

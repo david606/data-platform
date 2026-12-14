@@ -25,7 +25,7 @@ services:
     healthcheck:
       test:
         - CMD-SHELL
-        - 'mysqladmin ping -h 127.0.0.1 -uroot -p"$${MYSQL_ROOT_PASSWORD}"'
+        - 'MYSQL_PWD="$(cat /run/secrets/mysql_root_password)" mysqladmin ping -h 127.0.0.1 -uroot'
       interval: 10s
       timeout: 5s
       retries: 12

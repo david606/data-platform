@@ -424,5 +424,5 @@ jobs:
       - name: Stop Compose environment
         if: always()
         run: |
-          docker compose down
+          docker compose down || true
           rm -rf deploy/compose/secrets
