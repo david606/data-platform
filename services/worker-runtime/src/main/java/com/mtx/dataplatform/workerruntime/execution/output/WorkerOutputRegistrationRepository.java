@@ -37,6 +37,7 @@ public class WorkerOutputRegistrationRepository {
 
     private static final int DEADLOCK_ATTEMPTS = 3;
     private static final int MYSQL_DEADLOCK = 1213;
+    private static final int MAX_IDENTITY_LENGTH = 128;
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate registrationTransactions;
@@ -190,11 +191,12 @@ public class WorkerOutputRegistrationRepository {
             long fencingToken,
             long claimGeneration
     ) {
-        if (taskId == null || taskId.isBlank()) {
-            throw new IllegalArgumentException("taskId must not be blank");
+        // 与 LocalWorkerOutputWriter 的命名空间一致：1～128 个字符。超长在打开登记事务前拒绝。
+        if (taskId == null || taskId.isBlank() || taskId.length() > MAX_IDENTITY_LENGTH) {
+            throw new IllegalArgumentException("taskId must be 1 to 128 characters");
         }
-        if (attemptId == null || attemptId.isBlank()) {
-            throw new IllegalArgumentException("attemptId must not be blank");
+        if (attemptId == null || attemptId.isBlank() || attemptId.length() > MAX_IDENTITY_LENGTH) {
+            throw new IllegalArgumentException("attemptId must be 1 to 128 characters");
         }
         if (fencingToken < 1) {
             throw new IllegalArgumentException("fencingToken must be positive");

@@ -6,8 +6,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.CannotAcquireLockException;
-import org.springframework.dao.DataAccessException;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -184,15 +182,56 @@ class WorkerOutputRegistrationRepositoryIntegrationTest {
     }
 
     @Test
-    void databaseExceptionsStayDatabaseExceptions() {
-        String taskId = "a".repeat(65);
-        taskIds.add(taskId);
+    void identityColumnsAreAsciiVarchar128() {
+        List<ColumnLimit> columns = jdbc.query("""
+                SELECT COLUMN_NAME, CHARACTER_MAXIMUM_LENGTH, IS_NULLABLE,
+                       CHARACTER_SET_NAME, COLLATION_NAME
+                FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE()
+                  AND TABLE_NAME = 'worker_output_registration'
+                  AND COLUMN_NAME IN ('task_id', 'attempt_id')
+                ORDER BY COLUMN_NAME
+                """, (rs, rowNum) -> new ColumnLimit(
+                        rs.getString("COLUMN_NAME"),
+                        rs.getInt("CHARACTER_MAXIMUM_LENGTH"),
+                        rs.getString("IS_NULLABLE"),
+                        rs.getString("CHARACTER_SET_NAME"),
+                        rs.getString("COLLATION_NAME")));
 
-        assertThatThrownBy(() -> registrations.register(taskId, "attempt-1", 7, 1, "payload"))
-                .isInstanceOf(DataAccessException.class)
-                .isNotInstanceOf(DuplicateKeyException.class)
-                .isNotInstanceOf(WorkerOutputRegistrationRepository.ImmutableOutputConflictException.class);
+        assertThat(columns).containsExactly(
+                new ColumnLimit("attempt_id", 128, "NO", "ascii", "ascii_bin"),
+                new ColumnLimit("task_id", 128, "NO", "ascii", "ascii_bin"));
+    }
+
+    @Test
+    void registersTaskIdAndAttemptIdAt128Characters() {
+        String taskId = "t".repeat(128);
+        String attemptId = "a".repeat(128);
+        taskIds.add(taskId);
+        taskIds.add("task-128");
+
+        var byTask = registrations.register(taskId, "attempt-1", 7, 1, "task-boundary");
+        var byAttempt = registrations.register("task-128", attemptId, 7, 1, "attempt-boundary");
+
+        assertThat(byTask.firstInsert()).isTrue();
+        assertThat(byAttempt.firstInsert()).isTrue();
+        assertThat(storedDigest(taskId, "attempt-1", 7, 1)).isEqualTo(byTask.contentSha256());
+        assertThat(storedDigest("task-128", attemptId, 7, 1)).isEqualTo(byAttempt.contentSha256());
+    }
+
+    @Test
+    void rejectsIdentityLongerThan128CharactersBeforeWriting() {
+        String taskId = "t".repeat(129);
+        String attemptId = "a".repeat(129);
+        taskIds.add(taskId);
+        taskIds.add("task-129");
+
+        assertThatThrownBy(() -> registrations.register(taskId, "attempt-1", 7, 1, "too-long-task"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> registrations.register("task-129", attemptId, 7, 1, "too-long-attempt"))
+                .isInstanceOf(IllegalArgumentException.class);
         assertThat(rowCount(taskId)).isZero();
+        assertThat(rowCount("task-129")).isZero();
     }
 
     @Test
@@ -690,6 +729,15 @@ class WorkerOutputRegistrationRepositoryIntegrationTest {
                 throw exception.getCause();
             }
         }
+    }
+
+    private record ColumnLimit(
+            String name,
+            int maximumLength,
+            String nullable,
+            String characterSet,
+            String collation
+    ) {
     }
 
     private static String sha256(String content) {

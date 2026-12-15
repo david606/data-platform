@@ -163,7 +163,25 @@ class WorkerOutputRegistrationRepositoryTest {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> repository.register("task-1", "attempt-1", 7, 1, null))
                 .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> repository.register("a".repeat(129), "attempt-1", 7, 1, "x"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> repository.register("task-1", "b".repeat(129), 7, 1, "x"))
+                .isInstanceOf(IllegalArgumentException.class);
         verify(jdbc, never()).update(anyString(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void acceptsIdentityAtTheWriterLengthLimit() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        when(jdbc.update(anyString(), any(), any(), anyLong(), anyLong(), anyString(), anyLong())).thenReturn(1);
+        WorkerOutputRegistrationRepository repository = repository(jdbc);
+        String taskId = "t".repeat(128);
+        String attemptId = "a".repeat(128);
+
+        assertThat(repository.register(taskId, "attempt-1", 7, 1, "payload").firstInsert()).isTrue();
+        assertThat(repository.register("task-1", attemptId, 7, 1, "payload").firstInsert()).isTrue();
+        verify(jdbc).update(anyString(), eq(taskId), eq("attempt-1"), eq(7L), eq(1L), anyString(), eq(7L));
+        verify(jdbc).update(anyString(), eq("task-1"), eq(attemptId), eq(7L), eq(1L), anyString(), eq(7L));
     }
 
     private static JdbcTemplate conflictJdbc(String storedDigest, long storedSize) {
