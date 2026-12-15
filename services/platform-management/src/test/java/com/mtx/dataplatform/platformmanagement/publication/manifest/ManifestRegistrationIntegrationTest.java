@@ -348,6 +348,76 @@ class ManifestRegistrationIntegrationTest {
     }
 
     @Test
+    void persists128CharacterTaskIdIntoRegistrationCorrelationId() {
+        String longDatasetId = "m128-" + UUID.randomUUID().toString().replace("-", "");
+        String taskId = "t".repeat(128);
+        String attemptId = "attempt-t128";
+        String longManifestRef = "manifest://worker/output/" + longDatasetId;
+        WriteIntentService.CreateWriteIntentCommand longCommand = new WriteIntentService.CreateWriteIntentCommand(
+                longDatasetId, taskId, attemptId, 1,
+                "e-" + longDatasetId, "manifest-integration-test", "k-" + longDatasetId,
+                "orders-pipeline", "pipeline-v1", "manifest://input/" + longDatasetId,
+                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "orders-contract", "contract-v1", "orders-schema-v1", "c".repeat(64),
+                "manifest-integration-test"
+        );
+        when(taskControlClient.findAccepted(taskId, attemptId, 1L, longCommand.eventId()))
+                .thenReturn(Optional.of(new AcceptedExecutionResult(
+                        taskId, attemptId, 1L, longCommand.eventId(), "SUCCEEDED",
+                        longManifestRef, WORKER_DIGEST, null, null,
+                        LocalDateTime.of(2026, 12, 10, 10, 0))));
+        String longIntentId = null;
+        try {
+            longIntentId = writeIntentService.create(longCommand).writeIntentId();
+            String longBody = manifestBodyFor(longCommand, "manifest-t128", "orders-v1");
+            when(physicalLocatorValidator.isAllowedForAttempt(
+                    org.mockito.ArgumentMatchers.anyString(),
+                    org.mockito.ArgumentMatchers.eq(taskId),
+                    org.mockito.ArgumentMatchers.eq(attemptId),
+                    org.mockito.ArgumentMatchers.eq(1L),
+                    org.mockito.ArgumentMatchers.isNull()
+            )).thenReturn(true);
+            when(manifestResolver.resolve(longManifestRef)).thenReturn(
+                    new ResolvedOutputManifest(longBody.getBytes(StandardCharsets.UTF_8), "generation-17")
+            );
+
+            ManifestRegistrationService.ManifestRegistrationResult registered = registrationService.register(
+                    new ManifestRegistrationService.RegisterManifestCommand(
+                            longIntentId, longManifestRef, sha256(longBody), "manifest-integration-test"
+                    )
+            );
+
+            assertThat(registered.status()).isEqualTo("OUTPUT_REGISTERED");
+            assertThat(registered.memberCount()).isEqualTo(1);
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT task_id FROM dataset_write_intent WHERE write_intent_id = ? AND attempt_id = ?
+                    """, String.class, longIntentId, attemptId)).isEqualTo(taskId);
+            String correlationId = jdbcTemplate.queryForObject("""
+                    SELECT correlation_id FROM dataset_publication_state_transition
+                    WHERE aggregate_type = 'WRITE_INTENT' AND aggregate_id = ?
+                      AND reason_code = 'OUTPUT_MANIFEST_REGISTERED'
+                    """, String.class, longIntentId);
+            assertThat(correlationId).isEqualTo(taskId).hasSize(128);
+        } finally {
+            if (longIntentId != null) {
+                jdbcTemplate.update("""
+                        DELETE FROM dataset_publication_state_transition
+                        WHERE aggregate_type = 'WRITE_INTENT' AND aggregate_id = ?
+                        """, longIntentId);
+                jdbcTemplate.update("""
+                        DELETE FROM dataset_manifest_object
+                        WHERE manifest_id IN (
+                            SELECT manifest_id FROM dataset_output_manifest WHERE write_intent_id = ?
+                        )
+                        """, longIntentId);
+                jdbcTemplate.update("DELETE FROM dataset_output_manifest WHERE write_intent_id = ?", longIntentId);
+                jdbcTemplate.update("DELETE FROM dataset_published_pointer WHERE dataset_id = ?", longDatasetId);
+                jdbcTemplate.update("DELETE FROM dataset_write_intent WHERE write_intent_id = ?", longIntentId);
+            }
+        }
+    }
+
+    @Test
     void shouldRejectWorkerReferenceDifferentFromIntentSnapshotBeforeStorageRead() {
         assertThatThrownBy(() -> registrationService.register(
                 new ManifestRegistrationService.RegisterManifestCommand(
@@ -381,6 +451,20 @@ class ManifestRegistrationIntegrationTest {
                 null,
                 LocalDateTime.of(2026, 12, 10, 10, 0)
         );
+    }
+
+    private String manifestBodyFor(
+            WriteIntentService.CreateWriteIntentCommand command,
+            String manifestId,
+            String physicalObjectVersion
+    ) {
+        WriteIntentService.CreateWriteIntentCommand original = intentCommand;
+        intentCommand = command;
+        try {
+            return manifestBody(manifestId, physicalObjectVersion);
+        } finally {
+            intentCommand = original;
+        }
     }
 
     private String manifestBody(String manifestId, String physicalObjectVersion) {

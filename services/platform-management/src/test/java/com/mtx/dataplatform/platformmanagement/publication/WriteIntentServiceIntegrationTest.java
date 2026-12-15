@@ -261,7 +261,6 @@ class WriteIntentServiceIntegrationTest {
      * <pre>
      * 核验 Write Intent 身份列已放宽到 128，且唯一索引列序未变。
      * attemptId 可以经现有创建流程写入并读回。
-     * taskId 仍会被抄入状态迁移 correlation_id，该列保持 VARCHAR(64)，这里不用 128 字符的 taskId 绕过它。
      * </pre>
      */
     @Test
@@ -333,6 +332,39 @@ class WriteIntentServiceIntegrationTest {
                 SELECT COUNT(*) FROM dataset_write_intent
                 WHERE dataset_id = ? AND task_id = ? AND attempt_id = ?
                 """, Integer.class, command.datasetId(), taskId, attemptId)).isEqualTo(1);
+    }
+
+    @Test
+    void persists128CharacterTaskIdIntoTransitionCorrelationId() {
+        String taskId = "t".repeat(128);
+        String attemptId = "attempt-t128";
+        WriteIntentService.CreateWriteIntentCommand longTask = new WriteIntentService.CreateWriteIntentCommand(
+                command.datasetId(), taskId, attemptId, command.fencingToken(),
+                "evt-" + datasetId, command.callerScope(), "idem-t128",
+                command.pipelineId(), command.pipelineVersion(), command.inputManifestRef(),
+                command.inputManifestDigest(), command.contractId(), command.contractVersion(),
+                command.outputSchemaVersion(), command.contractDigest(), command.actorId());
+        when(taskControlClient.findAccepted(taskId, attemptId, longTask.fencingToken(), longTask.eventId()))
+                .thenReturn(Optional.of(new AcceptedExecutionResult(
+                        taskId, attemptId, longTask.fencingToken(), longTask.eventId(),
+                        "SUCCEEDED", "manifest://worker/output/task-128", RESULT_DIGEST,
+                        null, null, LocalDateTime.of(2026, 12, 9, 12, 0))));
+
+        WriteIntentService.WriteIntentResult created = writeIntentService.create(longTask);
+
+        assertThat(created.taskId()).isEqualTo(taskId);
+        assertThat(created.attemptId()).isEqualTo(attemptId);
+        assertThat(jdbcTemplate.queryForMap("""
+                SELECT task_id, attempt_id FROM dataset_write_intent WHERE write_intent_id = ?
+                """, created.writeIntentId())).containsExactly(
+                Map.entry("task_id", taskId),
+                Map.entry("attempt_id", attemptId));
+        String correlationId = jdbcTemplate.queryForObject("""
+                SELECT correlation_id FROM dataset_publication_state_transition
+                WHERE aggregate_type = 'WRITE_INTENT' AND aggregate_id = ?
+                  AND reason_code = 'WRITE_INTENT_CREATED'
+                """, String.class, created.writeIntentId());
+        assertThat(correlationId).isEqualTo(taskId).hasSize(128);
     }
 
     private record IdentityColumn(

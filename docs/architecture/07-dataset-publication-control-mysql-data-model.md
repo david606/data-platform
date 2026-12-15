@@ -343,7 +343,7 @@ Validation Run 的执行状态可以从 RUNNING 单向转为 COMPLETED；完成�
 | to_state | VARCHAR(32) ASCII | NOT NULL | — | 新状态/指针变化类型 |
 | reason_code | VARCHAR(128) ASCII | NULL | — | 稳定原因码 |
 | actor_id | VARCHAR(64) ASCII | NOT NULL | IDX | 操作者/服务身份 |
-| correlation_id | VARCHAR(64) ASCII | NULL | — | 跨服务关联 ID |
+| correlation_id | VARCHAR(128) ASCII | NULL | — | 跨服务关联 ID |
 | command_id | VARCHAR(64) ASCII | NULL | — | 幂等命令/Publication ID |
 | details_ref | VARCHAR(512) ASCII | NULL | — | 受控诊断/审计详情引用 |
 | occurred_at | DATETIME(6) | NOT NULL | IDX | 服务端发生时间 |
