@@ -257,6 +257,89 @@ class WriteIntentServiceIntegrationTest {
         return digest;
     }
 
+    /**
+     * <pre>
+     * 核验 Write Intent 身份列已放宽到 128，且唯一索引列序未变。
+     * attemptId 可以经现有创建流程写入并读回。
+     * taskId 仍会被抄入状态迁移 correlation_id，该列保持 VARCHAR(64)，这里不用 128 字符的 taskId 绕过它。
+     * </pre>
+     */
+    @Test
+    void persists128CharacterAttemptIdentityAndKeepsTheUniqueKey() {
+        List<IdentityColumn> columns = jdbcTemplate.query("""
+                SELECT COLUMN_NAME, CHARACTER_MAXIMUM_LENGTH, IS_NULLABLE,
+                       CHARACTER_SET_NAME, COLLATION_NAME
+                FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE()
+                  AND TABLE_NAME = 'dataset_write_intent'
+                  AND COLUMN_NAME IN ('task_id', 'attempt_id')
+                ORDER BY COLUMN_NAME
+                """, (rs, rowNum) -> new IdentityColumn(
+                rs.getString("COLUMN_NAME"),
+                rs.getInt("CHARACTER_MAXIMUM_LENGTH"),
+                rs.getString("IS_NULLABLE"),
+                rs.getString("CHARACTER_SET_NAME"),
+                rs.getString("COLLATION_NAME")));
+        assertThat(columns).containsExactly(
+                new IdentityColumn("attempt_id", 128, "NO", "ascii", "ascii_bin"),
+                new IdentityColumn("task_id", 128, "NO", "ascii", "ascii_bin"));
+        assertThat(jdbcTemplate.queryForList("""
+                SELECT COLUMN_NAME
+                FROM information_schema.STATISTICS
+                WHERE TABLE_SCHEMA = DATABASE()
+                  AND TABLE_NAME = 'dataset_write_intent'
+                  AND INDEX_NAME = 'uq_intent_dataset_task_attempt'
+                ORDER BY SEQ_IN_INDEX
+                """, String.class)).containsExactly("dataset_id", "task_id", "attempt_id");
+
+        String taskId = "task-128";
+        String attemptId = "a".repeat(128);
+        WriteIntentService.CreateWriteIntentCommand longIdentity = new WriteIntentService.CreateWriteIntentCommand(
+                command.datasetId(), taskId, attemptId, command.fencingToken(),
+                "event-long-identity", command.callerScope(), "intent-key-long",
+                command.pipelineId(), command.pipelineVersion(), command.inputManifestRef(),
+                command.inputManifestDigest(), command.contractId(), command.contractVersion(),
+                command.outputSchemaVersion(), command.contractDigest(), command.actorId());
+        when(taskControlClient.findAccepted(taskId, attemptId, longIdentity.fencingToken(), longIdentity.eventId()))
+                .thenReturn(Optional.of(new AcceptedExecutionResult(
+                        taskId, attemptId, longIdentity.fencingToken(), longIdentity.eventId(),
+                        "SUCCEEDED", "manifest://worker/output/" + taskId, RESULT_DIGEST,
+                        null, null, LocalDateTime.of(2026, 12, 9, 12, 0))));
+
+        WriteIntentService.WriteIntentResult created = writeIntentService.create(longIdentity);
+
+        assertThat(created.taskId()).isEqualTo(taskId);
+        assertThat(created.attemptId()).isEqualTo(attemptId);
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT task_id FROM dataset_write_intent
+                WHERE write_intent_id = ? AND attempt_id = ?
+                """, String.class, created.writeIntentId(), attemptId)).isEqualTo(taskId);
+
+        WriteIntentService.CreateWriteIntentCommand duplicateIdentity = new WriteIntentService.CreateWriteIntentCommand(
+                longIdentity.datasetId(), taskId, attemptId, longIdentity.fencingToken(),
+                "event-long-identity-2", longIdentity.callerScope(), "intent-key-long-2",
+                longIdentity.pipelineId(), longIdentity.pipelineVersion(), longIdentity.inputManifestRef(),
+                longIdentity.inputManifestDigest(), longIdentity.contractId(), longIdentity.contractVersion(),
+                longIdentity.outputSchemaVersion(), longIdentity.contractDigest(), longIdentity.actorId());
+        when(taskControlClient.findAccepted(
+                taskId, attemptId, duplicateIdentity.fencingToken(), duplicateIdentity.eventId()
+        )).thenReturn(Optional.of(new AcceptedExecutionResult(
+                taskId, attemptId, duplicateIdentity.fencingToken(), duplicateIdentity.eventId(),
+                "SUCCEEDED", "manifest://worker/output/" + taskId, RESULT_DIGEST,
+                null, null, LocalDateTime.of(2026, 12, 9, 12, 0))));
+        assertThatThrownBy(() -> writeIntentService.create(duplicateIdentity))
+                .isInstanceOf(WriteIntentService.ExecutionIdentityConflictException.class);
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM dataset_write_intent
+                WHERE dataset_id = ? AND task_id = ? AND attempt_id = ?
+                """, Integer.class, command.datasetId(), taskId, attemptId)).isEqualTo(1);
+    }
+
+    private record IdentityColumn(
+            String name, int maximumLength, String nullable, String characterSet, String collation
+    ) {
+    }
+
     @Test
     void shouldRejectUnknownOrMismatchedContractBeforeCallingTaskControl() {
         var invalid = new WriteIntentService.CreateWriteIntentCommand(

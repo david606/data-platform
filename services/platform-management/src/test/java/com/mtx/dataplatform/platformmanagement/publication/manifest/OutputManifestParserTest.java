@@ -145,6 +145,52 @@ class OutputManifestParserTest {
     }
 
     @Test
+    void acceptsTaskAndAttemptIdentitiesThrough128Characters() {
+        assertThat(parseIdentity("t".repeat(64), "attempt-1").taskId()).hasSize(64);
+        assertThat(parseIdentity("t".repeat(128), "attempt-1").taskId()).hasSize(128);
+        assertThat(parseIdentity("task-1", "a".repeat(64)).attemptId()).hasSize(64);
+        assertThat(parseIdentity("task-1", "a".repeat(128)).attemptId()).hasSize(128);
+    }
+
+    @Test
+    void rejectsTaskAndAttemptIdentitiesBeyond128CharactersOrOtherwiseIllegal() {
+        assertThatThrownBy(() -> parseIdentity("t".repeat(129), "attempt-1"))
+                .isInstanceOf(OutputManifestParser.OutputManifestParseException.class)
+                .hasMessageContaining("taskId exceeds maximum length");
+        assertThatThrownBy(() -> parseIdentity("task-1", "a".repeat(129)))
+                .isInstanceOf(OutputManifestParser.OutputManifestParseException.class)
+                .hasMessageContaining("attemptId exceeds maximum length");
+        assertThatThrownBy(() -> parseReplacing("\"taskId\": \"task-1\"", "\"taskId\": \"\""))
+                .isInstanceOf(OutputManifestParser.OutputManifestParseException.class)
+                .hasMessageContaining("taskId must not be blank");
+        assertThatThrownBy(() -> parseReplacing("\"attemptId\": \"attempt-1\"", "\"attemptId\": \" \""))
+                .isInstanceOf(OutputManifestParser.OutputManifestParseException.class)
+                .hasMessageContaining("attemptId must not be blank");
+        assertThatThrownBy(() -> parseReplacing("\"taskId\": \"task-1\"", "\"taskId\": \"任务\""))
+                .isInstanceOf(OutputManifestParser.OutputManifestParseException.class)
+                .hasMessageContaining("taskId must contain ASCII");
+    }
+
+    private OutputManifest parseReplacing(String target, String replacement) {
+        return parser.parse(
+                VALID_MANIFEST.replace(target, replacement).getBytes(StandardCharsets.UTF_8),
+                new OutputManifestParser.ExpectedIdentity("task-1", "attempt-1", 7)
+        );
+    }
+
+    private OutputManifest parseIdentity(String taskId, String attemptId) {
+        String manifest = VALID_MANIFEST
+                .replace("\"taskId\": \"task-1\"", "\"taskId\": \"" + taskId + "\"")
+                .replace("\"attemptId\": \"attempt-1\"", "\"attemptId\": \"" + attemptId + "\"")
+                .replace("teststore://task-1/attempt-1/7/orders",
+                        "teststore://" + taskId + "/" + attemptId + "/7/orders");
+        return parser.parse(
+                manifest.getBytes(StandardCharsets.UTF_8),
+                new OutputManifestParser.ExpectedIdentity(taskId, attemptId, 7)
+        );
+    }
+
+    @Test
     void shouldRejectUnsupportedManifestVersion() {
         String unsupportedVersion = VALID_MANIFEST.replace(
                 "\"manifestVersion\": \"1\"", "\"manifestVersion\": \"3\""

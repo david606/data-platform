@@ -86,8 +86,9 @@ public final class OutputManifestParser {
                 && !SUPPORTED_MANIFEST_VERSION.equals(manifestVersion)) {
             throw invalid("Unsupported manifestVersion: " + manifestVersion);
         }
-        String taskId = requiredText(root, "taskId", 64);
-        String attemptId = requiredText(root, "attemptId", 64);
+        // 与 Worker 登记和 Doris 物理身份对齐。只放宽这两个字段，摘要和其他 Manifest 字段仍用原上限。
+        String taskId = requiredText(root, "taskId", 128);
+        String attemptId = requiredText(root, "attemptId", 128);
         long fencingToken = requiredNonNegativeLong(root, "fencingToken", false);
         Long claimGeneration = optionalPositiveLong(root, "claimGeneration");
 
