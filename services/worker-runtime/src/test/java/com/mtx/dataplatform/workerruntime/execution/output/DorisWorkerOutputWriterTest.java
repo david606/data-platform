@@ -4,8 +4,10 @@ import com.mtx.dataplatform.workerruntime.execution.WorkerOutputWriter;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -27,6 +29,14 @@ class DorisWorkerOutputWriterTest {
                 claim_generation,
                 output_content
             ) VALUES (?, ?, ?, ?, ?)
+            """;
+    private static final String SELECT_SQL = """
+            SELECT output_content
+            FROM data_platform_poc.poc_events
+            WHERE task_id = ?
+              AND attempt_id = ?
+              AND fencing_token = ?
+              AND claim_generation = ?
             """;
 
     @Test
@@ -210,6 +220,67 @@ class DorisWorkerOutputWriterTest {
                 .doesNotContain("jdbc:", "192.168.0.198", "root", "@");
         assertThat(otherGeneration.physicalLocator()).isNotEqualTo(first.physicalLocator());
         assertThat(writer).isNotInstanceOf(WorkerOutputWriter.class);
+    }
+
+    @Test
+    void readsRawContentByAllFourIdentityFields() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        String content = "{\"b\": 2, \"a\": 1, \"note\": \"中文\"}";
+        when(jdbc.query(eq(SELECT_SQL), anyRowMapper(), eq("task-1"), eq("attempt-1"), eq(7L), eq(1L)))
+                .thenReturn(List.of(content));
+        DorisWorkerOutputWriter writer = new DorisWorkerOutputWriter(jdbc);
+
+        DorisWorkerOutputWriter.OutputRead read = writer.readOutputContent("task-1", "attempt-1", 7, 1);
+
+        assertThat(DorisWorkerOutputWriter.SELECT_SQL).isEqualTo(SELECT_SQL);
+        assertThat(read.present()).isTrue();
+        assertThat(read.outputContent()).isEqualTo(content);
+        verify(jdbc).query(eq(SELECT_SQL), anyRowMapper(), eq("task-1"), eq("attempt-1"), eq(7L), eq(1L));
+        verify(jdbc, never()).update(anyString(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void returnsNotFoundWhenTheFullIdentityHasNoRow() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        when(jdbc.query(eq(SELECT_SQL), anyRowMapper(), eq("task-1"), eq("attempt-1"), eq(7L), eq(1L)))
+                .thenReturn(List.of());
+        DorisWorkerOutputWriter writer = new DorisWorkerOutputWriter(jdbc);
+
+        DorisWorkerOutputWriter.OutputRead read = writer.readOutputContent("task-1", "attempt-1", 7, 1);
+
+        assertThat(read.present()).isFalse();
+        assertThat(read.outputContent()).isNull();
+        verify(jdbc, never()).update(anyString(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void rejectsMultipleRowsInsteadOfChoosingOne() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        when(jdbc.query(eq(SELECT_SQL), anyRowMapper(), eq("task-1"), eq("attempt-1"), eq(7L), eq(1L)))
+                .thenReturn(List.of("one", "two"));
+        DorisWorkerOutputWriter writer = new DorisWorkerOutputWriter(jdbc);
+
+        assertThatThrownBy(() -> writer.readOutputContent("task-1", "attempt-1", 7, 1))
+                .isInstanceOf(DorisWorkerOutputWriter.AmbiguousOutputException.class)
+                .hasMessage("DORIS_OUTPUT_RESULT_AMBIGUOUS");
+        verify(jdbc, never()).update(anyString(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void propagatesReadFailures() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        DataAccessResourceFailureException failure = new DataAccessResourceFailureException("doris read failed");
+        when(jdbc.query(eq(SELECT_SQL), anyRowMapper(), eq("task-1"), eq("attempt-1"), eq(7L), eq(1L)))
+                .thenThrow(failure);
+        DorisWorkerOutputWriter writer = new DorisWorkerOutputWriter(jdbc);
+
+        assertThatThrownBy(() -> writer.readOutputContent("task-1", "attempt-1", 7, 1)).isSameAs(failure);
+        verify(jdbc, never()).update(anyString(), any(), any(), any(), any(), any());
+    }
+
+    @SuppressWarnings("unchecked")
+    private static RowMapper<String> anyRowMapper() {
+        return any(RowMapper.class);
     }
 
     private static JdbcTemplate successfulJdbc() {

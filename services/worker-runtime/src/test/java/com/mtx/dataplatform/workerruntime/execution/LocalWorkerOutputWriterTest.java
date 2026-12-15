@@ -45,6 +45,21 @@ class LocalWorkerOutputWriterTest {
         assertThat(artifact.outputManifestRef())
                 .isEqualTo("localmanifest://task-1/attempt-1/7/manifest.json");
         assertThat(Files.readString(outputFile)).isEqualTo(output);
+        assertThat(new String(manifestBytes, StandardCharsets.UTF_8)).isEqualTo(
+                "{\"manifestId\":\"ba93ae544c562114ce9e1e6fbd955759\",\"manifestVersion\":\"2\","
+                        + "\"taskId\":\"task-1\",\"attemptId\":\"attempt-1\",\"fencingToken\":7,\"members\":[{"
+                        + "\"objectKey\":\"output.json\",\"logicalObjectId\":\"worker-output\",\"objectKind\":\"OBJECT\","
+                        + "\"storageEngine\":\"LOCAL_FILE\",\"storageProfileId\":\"local-worker-output-v1\","
+                        + "\"physicalLocator\":\"localobject://task-1/attempt-1/7/objects/output.json\","
+                        + "\"physicalObjectVersion\":\"sha256:0a1952e4361b61e16dbdcac2e26925e489c8bc81fe637ea3f5af424f0fe882af\","
+                        + "\"schemaDigest\":\"c261af7c254ded9eb63ec2e2d22562c39d2b0463257463665bde693d73d57cb0\","
+                        + "\"contentDigest\":\"0a1952e4361b61e16dbdcac2e26925e489c8bc81fe637ea3f5af424f0fe882af\","
+                        + "\"byteSize\":16}]}"
+        );
+        assertThat(artifact.manifestDigest())
+                .isEqualTo("869e08d9dab74c4facda6839ddfaf968a114dee690ecd1266fb0886b194e28f9");
+        assertThat(artifact.resultDigest())
+                .isEqualTo("d98efd9d5b9439ff4d6a42e51678d95264de6a49843c8ae9afbbf6eaaeff8179");
         assertThat(manifest.path("manifestVersion").asText()).isEqualTo("2");
         assertThat(member.path("storageEngine").asText()).isEqualTo("LOCAL_FILE");
         assertThat(member.path("storageProfileId").asText()).isEqualTo("local-worker-output-v1");
@@ -141,6 +156,21 @@ class LocalWorkerOutputWriterTest {
                 .contains("/7/1/");
         assertThat(secondManifest.path("members").get(0).path("physicalLocator").asText())
                 .contains("/7/2/");
+        assertThat(Files.readString(tempDir.resolve("task-1/attempt-1/7/1/manifest.json")))
+                .isEqualTo("{\"manifestId\":\"616e2fbfe0b48c79592aa0209a2a5df7\",\"manifestVersion\":\"2\","
+                        + "\"taskId\":\"task-1\",\"attemptId\":\"attempt-1\",\"fencingToken\":7,\"claimGeneration\":1,"
+                        + "\"members\":[{\"objectKey\":\"output.json\",\"logicalObjectId\":\"worker-output\","
+                        + "\"objectKind\":\"OBJECT\",\"storageEngine\":\"LOCAL_FILE\","
+                        + "\"storageProfileId\":\"local-worker-output-v1\","
+                        + "\"physicalLocator\":\"localobject://task-1/attempt-1/7/1/objects/output.json\","
+                        + "\"physicalObjectVersion\":\"sha256:e5575b3e5b0c9f802c74b4b7b37c4def9519c042680f13afdaf8e03fc884258c\","
+                        + "\"schemaDigest\":\"c261af7c254ded9eb63ec2e2d22562c39d2b0463257463665bde693d73d57cb0\","
+                        + "\"contentDigest\":\"e5575b3e5b0c9f802c74b4b7b37c4def9519c042680f13afdaf8e03fc884258c\","
+                        + "\"byteSize\":14}]}");
+        assertThat(first.manifestDigest())
+                .isEqualTo("e75b26dd0417cc1014d428a17eebf26444d26568380cdb5a0d6a77c3b368388a");
+        assertThat(first.resultDigest())
+                .isEqualTo("e1d04d95e2738b128dabdb619ffa912a31aedfe89a4343fb0b680825349729cc");
     }
 
     @Test

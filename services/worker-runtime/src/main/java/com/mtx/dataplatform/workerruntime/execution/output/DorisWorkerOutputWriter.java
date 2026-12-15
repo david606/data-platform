@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Objects;
 import java.util.regex.Pattern;
 
@@ -18,6 +19,7 @@ import java.util.regex.Pattern;
  * 2. 不调用 MySQL 登记，不校验 Claim，不注册 Manifest，也不做 Validation 或 Publication。
  * 3. 输出原文按 UTF-8 字节原样绑定。不解析 JSON，不截断，超过 10,485,760 字节时拒绝。
  * 4. Locator 只由数据库、表和 Claim 身份组成，不接受调用方传入，也不包含 JDBC 地址或口令。
+ * 5. 读取只按四段身份 SELECT 原文。无记录与多行分开处理，不改写已有行。
  * </pre>
  */
 public class DorisWorkerOutputWriter {
@@ -32,6 +34,14 @@ public class DorisWorkerOutputWriter {
                 claim_generation,
                 output_content
             ) VALUES (?, ?, ?, ?, ?)
+            """;
+    static final String SELECT_SQL = """
+            SELECT output_content
+            FROM data_platform_poc.poc_events
+            WHERE task_id = ?
+              AND attempt_id = ?
+              AND fencing_token = ?
+              AND claim_generation = ?
             """;
 
     private static final Pattern SAFE_SEGMENT = Pattern.compile("[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}");
@@ -76,6 +86,35 @@ public class DorisWorkerOutputWriter {
                 contentBytes.length);
     }
 
+    /**
+     * 按四段身份读取原文。只执行 SELECT。
+     * 无记录返回 present=false。多于一行时抛出异常，不挑选其中一行。
+     * JDBC 异常原样抛出。
+     */
+    public OutputRead readOutputContent(
+            String taskId,
+            String attemptId,
+            long fencingToken,
+            long claimGeneration
+    ) {
+        validateIdentity(taskId, attemptId, fencingToken, claimGeneration);
+        List<String> rows = jdbc.query(
+                SELECT_SQL,
+                (resultSet, rowNum) -> resultSet.getString("output_content"),
+                taskId,
+                attemptId,
+                fencingToken,
+                claimGeneration
+        );
+        if (rows.isEmpty()) {
+            return OutputRead.notFound();
+        }
+        if (rows.size() != 1) {
+            throw new AmbiguousOutputException();
+        }
+        return OutputRead.found(rows.get(0));
+    }
+
     DataSource dataSource() {
         return dataSource;
     }
@@ -114,5 +153,31 @@ public class DorisWorkerOutputWriter {
     }
 
     public record PhysicalOutput(String physicalLocator, String contentSha256, long contentSizeBytes) {
+    }
+
+    /**
+     * 一次原文读取。present 为 false 时没有记录，outputContent 为空。
+     * present 为 true 时 outputContent 是驱动返回的原始字符串。
+     */
+    public record OutputRead(boolean present, String outputContent) {
+        public static OutputRead notFound() {
+            return new OutputRead(false, null);
+        }
+
+        public static OutputRead found(String outputContent) {
+            return new OutputRead(true, outputContent);
+        }
+
+        public OutputRead {
+            if (!present && outputContent != null) {
+                throw new IllegalArgumentException("absent Doris output cannot carry content");
+            }
+        }
+    }
+
+    public static final class AmbiguousOutputException extends IllegalStateException {
+        public AmbiguousOutputException() {
+            super("DORIS_OUTPUT_RESULT_AMBIGUOUS");
+        }
     }
 }

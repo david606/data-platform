@@ -1,23 +1,17 @@
 package com.mtx.dataplatform.workerruntime.execution;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -38,13 +32,9 @@ public class LocalWorkerOutputWriter implements WorkerOutputWriter {
     private static final String SAFE_SEGMENT = "[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}";
     private static final int MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
     private static final String OUTPUT_FILE = "output.json";
-    private static final String MANIFEST_FILE = "manifest.json";
-    private static final String SCHEMA_DIGEST = sha256Hex(
-            "worker-runtime-simulation-output/v1".getBytes(StandardCharsets.UTF_8)
-    );
 
     private final Path rootDirectory;
-    private final ObjectMapper mapper;
+    private final LocalWorkerManifestWriter manifestWriter;
 
     /**
      * <pre>
@@ -57,7 +47,7 @@ public class LocalWorkerOutputWriter implements WorkerOutputWriter {
             ObjectMapper mapper
     ) {
         Objects.requireNonNull(root, "worker output root must not be null");
-        this.mapper = Objects.requireNonNull(mapper, "mapper must not be null");
+        ObjectMapper objectMapper = Objects.requireNonNull(mapper, "mapper must not be null");
         try {
             Path configuredRoot = Path.of(root).toAbsolutePath().normalize();
             Files.createDirectories(configuredRoot);
@@ -65,6 +55,7 @@ public class LocalWorkerOutputWriter implements WorkerOutputWriter {
             if (!Files.isDirectory(this.rootDirectory, LinkOption.NOFOLLOW_LINKS)) {
                 throw new IllegalStateException("Worker output root must be a directory");
             }
+            this.manifestWriter = new LocalWorkerManifestWriter(this.rootDirectory, objectMapper);
         } catch (IOException | RuntimeException exception) {
             throw new IllegalStateException("Cannot initialize Worker output root", exception);
         }
@@ -117,11 +108,9 @@ public class LocalWorkerOutputWriter implements WorkerOutputWriter {
         String contentDigest = sha256Hex(outputBytes);
         String namespace = taskId + "/" + attemptId + "/" + fencingToken
                 + (claimGeneration == null ? "" : "/" + claimGeneration);
-        String manifestRef = "localmanifest://" + namespace + "/" + MANIFEST_FILE;
         String physicalLocator = "localobject://" + namespace + "/objects/" + OUTPUT_FILE;
         String identity = taskId + "\n" + attemptId + "\n" + fencingToken
                 + (claimGeneration == null ? "" : "\n" + claimGeneration);
-        String manifestId = sha256Hex(identity.getBytes(StandardCharsets.UTF_8)).substring(0, 32);
         String workerResultDigest = sha256Hex((
                 "worker-execution-result/v1\n" + identity + "\nSUCCEEDED\n" + contentDigest
         ).getBytes(StandardCharsets.UTF_8));
@@ -132,128 +121,20 @@ public class LocalWorkerOutputWriter implements WorkerOutputWriter {
             attemptDirectory = attemptDirectory.resolve(Long.toString(claimGeneration));
         }
         attemptDirectory = attemptDirectory.normalize();
-        ensureDirectory(attemptDirectory);
+        manifestWriter.ensureDirectory(attemptDirectory);
         Path objectDirectory = attemptDirectory.resolve("objects");
-        ensureDirectory(objectDirectory);
+        manifestWriter.ensureDirectory(objectDirectory);
         Path outputFile = objectDirectory.resolve(OUTPUT_FILE);
-        Path manifestFile = attemptDirectory.resolve(MANIFEST_FILE);
 
         try {
-            writeImmutable(outputFile, outputBytes);
-            byte[] manifestBytes = serializeManifest(
-                    manifestId, taskId, attemptId, fencingToken, claimGeneration,
+            manifestWriter.writeImmutable(outputFile, outputBytes);
+            LocalWorkerManifestWriter.WrittenManifest manifest = manifestWriter.writeManifest(
+                    attemptDirectory, taskId, attemptId, fencingToken, claimGeneration,
                     physicalLocator, contentDigest, outputBytes.length
             );
-            writeImmutable(manifestFile, manifestBytes);
-            return new OutputArtifact(manifestRef, workerResultDigest, sha256Hex(manifestBytes));
+            return new OutputArtifact(manifest.manifestRef(), workerResultDigest, manifest.manifestDigest());
         } catch (IOException exception) {
             throw new OutputStorageException("Cannot persist immutable Worker output", exception);
-        }
-    }
-
-    private byte[] serializeManifest(
-            String manifestId,
-            String taskId,
-            String attemptId,
-            long fencingToken,
-            Long claimGeneration,
-            String physicalLocator,
-            String contentDigest,
-            long byteSize
-    ) {
-        Map<String, Object> member = new LinkedHashMap<>();
-        member.put("objectKey", OUTPUT_FILE);
-        member.put("logicalObjectId", "worker-output");
-        member.put("objectKind", "OBJECT");
-        // V2 将物理引擎与部署内 Storage Profile 写入成员快照，供验证和查询路由使用。
-        member.put("storageEngine", "LOCAL_FILE");
-        member.put("storageProfileId", "local-worker-output-v1");
-        member.put("physicalLocator", physicalLocator);
-        member.put("physicalObjectVersion", "sha256:" + contentDigest);
-        member.put("schemaDigest", SCHEMA_DIGEST);
-        member.put("contentDigest", contentDigest);
-        member.put("byteSize", byteSize);
-
-        Map<String, Object> manifest = new LinkedHashMap<>();
-        manifest.put("manifestId", manifestId);
-        manifest.put("manifestVersion", "2");
-        manifest.put("taskId", taskId);
-        manifest.put("attemptId", attemptId);
-        manifest.put("fencingToken", fencingToken);
-        if (claimGeneration != null) {
-            manifest.put("claimGeneration", claimGeneration);
-        }
-        manifest.put("members", List.of(member));
-        try {
-            return mapper.writeValueAsBytes(manifest);
-        } catch (JsonProcessingException exception) {
-            throw new IllegalStateException("OUTPUT_MANIFEST_SERIALIZATION_FAILED", exception);
-        }
-    }
-
-    /**
-     * <pre>
-     * 在固定根目录内创建并校验 Attempt 目录
-     * 用途：创建目录后逐级拒绝符号链接，并确认规范化路径仍位于受控根目录。
-     * </pre>
-     */
-    private void ensureDirectory(Path directory) {
-        try {
-            Path normalized = directory.toAbsolutePath().normalize();
-            if (!normalized.startsWith(rootDirectory)) {
-                throw new OutputStorageException("Worker output path escaped configured root");
-            }
-            Path current = rootDirectory;
-            for (Path segment : rootDirectory.relativize(normalized)) {
-                current = current.resolve(segment);
-                try {
-                    Files.createDirectory(current);
-                } catch (FileAlreadyExistsException ignored) {
-                    // 目录已存在时继续检查其真实类型；绝不沿符号链接创建子目录。
-                }
-                if (Files.isSymbolicLink(current)
-                        || !Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS)) {
-                    throw new OutputStorageException("Symbolic links and non-directory entries are not allowed");
-                }
-            }
-            if (!normalized.toRealPath().startsWith(rootDirectory)) {
-                throw new OutputStorageException("Worker output directory is not within configured root");
-            }
-        } catch (IOException exception) {
-            throw new OutputStorageException("Cannot create Worker output directory", exception);
-        }
-    }
-
-    /**
-     * <pre>
-     * 只创建不可变文件
-     * 用途：通过同目录临时文件和硬链接原子发布文件；目标已存在时只允许字节完全相同。
-     * </pre>
-     */
-    private void writeImmutable(Path target, byte[] content) throws IOException {
-        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
-            verifyExisting(target, content);
-            return;
-        }
-
-        Path temporary = Files.createTempFile(target.getParent(), ".worker-output-", ".pending");
-        try {
-            Files.write(temporary, content, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING);
-            try {
-                Files.createLink(target, temporary);
-            } catch (FileAlreadyExistsException exception) {
-                verifyExisting(target, content);
-            }
-        } finally {
-            Files.deleteIfExists(temporary);
-        }
-    }
-
-    private void verifyExisting(Path target, byte[] expected) throws IOException {
-        if (Files.isSymbolicLink(target)
-                || !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)
-                || !MessageDigest.isEqual(Files.readAllBytes(target), expected)) {
-            throw new OutputConflictException("Immutable Worker output already exists with different content");
         }
     }
 
