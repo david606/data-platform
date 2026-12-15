@@ -130,7 +130,8 @@ public class LocalWorkerOutputWriter implements WorkerOutputWriter {
             manifestWriter.writeImmutable(outputFile, outputBytes);
             LocalWorkerManifestWriter.WrittenManifest manifest = manifestWriter.writeManifest(
                     attemptDirectory, taskId, attemptId, fencingToken, claimGeneration,
-                    physicalLocator, contentDigest, outputBytes.length
+                    physicalLocator, contentDigest, outputBytes.length,
+                    "LOCAL_FILE", "local-worker-output-v1"
             );
             return new OutputArtifact(manifest.manifestRef(), workerResultDigest, manifest.manifestDigest());
         } catch (IOException exception) {
