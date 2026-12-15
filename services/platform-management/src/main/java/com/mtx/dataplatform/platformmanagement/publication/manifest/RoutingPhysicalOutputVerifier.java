@@ -1,0 +1,88 @@
+package com.mtx.dataplatform.platformmanagement.publication.manifest;
+
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Primary;
+import org.springframework.stereotype.Component;
+
+import javax.sql.DataSource;
+import java.util.Objects;
+
+/**
+ * 按 locator scheme 把物理校验交给已有实现。
+ * localobject 仍走本地文件校验；doris 使用已有 dorisDataSource，不另建连接池。
+ * 未知 scheme 直接拒绝，不转给本地文件校验。
+ */
+@Component
+@Primary
+@ConditionalOnProperty(
+        prefix = "platform.publication.manifest-registration",
+        name = "enabled",
+        havingValue = "true"
+)
+public final class RoutingPhysicalOutputVerifier implements PhysicalOutputVerifier {
+
+    private final LocalFilePhysicalOutputVerifier localFileVerifier;
+    private final ObjectProvider<DataSource> dorisDataSource;
+    private final DorisPhysicalOutputVerifier explicitDorisVerifier;
+
+    @Autowired
+    public RoutingPhysicalOutputVerifier(
+            LocalFilePhysicalOutputVerifier localFileVerifier,
+            @Qualifier("dorisDataSource") ObjectProvider<DataSource> dorisDataSource
+    ) {
+        this.localFileVerifier = Objects.requireNonNull(localFileVerifier, "localFileVerifier");
+        this.dorisDataSource = Objects.requireNonNull(dorisDataSource, "dorisDataSource");
+        this.explicitDorisVerifier = null;
+    }
+
+    RoutingPhysicalOutputVerifier(
+            LocalFilePhysicalOutputVerifier localFileVerifier,
+            DorisPhysicalOutputVerifier dorisVerifier
+    ) {
+        this.localFileVerifier = Objects.requireNonNull(localFileVerifier, "localFileVerifier");
+        this.dorisDataSource = null;
+        this.explicitDorisVerifier = dorisVerifier;
+    }
+
+    @Override
+    public VerificationResult verify(VerificationRequest request) {
+        Objects.requireNonNull(request, "request must not be null");
+        String scheme = scheme(request.member().physicalLocator());
+        if ("localobject".equals(scheme)) {
+            return localFileVerifier.verify(request);
+        }
+        if ("doris".equals(scheme)) {
+            DorisPhysicalOutputVerifier dorisVerifier = dorisVerifier();
+            if (dorisVerifier == null) {
+                return VerificationResult.indeterminate("DORIS_DATASOURCE_UNAVAILABLE");
+            }
+            return dorisVerifier.verify(request);
+        }
+        return VerificationResult.mismatch("PHYSICAL_LOCATOR_INVALID", null, null, null, null, null);
+    }
+
+    private DorisPhysicalOutputVerifier dorisVerifier() {
+        if (explicitDorisVerifier != null) {
+            return explicitDorisVerifier;
+        }
+        DataSource dataSource = dorisDataSource.getIfAvailable();
+        if (dataSource == null) {
+            return null;
+        }
+        return new DorisPhysicalOutputVerifier(dataSource);
+    }
+
+    private static String scheme(String locator) {
+        if (locator == null) {
+            return "";
+        }
+        int separator = locator.indexOf("://");
+        if (separator <= 0) {
+            return "";
+        }
+        return locator.substring(0, separator);
+    }
+}
