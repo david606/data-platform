@@ -1,15 +1,20 @@
 package com.mtx.dataplatform.workerruntime.execution.output;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.DeadlockLoserDataAccessException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.ResultSetExtractor;
-import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.AbstractPlatformTransactionManager;
+import org.springframework.transaction.support.DefaultTransactionStatus;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.HexFormat;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -95,6 +100,57 @@ class WorkerOutputRegistrationRepositoryTest {
     }
 
     @Test
+    @SuppressWarnings("deprecation")
+    void retriesOnlyTheDeadlockAndThrowsTheLastException() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        DeadlockLoserDataAccessException first = deadlock("first");
+        DeadlockLoserDataAccessException second = deadlock("second");
+        DeadlockLoserDataAccessException third = deadlock("third");
+        when(jdbc.update(anyString(), any(), any(), anyLong(), anyLong(), anyString(), anyLong()))
+                .thenThrow(first, second, third);
+        IndependentTransactionManager transactions = new IndependentTransactionManager();
+        WorkerOutputRegistrationRepository repository =
+                new WorkerOutputRegistrationRepository(jdbc, transactions);
+
+        assertThatThrownBy(() -> repository.register("task-1", "attempt-1", 7, 1, "payload"))
+                .isSameAs(third);
+        assertThat(transactions.begun).isEqualTo(3);
+    }
+
+    @Test
+    void retriesWhenSpringTranslatesDeadlockAsCannotAcquireLock() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        CannotAcquireLockException first = translatedDeadlock("first");
+        CannotAcquireLockException second = translatedDeadlock("second");
+        CannotAcquireLockException third = translatedDeadlock("third");
+        when(jdbc.update(anyString(), any(), any(), anyLong(), anyLong(), anyString(), anyLong()))
+                .thenThrow(first, second, third);
+        IndependentTransactionManager transactions = new IndependentTransactionManager();
+        WorkerOutputRegistrationRepository repository =
+                new WorkerOutputRegistrationRepository(jdbc, transactions);
+
+        assertThatThrownBy(() -> repository.register("task-1", "attempt-1", 7, 1, "payload"))
+                .isSameAs(third);
+        assertThat(transactions.begun).isEqualTo(3);
+    }
+
+    @Test
+    void doesNotRetryLockWaitTimeout() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        CannotAcquireLockException timeout = new CannotAcquireLockException(
+                "lock wait", new SQLException("Lock wait timeout exceeded", "HY000", 1205));
+        when(jdbc.update(anyString(), any(), any(), anyLong(), anyLong(), anyString(), anyLong()))
+                .thenThrow(timeout);
+        IndependentTransactionManager transactions = new IndependentTransactionManager();
+        WorkerOutputRegistrationRepository repository =
+                new WorkerOutputRegistrationRepository(jdbc, transactions);
+
+        assertThatThrownBy(() -> repository.register("task-1", "attempt-1", 7, 1, "payload"))
+                .isSameAs(timeout);
+        assertThat(transactions.begun).isEqualTo(1);
+    }
+
+    @Test
     void rejectsMissingIdentityAndNullContentBeforeOpeningATransaction() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         WorkerOutputRegistrationRepository repository = repository(jdbc);
@@ -128,12 +184,51 @@ class WorkerOutputRegistrationRepositoryTest {
     }
 
     private static WorkerOutputRegistrationRepository repository(JdbcTemplate jdbc) {
-        TransactionTemplate transactions = mock(TransactionTemplate.class);
-        when(transactions.execute(any())).thenAnswer(invocation -> {
-            org.springframework.transaction.support.TransactionCallback<?> callback = invocation.getArgument(0);
-            return callback.doInTransaction(mock(org.springframework.transaction.TransactionStatus.class));
-        });
-        return new WorkerOutputRegistrationRepository(jdbc, transactions);
+        return new WorkerOutputRegistrationRepository(jdbc, new IndependentTransactionManager());
+    }
+
+    /**
+     * 单元测试里的事务管理器。它要求登记传播级别是 REQUIRES_NEW，并走完 Spring 的提交和回滚回调。
+     */
+    @SuppressWarnings("deprecation")
+    private static DeadlockLoserDataAccessException deadlock(String message) {
+        return new DeadlockLoserDataAccessException(message, mysqlDeadlock());
+    }
+
+    /**
+     * Spring 6 起默认 SQLState 翻译把 MySQL 1213 变成 CannotAcquireLockException。
+     */
+    private static CannotAcquireLockException translatedDeadlock(String message) {
+        return new CannotAcquireLockException(message, mysqlDeadlock());
+    }
+
+    private static SQLException mysqlDeadlock() {
+        return new SQLException("Deadlock found when trying to get lock", "40001", 1213);
+    }
+
+    private static final class IndependentTransactionManager extends AbstractPlatformTransactionManager {
+        private int begun;
+
+        @Override
+        protected Object doGetTransaction() {
+            return new Object();
+        }
+
+        @Override
+        protected void doBegin(Object transaction, TransactionDefinition definition) {
+            begun++;
+            if (definition.getPropagationBehavior() != TransactionDefinition.PROPAGATION_REQUIRES_NEW) {
+                throw new IllegalStateException("registration transaction must use REQUIRES_NEW");
+            }
+        }
+
+        @Override
+        protected void doCommit(DefaultTransactionStatus status) {
+        }
+
+        @Override
+        protected void doRollback(DefaultTransactionStatus status) {
+        }
     }
 
     private static String sha256(String content) {
