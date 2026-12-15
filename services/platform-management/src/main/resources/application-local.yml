@@ -1,0 +1,10 @@
+# local 包含开发机、Docker 基础设施和 Alienware 上的 Doris。
+# 默认不创建连接池；DORIS_ENABLED=true 且账号已注入后才连接。
+platform:
+  doris:
+    enabled: ${DORIS_ENABLED:false}
+    datasource:
+      url: ${DORIS_JDBC_URL:jdbc:mysql://192.168.0.198:9030/data_platform_poc}
+      username: ${DORIS_USERNAME:root}
+      password: ${DORIS_PASSWORD:}
+      connection-timeout: ${DORIS_CONNECTION_TIMEOUT:5000}

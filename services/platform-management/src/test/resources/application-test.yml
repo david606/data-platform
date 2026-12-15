@@ -9,3 +9,7 @@ spring:
     nacos:
       discovery:
         enabled: false
+platform:
+  doris:
+    # 测试进程固定关闭 Doris，避免本机环境变量创建连接池。
+    enabled: false

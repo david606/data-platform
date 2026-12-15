@@ -1,0 +1,9 @@
+# test 不包含 local 的 Doris 地址。启用后缺少 URL 或用户名时失败，不会退回 Alienware。
+platform:
+  doris:
+    enabled: ${DORIS_ENABLED:false}
+    datasource:
+      url: ${DORIS_JDBC_URL:}
+      username: ${DORIS_USERNAME:}
+      password: ${DORIS_PASSWORD:}
+      connection-timeout: ${DORIS_CONNECTION_TIMEOUT:5000}
