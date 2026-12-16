@@ -1,6 +1,17 @@
-# 仅 Worker Runtime：default profile 下启用 Alienware Doris POC
-# Runner 保持关闭。TARGET_* 与 MAX_CLAIMS 预置后，后续单独开启 Runner。
+# 仅 Platform Management 与 Worker Runtime：启用 Alienware Doris POC。
+# 两个服务各自创建独立 Doris DataSource；不共享连接池。
+# Worker Runner 保持关闭，避免容器重启后意外领取任务。
 services:
+  platform-management:
+    environment:
+      PLATFORM_DORIS_ENABLED: "true"
+      PLATFORM_DORIS_DATASOURCE_URL: "jdbc:mysql://192.168.0.198:9030/data_platform_poc"
+      PLATFORM_DORIS_DATASOURCE_USERNAME: "root"
+      PLATFORM_DORIS_DATASOURCE_CONNECTION_TIMEOUT: "5000"
+    secrets:
+      - source: platform_doris_datasource_password
+        target: platform.doris.datasource.password
+
   worker-runtime:
     environment:
       PLATFORM_DORIS_ENABLED: "true"
