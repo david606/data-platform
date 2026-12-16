@@ -53,10 +53,40 @@ public class WorkerExecutionRunner {
             String runnerId,
             Duration leaseDuration,
             Duration heartbeatInterval) {
-        validateDurations(leaseDuration, heartbeatInterval);
+        return runOne(runnerId, leaseDuration, heartbeatInterval, null, null);
+    }
 
-        Claim claim = claims.claimNext(runnerId, leaseDuration);
+    /**
+     * Same as {@link #runOne(String, Duration, Duration)}, with an optional task filter
+     * and a process-local claim budget. A blank target keeps the global scan. A null
+     * budget does not limit claims. Only a claim that returns a Work Item consumes budget.
+     */
+    public RunResult runOne(
+            String runnerId,
+            Duration leaseDuration,
+            Duration heartbeatInterval,
+            String targetTaskId,
+            RunnerClaimBudget claimBudget) {
+        validateDurations(leaseDuration, heartbeatInterval);
+        if (claimBudget != null && !claimBudget.tryAcquire()) {
+            return null;
+        }
+
+        Claim claim;
+        try {
+            claim = targetTaskId == null || targetTaskId.isBlank()
+                    ? claims.claimNext(runnerId, leaseDuration)
+                    : claims.claimNext(runnerId, leaseDuration, targetTaskId);
+        } catch (RuntimeException exception) {
+            if (claimBudget != null) {
+                claimBudget.release();
+            }
+            throw exception;
+        }
         if (claim == null) {
+            if (claimBudget != null) {
+                claimBudget.release();
+            }
             return null;
         }
 

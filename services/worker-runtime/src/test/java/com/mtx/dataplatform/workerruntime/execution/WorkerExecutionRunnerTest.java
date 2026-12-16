@@ -12,7 +12,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -206,5 +208,111 @@ class WorkerExecutionRunnerTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("INVALID_RUNNER_LEASE_CONFIGURATION");
         verifyNoInteractions(claims, snapshots, executors, results);
+    }
+
+    @Test
+    void emptyClaimDoesNotConsumeTheClaimBudget() {
+        when(claims.claimNext("runner-test", Duration.ofSeconds(30))).thenReturn(null);
+        RunnerClaimBudget budget = new RunnerClaimBudget(1);
+
+        assertThat(runner.runOne("runner-test", Duration.ofSeconds(30), Duration.ofSeconds(10),
+                null, budget)).isNull();
+        assertThat(budget.isExhausted()).isFalse();
+
+        runner.runOne("runner-test", Duration.ofSeconds(30), Duration.ofSeconds(10), "  ", budget);
+
+        verify(claims, times(2)).claimNext("runner-test", Duration.ofSeconds(30));
+        assertThat(budget.isExhausted()).isFalse();
+    }
+
+    @Test
+    void scopedClaimUsesOnlyTheRequestedTaskId() {
+        when(claims.claimNext("runner-test", Duration.ofSeconds(30), "task-41")).thenReturn(claim);
+        when(snapshots.load(claim)).thenReturn(snapshot);
+        WorkerExecutor executor = mock(WorkerExecutor.class);
+        when(executors.resolve(snapshot)).thenReturn(executor);
+        when(executor.execute(snapshot)).thenReturn(WorkerExecutionResult.succeeded("mock-executor-output"));
+        when(results.submit(eq(claim), any(ExecutionResultRequest.class))).thenReturn(
+                new ExecutionResultService.Submission(
+                        "scoped-event", "CREATED", "SUCCEEDED", "ref", "digest", "manifest"));
+
+        WorkerExecutionRunner.RunResult result = runner.runOne(
+                "runner-test", Duration.ofSeconds(30), Duration.ofSeconds(10), "task-41", null);
+
+        assertThat(result.taskId()).isEqualTo("task-41");
+        verify(claims, never()).claimNext(eq("runner-test"), eq(Duration.ofSeconds(30)));
+        verify(claims).claimNext("runner-test", Duration.ofSeconds(30), "task-41");
+    }
+
+    @Test
+    void failedExecutorDoesNotAllowASecondClaimWhenTheBudgetIsOne() {
+        WorkerExecutor executor = mock(WorkerExecutor.class);
+        when(claims.claimNext("runner-test", Duration.ofSeconds(30))).thenReturn(claim);
+        when(snapshots.load(claim)).thenReturn(snapshot);
+        when(executors.resolve(snapshot)).thenReturn(executor);
+        when(executor.execute(snapshot)).thenReturn(
+                WorkerExecutionResult.failed("MOCK_EXECUTOR_FAILURE", "MOCK_EXECUTOR_FAILED"));
+        when(results.submit(eq(claim), any(ExecutionResultRequest.class))).thenReturn(
+                new ExecutionResultService.Submission(
+                        "failure-event", "CREATED", "FAILED", null, null, null));
+        RunnerClaimBudget budget = new RunnerClaimBudget(1);
+
+        assertThat(runner.runOne("runner-test", Duration.ofSeconds(30), Duration.ofSeconds(10),
+                null, budget).outcome()).isEqualTo("FAILED");
+        assertThat(runner.runOne("runner-test", Duration.ofSeconds(30), Duration.ofSeconds(10),
+                null, budget)).isNull();
+
+        verify(claims, times(1)).claimNext("runner-test", Duration.ofSeconds(30));
+    }
+
+    @Test
+    void executorExceptionDoesNotAllowASecondClaimWhenTheBudgetIsOne() {
+        WorkerExecutor executor = mock(WorkerExecutor.class);
+        when(claims.claimNext("runner-test", Duration.ofSeconds(30))).thenReturn(claim);
+        when(snapshots.load(claim)).thenReturn(snapshot);
+        when(executors.resolve(snapshot)).thenReturn(executor);
+        when(executor.execute(snapshot)).thenThrow(new IllegalStateException("EXECUTOR_CRASH"));
+        RunnerClaimBudget budget = new RunnerClaimBudget(1);
+
+        assertThatThrownBy(() -> runner.runOne(
+                "runner-test", Duration.ofSeconds(30), Duration.ofSeconds(10), null, budget))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("EXECUTOR_CRASH");
+        assertThat(runner.runOne("runner-test", Duration.ofSeconds(30), Duration.ofSeconds(10),
+                null, budget)).isNull();
+
+        verify(claims, times(1)).claimNext("runner-test", Duration.ofSeconds(30));
+        verify(results, never()).submit(any(), any());
+    }
+
+    @Test
+    void concurrentRunnersCannotExceedTheClaimBudget() throws Exception {
+        WorkerExecutor executor = mock(WorkerExecutor.class);
+        AtomicInteger claimCalls = new AtomicInteger();
+        when(claims.claimNext("runner-test", Duration.ofSeconds(30))).thenAnswer(invocation -> {
+            claimCalls.incrementAndGet();
+            return claim;
+        });
+        when(snapshots.load(claim)).thenReturn(snapshot);
+        when(executors.resolve(snapshot)).thenReturn(executor);
+        when(executor.execute(snapshot)).thenReturn(WorkerExecutionResult.succeeded("mock-executor-output"));
+        when(results.submit(eq(claim), any(ExecutionResultRequest.class))).thenReturn(
+                new ExecutionResultService.Submission(
+                        "concurrent-event", "CREATED", "SUCCEEDED", "ref", "digest", "manifest"));
+        RunnerClaimBudget budget = new RunnerClaimBudget(1);
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            var first = pool.submit(() -> runner.runOne(
+                    "runner-test", Duration.ofSeconds(30), Duration.ofSeconds(10), null, budget));
+            var second = pool.submit(() -> runner.runOne(
+                    "runner-test", Duration.ofSeconds(30), Duration.ofSeconds(10), null, budget));
+            var one = first.get(3, TimeUnit.SECONDS);
+            var two = second.get(3, TimeUnit.SECONDS);
+            long successes = java.util.stream.Stream.of(one, two).filter(result -> result != null).count();
+            assertThat(successes).isEqualTo(1);
+            assertThat(claimCalls.get()).isEqualTo(1);
+        } finally {
+            pool.shutdownNow();
+        }
     }
 }

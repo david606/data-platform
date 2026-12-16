@@ -92,6 +92,79 @@ class WorkerExecutionPollingLoopTest {
     }
 
     @Test
+    void stopsFurtherClaimsAfterTheBudgetIsConsumedWithoutCancellingTheCurrentAttempt() throws Exception {
+        WorkerExecutionRunner runner = mock(WorkerExecutionRunner.class);
+        CountDownLatch executionEntered = new CountDownLatch(1);
+        CountDownLatch releaseExecution = new CountDownLatch(1);
+        AtomicInteger calls = new AtomicInteger();
+        when(runner.runOne(anyString(), any(), any(), eq("target-task"), any(RunnerClaimBudget.class)))
+                .thenAnswer(invocation -> {
+                    RunnerClaimBudget budget = invocation.getArgument(4);
+                    if (!budget.tryAcquire()) {
+                        return null;
+                    }
+                    calls.incrementAndGet();
+                    executionEntered.countDown();
+                    assertThat(releaseExecution.await(3, TimeUnit.SECONDS)).isTrue();
+                    return null;
+                });
+
+        WorkerExecutionPollingLoop loop = new WorkerExecutionPollingLoop(
+                runner, Duration.ofMillis(20), 2,
+                Duration.ofSeconds(30), Duration.ofSeconds(10), Duration.ofSeconds(2),
+                "target-task", "1");
+        loop.start();
+        assertThat(executionEntered.await(2, TimeUnit.SECONDS)).isTrue();
+        Thread.sleep(150);
+        assertThat(calls.get()).isEqualTo(1);
+        assertThat(loop.isRunning()).isTrue();
+        releaseExecution.countDown();
+        loop.stop();
+
+        assertThat(calls.get()).isEqualTo(1);
+        assertThat(loop.isRunning()).isFalse();
+    }
+
+    @Test
+    void emptyClaimsDoNotStopPollingWhenTheBudgetIsConfigured() throws Exception {
+        WorkerExecutionRunner runner = mock(WorkerExecutionRunner.class);
+        AtomicInteger calls = new AtomicInteger();
+        when(runner.runOne(anyString(), any(), any(), isNull(), any(RunnerClaimBudget.class)))
+                .thenAnswer(invocation -> {
+                    calls.incrementAndGet();
+                    return null;
+                });
+
+        WorkerExecutionPollingLoop loop = new WorkerExecutionPollingLoop(
+                runner, Duration.ofMillis(20), 1,
+                Duration.ofSeconds(30), Duration.ofSeconds(10), Duration.ofSeconds(1),
+                " ", "1");
+        loop.start();
+        Thread.sleep(180);
+        loop.stop();
+
+        assertThat(calls.get()).isGreaterThan(1);
+    }
+
+    @Test
+    void rejectsNonPositiveClaimBudgetAndOverlongTargetTaskId() {
+        WorkerExecutionRunner runner = mock(WorkerExecutionRunner.class);
+
+        assertThatThrownBy(() -> new WorkerExecutionPollingLoop(
+                runner, Duration.ofMillis(10), 1,
+                Duration.ofSeconds(30), Duration.ofSeconds(10), Duration.ofSeconds(1),
+                "", "0"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("RUNNER_MAX_CLAIMS_INVALID");
+        assertThatThrownBy(() -> new WorkerExecutionPollingLoop(
+                runner, Duration.ofMillis(10), 1,
+                Duration.ofSeconds(30), Duration.ofSeconds(10), Duration.ofSeconds(1),
+                "t".repeat(65), ""))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("RUNNER_TARGET_TASK_ID_INVALID");
+    }
+
+    @Test
     void stopBeforeStartIsSafeAndIdempotent() {
         WorkerExecutionPollingLoop loop = new WorkerExecutionPollingLoop(
                 mock(WorkerExecutionRunner.class), Duration.ofSeconds(1), 1,

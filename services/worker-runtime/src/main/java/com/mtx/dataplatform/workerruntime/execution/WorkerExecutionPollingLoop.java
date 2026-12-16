@@ -2,6 +2,7 @@ package com.mtx.dataplatform.workerruntime.execution;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.SmartLifecycle;
@@ -37,8 +38,11 @@ public class WorkerExecutionPollingLoop implements SmartLifecycle {
     private final Duration leaseDuration;
     private final Duration heartbeatInterval;
     private final Duration shutdownTimeout;
+    private final String targetTaskId;
+    private final RunnerClaimBudget claimBudget;
     private final String runnerId = "worker-runtime-" + UUID.randomUUID();
     private final AtomicBoolean running = new AtomicBoolean();
+    private final AtomicBoolean claimPollingStopped = new AtomicBoolean();
     private final AtomicInteger inFlight = new AtomicInteger();
 
     private volatile ScheduledExecutorService poller;
@@ -46,11 +50,24 @@ public class WorkerExecutionPollingLoop implements SmartLifecycle {
 
     public WorkerExecutionPollingLoop(
             WorkerExecutionRunner runner,
+            Duration pollDelay,
+            int maxConcurrency,
+            Duration leaseDuration,
+            Duration heartbeatInterval,
+            Duration shutdownTimeout) {
+        this(runner, pollDelay, maxConcurrency, leaseDuration, heartbeatInterval, shutdownTimeout, "", "");
+    }
+
+    @Autowired
+    public WorkerExecutionPollingLoop(
+            WorkerExecutionRunner runner,
             @Value("${worker-runtime.runner.poll-delay:1000ms}") Duration pollDelay,
             @Value("${worker-runtime.runner.max-concurrency:1}") int maxConcurrency,
             @Value("${worker-runtime.runner.lease-duration}") Duration leaseDuration,
             @Value("${worker-runtime.runner.heartbeat-interval}") Duration heartbeatInterval,
-            @Value("${worker-runtime.runner.shutdown-timeout:30s}") Duration shutdownTimeout) {
+            @Value("${worker-runtime.runner.shutdown-timeout:30s}") Duration shutdownTimeout,
+            @Value("${worker-runtime.runner.target-task-id:}") String targetTaskId,
+            @Value("${worker-runtime.runner.max-claims:}") String maxClaims) {
         this.runner = runner;
         this.pollDelay = requirePositive(pollDelay, "RUNNER_POLL_DELAY_INVALID");
         this.maxConcurrency = maxConcurrency;
@@ -58,6 +75,8 @@ public class WorkerExecutionPollingLoop implements SmartLifecycle {
         this.heartbeatInterval = requirePositive(
                 heartbeatInterval, "RUNNER_HEARTBEAT_INTERVAL_INVALID");
         this.shutdownTimeout = requirePositive(shutdownTimeout, "RUNNER_SHUTDOWN_TIMEOUT_INVALID");
+        this.targetTaskId = normalizeTargetTaskId(targetTaskId);
+        this.claimBudget = parseMaxClaims(maxClaims);
         if (maxConcurrency < 1 || maxConcurrency > 256
                 || heartbeatInterval.compareTo(leaseDuration) >= 0) {
             throw new IllegalArgumentException("RUNNER_CONFIGURATION_INVALID");
@@ -86,19 +105,33 @@ public class WorkerExecutionPollingLoop implements SmartLifecycle {
         poller = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(pollerFactory);
         poller.scheduleWithFixedDelay(
                 this::dispatchAvailableSlots, 0, pollDelay.toMillis(), TimeUnit.MILLISECONDS);
-        log.info("Worker Runner polling started: runnerId={}, maxConcurrency={}, pollDelay={}",
-                runnerId, maxConcurrency, pollDelay);
+        log.info("Worker Runner polling started: runnerId={}, maxConcurrency={}, pollDelay={}, maxClaims={}",
+                runnerId, maxConcurrency, pollDelay, claimBudget == null ? "unlimited" : claimBudget.maxClaims());
     }
 
     private void dispatchAvailableSlots() {
         if (!running.get()) {
             return;
         }
+        if (claimBudget != null && claimBudget.isExhausted()) {
+            stopFurtherClaimPolling();
+            return;
+        }
         while (running.get() && reserveSlot()) {
+            if (claimBudget != null && claimBudget.isExhausted()) {
+                inFlight.decrementAndGet();
+                stopFurtherClaimPolling();
+                return;
+            }
             try {
                 workers.execute(() -> {
                     try {
-                        runner.runOne(runnerId, leaseDuration, heartbeatInterval);
+                        if (targetTaskId == null && claimBudget == null) {
+                            runner.runOne(runnerId, leaseDuration, heartbeatInterval);
+                        } else {
+                            runner.runOne(
+                                    runnerId, leaseDuration, heartbeatInterval, targetTaskId, claimBudget);
+                        }
                     } catch (RuntimeException exception) {
                         // Keep the polling loop alive; durable Claim state and lease recovery
                         // determine whether this Work Item can be attempted again.
@@ -137,6 +170,42 @@ public class WorkerExecutionPollingLoop implements SmartLifecycle {
             thread.setDaemon(true);
             return thread;
         };
+    }
+
+    private void stopFurtherClaimPolling() {
+        if (!claimPollingStopped.compareAndSet(false, true)) {
+            return;
+        }
+        ScheduledExecutorService currentPoller = poller;
+        if (currentPoller != null) {
+            currentPoller.shutdown();
+        }
+        log.info("Worker Runner reached the claim limit and stopped polling: runnerId={}", runnerId);
+    }
+
+    private static String normalizeTargetTaskId(String targetTaskId) {
+        if (targetTaskId == null || targetTaskId.isBlank()) {
+            return null;
+        }
+        if (targetTaskId.length() > 64) {
+            throw new IllegalArgumentException("RUNNER_TARGET_TASK_ID_INVALID");
+        }
+        return targetTaskId;
+    }
+
+    private static RunnerClaimBudget parseMaxClaims(String maxClaims) {
+        if (maxClaims == null || maxClaims.isBlank()) {
+            return null;
+        }
+        try {
+            int parsed = Integer.parseInt(maxClaims.trim());
+            if (parsed < 1) {
+                throw new IllegalArgumentException("RUNNER_MAX_CLAIMS_INVALID");
+            }
+            return new RunnerClaimBudget(parsed);
+        } catch (NumberFormatException exception) {
+            throw new IllegalArgumentException("RUNNER_MAX_CLAIMS_INVALID", exception);
+        }
     }
 
     private static Duration requirePositive(Duration value, String errorCode) {

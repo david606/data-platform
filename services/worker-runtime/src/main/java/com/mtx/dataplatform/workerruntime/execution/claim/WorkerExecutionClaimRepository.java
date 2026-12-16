@@ -30,12 +30,23 @@ public class WorkerExecutionClaimRepository {
     /**
      * 原子领取一条到期 READY 工作。
      * 数据库行锁只覆盖本方法事务；返回后不持有数据库锁。
+     * 不限制 taskId，保持原有全局扫描。
      */
     public Claim claimNext(String runnerId, Duration leaseDuration) {
+        return claimNext(runnerId, leaseDuration, null);
+    }
+
+    /**
+     * 原子领取一条到期 READY 工作，或接管同一 taskId 下已过期的 CLAIMED/RUNNING。
+     * targetTaskId 为空时与 {@link #claimNext(String, Duration)} 相同。
+     * 非空时，候选查询、锁定复查和更新条件都在 SQL 中限定 task_id，不会先领到其他任务再放弃。
+     */
+    public Claim claimNext(String runnerId, Duration leaseDuration, String targetTaskId) {
         requireText(runnerId, "runnerId");
         if (runnerId.length() > 128) {
             throw new IllegalArgumentException("RUNNER_ID_TOO_LONG");
         }
+        String scopedTaskId = normalizeTargetTaskId(targetTaskId);
         long leaseMicros = toPositiveMicros(leaseDuration);
 
         return transactions.execute(status -> {
@@ -46,31 +57,13 @@ public class WorkerExecutionClaimRepository {
             final int pageSize = 100;
             int offset = 0;
             while (true) {
-                java.util.List<Long> candidateIds = jdbc.query("""
-                        SELECT work_item_id
-                        FROM (
-                            SELECT work_item_id, available_at AS eligible_at
-                            FROM worker_execution_work_item
-                            WHERE work_status = 'READY'
-                              AND available_at <= UTC_TIMESTAMP(6)
-                            UNION ALL
-                            SELECT work_item_id, lease_until AS eligible_at
-                            FROM worker_execution_work_item
-                            WHERE work_status = 'CLAIMED'
-                              AND lease_until <= UTC_TIMESTAMP(6)
-                            UNION ALL
-                            SELECT work_item_id, lease_until AS eligible_at
-                            FROM worker_execution_work_item
-                            WHERE work_status = 'RUNNING'
-                              AND lease_until <= UTC_TIMESTAMP(6)
-                        ) eligible
-                        ORDER BY eligible_at, work_item_id
-                        LIMIT ? OFFSET ?
-                        """, (rs, rowNum) -> rs.getLong(1), pageSize, offset);
+                java.util.List<Long> candidateIds = scopedTaskId == null
+                        ? queryEligibleCandidates(pageSize, offset)
+                        : queryEligibleCandidates(scopedTaskId, pageSize, offset);
                 if (candidateIds.isEmpty()) return null;
 
                 for (Long candidateId : candidateIds) {
-                    Candidate candidate = lockEligibleCandidate(candidateId);
+                    Candidate candidate = lockEligibleCandidate(candidateId, scopedTaskId);
                     if (candidate == null) continue;
 
                     BigInteger generation = candidate.previousGeneration().toBigIntegerExact();
@@ -93,26 +86,10 @@ public class WorkerExecutionClaimRepository {
                     long previousGeneration = generation.longValueExact();
                     long fencingToken = fencing.longValueExact();
                     String claimToken = UUID.randomUUID().toString();
-                    int changed = jdbc.update("""
-                            UPDATE worker_execution_work_item
-                            SET work_status = 'CLAIMED',
-                                claim_generation = claim_generation + 1,
-                                claim_token = ?,
-                                runner_id = ?,
-                                claimed_at = UTC_TIMESTAMP(6),
-                                lease_until = TIMESTAMPADD(MICROSECOND, ?, UTC_TIMESTAMP(6)),
-                                execution_started_at = NULL,
-                                updated_at = UTC_TIMESTAMP(6)
-                            WHERE work_item_id = ?
-                              AND work_status = ?
-                              AND claim_generation = ?
-                              AND (
-                                  (work_status = 'READY' AND available_at <= UTC_TIMESTAMP(6))
-                                  OR (work_status IN ('CLAIMED', 'RUNNING')
-                                      AND lease_until <= UTC_TIMESTAMP(6))
-                              )
-                            """, claimToken, runnerId, leaseMicros, candidate.workItemId(),
-                            candidate.previousStatus(), previousGeneration);
+                    int changed = scopedTaskId == null
+                            ? claimCandidate(claimToken, runnerId, leaseMicros, candidate, previousGeneration)
+                            : claimCandidate(claimToken, runnerId, leaseMicros, candidate,
+                                    previousGeneration, scopedTaskId);
                     if (changed != 1) {
                         throw new IllegalStateException("WORKER_EXECUTION_CLAIM_LOST");
                     }
@@ -195,6 +172,76 @@ public class WorkerExecutionClaimRepository {
         }
     }
 
+    private java.util.List<Long> queryEligibleCandidates(int pageSize, int offset) {
+        return jdbc.query("""
+                SELECT work_item_id
+                FROM (
+                    SELECT work_item_id, available_at AS eligible_at
+                    FROM worker_execution_work_item
+                    WHERE work_status = 'READY'
+                      AND available_at <= UTC_TIMESTAMP(6)
+                    UNION ALL
+                    SELECT work_item_id, lease_until AS eligible_at
+                    FROM worker_execution_work_item
+                    WHERE work_status = 'CLAIMED'
+                      AND lease_until <= UTC_TIMESTAMP(6)
+                    UNION ALL
+                    SELECT work_item_id, lease_until AS eligible_at
+                    FROM worker_execution_work_item
+                    WHERE work_status = 'RUNNING'
+                      AND lease_until <= UTC_TIMESTAMP(6)
+                ) eligible
+                ORDER BY eligible_at, work_item_id
+                LIMIT ? OFFSET ?
+                """, (rs, rowNum) -> rs.getLong(1), pageSize, offset);
+    }
+
+    private java.util.List<Long> queryEligibleCandidates(String taskId, int pageSize, int offset) {
+        return jdbc.query("""
+                SELECT work_item_id
+                FROM (
+                    SELECT work_item_id, available_at AS eligible_at
+                    FROM worker_execution_work_item
+                    WHERE work_status = 'READY'
+                      AND available_at <= UTC_TIMESTAMP(6)
+                      AND task_id = ?
+                    UNION ALL
+                    SELECT work_item_id, lease_until AS eligible_at
+                    FROM worker_execution_work_item
+                    WHERE work_status = 'CLAIMED'
+                      AND lease_until <= UTC_TIMESTAMP(6)
+                      AND task_id = ?
+                    UNION ALL
+                    SELECT work_item_id, lease_until AS eligible_at
+                    FROM worker_execution_work_item
+                    WHERE work_status = 'RUNNING'
+                      AND lease_until <= UTC_TIMESTAMP(6)
+                      AND task_id = ?
+                ) eligible
+                ORDER BY eligible_at, work_item_id
+                LIMIT ? OFFSET ?
+                """, (rs, rowNum) -> rs.getLong(1), taskId, taskId, taskId, pageSize, offset);
+    }
+
+    private Candidate lockEligibleCandidate(long workItemId, String targetTaskId) {
+        if (targetTaskId == null) {
+            return lockEligibleCandidate(workItemId);
+        }
+        return jdbc.query("""
+                SELECT work_item_id, task_id, attempt_id, registration_id,
+                       claim_generation, work_status
+                FROM worker_execution_work_item
+                WHERE work_item_id = ?
+                  AND task_id = ?
+                  AND (
+                      (work_status = 'READY' AND available_at <= UTC_TIMESTAMP(6))
+                      OR (work_status IN ('CLAIMED', 'RUNNING')
+                          AND lease_until <= UTC_TIMESTAMP(6))
+                  )
+                FOR UPDATE SKIP LOCKED
+                """, rs -> rs.next() ? readCandidate(rs) : null, workItemId, targetTaskId);
+    }
+
     private Candidate lockEligibleCandidate(long workItemId) {
         return jdbc.query("""
                 SELECT work_item_id, task_id, attempt_id, registration_id,
@@ -207,14 +254,87 @@ public class WorkerExecutionClaimRepository {
                           AND lease_until <= UTC_TIMESTAMP(6))
                   )
                 FOR UPDATE SKIP LOCKED
-                """, rs -> rs.next() ? new Candidate(
+                """, rs -> rs.next() ? readCandidate(rs) : null, workItemId);
+    }
+
+    private int claimCandidate(
+            String claimToken,
+            String runnerId,
+            long leaseMicros,
+            Candidate candidate,
+            long previousGeneration
+    ) {
+        return jdbc.update("""
+                UPDATE worker_execution_work_item
+                SET work_status = 'CLAIMED',
+                    claim_generation = claim_generation + 1,
+                    claim_token = ?,
+                    runner_id = ?,
+                    claimed_at = UTC_TIMESTAMP(6),
+                    lease_until = TIMESTAMPADD(MICROSECOND, ?, UTC_TIMESTAMP(6)),
+                    execution_started_at = NULL,
+                    updated_at = UTC_TIMESTAMP(6)
+                WHERE work_item_id = ?
+                  AND work_status = ?
+                  AND claim_generation = ?
+                  AND (
+                      (work_status = 'READY' AND available_at <= UTC_TIMESTAMP(6))
+                      OR (work_status IN ('CLAIMED', 'RUNNING')
+                          AND lease_until <= UTC_TIMESTAMP(6))
+                  )
+                """, claimToken, runnerId, leaseMicros, candidate.workItemId(),
+                candidate.previousStatus(), previousGeneration);
+    }
+
+    private int claimCandidate(
+            String claimToken,
+            String runnerId,
+            long leaseMicros,
+            Candidate candidate,
+            long previousGeneration,
+            String targetTaskId
+    ) {
+        return jdbc.update("""
+                UPDATE worker_execution_work_item
+                SET work_status = 'CLAIMED',
+                    claim_generation = claim_generation + 1,
+                    claim_token = ?,
+                    runner_id = ?,
+                    claimed_at = UTC_TIMESTAMP(6),
+                    lease_until = TIMESTAMPADD(MICROSECOND, ?, UTC_TIMESTAMP(6)),
+                    execution_started_at = NULL,
+                    updated_at = UTC_TIMESTAMP(6)
+                WHERE work_item_id = ?
+                  AND task_id = ?
+                  AND work_status = ?
+                  AND claim_generation = ?
+                  AND (
+                      (work_status = 'READY' AND available_at <= UTC_TIMESTAMP(6))
+                      OR (work_status IN ('CLAIMED', 'RUNNING')
+                          AND lease_until <= UTC_TIMESTAMP(6))
+                  )
+                """, claimToken, runnerId, leaseMicros, candidate.workItemId(), targetTaskId,
+                candidate.previousStatus(), previousGeneration);
+    }
+
+    private static Candidate readCandidate(java.sql.ResultSet rs) throws java.sql.SQLException {
+        return new Candidate(
                 rs.getLong("work_item_id"),
                 rs.getString("task_id"),
                 rs.getString("attempt_id"),
                 rs.getLong("registration_id"),
                 rs.getBigDecimal("claim_generation"),
-                rs.getString("work_status")) : null,
-                workItemId);
+                rs.getString("work_status"));
+    }
+
+    private static String normalizeTargetTaskId(String targetTaskId) {
+        if (targetTaskId == null || targetTaskId.isBlank()) {
+            return null;
+        }
+        if (targetTaskId.length() > 64) {
+            throw new IllegalArgumentException("RUNNER_TARGET_TASK_ID_INVALID");
+        }
+        return targetTaskId;
     }
 
     private static long toPositiveMicros(Duration duration) {

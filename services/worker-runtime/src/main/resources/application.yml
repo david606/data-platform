@@ -83,6 +83,10 @@ worker-runtime:
     lease-duration: ${WORKER_RUNTIME_RUNNER_LEASE_DURATION:}
     heartbeat-interval: ${WORKER_RUNTIME_RUNNER_HEARTBEAT_INTERVAL:}
     shutdown-timeout: ${WORKER_RUNTIME_RUNNER_SHUTDOWN_TIMEOUT:30s}
+    # Empty keeps the existing global claim scan. A value restricts READY and expired takeover to that task.
+    target-task-id: ${WORKER_RUNTIME_RUNNER_TARGET_TASK_ID:}
+    # Empty means unlimited claims for the process. A positive value stops further claims after that many successes.
+    max-claims: ${WORKER_RUNTIME_RUNNER_MAX_CLAIMS:}
 platform:
   doris:
     # 默认关闭。地址只放在对应 Profile，避免未激活 local 时连到 Alienware。

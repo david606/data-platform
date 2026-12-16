@@ -260,6 +260,87 @@ class WorkerExecutionClaimRepositoryIntegrationTest {
     }
 
     @Test
+    void shouldClaimOnlyTheRequestedTaskWhenOtherReadyWorkExists() {
+        Fixture earlier = createReadyWork("claim-scope-earlier");
+        Fixture target = createReadyWork("claim-scope-target");
+
+        var claim = claims.claimNext("runner-scoped", Duration.ofSeconds(30), target.taskId());
+
+        assertThat(claim).isNotNull();
+        assertThat(claim.taskId()).isEqualTo(target.taskId());
+        assertThat(claim.workItemId()).isEqualTo(target.workItemId());
+        assertThat(claim.claimGeneration()).isEqualTo(1L);
+        assertThat(status(earlier)).isEqualTo("READY");
+        assertThat(status(target)).isEqualTo("CLAIMED");
+    }
+
+    @Test
+    void shouldNotClaimAnotherTaskWhenTheTargetDoesNotExist() {
+        Fixture other = createReadyWork("claim-scope-missing-other");
+
+        var claim = claims.claimNext("runner-missing", Duration.ofSeconds(30),
+                "missing-" + UUID.randomUUID().toString().replace("-", ""));
+
+        assertThat(claim).isNull();
+        assertThat(status(other)).isEqualTo("READY");
+    }
+
+    @Test
+    void shouldNotClaimAnotherTaskWhenTheTargetIsNotEligible() {
+        Fixture target = createReadyWork("claim-scope-future");
+        Fixture other = createReadyWork("claim-scope-future-other");
+        jdbc.update("""
+                UPDATE worker_execution_work_item
+                SET available_at = TIMESTAMP('2999-01-01 00:00:00')
+                WHERE work_item_id = ?
+                """, target.workItemId());
+
+        var claim = claims.claimNext("runner-future", Duration.ofSeconds(30), target.taskId());
+
+        assertThat(claim).isNull();
+        assertThat(status(target)).isEqualTo("READY");
+        assertThat(status(other)).isEqualTo("READY");
+    }
+
+    @Test
+    void shouldNotTakeOverAnotherTasksExpiredClaimedOrRunningWork() {
+        Fixture expiredClaimed = createReadyWork("claim-scope-expired-claimed");
+        Fixture expiredRunning = createReadyWork("claim-scope-expired-running");
+        var claimed = claims.claimNext("runner-seed-claimed", Duration.ofSeconds(30), expiredClaimed.taskId());
+        var running = claims.claimNext("runner-seed-running", Duration.ofSeconds(30), expiredRunning.taskId());
+        assertThat(claimed).isNotNull();
+        assertThat(running).isNotNull();
+        claims.markRunning(running);
+        expireLease(expiredClaimed);
+        expireLease(expiredRunning);
+
+        var claim = claims.claimNext("runner-foreign", Duration.ofSeconds(30),
+                "missing-" + UUID.randomUUID().toString().replace("-", ""));
+
+        assertThat(claim).isNull();
+        assertThat(status(expiredClaimed)).isEqualTo("CLAIMED");
+        assertThat(status(expiredRunning)).isEqualTo("RUNNING");
+        assertThat(generation(expiredClaimed)).isEqualTo(claimed.claimGeneration());
+        assertThat(generation(expiredRunning)).isEqualTo(running.claimGeneration());
+    }
+
+    @Test
+    void shouldStillTakeOverAnExpiredClaimForTheRequestedTaskOnly() {
+        Fixture target = createReadyWork("claim-scope-own-expired");
+        Fixture other = createReadyWork("claim-scope-own-other");
+        var original = claims.claimNext("runner-own-old", Duration.ofSeconds(30), target.taskId());
+        assertThat(original).isNotNull();
+        expireLease(target);
+
+        var replacement = claims.claimNext("runner-own-new", Duration.ofSeconds(60), target.taskId());
+
+        assertThat(replacement).isNotNull();
+        assertThat(replacement.workItemId()).isEqualTo(target.workItemId());
+        assertThat(replacement.claimGeneration()).isEqualTo(original.claimGeneration() + 1);
+        assertThat(status(other)).isEqualTo("READY");
+    }
+
+    @Test
     void shouldRejectInvalidLeaseAndRunnerInputs() {
         assertThatThrownBy(() -> claims.claimNext(" ", Duration.ofSeconds(1)))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -303,6 +384,12 @@ class WorkerExecutionClaimRepositoryIntegrationTest {
         return jdbc.queryForObject("""
                 SELECT work_status FROM worker_execution_work_item WHERE work_item_id = ?
                 """, String.class, fixture.workItemId());
+    }
+
+    private long generation(Fixture fixture) {
+        return jdbc.queryForObject("""
+                SELECT claim_generation FROM worker_execution_work_item WHERE work_item_id = ?
+                """, Long.class, fixture.workItemId());
     }
 
     private record Fixture(String taskId, String attemptId, long workItemId) {}
