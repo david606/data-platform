@@ -109,18 +109,11 @@ public class LocalWorkerOutputWriter implements WorkerOutputWriter {
         String namespace = taskId + "/" + attemptId + "/" + fencingToken
                 + (claimGeneration == null ? "" : "/" + claimGeneration);
         String physicalLocator = "localobject://" + namespace + "/objects/" + OUTPUT_FILE;
-        String identity = taskId + "\n" + attemptId + "\n" + fencingToken
-                + (claimGeneration == null ? "" : "\n" + claimGeneration);
-        String workerResultDigest = sha256Hex((
-                "worker-execution-result/v1\n" + identity + "\nSUCCEEDED\n" + contentDigest
-        ).getBytes(StandardCharsets.UTF_8));
+        String resultDigest = workerResultDigest(
+                taskId, attemptId, fencingToken, claimGeneration, contentDigest);
 
-        Path attemptDirectory = rootDirectory.resolve(taskId).resolve(attemptId)
-                .resolve(Long.toString(fencingToken));
-        if (claimGeneration != null) {
-            attemptDirectory = attemptDirectory.resolve(Long.toString(claimGeneration));
-        }
-        attemptDirectory = attemptDirectory.normalize();
+        Path attemptDirectory = manifestWriter.attemptDirectory(
+                taskId, attemptId, fencingToken, claimGeneration);
         manifestWriter.ensureDirectory(attemptDirectory);
         Path objectDirectory = attemptDirectory.resolve("objects");
         manifestWriter.ensureDirectory(objectDirectory);
@@ -133,7 +126,7 @@ public class LocalWorkerOutputWriter implements WorkerOutputWriter {
                     physicalLocator, contentDigest, outputBytes.length,
                     "LOCAL_FILE", "local-worker-output-v1"
             );
-            return new OutputArtifact(manifest.manifestRef(), workerResultDigest, manifest.manifestDigest());
+            return new OutputArtifact(manifest.manifestRef(), resultDigest, manifest.manifestDigest());
         } catch (IOException exception) {
             throw new OutputStorageException("Cannot persist immutable Worker output", exception);
         }
@@ -147,7 +140,25 @@ public class LocalWorkerOutputWriter implements WorkerOutputWriter {
         }
     }
 
-    private static String sha256Hex(byte[] content) {
+    /**
+     * 成功结果摘要。身份按换行拼接，Claim Generation 为空时不追加该段。
+     * Doris 适配器必须调用这里，避免另写一套摘要。
+     */
+    static String workerResultDigest(
+            String taskId,
+            String attemptId,
+            long fencingToken,
+            Long claimGeneration,
+            String contentDigest
+    ) {
+        String identity = taskId + "\n" + attemptId + "\n" + fencingToken
+                + (claimGeneration == null ? "" : "\n" + claimGeneration);
+        return sha256Hex((
+                "worker-execution-result/v1\n" + identity + "\nSUCCEEDED\n" + contentDigest
+        ).getBytes(StandardCharsets.UTF_8));
+    }
+
+    static String sha256Hex(byte[] content) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
         } catch (NoSuchAlgorithmException exception) {

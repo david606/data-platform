@@ -75,6 +75,18 @@ final class LocalWorkerManifestWriter {
     }
 
     /**
+     * 定位一次 Attempt 的 Manifest 目录。
+     * 层级与本地输出一致；Claim Generation 为空时不追加最后一段。本方法不创建目录，也不写 output.json。
+     */
+    Path attemptDirectory(String taskId, String attemptId, long fencingToken, Long claimGeneration) {
+        Path directory = rootDirectory.resolve(taskId).resolve(attemptId).resolve(Long.toString(fencingToken));
+        if (claimGeneration != null) {
+            directory = directory.resolve(Long.toString(claimGeneration));
+        }
+        return directory.normalize();
+    }
+
+    /**
      * 在固定根目录内创建并校验 Attempt 目录。
      * 创建后逐级拒绝符号链接，并确认路径仍位于受控根目录。
      */
