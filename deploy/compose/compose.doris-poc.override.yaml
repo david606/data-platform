@@ -1,5 +1,5 @@
-# 仅 Platform Management 与 Worker Runtime：启用 Alienware Doris POC。
-# 两个服务各自创建独立 Doris DataSource；不共享连接池。
+# 仅 Platform Management、Worker Runtime 与 Data Service：启用 Alienware Doris POC。
+# 三个服务各自创建独立 Doris DataSource；不共享连接池。
 # Worker Runner 保持关闭，避免容器重启后意外领取任务。
 services:
   platform-management:
@@ -26,6 +26,18 @@ services:
       WORKER_RUNTIME_RUNNER_MAX_CONCURRENCY: "1"
       WORKER_RUNTIME_RUNNER_LEASE_DURATION: "30s"
       WORKER_RUNTIME_RUNNER_HEARTBEAT_INTERVAL: "5s"
+    secrets:
+      - source: platform_doris_datasource_password
+        target: platform.doris.datasource.password
+
+  data-service:
+    environment:
+      PLATFORM_DORIS_ENABLED: "true"
+      PLATFORM_DORIS_DATASOURCE_URL: "jdbc:mysql://192.168.0.198:9030/data_platform_poc"
+      PLATFORM_DORIS_DATASOURCE_USERNAME: "root"
+      PLATFORM_DORIS_DATASOURCE_CONNECTIONTIMEOUT: "250ms"
+      # SPRING_APPLICATION_JSON replaces the indexed list as a whole; retain LOCAL_FILE and add Doris.
+      SPRING_APPLICATION_JSON: '{"platform":{"data-service":{"storage-profiles":[{"storage-engine":"LOCAL_FILE","storage-profile-id":"local-worker-output-v1"},{"storage-engine":"DORIS","storage-profile-id":"doris-poc-events-v1"}]}}}'
     secrets:
       - source: platform_doris_datasource_password
         target: platform.doris.datasource.password
