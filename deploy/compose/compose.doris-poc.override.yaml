@@ -1,0 +1,15 @@
+# 仅 Worker Runtime：default profile 下启用 Alienware Doris POC
+services:
+  worker-runtime:
+    environment:
+      PLATFORM_DORIS_ENABLED: "true"
+      PLATFORM_DORIS_DATASOURCE_URL: "jdbc:mysql://192.168.0.198:9030/data_platform_poc"
+      PLATFORM_DORIS_DATASOURCE_USERNAME: "root"
+      PLATFORM_DORIS_DATASOURCE_CONNECTION_TIMEOUT: "5000"
+    secrets:
+      - source: platform_doris_datasource_password
+        target: platform.doris.datasource.password
+
+secrets:
+  platform_doris_datasource_password:
+    file: ./secrets/platform.doris.datasource.password
