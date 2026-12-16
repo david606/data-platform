@@ -3,6 +3,7 @@ package com.mtx.dataplatform.workerruntime.execution;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mtx.dataplatform.workerruntime.execution.claim.WorkerExecutionClaimRepository;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -38,7 +39,7 @@ public class ClaimAwareExecutionResultService {
             JdbcTemplate jdbc,
             TransactionTemplate transactions,
             ObjectMapper mapper,
-            WorkerOutputWriter outputWriter
+            @Qualifier("claimAwareWorkerOutputWriter") WorkerOutputWriter outputWriter
     ) {
         this.jdbc = jdbc;
         this.transactions = transactions;

@@ -2,6 +2,7 @@ package com.mtx.dataplatform.workerruntime.execution;
 
 import com.mtx.dataplatform.workerruntime.execution.claim.WorkerExecutionClaimRepository;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -11,7 +12,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Primary;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.nio.file.Files;
@@ -34,7 +35,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @ActiveProfiles("test")
 @SpringBootTest(properties = {
         "spring.kafka.listener.auto-startup=false",
-        "worker-runtime.outbox.publisher.enabled=false"
+        "worker-runtime.outbox.publisher.enabled=false",
+        "spring.main.allow-bean-definition-overriding=true"
 })
 class ClaimAwareExecutionResultServiceIntegrationTest {
     @Autowired private JdbcTemplate jdbc;
@@ -46,19 +48,28 @@ class ClaimAwareExecutionResultServiceIntegrationTest {
 
     @TestConfiguration
     static class OutputWriterTransactionBoundaryProbe {
+        private static final AtomicReference<WorkerOutputWriter> PROBE_WRITER = new AtomicReference<>();
+
         private final AtomicReference<String> expireTaskAfterWrite = new AtomicReference<>();
 
         void expireClaimAfterNextWrite(String taskId) {
             expireTaskAfterWrite.set(taskId);
         }
 
-        @Bean
-        @Primary
+        WorkerOutputWriter writer() {
+            return PROBE_WRITER.get();
+        }
+
+        /**
+         * 使用与 ClaimAware 相同的限定名称替换默认 Writer。
+         * 事务外写入和写后 Claim 失效都要经过返回的这个实例。
+         */
+        @Bean(name = ClaimAwareWorkerOutputWriterConfiguration.CLAIM_AWARE_WRITER_BEAN_NAME)
         WorkerOutputWriter outputWriterOutsideControlTransaction(
                 LocalWorkerOutputWriter delegate,
                 JdbcTemplate jdbc
         ) {
-            return (taskId, attemptId, fencingToken, claimGeneration, outputContent) -> {
+            WorkerOutputWriter probe = (taskId, attemptId, fencingToken, claimGeneration, outputContent) -> {
                 if (TransactionSynchronizationManager.isActualTransactionActive()) {
                     throw new AssertionError("Physical output write must not run inside a MySQL transaction");
                 }
@@ -75,10 +86,17 @@ class ClaimAwareExecutionResultServiceIntegrationTest {
                 }
                 return artifact;
             };
+            PROBE_WRITER.set(probe);
+            return probe;
         }
     }
 
     private final List<String> taskIds = new ArrayList<>();
+
+    @BeforeEach
+    void claimAwareUsesTheNamedProbeWriter() {
+        assertThat(ReflectionTestUtils.getField(results, "outputWriter")).isSameAs(writerProbe.writer());
+    }
 
     @AfterEach
     void cleanFixtures() {
