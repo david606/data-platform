@@ -13,9 +13,13 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -32,7 +36,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * Doris 输出适配器只通过替身编排读取、登记和 INSERT。
+ * Doris 输出适配器只通过替身编排写前读取、登记、INSERT 和写后读取确认。
  * Manifest 使用真实本地写入器，不连接 Doris。
  */
 class DorisWorkerOutputWriterAdapterTest {
@@ -63,6 +67,7 @@ class DorisWorkerOutputWriterAdapterTest {
     private final AtomicReference<String> storedContent = new AtomicReference<>();
     private final AtomicBoolean registrationReturned = new AtomicBoolean();
     private final AtomicBoolean manifestExistedBeforeInsert = new AtomicBoolean();
+    private final List<String> readPhases = new ArrayList<>();
 
     private DorisWorkerOutputWriter dorisWriter;
     private WorkerOutputRegistrationRepository registrationRepository;
@@ -82,6 +87,7 @@ class DorisWorkerOutputWriterAdapterTest {
         when(dorisWriter.readOutputContent(anyString(), anyString(), anyLong(), anyLong()))
                 .thenAnswer(invocation -> {
                     String stored = storedContent.get();
+                    readPhases.add(stored == null ? "absent" : stored);
                     return stored == null
                             ? DorisWorkerOutputWriter.OutputRead.notFound()
                             : DorisWorkerOutputWriter.OutputRead.found(stored);
@@ -120,12 +126,14 @@ class DorisWorkerOutputWriterAdapterTest {
         assertThat(member.has("rowCount")).isFalse();
         assertThat(manifestExistedBeforeInsert).isFalse();
         assertOnlyManifestFile();
+        assertThat(readPhases).containsExactly("absent", CONTENT);
 
         var order = inOrder(dorisWriter, registrationRepository);
         order.verify(dorisWriter).readOutputContent(TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION);
         order.verify(registrationRepository)
                 .register(TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION, CONTENT);
         order.verify(dorisWriter).write(TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION, CONTENT);
+        order.verify(dorisWriter).readOutputContent(TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION);
     }
 
     @Test
@@ -137,7 +145,10 @@ class DorisWorkerOutputWriterAdapterTest {
         assertThat(artifact.resultDigest()).isEqualTo(RESULT_DIGEST);
         assertThat(Files.readString(manifestFile())).isEqualTo(DORIS_MANIFEST);
         assertOnlyManifestFile();
+        assertThat(readPhases).containsExactly(CONTENT);
         verify(registrationRepository).register(TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION, CONTENT);
+        verify(dorisWriter, times(1))
+                .readOutputContent(TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION);
         verify(dorisWriter, never()).write(anyString(), anyString(), anyLong(), anyLong(), anyString());
     }
 
@@ -146,8 +157,11 @@ class DorisWorkerOutputWriterAdapterTest {
         storedContent.set("different-content");
 
         assertThatThrownBy(() -> persist(CONTENT))
-                .isInstanceOf(LocalWorkerOutputWriter.OutputConflictException.class);
-        verify(dorisWriter).readOutputContent(TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION);
+                .isInstanceOf(LocalWorkerOutputWriter.OutputConflictException.class)
+                .hasMessage("Doris output already exists with different content");
+        assertThat(readPhases).containsExactly("different-content");
+        verify(dorisWriter, times(1))
+                .readOutputContent(TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION);
         verify(registrationRepository, never())
                 .register(anyString(), anyString(), anyLong(), anyLong(), anyString());
         verify(dorisWriter, never()).write(anyString(), anyString(), anyLong(), anyLong(), anyString());
@@ -168,16 +182,170 @@ class DorisWorkerOutputWriterAdapterTest {
     }
 
     @Test
-    void keepsRegistrationAndSkipsManifestWhenInsertFails() {
-        doAnswer(invocation -> {
-            assertThat(registrationReturned).isTrue();
-            assertThat(Files.exists(manifestFile())).isFalse();
-            throw new DataAccessResourceFailureException("insert failed");
-        }).when(dorisWriter).write(anyString(), anyString(), anyLong(), anyLong(), anyString());
+    void propagatesInsertFailureWhenReadBackFindsNoRow() {
+        DataAccessResourceFailureException insertFailure =
+                new DataAccessResourceFailureException("insert failed");
+        AtomicInteger reads = stubInitialReadThen(
+                DorisWorkerOutputWriter.OutputRead.notFound(),
+                DorisWorkerOutputWriter.OutputRead::notFound);
+        failInsert(insertFailure);
+
+        assertThatThrownBy(() -> persist(CONTENT)).isSameAs(insertFailure);
+        assertThat(insertFailure.getSuppressed()).isEmpty();
+        assertThat(reads).hasValue(2);
+        assertReadBackOrder();
+        verify(registrationRepository).register(TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION, CONTENT);
+        assertThat(attemptDirectory()).doesNotExist();
+    }
+
+    @Test
+    void doesNotWriteManifestWhenInsertReturnsButReadBackFindsNoRow() {
+        AtomicInteger reads = stubInitialReadThen(
+                DorisWorkerOutputWriter.OutputRead.notFound(),
+                DorisWorkerOutputWriter.OutputRead::notFound);
 
         assertThatThrownBy(() -> persist(CONTENT))
-                .isInstanceOf(DataAccessResourceFailureException.class);
-        verify(registrationRepository).register(TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION, CONTENT);
+                .isInstanceOf(LocalWorkerOutputWriter.OutputStorageException.class)
+                .hasMessage("Doris insert returned but the physical row was not confirmed")
+                .satisfies(exception -> assertThat(exception.getSuppressed()).isEmpty());
+        assertThat(reads).hasValue(2);
+        assertReadBackOrder();
+        assertThat(attemptDirectory()).doesNotExist();
+    }
+
+    @Test
+    void rejectsWhenInsertReturnsButReadBackFindsDifferentContent() {
+        AtomicInteger reads = stubInitialReadThen(
+                DorisWorkerOutputWriter.OutputRead.notFound(),
+                () -> DorisWorkerOutputWriter.OutputRead.found("different-content"));
+
+        assertThatThrownBy(() -> persist(CONTENT))
+                .isInstanceOf(LocalWorkerOutputWriter.OutputConflictException.class)
+                .hasMessage("Doris physical read-back content differs from this output")
+                .satisfies(exception -> {
+                    assertThat(exception.getCause()).isNull();
+                    assertThat(exception.getSuppressed()).isEmpty();
+                });
+        assertThat(reads).hasValue(2);
+        assertReadBackOrder();
+        assertThat(attemptDirectory()).doesNotExist();
+    }
+
+    @Test
+    void doesNotWriteManifestWhenInsertReturnsButReadBackFails() {
+        DataAccessResourceFailureException readFailure =
+                new DataAccessResourceFailureException("read failed");
+        AtomicInteger reads = stubInitialReadThen(
+                DorisWorkerOutputWriter.OutputRead.notFound(),
+                () -> {
+                    throw readFailure;
+                });
+
+        assertThatThrownBy(() -> persist(CONTENT)).isSameAs(readFailure);
+        assertThat(readFailure.getSuppressed()).isEmpty();
+        assertThat(reads).hasValue(2);
+        assertReadBackOrder();
+        assertThat(attemptDirectory()).doesNotExist();
+    }
+
+    @Test
+    void doesNotWriteManifestWhenInsertReturnsButReadBackIsAmbiguous() {
+        DorisWorkerOutputWriter.AmbiguousOutputException ambiguous =
+                new DorisWorkerOutputWriter.AmbiguousOutputException();
+        AtomicInteger reads = stubInitialReadThen(
+                DorisWorkerOutputWriter.OutputRead.notFound(),
+                () -> {
+                    throw ambiguous;
+                });
+
+        assertThatThrownBy(() -> persist(CONTENT))
+                .isSameAs(ambiguous)
+                .hasMessage("DORIS_OUTPUT_RESULT_AMBIGUOUS");
+        assertThat(ambiguous.getSuppressed()).isEmpty();
+        assertThat(reads).hasValue(2);
+        assertReadBackOrder();
+        assertThat(attemptDirectory()).doesNotExist();
+    }
+
+    @Test
+    void writesManifestWhenInsertFailsButReadBackConfirmsTheSameContent() throws Exception {
+        DataAccessResourceFailureException insertFailure =
+                new DataAccessResourceFailureException("insert failed");
+        AtomicInteger reads = stubInitialReadThen(
+                DorisWorkerOutputWriter.OutputRead.notFound(),
+                () -> DorisWorkerOutputWriter.OutputRead.found(CONTENT));
+        failInsert(insertFailure);
+
+        WorkerOutputWriter.OutputArtifact artifact = persist(CONTENT);
+
+        assertThat(artifact.resultDigest()).isEqualTo(RESULT_DIGEST);
+        assertThat(Files.readString(manifestFile())).isEqualTo(DORIS_MANIFEST);
+        assertOnlyManifestFile();
+        assertThat(reads).hasValue(2);
+        assertReadBackOrder();
+    }
+
+    @Test
+    void rejectsWhenInsertFailsAndReadBackFindsDifferentContent() {
+        DataAccessResourceFailureException insertFailure =
+                new DataAccessResourceFailureException("insert failed");
+        AtomicInteger reads = stubInitialReadThen(
+                DorisWorkerOutputWriter.OutputRead.notFound(),
+                () -> DorisWorkerOutputWriter.OutputRead.found("different-content"));
+        failInsert(insertFailure);
+
+        assertThatThrownBy(() -> persist(CONTENT))
+                .isInstanceOf(LocalWorkerOutputWriter.OutputConflictException.class)
+                .hasMessage("Doris physical read-back content differs from this output")
+                .satisfies(exception -> {
+                    assertThat(exception.getCause()).isNull();
+                    assertThat(exception.getSuppressed()).containsExactly(insertFailure);
+                });
+        assertThat(reads).hasValue(2);
+        assertReadBackOrder();
+        assertThat(attemptDirectory()).doesNotExist();
+    }
+
+    @Test
+    void propagatesInsertFailureWhenReadBackFails() {
+        DataAccessResourceFailureException insertFailure =
+                new DataAccessResourceFailureException("insert failed");
+        DataAccessResourceFailureException readFailure =
+                new DataAccessResourceFailureException("read failed");
+        AtomicInteger reads = stubInitialReadThen(
+                DorisWorkerOutputWriter.OutputRead.notFound(),
+                () -> {
+                    throw readFailure;
+                });
+        failInsert(insertFailure);
+
+        assertThatThrownBy(() -> persist(CONTENT)).isSameAs(insertFailure);
+        assertThat(insertFailure.getCause()).isNull();
+        assertThat(insertFailure.getSuppressed()).containsExactly(readFailure);
+        assertThat(reads).hasValue(2);
+        assertReadBackOrder();
+        assertThat(attemptDirectory()).doesNotExist();
+    }
+
+    @Test
+    void propagatesAmbiguousReadBackWhenInsertFails() {
+        DataAccessResourceFailureException insertFailure =
+                new DataAccessResourceFailureException("insert failed");
+        DorisWorkerOutputWriter.AmbiguousOutputException ambiguous =
+                new DorisWorkerOutputWriter.AmbiguousOutputException();
+        AtomicInteger reads = stubInitialReadThen(
+                DorisWorkerOutputWriter.OutputRead.notFound(),
+                () -> {
+                    throw ambiguous;
+                });
+        failInsert(insertFailure);
+
+        assertThatThrownBy(() -> persist(CONTENT))
+                .isSameAs(ambiguous)
+                .hasMessage("DORIS_OUTPUT_RESULT_AMBIGUOUS");
+        assertThat(ambiguous.getSuppressed()).containsExactly(insertFailure);
+        assertThat(reads).hasValue(2);
+        assertReadBackOrder();
         assertThat(attemptDirectory()).doesNotExist();
     }
 
@@ -218,7 +386,9 @@ class DorisWorkerOutputWriterAdapterTest {
 
         persist(CONTENT);
 
-        verify(dorisWriter).readOutputContent(TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION);
+        assertThat(readPhases).containsExactly(CONTENT);
+        verify(dorisWriter, times(1))
+                .readOutputContent(TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION);
         verify(registrationRepository).register(TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION, CONTENT);
         verify(dorisWriter, never()).write(anyString(), anyString(), anyLong(), anyLong(), anyString());
     }
@@ -230,6 +400,7 @@ class DorisWorkerOutputWriterAdapterTest {
 
         assertThat(retry).isEqualTo(first);
         assertThat(Files.readString(manifestFile())).isEqualTo(DORIS_MANIFEST);
+        assertThat(readPhases).containsExactly("absent", CONTENT, CONTENT);
         verify(dorisWriter, times(1)).write(TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION, CONTENT);
         verify(registrationRepository, times(2))
                 .register(TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION, CONTENT);
@@ -244,11 +415,51 @@ class DorisWorkerOutputWriterAdapterTest {
         assertThatThrownBy(() -> persist("generation-two"))
                 .isInstanceOf(LocalWorkerOutputWriter.OutputConflictException.class);
         assertThat(Files.readAllBytes(manifestFile())).isEqualTo(manifestBytes);
+        assertThat(readPhases).containsExactly("absent", CONTENT, CONTENT);
         verify(dorisWriter, times(1)).write(anyString(), anyString(), anyLong(), anyLong(), eq(CONTENT));
         verify(dorisWriter, never()).write(anyString(), anyString(), anyLong(), anyLong(), eq("generation-two"));
         verify(registrationRepository, never())
                 .register(anyString(), anyString(), anyLong(), anyLong(), eq("generation-two"));
         assertOnlyManifestFile();
+    }
+
+    /**
+     * 第 1 次调用是写前读取，第 2 次是写后确认。Supplier 只在写后确认时执行。
+     */
+    private AtomicInteger stubInitialReadThen(
+            DorisWorkerOutputWriter.OutputRead initial,
+            Supplier<DorisWorkerOutputWriter.OutputRead> readBack
+    ) {
+        AtomicInteger reads = new AtomicInteger();
+        when(dorisWriter.readOutputContent(anyString(), anyString(), anyLong(), anyLong()))
+                .thenAnswer(invocation -> {
+                    int call = reads.incrementAndGet();
+                    if (call == 1) {
+                        return initial;
+                    }
+                    if (call == 2) {
+                        return readBack.get();
+                    }
+                    throw new AssertionError("unexpected Doris read #" + call);
+                });
+        return reads;
+    }
+
+    private void failInsert(RuntimeException failure) {
+        doAnswer(invocation -> {
+            assertThat(registrationReturned).isTrue();
+            assertThat(Files.exists(manifestFile())).isFalse();
+            throw failure;
+        }).when(dorisWriter).write(anyString(), anyString(), anyLong(), anyLong(), anyString());
+    }
+
+    private void assertReadBackOrder() {
+        var order = inOrder(dorisWriter, registrationRepository);
+        order.verify(dorisWriter).readOutputContent(TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION);
+        order.verify(registrationRepository)
+                .register(TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION, CONTENT);
+        order.verify(dorisWriter).write(TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION, CONTENT);
+        order.verify(dorisWriter).readOutputContent(TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION);
     }
 
     private WorkerOutputWriter.OutputArtifact persist(String content) {

@@ -25,6 +25,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -68,7 +69,8 @@ class DorisWorkerOutputWriterAdapterConcurrencyTest {
 
         assertThat(results).allSatisfy(result -> assertThat(result.error()).isNull());
         assertThat(results.get(0).artifact()).isEqualTo(results.get(1).artifact());
-        assertThat(doris.readsArrived.get()).isEqualTo(2);
+        assertThat(doris.initialReads.get()).isEqualTo(2);
+        assertThat(doris.confirmationReads.get()).isEqualTo(2);
         assertThat(doris.writes).containsOnly(content);
         assertThat(doris.writes).hasSize(2);
         assertRegistration(taskId, content);
@@ -93,7 +95,8 @@ class DorisWorkerOutputWriterAdapterConcurrencyTest {
         assertThat(loser.artifact()).isNull();
         String winningContent = storedContent(taskId, left, right);
         assertThat(winner.artifact()).isNotNull();
-        assertThat(doris.readsArrived.get()).isEqualTo(2);
+        assertThat(doris.initialReads.get()).isEqualTo(2);
+        assertThat(doris.confirmationReads.get()).isEqualTo(1);
         assertThat(doris.writes).containsExactly(winningContent);
         assertRegistration(taskId, winningContent);
         assertManifest(taskId, winner.artifact(), winningContent);
@@ -216,31 +219,41 @@ class DorisWorkerOutputWriterAdapterConcurrencyTest {
     }
 
     /**
-     * 查询在返回前等待另一个线程也进入查询。两边都确定返回无记录后，才允许继续登记。
+     * 写前查询在返回前等待另一个线程也进入查询。两边都确定返回无记录后，才允许继续登记。
+     * INSERT 之后的确认读取不再过闸，直接返回本次替身已经记下的原文。
      */
     private static final class GatedDorisWriter {
         private final DorisWorkerOutputWriter writer = mock(DorisWorkerOutputWriter.class);
         private final CyclicBarrier bothReadsObservedAbsence = new CyclicBarrier(2);
-        private final AtomicInteger readsArrived = new AtomicInteger();
+        private final AtomicInteger initialReads = new AtomicInteger();
+        private final AtomicInteger confirmationReads = new AtomicInteger();
+        private final AtomicReference<String> physicalContent = new AtomicReference<>();
         private final List<String> writes = new ArrayList<>();
 
         private GatedDorisWriter() {
             when(writer.readOutputContent(anyString(), anyString(), anyLong(), anyLong()))
                     .thenAnswer(invocation -> {
-                        readsArrived.incrementAndGet();
+                        String stored = physicalContent.get();
+                        if (stored != null) {
+                            confirmationReads.incrementAndGet();
+                            return DorisWorkerOutputWriter.OutputRead.found(stored);
+                        }
+                        initialReads.incrementAndGet();
                         bothReadsObservedAbsence.await(10, TimeUnit.SECONDS);
-                        if (readsArrived.get() != 2) {
+                        if (initialReads.get() != 2) {
                             throw new IllegalStateException("DORIS_RACE_GATE_OPENED_EARLY");
                         }
                         return DorisWorkerOutputWriter.OutputRead.notFound();
                     });
             when(writer.write(anyString(), anyString(), anyLong(), anyLong(), anyString()))
                     .thenAnswer(invocation -> {
-                        if (readsArrived.get() != 2) {
+                        if (initialReads.get() != 2) {
                             throw new IllegalStateException("DORIS_WRITE_BEFORE_BOTH_READS");
                         }
+                        String content = invocation.getArgument(4);
                         synchronized (writes) {
-                            writes.add(invocation.getArgument(4));
+                            writes.add(content);
+                            physicalContent.set(content);
                         }
                         return new DorisWorkerOutputWriter.PhysicalOutput("doris://unused", "unused", 1);
                     });
