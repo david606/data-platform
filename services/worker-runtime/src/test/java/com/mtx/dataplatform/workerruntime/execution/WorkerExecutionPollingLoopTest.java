@@ -1,5 +1,7 @@
 package com.mtx.dataplatform.workerruntime.execution;
 
+import com.mtx.dataplatform.workerruntime.execution.claim.WorkerExecutionClaimRepository;
+import com.mtx.dataplatform.workerruntime.execution.executor.WorkerExecutorRegistry;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
@@ -97,9 +99,9 @@ class WorkerExecutionPollingLoopTest {
         CountDownLatch executionEntered = new CountDownLatch(1);
         CountDownLatch releaseExecution = new CountDownLatch(1);
         AtomicInteger calls = new AtomicInteger();
-        when(runner.runOne(anyString(), any(), any(), eq("target-task"), any(RunnerClaimBudget.class)))
+        when(runner.runOne(anyString(), any(), any(), eq("target-task"), isNull(), any(RunnerClaimBudget.class)))
                 .thenAnswer(invocation -> {
-                    RunnerClaimBudget budget = invocation.getArgument(4);
+                    RunnerClaimBudget budget = invocation.getArgument(5);
                     if (!budget.tryAcquire()) {
                         return null;
                     }
@@ -129,7 +131,7 @@ class WorkerExecutionPollingLoopTest {
     void emptyClaimsDoNotStopPollingWhenTheBudgetIsConfigured() throws Exception {
         WorkerExecutionRunner runner = mock(WorkerExecutionRunner.class);
         AtomicInteger calls = new AtomicInteger();
-        when(runner.runOne(anyString(), any(), any(), isNull(), any(RunnerClaimBudget.class)))
+        when(runner.runOne(anyString(), any(), any(), isNull(), isNull(), any(RunnerClaimBudget.class)))
                 .thenAnswer(invocation -> {
                     calls.incrementAndGet();
                     return null;
@@ -162,6 +164,34 @@ class WorkerExecutionPollingLoopTest {
                 "t".repeat(65), ""))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("RUNNER_TARGET_TASK_ID_INVALID");
+        assertThatThrownBy(() -> new WorkerExecutionPollingLoop(
+                runner, Duration.ofMillis(10), 1,
+                Duration.ofSeconds(30), Duration.ofSeconds(10), Duration.ofSeconds(1),
+                "", "attempt-only", ""))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("RUNNER_TARGET_ATTEMPT_REQUIRES_TASK");
+    }
+
+    @Test
+    void claimExceptionStopsFurtherClaimAttempts() throws Exception {
+        WorkerExecutionClaimRepository claims = mock(WorkerExecutionClaimRepository.class);
+        when(claims.claimNext(startsWith("worker-runtime-"), eq(Duration.ofSeconds(30))))
+                .thenThrow(new org.springframework.transaction.TransactionSystemException("commit uncertain"));
+        WorkerExecutionRunner runner = new WorkerExecutionRunner(
+                claims,
+                mock(ExecutionRegistrationSnapshotLoader.class),
+                mock(WorkerExecutorRegistry.class),
+                mock(ClaimAwareExecutionResultService.class));
+        WorkerExecutionPollingLoop loop = new WorkerExecutionPollingLoop(
+                runner, Duration.ofMillis(30), 1,
+                Duration.ofSeconds(30), Duration.ofSeconds(10), Duration.ofSeconds(1),
+                "", "1");
+
+        loop.start();
+        Thread.sleep(200);
+        loop.stop();
+
+        verify(claims, times(1)).claimNext(startsWith("worker-runtime-"), eq(Duration.ofSeconds(30)));
     }
 
     @Test

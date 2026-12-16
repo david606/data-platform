@@ -341,6 +341,100 @@ class WorkerExecutionClaimRepositoryIntegrationTest {
     }
 
     @Test
+    void shouldClaimOnlyTheRequestedAttemptWhenTheSameTaskHasOtherAttempts() {
+        String suffix = UUID.randomUUID().toString().replace("-", "");
+        String taskId = "claim-attempt-" + suffix;
+        Fixture target = createReadyWork(taskId, "attempt-target-" + suffix);
+        Fixture otherReady = createReadyWork(taskId, "attempt-ready-" + suffix);
+        Fixture otherTask = createReadyWork("claim-attempt-other");
+        Fixture expiredClaimed = createReadyWork(taskId, "attempt-claimed-" + suffix);
+        Fixture expiredRunning = createReadyWork(taskId, "attempt-running-" + suffix);
+        var seededClaimed = claims.claimNext(
+                "seed-claimed", Duration.ofSeconds(30), taskId, expiredClaimed.attemptId());
+        var seededRunning = claims.claimNext(
+                "seed-running", Duration.ofSeconds(30), taskId, expiredRunning.attemptId());
+        assertThat(seededClaimed).isNotNull();
+        assertThat(seededRunning).isNotNull();
+        claims.markRunning(seededRunning);
+        expireLease(expiredClaimed);
+        expireLease(expiredRunning);
+
+        var claim = claims.claimNext("runner-exact", Duration.ofSeconds(30), taskId, target.attemptId());
+
+        assertThat(claim).isNotNull();
+        assertThat(claim.taskId()).isEqualTo(taskId);
+        assertThat(claim.attemptId()).isEqualTo(target.attemptId());
+        assertThat(claim.workItemId()).isEqualTo(target.workItemId());
+        assertThat(status(target)).isEqualTo("CLAIMED");
+        assertThat(status(otherReady)).isEqualTo("READY");
+        assertThat(status(otherTask)).isEqualTo("READY");
+        assertThat(status(expiredClaimed)).isEqualTo("CLAIMED");
+        assertThat(generation(expiredClaimed)).isEqualTo(seededClaimed.claimGeneration());
+        assertThat(status(expiredRunning)).isEqualTo("RUNNING");
+        assertThat(generation(expiredRunning)).isEqualTo(seededRunning.claimGeneration());
+    }
+
+    @Test
+    void shouldKeepTaskOnlyClaimBehaviorWhenAttemptIsBlank() {
+        String suffix = UUID.randomUUID().toString().replace("-", "");
+        String taskId = "claim-task-only-" + suffix;
+        Fixture first = createReadyWork(taskId, "attempt-a-" + suffix);
+        Fixture second = createReadyWork(taskId, "attempt-b-" + suffix);
+        Fixture other = createReadyWork("claim-task-only-other");
+
+        var claim = claims.claimNext("runner-task-only", Duration.ofSeconds(30), taskId, " ");
+
+        assertThat(claim).isNotNull();
+        assertThat(claim.taskId()).isEqualTo(taskId);
+        assertThat(List.of(first.attemptId(), second.attemptId())).contains(claim.attemptId());
+        assertThat(status(other)).isEqualTo("READY");
+    }
+
+    @Test
+    void shouldKeepGlobalClaimBehaviorWhenTaskAndAttemptAreBlank() {
+        Fixture fixture = createReadyWork("claim-global-blank");
+        Long earliestEligible = jdbc.queryForObject("""
+                SELECT work_item_id
+                FROM (
+                    SELECT work_item_id, available_at AS eligible_at
+                    FROM worker_execution_work_item
+                    WHERE work_status = 'READY'
+                      AND available_at <= UTC_TIMESTAMP(6)
+                    UNION ALL
+                    SELECT work_item_id, lease_until AS eligible_at
+                    FROM worker_execution_work_item
+                    WHERE work_status = 'CLAIMED'
+                      AND lease_until <= UTC_TIMESTAMP(6)
+                    UNION ALL
+                    SELECT work_item_id, lease_until AS eligible_at
+                    FROM worker_execution_work_item
+                    WHERE work_status = 'RUNNING'
+                      AND lease_until <= UTC_TIMESTAMP(6)
+                ) eligible
+                ORDER BY eligible_at, work_item_id
+                LIMIT 1
+                """, Long.class);
+        assertThat(earliestEligible).isEqualTo(fixture.workItemId());
+
+        var claim = claims.claimNext("runner-global-blank", Duration.ofSeconds(30), " ", " ");
+
+        assertThat(claim).isNotNull();
+        assertThat(claim.workItemId()).isEqualTo(fixture.workItemId());
+        assertThat(claim.taskId()).isEqualTo(fixture.taskId());
+        assertThat(claim.attemptId()).isEqualTo(fixture.attemptId());
+    }
+
+    @Test
+    void shouldRejectAttemptFilterWithoutTaskId() {
+        assertThatThrownBy(() -> claims.claimNext("runner", Duration.ofSeconds(30), null, "attempt-only"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("RUNNER_TARGET_ATTEMPT_REQUIRES_TASK");
+        assertThatThrownBy(() -> claims.claimNext("runner", Duration.ofSeconds(30), " ", "attempt-only"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("RUNNER_TARGET_ATTEMPT_REQUIRES_TASK");
+    }
+
+    @Test
     void shouldRejectInvalidLeaseAndRunnerInputs() {
         assertThatThrownBy(() -> claims.claimNext(" ", Duration.ofSeconds(1)))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -352,8 +446,10 @@ class WorkerExecutionClaimRepositoryIntegrationTest {
 
     private Fixture createReadyWork(String prefix) {
         String suffix = UUID.randomUUID().toString().replace("-", "");
-        String taskId = prefix + "-" + suffix;
-        String attemptId = "attempt-" + suffix;
+        return createReadyWork(prefix + "-" + suffix, "attempt-" + suffix);
+    }
+
+    private Fixture createReadyWork(String taskId, String attemptId) {
         String eventId = UUID.randomUUID().toString();
         taskIds.add(taskId);
         jdbc.update("""

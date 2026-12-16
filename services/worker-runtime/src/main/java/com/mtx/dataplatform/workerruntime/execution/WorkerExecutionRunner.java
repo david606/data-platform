@@ -53,36 +53,44 @@ public class WorkerExecutionRunner {
             String runnerId,
             Duration leaseDuration,
             Duration heartbeatInterval) {
-        return runOne(runnerId, leaseDuration, heartbeatInterval, null, null);
+        return runOne(runnerId, leaseDuration, heartbeatInterval, null, null, null);
+    }
+
+    private Claim claimOne(
+            String runnerId,
+            Duration leaseDuration,
+            String targetTaskId,
+            String targetAttemptId) {
+        boolean taskBlank = targetTaskId == null || targetTaskId.isBlank();
+        boolean attemptBlank = targetAttemptId == null || targetAttemptId.isBlank();
+        if (taskBlank && attemptBlank) {
+            return claims.claimNext(runnerId, leaseDuration);
+        }
+        if (attemptBlank) {
+            return claims.claimNext(runnerId, leaseDuration, targetTaskId);
+        }
+        return claims.claimNext(runnerId, leaseDuration, targetTaskId, targetAttemptId);
     }
 
     /**
-     * Same as {@link #runOne(String, Duration, Duration)}, with an optional task filter
-     * and a process-local claim budget. A blank target keeps the global scan. A null
-     * budget does not limit claims. Only a claim that returns a Work Item consumes budget.
+     * Same as {@link #runOne(String, Duration, Duration)}, with optional task and attempt
+     * filters and a process-local claim budget. Blank filters keep the wider scan. A null
+     * budget does not limit claims. Only a claimNext call that returns null releases a
+     * reserved slot. A returned Claim or any exception keeps the slot.
      */
     public RunResult runOne(
             String runnerId,
             Duration leaseDuration,
             Duration heartbeatInterval,
             String targetTaskId,
+            String targetAttemptId,
             RunnerClaimBudget claimBudget) {
         validateDurations(leaseDuration, heartbeatInterval);
         if (claimBudget != null && !claimBudget.tryAcquire()) {
             return null;
         }
 
-        Claim claim;
-        try {
-            claim = targetTaskId == null || targetTaskId.isBlank()
-                    ? claims.claimNext(runnerId, leaseDuration)
-                    : claims.claimNext(runnerId, leaseDuration, targetTaskId);
-        } catch (RuntimeException exception) {
-            if (claimBudget != null) {
-                claimBudget.release();
-            }
-            throw exception;
-        }
+        Claim claim = claimOne(runnerId, leaseDuration, targetTaskId, targetAttemptId);
         if (claim == null) {
             if (claimBudget != null) {
                 claimBudget.release();

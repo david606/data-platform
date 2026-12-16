@@ -7,6 +7,7 @@ import com.mtx.dataplatform.workerruntime.execution.executor.WorkerExecutor;
 import com.mtx.dataplatform.workerruntime.execution.executor.WorkerExecutorRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.TransactionSystemException;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -216,10 +217,10 @@ class WorkerExecutionRunnerTest {
         RunnerClaimBudget budget = new RunnerClaimBudget(1);
 
         assertThat(runner.runOne("runner-test", Duration.ofSeconds(30), Duration.ofSeconds(10),
-                null, budget)).isNull();
+                null, null, budget)).isNull();
         assertThat(budget.isExhausted()).isFalse();
 
-        runner.runOne("runner-test", Duration.ofSeconds(30), Duration.ofSeconds(10), "  ", budget);
+        runner.runOne("runner-test", Duration.ofSeconds(30), Duration.ofSeconds(10), "  ", " ", budget);
 
         verify(claims, times(2)).claimNext("runner-test", Duration.ofSeconds(30));
         assertThat(budget.isExhausted()).isFalse();
@@ -237,7 +238,7 @@ class WorkerExecutionRunnerTest {
                         "scoped-event", "CREATED", "SUCCEEDED", "ref", "digest", "manifest"));
 
         WorkerExecutionRunner.RunResult result = runner.runOne(
-                "runner-test", Duration.ofSeconds(30), Duration.ofSeconds(10), "task-41", null);
+                "runner-test", Duration.ofSeconds(30), Duration.ofSeconds(10), "task-41", null, null);
 
         assertThat(result.taskId()).isEqualTo("task-41");
         verify(claims, never()).claimNext(eq("runner-test"), eq(Duration.ofSeconds(30)));
@@ -258,9 +259,9 @@ class WorkerExecutionRunnerTest {
         RunnerClaimBudget budget = new RunnerClaimBudget(1);
 
         assertThat(runner.runOne("runner-test", Duration.ofSeconds(30), Duration.ofSeconds(10),
-                null, budget).outcome()).isEqualTo("FAILED");
+                null, null, budget).outcome()).isEqualTo("FAILED");
         assertThat(runner.runOne("runner-test", Duration.ofSeconds(30), Duration.ofSeconds(10),
-                null, budget)).isNull();
+                null, null, budget)).isNull();
 
         verify(claims, times(1)).claimNext("runner-test", Duration.ofSeconds(30));
     }
@@ -275,11 +276,11 @@ class WorkerExecutionRunnerTest {
         RunnerClaimBudget budget = new RunnerClaimBudget(1);
 
         assertThatThrownBy(() -> runner.runOne(
-                "runner-test", Duration.ofSeconds(30), Duration.ofSeconds(10), null, budget))
+                "runner-test", Duration.ofSeconds(30), Duration.ofSeconds(10), null, null, budget))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("EXECUTOR_CRASH");
         assertThat(runner.runOne("runner-test", Duration.ofSeconds(30), Duration.ofSeconds(10),
-                null, budget)).isNull();
+                null, null, budget)).isNull();
 
         verify(claims, times(1)).claimNext("runner-test", Duration.ofSeconds(30));
         verify(results, never()).submit(any(), any());
@@ -303,9 +304,9 @@ class WorkerExecutionRunnerTest {
         var pool = Executors.newFixedThreadPool(2);
         try {
             var first = pool.submit(() -> runner.runOne(
-                    "runner-test", Duration.ofSeconds(30), Duration.ofSeconds(10), null, budget));
+                    "runner-test", Duration.ofSeconds(30), Duration.ofSeconds(10), null, null, budget));
             var second = pool.submit(() -> runner.runOne(
-                    "runner-test", Duration.ofSeconds(30), Duration.ofSeconds(10), null, budget));
+                    "runner-test", Duration.ofSeconds(30), Duration.ofSeconds(10), null, null, budget));
             var one = first.get(3, TimeUnit.SECONDS);
             var two = second.get(3, TimeUnit.SECONDS);
             long successes = java.util.stream.Stream.of(one, two).filter(result -> result != null).count();
@@ -314,5 +315,56 @@ class WorkerExecutionRunnerTest {
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    @Test
+    void transactionSystemExceptionKeepsTheClaimBudget() {
+        when(claims.claimNext("runner-test", Duration.ofSeconds(30)))
+                .thenThrow(new TransactionSystemException("commit uncertain"));
+        RunnerClaimBudget budget = new RunnerClaimBudget(1);
+
+        assertThatThrownBy(() -> runner.runOne(
+                "runner-test", Duration.ofSeconds(30), Duration.ofSeconds(10), null, null, budget))
+                .isInstanceOf(TransactionSystemException.class);
+        assertThat(budget.isExhausted()).isTrue();
+        assertThat(runner.runOne(
+                "runner-test", Duration.ofSeconds(30), Duration.ofSeconds(10), null, null, budget)).isNull();
+
+        verify(claims, times(1)).claimNext("runner-test", Duration.ofSeconds(30));
+    }
+
+    @Test
+    void runtimeExceptionFromClaimKeepsTheClaimBudget() {
+        when(claims.claimNext("runner-test", Duration.ofSeconds(30), "task-41", "attempt-41"))
+                .thenThrow(new IllegalStateException("WORKER_EXECUTION_CLAIM_LOST"));
+        RunnerClaimBudget budget = new RunnerClaimBudget(1);
+
+        assertThatThrownBy(() -> runner.runOne(
+                "runner-test", Duration.ofSeconds(30), Duration.ofSeconds(10),
+                "task-41", "attempt-41", budget))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("WORKER_EXECUTION_CLAIM_LOST");
+        assertThat(runner.runOne(
+                "runner-test", Duration.ofSeconds(30), Duration.ofSeconds(10),
+                "task-41", "attempt-41", budget)).isNull();
+
+        verify(claims, times(1)).claimNext("runner-test", Duration.ofSeconds(30), "task-41", "attempt-41");
+    }
+
+    @Test
+    void errorFromClaimKeepsTheClaimBudget() {
+        when(claims.claimNext("runner-test", Duration.ofSeconds(30)))
+                .thenThrow(new Error("CLAIM_COMMIT_UNCERTAIN"));
+        RunnerClaimBudget budget = new RunnerClaimBudget(1);
+
+        assertThatThrownBy(() -> runner.runOne(
+                "runner-test", Duration.ofSeconds(30), Duration.ofSeconds(10), null, null, budget))
+                .isInstanceOf(Error.class)
+                .hasMessage("CLAIM_COMMIT_UNCERTAIN");
+        assertThat(budget.isExhausted()).isTrue();
+        assertThat(runner.runOne(
+                "runner-test", Duration.ofSeconds(30), Duration.ofSeconds(10), null, null, budget)).isNull();
+
+        verify(claims, times(1)).claimNext("runner-test", Duration.ofSeconds(30));
     }
 }

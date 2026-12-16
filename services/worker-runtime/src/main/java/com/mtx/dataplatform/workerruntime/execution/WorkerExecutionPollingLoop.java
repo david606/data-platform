@@ -39,6 +39,7 @@ public class WorkerExecutionPollingLoop implements SmartLifecycle {
     private final Duration heartbeatInterval;
     private final Duration shutdownTimeout;
     private final String targetTaskId;
+    private final String targetAttemptId;
     private final RunnerClaimBudget claimBudget;
     private final String runnerId = "worker-runtime-" + UUID.randomUUID();
     private final AtomicBoolean running = new AtomicBoolean();
@@ -55,7 +56,20 @@ public class WorkerExecutionPollingLoop implements SmartLifecycle {
             Duration leaseDuration,
             Duration heartbeatInterval,
             Duration shutdownTimeout) {
-        this(runner, pollDelay, maxConcurrency, leaseDuration, heartbeatInterval, shutdownTimeout, "", "");
+        this(runner, pollDelay, maxConcurrency, leaseDuration, heartbeatInterval, shutdownTimeout, "", "", "");
+    }
+
+    public WorkerExecutionPollingLoop(
+            WorkerExecutionRunner runner,
+            Duration pollDelay,
+            int maxConcurrency,
+            Duration leaseDuration,
+            Duration heartbeatInterval,
+            Duration shutdownTimeout,
+            String targetTaskId,
+            String maxClaims) {
+        this(runner, pollDelay, maxConcurrency, leaseDuration, heartbeatInterval,
+                shutdownTimeout, targetTaskId, "", maxClaims);
     }
 
     @Autowired
@@ -67,6 +81,7 @@ public class WorkerExecutionPollingLoop implements SmartLifecycle {
             @Value("${worker-runtime.runner.heartbeat-interval}") Duration heartbeatInterval,
             @Value("${worker-runtime.runner.shutdown-timeout:30s}") Duration shutdownTimeout,
             @Value("${worker-runtime.runner.target-task-id:}") String targetTaskId,
+            @Value("${worker-runtime.runner.target-attempt-id:}") String targetAttemptId,
             @Value("${worker-runtime.runner.max-claims:}") String maxClaims) {
         this.runner = runner;
         this.pollDelay = requirePositive(pollDelay, "RUNNER_POLL_DELAY_INVALID");
@@ -75,7 +90,11 @@ public class WorkerExecutionPollingLoop implements SmartLifecycle {
         this.heartbeatInterval = requirePositive(
                 heartbeatInterval, "RUNNER_HEARTBEAT_INTERVAL_INVALID");
         this.shutdownTimeout = requirePositive(shutdownTimeout, "RUNNER_SHUTDOWN_TIMEOUT_INVALID");
-        this.targetTaskId = normalizeTargetTaskId(targetTaskId);
+        this.targetTaskId = normalizeTargetIdentity(targetTaskId, "RUNNER_TARGET_TASK_ID_INVALID");
+        this.targetAttemptId = normalizeTargetIdentity(targetAttemptId, "RUNNER_TARGET_ATTEMPT_ID_INVALID");
+        if (this.targetAttemptId != null && this.targetTaskId == null) {
+            throw new IllegalArgumentException("RUNNER_TARGET_ATTEMPT_REQUIRES_TASK");
+        }
         this.claimBudget = parseMaxClaims(maxClaims);
         if (maxConcurrency < 1 || maxConcurrency > 256
                 || heartbeatInterval.compareTo(leaseDuration) >= 0) {
@@ -126,11 +145,12 @@ public class WorkerExecutionPollingLoop implements SmartLifecycle {
             try {
                 workers.execute(() -> {
                     try {
-                        if (targetTaskId == null && claimBudget == null) {
+                        if (targetTaskId == null && targetAttemptId == null && claimBudget == null) {
                             runner.runOne(runnerId, leaseDuration, heartbeatInterval);
                         } else {
                             runner.runOne(
-                                    runnerId, leaseDuration, heartbeatInterval, targetTaskId, claimBudget);
+                                    runnerId, leaseDuration, heartbeatInterval,
+                                    targetTaskId, targetAttemptId, claimBudget);
                         }
                     } catch (RuntimeException exception) {
                         // Keep the polling loop alive; durable Claim state and lease recovery
@@ -183,14 +203,14 @@ public class WorkerExecutionPollingLoop implements SmartLifecycle {
         log.info("Worker Runner reached the claim limit and stopped polling: runnerId={}", runnerId);
     }
 
-    private static String normalizeTargetTaskId(String targetTaskId) {
-        if (targetTaskId == null || targetTaskId.isBlank()) {
+    private static String normalizeTargetIdentity(String value, String tooLongCode) {
+        if (value == null || value.isBlank()) {
             return null;
         }
-        if (targetTaskId.length() > 64) {
-            throw new IllegalArgumentException("RUNNER_TARGET_TASK_ID_INVALID");
+        if (value.length() > 64) {
+            throw new IllegalArgumentException(tooLongCode);
         }
-        return targetTaskId;
+        return value;
     }
 
     private static RunnerClaimBudget parseMaxClaims(String maxClaims) {
