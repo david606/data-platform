@@ -8,6 +8,7 @@ import com.mtx.dataplatform.workerruntime.execution.output.WorkerOutputRegistrat
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.factory.support.BeanDefinitionRegistry;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
@@ -20,6 +21,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.sql.DataSource;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
@@ -80,10 +82,17 @@ class ClaimAwareWorkerOutputWriterConfigurationTest {
                     assertThat(ReflectionTestUtils.getField(executionResult, "outputWriter"))
                             .isSameAs(local);
 
-                    assertThat(context.getBeanNamesForType(WorkerOutputWriter.class))
-                            .contains(
-                                    "localWorkerOutputWriter",
-                                    ClaimAwareWorkerOutputWriterConfiguration.CLAIM_AWARE_WRITER_BEAN_NAME);
+                    BeanDefinitionRegistry registry = (BeanDefinitionRegistry) context.getBeanFactory();
+                    assertThat(registry.containsBeanDefinition(
+                            ClaimAwareWorkerOutputWriterConfiguration.LOCAL_WRITER_BEAN_NAME)).isTrue();
+                    assertThat(registry.containsBeanDefinition(
+                            ClaimAwareWorkerOutputWriterConfiguration.CLAIM_AWARE_WRITER_BEAN_NAME)).isTrue();
+                    assertThat(registry.isAlias(
+                            ClaimAwareWorkerOutputWriterConfiguration.CLAIM_AWARE_WRITER_BEAN_NAME)).isFalse();
+                    assertThat(registry.getAliases(
+                            ClaimAwareWorkerOutputWriterConfiguration.LOCAL_WRITER_BEAN_NAME)).isEmpty();
+                    assertThat(localDefinitionNames(registry)).containsExactly(
+                            ClaimAwareWorkerOutputWriterConfiguration.LOCAL_WRITER_BEAN_NAME);
                     assertThat(context).doesNotHaveBean("guardedDataSource");
 
                     HikariDataSource metadata = context.getBean("dataSource", HikariDataSource.class);
@@ -112,12 +121,31 @@ class ClaimAwareWorkerOutputWriterConfigurationTest {
             assertThat(ReflectionTestUtils.getField(claimAware, "outputWriter")).isSameAs(local);
             assertThat(ReflectionTestUtils.getField(executionResult, "outputWriter")).isSameAs(local);
 
+            BeanDefinitionRegistry registry = (BeanDefinitionRegistry) context.getBeanFactory();
+            assertThat(registry.containsBeanDefinition(
+                    ClaimAwareWorkerOutputWriterConfiguration.LOCAL_WRITER_BEAN_NAME)).isTrue();
+            assertThat(registry.containsBeanDefinition(
+                    ClaimAwareWorkerOutputWriterConfiguration.CLAIM_AWARE_WRITER_BEAN_NAME)).isFalse();
+            assertThat(registry.isAlias(
+                    ClaimAwareWorkerOutputWriterConfiguration.CLAIM_AWARE_WRITER_BEAN_NAME)).isTrue();
+            assertThat(registry.getAliases(ClaimAwareWorkerOutputWriterConfiguration.LOCAL_WRITER_BEAN_NAME))
+                    .containsExactly(ClaimAwareWorkerOutputWriterConfiguration.CLAIM_AWARE_WRITER_BEAN_NAME);
+            assertThat(localDefinitionNames(registry)).containsExactly(
+                    ClaimAwareWorkerOutputWriterConfiguration.LOCAL_WRITER_BEAN_NAME);
+
             assertThat(context).doesNotHaveBean(DorisWorkerOutputWriter.class);
             assertThat(context).doesNotHaveBean(DorisWorkerOutputWriterAdapter.class);
             assertThat(context).doesNotHaveBean("dorisDataSource");
             assertThat(context).doesNotHaveBean(HikariDataSource.class);
             assertThat(context.getBean("guardedDataSource")).isInstanceOf(GuardedDataSource.class);
         });
+    }
+
+    private static String[] localDefinitionNames(BeanDefinitionRegistry registry) {
+        return Arrays.stream(registry.getBeanDefinitionNames())
+                .filter(name -> LocalWorkerOutputWriter.class.getName().equals(
+                        registry.getBeanDefinition(name).getBeanClassName()))
+                .toArray(String[]::new);
     }
 
     private ApplicationContextRunner runner() {

@@ -61,8 +61,8 @@ class ClaimAwareExecutionResultServiceIntegrationTest {
         }
 
         /**
-         * 使用与 ClaimAware 相同的限定名称替换默认 Writer。
-         * 事务外写入和写后 Claim 失效都要经过返回的这个实例。
+         * 用同名 Bean Definition 替换默认的 Local Writer 别名。
+         * 事务外写入和写后 Claim 失效都要经过返回的这个实例，不能退回别名指向的 Local Writer。
          */
         @Bean(name = ClaimAwareWorkerOutputWriterConfiguration.CLAIM_AWARE_WRITER_BEAN_NAME)
         WorkerOutputWriter outputWriterOutsideControlTransaction(
