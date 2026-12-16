@@ -1,7 +1,7 @@
 # Doris 物理版本隔离 POC 规格
 
 > 文档类型：V2 工程实施前 POC 规格
-> 状态：Proposed / Not Executed；不是 ADR，不代表目标 Doris 已验证
+> 状态：Proposed；不是 ADR。第 3、4 节的候选模型仍未冻结。第 15 节是 2026-12-16 对既有 `data_platform_poc.poc_events` 的实测记录。
 > 日期：2026-12-11
 > 前置调查：`01-stream-load-and-publication-boundary.md`、`02-physical-version-isolation-options.md`
 
@@ -405,4 +405,80 @@ docker compose -f deploy/compose/compose.doris-poc.yaml down -v
 - 尚未执行 Doris SQL、DDL、账号创建、Stream Load 或数据清理。
 - **Gate 0 仍为 BLOCKED（等待本机启动与健康核验）；不得把配置存在视为 Doris 已部署。**
 - 该本地单节点环境只用于 POC 功能正确性；不用于生产容量、HA、性能或容错结论。
+- 第 14 节只描述本机 Docker Compose。既有 Alienware `data_platform_poc.poc_events` 的实测见第 15 节，不改变本节的 Compose 状态。
+
+## 15. 既有 poc_events 重复写入实测（2026-12-16）
+
+> 记录类型：调查证据。不修改第 3、4 节的候选模型，也不表示这些候选已经批准。
+> 基线：`a3dde60`。只新增四字段身份，不删除已有行，不执行 DDL。
+
+### 15.1 环境
+
+客户端连接 `192.168.0.198:9030`，JDBC 用户为 `'root'@'192.168.0.199'`，`SELECT DATABASE()` 为 `data_platform_poc`。`SHOW DATABASES` 只有 `__internal_schema`、`data_platform_poc`、`doris_poc`、`information_schema`、`mysql`，没有生产库 `trade_warehouse`。`SHOW FRONTENDS` 的 FE 地址是 `172.30.80.2`，版本 `doris-4.0.7-rc02-35854e7e92a`。这与生产证据中的 `172.21.0.2` 不是同一 FE。本机 `127.0.0.1:9030` 未监听，因此本次不是 `compose.doris-poc.yaml` 的容器。
+
+写入目标只有 `data_platform_poc.poc_events`。`doris_poc.events` 未写入。实验前该表 1 行，身份是既有 `doriswitd189c51a0fcb44a59295e4bdf6749eaf / attempt-1 / 7 / 1`。实验后这行计数仍是 1。
+
+### 15.2 SHOW CREATE TABLE
+
+```sql
+CREATE TABLE `poc_events` (
+  `task_id` varchar(128) NOT NULL,
+  `attempt_id` varchar(128) NOT NULL,
+  `fencing_token` bigint NOT NULL,
+  `claim_generation` bigint NOT NULL,
+  `output_content` text NOT NULL
+) ENGINE=OLAP
+UNIQUE KEY(`task_id`, `attempt_id`, `fencing_token`, `claim_generation`)
+DISTRIBUTED BY HASH(`task_id`) BUCKETS 1
+PROPERTIES (
+"replication_allocation" = "tag.location.default: 1",
+"min_load_replica_num" = "-1",
+"is_being_synced" = "false",
+"storage_medium" = "hdd",
+"storage_format" = "V2",
+"inverted_index_storage_format" = "V3",
+"enable_unique_key_merge_on_write" = "true",
+"light_schema_change" = "true",
+"disable_auto_compaction" = "false",
+"enable_single_replica_compaction" = "false",
+"group_commit_interval_ms" = "10000",
+"group_commit_data_bytes" = "134217728",
+"enable_mow_light_delete" = "false"
+);
+```
+
+表模型是 Unique Key，Key 顺序为 `task_id, attempt_id, fencing_token, claim_generation`。四个身份字段类型分别是 `varchar(128)`、`varchar(128)`、`bigint`、`bigint`。分布是 `HASH(task_id)` 1 个桶，副本 1。`SHOW PARTITIONS` 只有默认分区 `poc_events`，`PartitionKey` 为空，没有动态分区属性，建表语句中没有 Sequence Column。`enable_unique_key_merge_on_write=true`。
+
+### 15.3 实验
+
+JDBC 驱动是 `mysql-connector-j-9.5.0`。写入和读取使用 `DorisWorkerOutputWriter` 的同一条参数化 SQL。下列结果是驱动返回值；随后的 SQL `COUNT(*)` 与内容一致。
+
+实验 A，身份 `dorisdupAab344b15c0a44d01b6f60e48be2af0c5 / attempt-dup-a / 21 / 1`：
+
+1. `INSERT` 内容 `same-content-A`：成功，`updateCount=1`。读取 1 行，原文 `same-content-A`。
+2. 同一身份再次 `INSERT` 相同内容：成功，`updateCount=1`，没有异常。读取仍是 1 行，原文仍是 `same-content-A`。
+
+实验 B，身份 `dorisdupBab344b15c0a44d01b6f60e48be2af0c5 / attempt-dup-b / 22 / 1`：
+
+1. `INSERT` 内容 `original-content-B`：成功，`updateCount=1`。读取 1 行，原文 `original-content-B`。
+2. 同一身份 `INSERT` 内容 `different-content-B`：成功，`updateCount=1`，没有异常。读取 1 行，原文变为 `different-content-B`。`original-content-B` 不再出现。
+
+实验 C：
+
+1. 身份 `dorisdupCab344b15c0a44d01b6f60e48be2af0c5 / attempt-dup-c / 23 / 1` 插入 `output_content` 为 SQL NULL。客户端收到 `java.sql.SQLException`，`SQLState=HY000`，`errorCode=1105`，消息包含 `null value for not null column`。随后四字段读取为 0 行。这是异常且物理行不存在。
+2. 身份 `dorisdupTab344b15c0a44d01b6f60e48be2af0c5 / attempt-dup-t / 25 / 1` 将网络超时设为 1 毫秒后插入 `timeout-content-C`。客户端收到 `com.mysql.cj.jdbc.exceptions.CommunicationsException`，`SQLState=08S01`。另一条连接按四字段读取到 1 行，原文是 `timeout-content-C`。这是客户端异常且物理写入已经存在。
+
+未使用过的身份 `dorisdupZ... / attempt-zero / 24 / 1` 读取为 0 行，对应 `readOutputContent` 的 `present=false`。以上所有命中查询都是 1 行，`AmbiguousOutputException` 没有被这次实测触发。
+
+实验后全表 4 行：原测试行 1 行，A、B、超时身份各 1 行。NULL 身份没有留下行。这些新行保留，未删除。
+
+### 15.4 结论
+
+这张表现有模型是 Unique Key Merge-on-Write，不是 Duplicate Key，也不是 Aggregate Key。相同内容的第二次 JDBC `INSERT` 不会留下第二行可见记录。不同内容的第二次 JDBC `INSERT` 会静默覆盖，不会稳定拒绝。`INSERT` 返回成功或抛出通信异常，都不能单独证明物理结果；实验 C 的超时已经证明异常之后仍能读到预期原文。
+
+因此物理写入在写 Manifest 前必须按四字段重新读取：恰好一行且原文与本次调用完全一致才继续。`INSERT` 抛异常时也要读取。0 行、多行、内容不一致或读取失败，都不得写 Manifest。这个确认不能阻止 Unique Key 覆盖旧原文，所以不同内容仍然必须由 Registration 挡住第二次写入。
+
+当前适配器还没有这次读取确认，不能接入 ClaimAware。最小改动只在 `DorisWorkerOutputWriterAdapter`：`INSERT` 返回后以及 `INSERT` 异常后都执行现有 `readOutputContent`，通过后才写本地 Manifest。不改 Registration、Manifest 字节、Write Intent、Publication，也不改这张表。
+
+未验证：两个客户端同时写同一身份；`AmbiguousOutputException` 的多行触发；进程或 BE 崩溃；Duplicate Key 与 Aggregate Key；Stream Load。这些没有安全复现，不能从本次 JDBC `INSERT` 推断。
 
