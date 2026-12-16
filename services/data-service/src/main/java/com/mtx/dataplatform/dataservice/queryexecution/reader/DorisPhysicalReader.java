@@ -9,6 +9,7 @@ import com.mtx.dataplatform.dataservice.queryexecution.QueryCancellationReason;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryExecutionDeadline;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryExecutionService;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryPlanner;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
@@ -73,6 +74,7 @@ public final class DorisPhysicalReader implements RoutedPhysicalReader {
     private final Duration connectionTimeout;
     private final String expectedSchemaDigest;
 
+    @Autowired
     public DorisPhysicalReader(
             @Qualifier("dorisDataSource") DataSource dataSource,
             DorisProperties properties,
