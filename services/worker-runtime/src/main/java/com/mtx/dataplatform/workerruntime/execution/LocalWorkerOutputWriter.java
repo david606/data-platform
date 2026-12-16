@@ -149,13 +149,10 @@ public class LocalWorkerOutputWriter implements WorkerOutputWriter {
             String attemptId,
             long fencingToken,
             Long claimGeneration,
-            String contentDigest
-    ) {
-        String identity = taskId + "\n" + attemptId + "\n" + fencingToken
-                + (claimGeneration == null ? "" : "\n" + claimGeneration);
-        return sha256Hex((
-                "worker-execution-result/v1\n" + identity + "\nSUCCEEDED\n" + contentDigest
-        ).getBytes(StandardCharsets.UTF_8));
+            String contentDigest) {
+
+        String identity = taskId + "\n" + attemptId + "\n" + fencingToken + (claimGeneration == null ? "" : "\n" + claimGeneration);
+        return sha256Hex(("worker-execution-result/v1\n" + identity + "\nSUCCEEDED\n" + contentDigest).getBytes(StandardCharsets.UTF_8));
     }
 
     static String sha256Hex(byte[] content) {

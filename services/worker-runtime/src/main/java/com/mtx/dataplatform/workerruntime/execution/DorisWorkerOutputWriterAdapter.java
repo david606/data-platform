@@ -46,6 +46,7 @@ public class DorisWorkerOutputWriterAdapter implements WorkerOutputWriter {
     public DorisWorkerOutputWriterAdapter(
             DorisWorkerOutputWriter dorisWriter,
             WorkerOutputRegistrationRepository registrationRepository,
+
             LocalWorkerManifestWriter manifestWriter
     ) {
         this.dorisWriter = Objects.requireNonNull(dorisWriter, "dorisWriter");
@@ -76,8 +77,7 @@ public class DorisWorkerOutputWriterAdapter implements WorkerOutputWriter {
         DorisWorkerOutputWriter.OutputRead existing = dorisWriter.readOutputContent(
                 taskId, attemptId, fencingToken, claimGeneration);
         if (existing.present() && !outputContent.equals(existing.outputContent())) {
-            throw new LocalWorkerOutputWriter.OutputConflictException(
-                    "Doris output already exists with different content");
+            throw new LocalWorkerOutputWriter.OutputConflictException("Doris output already exists with different content");
         }
 
         // 返回即表示登记事务已提交。Doris 已有相同原文时也不能跳过。
@@ -87,10 +87,8 @@ public class DorisWorkerOutputWriterAdapter implements WorkerOutputWriter {
         }
 
         String contentDigest = LocalWorkerOutputWriter.sha256Hex(outputBytes);
-        String resultDigest = LocalWorkerOutputWriter.workerResultDigest(
-                taskId, attemptId, fencingToken, claimGeneration, contentDigest);
-        Path attemptDirectory = manifestWriter.attemptDirectory(
-                taskId, attemptId, fencingToken, claimGeneration);
+        String resultDigest = LocalWorkerOutputWriter.workerResultDigest(taskId, attemptId, fencingToken, claimGeneration, contentDigest);
+        Path attemptDirectory = manifestWriter.attemptDirectory(taskId, attemptId, fencingToken, claimGeneration);
         manifestWriter.ensureDirectory(attemptDirectory);
         try {
             LocalWorkerManifestWriter.WrittenManifest manifest = manifestWriter.writeManifest(
@@ -105,11 +103,9 @@ public class DorisWorkerOutputWriterAdapter implements WorkerOutputWriter {
                     STORAGE_ENGINE,
                     STORAGE_PROFILE_ID
             );
-            return new WorkerOutputWriter.OutputArtifact(
-                    manifest.manifestRef(), resultDigest, manifest.manifestDigest());
+            return new WorkerOutputWriter.OutputArtifact(manifest.manifestRef(), resultDigest, manifest.manifestDigest());
         } catch (IOException exception) {
-            throw new LocalWorkerOutputWriter.OutputStorageException(
-                    "Cannot persist immutable Worker output", exception);
+            throw new LocalWorkerOutputWriter.OutputStorageException("Cannot persist immutable Worker output", exception);
         }
     }
 
@@ -122,8 +118,8 @@ public class DorisWorkerOutputWriterAdapter implements WorkerOutputWriter {
             String attemptId,
             long fencingToken,
             long claimGeneration,
-            String outputContent
-    ) {
+            String outputContent) {
+
         RuntimeException insertFailure = null;
         try {
             dorisWriter.write(taskId, attemptId, fencingToken, claimGeneration, outputContent);
@@ -169,8 +165,8 @@ public class DorisWorkerOutputWriterAdapter implements WorkerOutputWriter {
             String attemptId,
             long fencingToken,
             long claimGeneration,
-            RuntimeException insertFailure
-    ) {
+            RuntimeException insertFailure) {
+
         try {
             return dorisWriter.readOutputContent(taskId, attemptId, fencingToken, claimGeneration);
         } catch (DorisWorkerOutputWriter.AmbiguousOutputException ambiguous) {
@@ -187,9 +183,7 @@ public class DorisWorkerOutputWriterAdapter implements WorkerOutputWriter {
         }
     }
 
-    private static String physicalLocator(
-            String taskId, String attemptId, long fencingToken, long claimGeneration
-    ) {
+    private static String physicalLocator(String taskId, String attemptId, long fencingToken, long claimGeneration) {
         return LOCATOR_PREFIX + taskId + "/" + attemptId + "/" + fencingToken + "/" + claimGeneration;
     }
 }
