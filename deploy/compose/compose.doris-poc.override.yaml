@@ -1,4 +1,5 @@
 # 仅 Worker Runtime：default profile 下启用 Alienware Doris POC
+# Runner 保持关闭。TARGET_* 与 MAX_CLAIMS 预置后，后续单独开启 Runner。
 services:
   worker-runtime:
     environment:
@@ -6,6 +7,14 @@ services:
       PLATFORM_DORIS_DATASOURCE_URL: "jdbc:mysql://192.168.0.198:9030/data_platform_poc"
       PLATFORM_DORIS_DATASOURCE_USERNAME: "root"
       PLATFORM_DORIS_DATASOURCE_CONNECTION_TIMEOUT: "5000"
+      WORKER_RUNTIME_RUNNER_ENABLED: "false"
+      WORKER_RUNTIME_MOCK_EXECUTOR_ENABLED: "true"
+      WORKER_RUNTIME_RUNNER_TARGET_TASK_ID: "64abdc58adf94dc2937da75af9e6c0cc"
+      WORKER_RUNTIME_RUNNER_TARGET_ATTEMPT_ID: "8efe85c03ef0462faa712125e4333495"
+      WORKER_RUNTIME_RUNNER_MAX_CLAIMS: "1"
+      WORKER_RUNTIME_RUNNER_MAX_CONCURRENCY: "1"
+      WORKER_RUNTIME_RUNNER_LEASE_DURATION: "30s"
+      WORKER_RUNTIME_RUNNER_HEARTBEAT_INTERVAL: "5s"
     secrets:
       - source: platform_doris_datasource_password
         target: platform.doris.datasource.password
