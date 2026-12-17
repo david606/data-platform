@@ -24,8 +24,8 @@ public class IngestionRecordAcceptedKafkaConsumer {
 
     private static final Logger log = LoggerFactory.getLogger(IngestionRecordAcceptedKafkaConsumer.class);
 
-    private static final String TOPIC = "dp.ingestion.record-accepted.v1";
-    private static final String CONSUMER_GROUP = "task-control.ingestion-record-accepted";
+    private static final String DEFAULT_TOPIC = "dp.ingestion.record-accepted.v1";
+    private static final String DEFAULT_CONSUMER_GROUP = "task-control.ingestion-record-accepted";
 
     private final ObjectMapper objectMapper;
     private final KafkaRecordIdentityResolver identityResolver;
@@ -36,6 +36,16 @@ public class IngestionRecordAcceptedKafkaConsumer {
     private final String leaseOwner;
     private final int maxAttempts;
     private final Duration leaseDuration;
+
+    /*
+     * Field defaults keep directly constructed unit-test adapters aligned with production defaults.
+     * Spring overrides these values so isolated broker tests can use a dedicated topic/group.
+     */
+    @Value("${task-control.kafka.ingestion-listener.topic:dp.ingestion.record-accepted.v1}")
+    private String topic = DEFAULT_TOPIC;
+
+    @Value("${task-control.kafka.ingestion-listener.group-id:task-control.ingestion-record-accepted}")
+    private String consumerGroup = DEFAULT_CONSUMER_GROUP;
 
     public IngestionRecordAcceptedKafkaConsumer(
             ObjectMapper objectMapper,
@@ -63,8 +73,8 @@ public class IngestionRecordAcceptedKafkaConsumer {
     }
 
     @KafkaListener(
-            topics = TOPIC,
-            groupId = CONSUMER_GROUP,
+            topics = "${task-control.kafka.ingestion-listener.topic:dp.ingestion.record-accepted.v1}",
+            groupId = "${task-control.kafka.ingestion-listener.group-id:task-control.ingestion-record-accepted}",
             concurrency = "${task-control.kafka.ingestion-listener.concurrency:3}",
             autoStartup = "${task-control.kafka.ingestion-listener.auto-startup:true}",
             containerFactory = "kafkaListenerContainerFactory")
@@ -72,7 +82,7 @@ public class IngestionRecordAcceptedKafkaConsumer {
         String eventId = extractEventId(record.value());
         KafkaRecordIdentityResolver.KafkaPhysicalIdentity physical = identityResolver.resolve(record.topic());
         var identity = new TaskExecutionConsumerRetryService.RecordIdentity(
-                CONSUMER_GROUP, physical.clusterId(), physical.topicId(), record.topic(),
+                consumerGroup, physical.clusterId(), physical.topicId(), record.topic(),
                 record.partition(), record.offset(), eventId);
         var claim = retryService.claim(identity, leaseOwner, leaseDuration, maxAttempts);
 

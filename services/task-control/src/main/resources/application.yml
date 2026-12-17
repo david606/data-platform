@@ -58,6 +58,9 @@ task-control:
       # Increase this together with partition count if the local topic topology changes.
       concurrency: ${TASK_CONTROL_KAFKA_LISTENER_CONCURRENCY:6}
     ingestion-listener:
+      # Dedicated overrides allow broker-level recovery tests without changing production defaults.
+      topic: ${TASK_CONTROL_INGESTION_LISTENER_TOPIC:dp.ingestion.record-accepted.v1}
+      group-id: ${TASK_CONTROL_INGESTION_LISTENER_GROUP_ID:task-control.ingestion-record-accepted}
       concurrency: ${TASK_CONTROL_INGESTION_LISTENER_CONCURRENCY:3}
     metadata-timeout: 5s
     dlt:
