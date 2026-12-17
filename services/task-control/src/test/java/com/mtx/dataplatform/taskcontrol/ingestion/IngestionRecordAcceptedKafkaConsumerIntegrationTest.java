@@ -139,7 +139,18 @@ class IngestionRecordAcceptedKafkaConsumerIntegrationTest {
             takeoverConsumerFuture = executorB.submit(() -> consumerB.consume(record, acknowledgmentB));
             assertThat(consumerBAtPipelineLookup.await(10, TimeUnit.SECONDS)).isTrue();
 
-            // 此时 Inbox 仍为空。先放行旧 A，使它进入真实业务事务并在首个 fencing 校验处失败。
+            // B 已接管但仍停在 Pipeline 校验处；显式确认此时尚无任何业务副作用。
+            assertThat(count("SELECT COUNT(*) FROM task_ingestion_event_inbox WHERE event_id = ?", eventId)).isZero();
+            assertThat(count("SELECT COUNT(*) FROM task_execution_request_outbox WHERE correlation_id = ?", correlationId)).isZero();
+            assertThat(count("""
+                    SELECT COUNT(*) FROM task_execution_consumer_retry
+                    WHERE consumer_group_id = ? AND source_cluster_id = ? AND source_topic_id = ?
+                      AND source_partition = ? AND source_offset = ?
+                      AND processing_status = 'PROCESSING' AND claim_token = 2 AND attempt_count = 2
+                    """, identity.consumerGroupId(), identity.sourceClusterId(), identity.sourceTopicId(),
+                    identity.sourcePartition(), identity.sourceOffset())).isEqualTo(1);
+
+            // 先放行旧 A，使它进入真实业务事务并在首个 fencing 校验处失败。
             releaseConsumerA.countDown();
             Future<?> staleFutureToCheck = staleConsumerFuture;
             assertThatThrownBy(() -> staleFutureToCheck.get(10, TimeUnit.SECONDS))
