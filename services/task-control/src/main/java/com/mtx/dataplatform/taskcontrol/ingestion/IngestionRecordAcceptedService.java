@@ -70,10 +70,23 @@ public class IngestionRecordAcceptedService {
                 || !sourceId.matches("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
                 || !sourceInstanceId.matches("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
                 || !sourceEventId.matches("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
-                || !rawPayloadRef.matches("ingestion-record/[0-9a-fA-F-]{36}/raw-payload")) {
+                || !rawPayloadRef.equals("ingestion-record/" + recordId + "/raw-payload")) {
             throw new IllegalArgumentException("INGESTION_EVENT_PAYLOAD_INVALID");
         }
         if (!isUuid(eventId)) throw new IllegalArgumentException("eventId must be a UUID");
+
+        String digest = sha256(rawMessage);
+        // 已成功处理的重复事件必须可确认，即使其 Pipeline 版本后来已 RETIRED。
+        // 此只读预检查不打开事务；并发首次投递仍由事务内唯一键和冲突判定兜底。
+        List<String> existingDigests = jdbc.queryForList(
+                "SELECT message_sha256 FROM task_ingestion_event_inbox WHERE event_id = ?",
+                String.class, eventId);
+        if (!existingDigests.isEmpty()) {
+            if (!Objects.equals(existingDigests.get(0), digest)) {
+                throw new IllegalStateException("EVENT_ID_PAYLOAD_CONFLICT");
+            }
+            return new ProcessResult("DUPLICATE", null);
+        }
 
         IngestionSourceRoutes.Route route = routes.getRoutes().get(sourceId);
         if (route == null) throw new IllegalStateException("INGESTION_SOURCE_ROUTE_NOT_CONFIGURED");
@@ -81,7 +94,6 @@ public class IngestionRecordAcceptedService {
         // 远程调用不能与本地 MySQL 形成分布式事务；此处只保证创建前版本状态符合要求。
         pipelineClient.requirePublished(route.pipelineId(), route.pipelineVersion());
 
-        String digest = sha256(rawMessage);
         String correlationId = envelope.path("correlationId").isMissingNode()
                 || envelope.path("correlationId").isNull() ? null : envelope.path("correlationId").asText();
         return transaction.execute(status -> {

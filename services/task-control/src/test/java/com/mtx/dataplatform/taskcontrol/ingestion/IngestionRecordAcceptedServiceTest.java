@@ -14,8 +14,8 @@ import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -79,7 +79,42 @@ class IngestionRecordAcceptedServiceTest {
     }
 
     @Test
-    void treatsSameEventAndSameBytesAsDuplicateWithoutCreatingAnotherTask() {
+    void returnsDuplicateBeforePipelineLookupWhenPreviouslyAcceptedEventIsRedelivered() {
+        when(jdbc.queryForList(contains("WHERE event_id = ?"), eq(String.class), eq(EVENT_ID)))
+                .thenReturn(List.of(messageDigest()));
+
+        var result = service.process(MESSAGE.getBytes(StandardCharsets.UTF_8));
+
+        assertThat(result.disposition()).isEqualTo("DUPLICATE");
+        verifyNoInteractions(pipeline, transaction, taskExecution);
+        verify(jdbc, times(1)).queryForList(anyString(), eq(String.class), eq(EVENT_ID));
+    }
+
+    @Test
+    void rejectsConflictingBytesBeforePipelineLookupForPreviouslyAcceptedEvent() {
+        when(jdbc.queryForList(contains("WHERE event_id = ?"), eq(String.class), eq(EVENT_ID)))
+                .thenReturn(List.of("b".repeat(64)));
+
+        assertThatThrownBy(() -> service.process(MESSAGE.getBytes(StandardCharsets.UTF_8)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("EVENT_ID_PAYLOAD_CONFLICT");
+        verifyNoInteractions(pipeline, transaction, taskExecution);
+    }
+
+    @Test
+    void rejectsRawPayloadReferenceThatDoesNotMatchIngestionRecordId() {
+        String otherId = "8f3d3e1a-8a53-4e6b-9a8e-cc1f2a8e4a01";
+        String malformed = MESSAGE.replace("ingestion-record/" + RECORD_ID + "/raw-payload",
+                "ingestion-record/" + otherId + "/raw-payload");
+
+        assertThatThrownBy(() -> service.process(malformed.getBytes(StandardCharsets.UTF_8)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("INGESTION_EVENT_PAYLOAD_INVALID");
+        verifyNoInteractions(jdbc, pipeline, transaction, taskExecution);
+    }
+
+    @Test
+    void treatsSameEventAndSameBytesAsDuplicateWhenConcurrentInsertWins() {
         when(jdbc.update(startsWith("INSERT INTO task_ingestion_event_inbox"), any(Object[].class)))
                 .thenThrow(new DuplicateKeyException("duplicate"));
         when(jdbc.queryForObject(contains("WHERE event_id = ?"), eq(String.class), eq(EVENT_ID)))
@@ -127,7 +162,8 @@ class IngestionRecordAcceptedServiceTest {
         assertThatThrownBy(() -> service.process(MESSAGE.getBytes(StandardCharsets.UTF_8)))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("PIPELINE_VERSION_NOT_PUBLISHED");
-        verifyNoInteractions(transaction, jdbc, taskExecution);
+        verifyNoInteractions(transaction, jdbc);
+        verifyNoInteractions(taskExecution);
     }
 
     @Test
