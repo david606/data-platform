@@ -61,8 +61,8 @@ public class DorisDataSourceConfiguration {
         // 连接在首次读取时才建立，避免 Doris 不可用阻断 Data Service 的元数据库启动。
         pool.setInitializationFailTimeout(-1);
         pool.setConnectionTimeout(configured.getConnectionTimeout().toMillis());
-        log.info("Data Service Doris 连接池已创建，数据库={}",
-                DorisJdbcUrls.requirePocDatabase(configured.getUrl()));
+        log.info("Data Service Doris 连接池已创建，数据库={}，connectionTimeout={}ms",
+                DorisJdbcUrls.requirePocDatabase(configured.getUrl()), pool.getConnectionTimeout());
         return pool;
     }
 }
