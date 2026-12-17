@@ -15,7 +15,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -61,7 +60,7 @@ class IngestionRecordAcceptedKafkaConsumerIntegrationTest {
         String recordId = UUID.randomUUID().toString();
         String taskType = "C302C_FENCE_" + suffix.substring(0, 16);
         String correlationId = "c302c-fence-" + suffix.substring(0, 24);
-        long offset = Math.abs(UUID.randomUUID().getLeastSignificantBits());
+        long offset = UUID.randomUUID().getLeastSignificantBits() & Long.MAX_VALUE;
         var identity = new TaskExecutionConsumerRetryService.RecordIdentity(
                 CONSUMER_GROUP, "c302c-cluster-" + suffix, "c302c-topic-" + suffix,
                 TOPIC, 0, offset, eventId);
@@ -86,12 +85,20 @@ class IngestionRecordAcceptedKafkaConsumerIntegrationTest {
         when(identityResolver.resolve(TOPIC)).thenReturn(physicalIdentity);
 
         var consumerAAtPipelineLookup = new CountDownLatch(1);
+        var consumerBAtPipelineLookup = new CountDownLatch(1);
         var releaseConsumerA = new CountDownLatch(1);
+        var releaseConsumerB = new CountDownLatch(1);
         doAnswer(invocation -> {
-            if ("c302c-consumer-a".equals(Thread.currentThread().getName())) {
+            String threadName = Thread.currentThread().getName();
+            if ("c302c-consumer-a".equals(threadName)) {
                 consumerAAtPipelineLookup.countDown();
                 if (!releaseConsumerA.await(10, TimeUnit.SECONDS)) {
-                    throw new IllegalStateException("C302C_TEST_GATE_TIMEOUT");
+                    throw new IllegalStateException("C302C_TEST_GATE_TIMEOUT_A");
+                }
+            } else if ("c302c-consumer-b".equals(threadName)) {
+                consumerBAtPipelineLookup.countDown();
+                if (!releaseConsumerB.await(10, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("C302C_TEST_GATE_TIMEOUT_B");
                 }
             }
             return null;
@@ -109,16 +116,19 @@ class IngestionRecordAcceptedKafkaConsumerIntegrationTest {
         Acknowledgment acknowledgmentA = mock(Acknowledgment.class);
         Acknowledgment acknowledgmentB = mock(Acknowledgment.class);
         var record = new ConsumerRecord<String, byte[]>(TOPIC, 0, offset, null, message);
-        ExecutorService executor = Executors.newSingleThreadExecutor(
+        ExecutorService executorA = Executors.newSingleThreadExecutor(
                 runnable -> new Thread(runnable, "c302c-consumer-a"));
+        ExecutorService executorB = Executors.newSingleThreadExecutor(
+                runnable -> new Thread(runnable, "c302c-consumer-b"));
         Future<?> staleConsumerFuture = null;
+        Future<?> takeoverConsumerFuture = null;
 
         try {
             // A 先领取 token=1，并停在 Pipeline 前置校验处，尚未进入 Inbox/Task 事务。
-            staleConsumerFuture = executor.submit(() -> consumerA.consume(record, acknowledgmentA));
+            staleConsumerFuture = executorA.submit(() -> consumerA.consume(record, acknowledgmentA));
             assertThat(consumerAAtPipelineLookup.await(10, TimeUnit.SECONDS)).isTrue();
 
-            // 推进数据库租约时间，避免 sleep；B 随后接管并完整提交真实业务事务。
+            // 推进数据库租约时间；B 接管 token=2，也停在业务事务之前。
             jdbc.update("""
                     UPDATE task_execution_consumer_retry
                     SET lease_expires_at = DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 1 SECOND)
@@ -126,19 +136,23 @@ class IngestionRecordAcceptedKafkaConsumerIntegrationTest {
                       AND source_partition = ? AND source_offset = ?
                     """, identity.consumerGroupId(), identity.sourceClusterId(), identity.sourceTopicId(),
                     identity.sourcePartition(), identity.sourceOffset());
+            takeoverConsumerFuture = executorB.submit(() -> consumerB.consume(record, acknowledgmentB));
+            assertThat(consumerBAtPipelineLookup.await(10, TimeUnit.SECONDS)).isTrue();
 
-            consumerB.consume(record, acknowledgmentB);
-            verify(acknowledgmentB).acknowledge();
-
-            // B 已完成 Inbox、Task、Attempt、Context、Outbox 和 Retry Ledger 提交后，再放行 A。
+            // 此时 Inbox 仍为空。先放行旧 A，使它进入真实业务事务并在首个 fencing 校验处失败。
             releaseConsumerA.countDown();
-            assertThatThrownBy(() -> staleConsumerFuture.get(10, TimeUnit.SECONDS))
+            Future<?> staleFutureToCheck = staleConsumerFuture;
+            assertThatThrownBy(() -> staleFutureToCheck.get(10, TimeUnit.SECONDS))
                     .isInstanceOf(ExecutionException.class)
                     .hasCauseInstanceOf(IllegalStateException.class)
                     .satisfies(failure -> assertThat(failure.getCause())
                             .hasMessage("RETRY_CLAIM_TOKEN_STALE"));
-
             verify(acknowledgmentA, never()).acknowledge();
+
+            // 旧 A 已被 fencing 后，放行 B 提交唯一一份 Inbox/Task/Attempt/Context/Outbox。
+            releaseConsumerB.countDown();
+            takeoverConsumerFuture.get(10, TimeUnit.SECONDS);
+            verify(acknowledgmentB).acknowledge();
 
             Map<String, Object> ledger = jdbc.queryForMap("""
                     SELECT processing_status, claim_token, attempt_count
@@ -163,19 +177,23 @@ class IngestionRecordAcceptedKafkaConsumerIntegrationTest {
             assertThat(count("SELECT COUNT(*) FROM task_execution_request_outbox WHERE correlation_id = ?", correlationId)).isEqualTo(1);
         } finally {
             releaseConsumerA.countDown();
-            if (staleConsumerFuture != null) {
-                try {
-                    staleConsumerFuture.get(10, TimeUnit.SECONDS);
-                } catch (Exception ignored) {
-                    // 测试断言已检查预期的 stale-token 异常；此处只确保线程结束后再清理数据。
+            releaseConsumerB.countDown();
+            for (Future<?> future : new Future<?>[] { staleConsumerFuture, takeoverConsumerFuture }) {
+                if (future != null) {
+                    try {
+                        future.get(10, TimeUnit.SECONDS);
+                    } catch (Exception ignored) {
+                        // 测试断言已检查预期结果；此处只确保执行线程结束后再清理数据。
+                    }
                 }
             }
-            executor.shutdownNow();
+            executorA.shutdownNow();
+            executorB.shutdownNow();
 
-            String taskId = jdbc.queryForObject(
-                    "SELECT task_id FROM task_ingestion_event_inbox WHERE event_id = ?",
-                    String.class, eventId);
-            if (taskId != null) {
+            var taskIds = jdbc.queryForList(
+                    "SELECT task_id FROM task_ingestion_event_inbox WHERE event_id = ?", String.class, eventId);
+            if (!taskIds.isEmpty()) {
+                String taskId = taskIds.get(0);
                 jdbc.update("DELETE FROM task_execution_request_outbox WHERE correlation_id = ?", correlationId);
                 jdbc.update("DELETE FROM task_execution_context_snapshot WHERE task_id = ?", taskId);
                 jdbc.update("DELETE FROM task_attempt WHERE task_id = ?", taskId);
