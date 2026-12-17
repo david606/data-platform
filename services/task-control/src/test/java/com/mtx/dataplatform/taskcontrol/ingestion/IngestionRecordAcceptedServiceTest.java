@@ -50,7 +50,7 @@ class IngestionRecordAcceptedServiceTest {
         routes.setRoutes(Map.of("pos", new IngestionSourceRoutes.Route(PIPELINE_ID, "v1", "ORDER_INGEST")));
         service = new IngestionRecordAcceptedService(new ObjectMapper(), jdbc, transaction,
                 taskExecution, pipeline, routes);
-        when(transaction.execute(any(TransactionCallback.class))).thenAnswer(invocation -> {
+        lenient().when(transaction.execute(any(TransactionCallback.class))).thenAnswer(invocation -> {
             TransactionCallback<?> callback = invocation.getArgument(0);
             return callback.doInTransaction(new SimpleTransactionStatus());
         });
