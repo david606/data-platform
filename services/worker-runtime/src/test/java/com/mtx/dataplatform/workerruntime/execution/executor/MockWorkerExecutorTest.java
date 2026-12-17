@@ -25,17 +25,9 @@ class MockWorkerExecutorTest {
     }
 
     @Test
-    void defaultOutputMatchesThePublishedWorkerOutputReadContract() throws Exception {
-        MockWorkerExecutor executor = new MockWorkerExecutor(
-                "SUCCEEDED", MockWorkerExecutor.DEFAULT_OUTPUT_CONTENT, "MOCK_FAILURE", "MOCK_FAILED");
-
-        WorkerExecutionResult result = executor.execute(snapshot());
-        JsonNode document = new ObjectMapper().readTree(result.outputContent());
-
-        assertThat(document.path("rows").isArray()).isTrue();
-        assertThat(document.path("rows")).hasSize(1);
-        assertThat(document.path("rows").get(0).path("order_id").asText())
-                .isEqualTo("ORDER-POC-001");
+    void blankOutputFallsBackToThePublishedWorkerOutputReadContract() throws Exception {
+        assertDefaultOutputMatchesReadContract("");
+        assertDefaultOutputMatchesReadContract(null);
     }
 
     @Test
@@ -83,6 +75,20 @@ class MockWorkerExecutorTest {
         assertThatThrownBy(() -> executor.execute(null))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("EXECUTION_SNAPSHOT_REQUIRED");
+    }
+
+    private static void assertDefaultOutputMatchesReadContract(String configuredOutput) throws Exception {
+        MockWorkerExecutor executor = new MockWorkerExecutor(
+                "SUCCEEDED", configuredOutput, "MOCK_FAILURE", "MOCK_FAILED");
+
+        WorkerExecutionResult result = executor.execute(snapshot());
+        JsonNode document = new ObjectMapper().readTree(result.outputContent());
+
+        assertThat(result.outputContent()).isEqualTo(MockWorkerExecutor.DEFAULT_OUTPUT_CONTENT);
+        assertThat(document.path("rows").isArray()).isTrue();
+        assertThat(document.path("rows")).hasSize(1);
+        assertThat(document.path("rows").get(0).path("order_id").asText())
+                .isEqualTo("ORDER-POC-001");
     }
 
     private static ExecutionSnapshot snapshot() {
