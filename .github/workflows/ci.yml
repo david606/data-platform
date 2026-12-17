@@ -432,6 +432,137 @@ jobs:
           fi
           echo "Ingestion E2E passed: HTTP intake -> raw evidence -> Ingestion Outbox -> Kafka -> Task Control Inbox/Task -> Worker Runtime -> accepted result"
           echo "Idempotency passed: repeated source identity returned the same ingestionId/eventId without creating another task."
+      - name: Verify Task Control retry recovery after process restart
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          suffix="${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}"
+          source_event_id="ci-ingestion-restart-$suffix"
+          correlation_id="ci-ingestion-restart-$suffix"
+          occurred_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          payload="$(jq -cn --arg suffix "$suffix" '{orderId:("CI-INGESTION-RESTART-" + $suffix),amount:17.25,currency:"USD"}')"
+
+          # 暂停 Pipeline 服务，制造可恢复的外部依赖故障；Ingestion 仍正常接收并发布事件。
+          docker compose stop pipeline
+          response_status="$(curl -sS -o "$RUNNER_TEMP/ingestion-restart.json" -w '%{http_code}' \
+            -X POST http://127.0.0.1:8084/internal/ingestion/events/ORDER \
+            -H 'Content-Type: application/json' \
+            -H 'X-Source-Id: cie2e' \
+            -H 'X-Source-Instance-Id: ci-runner' \
+            -H "X-Source-Event-Id: $source_event_id" \
+            -H "X-Occurred-At: $occurred_at" \
+            -H "X-Correlation-Id: $correlation_id" \
+            -d "$payload")"
+          if [ "$response_status" != "202" ]; then
+            echo "Expected retry-recovery intake to return 202; got $response_status"
+            cat "$RUNNER_TEMP/ingestion-restart.json"
+            exit 1
+          fi
+          ingestion_id="$(jq -er '.ingestionId' "$RUNNER_TEMP/ingestion-restart.json")"
+          event_id="$(jq -er '.eventId' "$RUNNER_TEMP/ingestion-restart.json")"
+
+          task_control_sql() {
+            docker compose exec -T mysql mysql --protocol=socket -uroot \
+              --password="$MYSQL_ROOT_PASSWORD" --batch --skip-column-names \
+              -D task_control_db -e "$1"
+          }
+
+          # 等待真实 Listener 将第一次 Pipeline 连接失败持久化为 RETRY_WAIT。
+          retry_status=""
+          for attempt in $(seq 1 100); do
+            retry_status="$(task_control_sql "SELECT processing_status FROM task_execution_consumer_retry WHERE consumer_group_id = 'task-control.ingestion-record-accepted' AND event_id = '$event_id' ORDER BY source_offset DESC LIMIT 1")"
+            if [ "$retry_status" = "RETRY_WAIT" ]; then
+              break
+            fi
+            if [ "$retry_status" = "DLT_PENDING" ]; then
+              echo "Retry unexpectedly exhausted before the process restart"
+              exit 1
+            fi
+            sleep 0.1
+          done
+          if [ "$retry_status" != "RETRY_WAIT" ]; then
+            echo "Task Control did not persist RETRY_WAIT before restart; status=${retry_status:-missing}"
+            docker compose logs task-control --no-color || true
+            exit 1
+          fi
+
+          before_restart="$(task_control_sql "SELECT CONCAT(attempt_count, '|', processing_status, '|', IF(next_attempt_at IS NULL, 'NULL', 'SET')) FROM task_execution_consumer_retry WHERE consumer_group_id = 'task-control.ingestion-record-accepted' AND event_id = '$event_id' ORDER BY source_offset DESC LIMIT 1")"
+          IFS='|' read -r attempts_before status_before due_before <<< "$before_restart"
+          if [ "$status_before" != "RETRY_WAIT" ] || [ "$due_before" != "SET" ] || [ "$attempts_before" -lt 1 ]; then
+            echo "Unexpected persisted retry state before restart: $before_restart"
+            exit 1
+          fi
+          if [ "$(task_control_sql "SELECT COUNT(*) FROM task_ingestion_event_inbox WHERE event_id = '$event_id'")" != "0" ]; then
+            echo "Failed Pipeline lookup unexpectedly created an Inbox row"
+            exit 1
+          fi
+
+          echo "Persisted retry before restart: eventId=$event_id attemptCount=$attempts_before status=$status_before nextAttemptAt=$due_before"
+          docker compose stop task-control
+          docker compose start pipeline
+
+          pipeline_ready=false
+          for attempt in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:8085/actuator/health/readiness | jq -e '.status == "UP"' >/dev/null; then
+              pipeline_ready=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$pipeline_ready" != true ]; then
+            echo "Pipeline did not recover before Task Control restart"
+            docker compose logs pipeline --no-color || true
+            exit 1
+          fi
+
+          # start 在原容器上重启 Task Control 进程，保持原消费组和 Source Route 配置。
+          docker compose start task-control
+          task_control_ready=false
+          for attempt in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:8087/actuator/health/readiness | jq -e '.status == "UP"' >/dev/null; then
+              task_control_ready=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$task_control_ready" != true ]; then
+            echo "Task Control did not become ready after process restart"
+            docker compose logs task-control --no-color || true
+            exit 1
+          fi
+
+          task_id=""
+          task_status=""
+          retry_status=""
+          attempts_after=0
+          for attempt in $(seq 1 120); do
+            retry_status="$(task_control_sql "SELECT processing_status FROM task_execution_consumer_retry WHERE consumer_group_id = 'task-control.ingestion-record-accepted' AND event_id = '$event_id' ORDER BY source_offset DESC LIMIT 1")"
+            attempts_after="$(task_control_sql "SELECT attempt_count FROM task_execution_consumer_retry WHERE consumer_group_id = 'task-control.ingestion-record-accepted' AND event_id = '$event_id' ORDER BY source_offset DESC LIMIT 1")"
+            task_id="$(task_control_sql "SELECT task_id FROM task_ingestion_event_inbox WHERE event_id = '$event_id' AND disposition = 'TASK_CREATED' LIMIT 1")"
+            if [ -n "$task_id" ]; then
+              task_status="$(task_control_sql "SELECT status FROM task_instance WHERE task_id = '$task_id'")"
+              if [ "$retry_status" = "PROCESSED" ] && [ "$task_status" = "SUCCEEDED" ]; then
+                break
+              fi
+            fi
+            sleep 1
+          done
+
+          inbox_count="$(task_control_sql "SELECT COUNT(*) FROM task_ingestion_event_inbox WHERE event_id = '$event_id' AND ingestion_record_id = '$ingestion_id' AND disposition = 'TASK_CREATED'")"
+          task_count="$(task_control_sql "SELECT COUNT(*) FROM task_instance WHERE task_id = '$task_id' AND task_type = 'PIPELINE_EXECUTION'")"
+          if [ "$retry_status" != "PROCESSED" ] || [ "$attempts_after" -lt 2 ] || [ -z "$task_id" ] \
+            || [ "$task_status" != "SUCCEEDED" ] || [ "$inbox_count" != "1" ] || [ "$task_count" != "1" ]; then
+            echo "Retry recovery after Task Control process restart failed"
+            echo "eventId=$event_id retryStatus=${retry_status:-missing} attemptsBefore=$attempts_before attemptsAfter=${attempts_after:-0}"
+            echo "taskId=${task_id:-missing} taskStatus=${task_status:-missing} inbox=$inbox_count taskCount=$task_count"
+            docker compose logs ingestion pipeline task-control worker-runtime --no-color || true
+            exit 1
+          fi
+
+          echo "Retry recovery passed: persisted RETRY_WAIT survived Task Control process restart; Kafka redelivery reclaimed the record and completed one SUCCEEDED task."
+          echo "At-least-once semantics retained; this test does not claim exactly-once delivery."
+
       - name: Verify Task Control to Worker Runtime execution and result acceptance
         shell: bash
         run: |
