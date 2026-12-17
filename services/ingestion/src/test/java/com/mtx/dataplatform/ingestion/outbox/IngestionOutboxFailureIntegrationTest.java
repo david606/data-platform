@@ -3,7 +3,6 @@ package com.mtx.dataplatform.ingestion.outbox;
 import com.mtx.dataplatform.ingestion.event.BusinessEventType;
 import com.mtx.dataplatform.ingestion.event.IngestionEventService;
 import com.mtx.dataplatform.ingestion.event.IngestionReceipt;
-import org.apache.kafka.clients.producer.ProducerRecord;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,7 +19,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.<ProducerRecord<String, byte[]>>any;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
