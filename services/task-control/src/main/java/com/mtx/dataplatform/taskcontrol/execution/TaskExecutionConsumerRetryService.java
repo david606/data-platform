@@ -188,7 +188,7 @@ public class TaskExecutionConsumerRetryService {
      * 2. 租约接管后旧 Claim Token 失效，旧消费者不得提交业务副作用。
      * </pre>
      */
-    void assertClaimCurrentInTransaction(RecordIdentity identity, long claimToken) {
+    public void assertClaimCurrentInTransaction(RecordIdentity identity, long claimToken) {
         requireActiveTransaction();
         requireCurrentClaim(lock(identity), claimToken);
     }
@@ -199,7 +199,7 @@ public class TaskExecutionConsumerRetryService {
      * 用途：将当前领取标记为已处理，并与 Inbox、Task 状态变更原子提交。
      * </pre>
      */
-    void markProcessedInTransaction(RecordIdentity identity, long claimToken) {
+    public void markProcessedInTransaction(RecordIdentity identity, long claimToken) {
         requireActiveTransaction();
         RetryRow row = lock(identity);
         requireCurrentClaim(row, claimToken);

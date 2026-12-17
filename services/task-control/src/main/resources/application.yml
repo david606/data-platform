@@ -57,6 +57,8 @@ task-control:
       # Six threads map one-to-one to the two current three-partition result topics.
       # Increase this together with partition count if the local topic topology changes.
       concurrency: ${TASK_CONTROL_KAFKA_LISTENER_CONCURRENCY:6}
+    ingestion-listener:
+      concurrency: ${TASK_CONTROL_INGESTION_LISTENER_CONCURRENCY:3}
     metadata-timeout: 5s
     dlt:
       topic: ${TASK_CONTROL_DLT_TOPIC:dp.task.execution-dead-letter.v1}

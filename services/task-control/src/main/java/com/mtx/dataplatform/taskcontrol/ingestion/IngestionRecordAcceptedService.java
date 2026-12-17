@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mtx.dataplatform.contracts.TaskExecutionRequestedPayload;
 import com.mtx.dataplatform.taskcontrol.execution.TaskExecutionService;
+import com.mtx.dataplatform.taskcontrol.execution.TaskExecutionConsumerRetryService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -28,23 +30,42 @@ public class IngestionRecordAcceptedService {
     private final TaskExecutionService taskExecutionService;
     private final PipelineVersionClient pipelineClient;
     private final IngestionSourceRoutes routes;
+    private final TaskExecutionConsumerRetryService retryService;
 
+    @Autowired
     public IngestionRecordAcceptedService(ObjectMapper objectMapper, JdbcTemplate jdbc,
             TransactionTemplate transaction, TaskExecutionService taskExecutionService,
-            PipelineVersionClient pipelineClient, IngestionSourceRoutes routes) {
+            PipelineVersionClient pipelineClient, IngestionSourceRoutes routes,
+            TaskExecutionConsumerRetryService retryService) {
         this.objectMapper = objectMapper;
         this.jdbc = jdbc;
         this.transaction = transaction;
         this.taskExecutionService = taskExecutionService;
         this.pipelineClient = pipelineClient;
         this.routes = routes;
+        this.retryService = retryService;
     }
 
-    /**
-     * rawMessage 必须是 Kafka 收到的原始 value 字节，摘要不可通过重序列化 JSON 计算。
-     * 当前 C1 仅提供应用服务入口；Kafka Listener 与 Offset 管理由 C2 接入。
-     */
+    IngestionRecordAcceptedService(ObjectMapper objectMapper, JdbcTemplate jdbc,
+            TransactionTemplate transaction, TaskExecutionService taskExecutionService,
+            PipelineVersionClient pipelineClient, IngestionSourceRoutes routes) {
+        this(objectMapper, jdbc, transaction, taskExecutionService, pipelineClient, routes, null);
+    }
+
     public ProcessResult process(byte[] rawMessage) {
+        return processInternal(rawMessage, null, 0L);
+    }
+
+    public ProcessResult processClaimed(byte[] rawMessage,
+            TaskExecutionConsumerRetryService.RecordIdentity identity, long claimToken) {
+        if (retryService == null) throw new IllegalStateException("INGESTION_RETRY_SERVICE_NOT_CONFIGURED");
+        Objects.requireNonNull(identity, "identity");
+        if (claimToken < 1) throw new IllegalArgumentException("claimToken must be positive");
+        return processInternal(rawMessage, identity, claimToken);
+    }
+
+    private ProcessResult processInternal(byte[] rawMessage,
+            TaskExecutionConsumerRetryService.RecordIdentity identity, long claimToken) {
         if (rawMessage == null || rawMessage.length == 0) throw new IllegalArgumentException("event body is required");
         final JsonNode envelope;
         try {
@@ -85,6 +106,10 @@ public class IngestionRecordAcceptedService {
             if (!Objects.equals(existingDigests.get(0), digest)) {
                 throw new IllegalStateException("EVENT_ID_PAYLOAD_CONFLICT");
             }
+            if (identity != null) transaction.executeWithoutResult(status -> {
+                retryService.assertClaimCurrentInTransaction(identity, claimToken);
+                retryService.markProcessedInTransaction(identity, claimToken);
+            });
             return new ProcessResult("DUPLICATE", null);
         }
 
@@ -97,6 +122,7 @@ public class IngestionRecordAcceptedService {
         String correlationId = envelope.path("correlationId").isMissingNode()
                 || envelope.path("correlationId").isNull() ? null : envelope.path("correlationId").asText();
         return transaction.execute(status -> {
+            if (identity != null) retryService.assertClaimCurrentInTransaction(identity, claimToken);
             try {
                 // 只捕获唯一键冲突；INSERT IGNORE 会把截断等其他数据错误也降级为警告。
                 jdbc.update("""
@@ -127,6 +153,7 @@ public class IngestionRecordAcceptedService {
                 if (!Objects.equals(existingDigest, digest)) {
                     throw new IllegalStateException("EVENT_ID_PAYLOAD_CONFLICT", duplicateKey);
                 }
+                if (identity != null) retryService.markProcessedInTransaction(identity, claimToken);
                 return new ProcessResult("DUPLICATE", null);
             }
 
@@ -140,6 +167,7 @@ public class IngestionRecordAcceptedService {
                     SET task_id = ?, disposition = 'TASK_CREATED', processed_at = UTC_TIMESTAMP(6)
                     WHERE event_id = ?
                     """, assignment.taskId(), eventId);
+            if (identity != null) retryService.markProcessedInTransaction(identity, claimToken);
             return new ProcessResult("TASK_CREATED", assignment.taskId());
         });
     }
