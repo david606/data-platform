@@ -69,6 +69,66 @@ class TaskExecutionConsumerRetryServiceIntegrationTest {
      */
 
 
+    /**
+     * <pre>
+     * 验证失败状态与重试时间在服务实例重建后仍可恢复
+     * 用途：模拟消费者进程重启，通过新服务实例读取数据库台账，确认失败诊断、尝试次数和退避时间没有丢失。
+     * </pre>
+     */
+    @Test
+    void shouldPersistRetryScheduleAcrossServiceRecreation() {
+        var identity = identity();
+        var first = retryService.claim(identity, "consumer-before-restart", Duration.ofMinutes(1), 5);
+        assertThat(first.status()).isEqualTo("CLAIMED");
+
+        Duration retryDelay = Duration.ofMinutes(5);
+        retryService.markRetry(identity, first.claimToken(), "DEPENDENCY", "UPSTREAM_TIMEOUT",
+                retryDelay, 5);
+
+        // 新建服务对象模拟进程重启；权威恢复状态必须来自 MySQL，而非原服务实例内存。
+        var restartedService = new TaskExecutionConsumerRetryService(jdbcTemplate, transactionTemplate);
+        var persisted = jdbcTemplate.queryForMap("""
+                SELECT attempt_count, processing_status, next_attempt_at,
+                       first_failed_at, last_failure_category, last_error_code
+                FROM task_execution_consumer_retry
+                WHERE consumer_group_id = ? AND source_cluster_id = ? AND source_topic_id = ?
+                  AND source_partition = ? AND source_offset = ?
+                """, identity.consumerGroupId(), identity.sourceClusterId(), identity.sourceTopicId(),
+                identity.sourcePartition(), identity.sourceOffset());
+
+        assertThat(persisted.get("attempt_count")).isEqualTo(1);
+        assertThat(persisted.get("processing_status")).isEqualTo("RETRY_WAIT");
+        assertThat(persisted.get("next_attempt_at")).isNotNull();
+        assertThat(persisted.get("first_failed_at")).isNotNull();
+        assertThat(persisted.get("last_failure_category")).isEqualTo("DEPENDENCY");
+        assertThat(persisted.get("last_error_code")).isEqualTo("UPSTREAM_TIMEOUT");
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT next_attempt_at > UTC_TIMESTAMP(6)
+                FROM task_execution_consumer_retry
+                WHERE consumer_group_id = ? AND source_cluster_id = ? AND source_topic_id = ?
+                  AND source_partition = ? AND source_offset = ?
+                """, Boolean.class, identity.consumerGroupId(), identity.sourceClusterId(),
+                identity.sourceTopicId(), identity.sourcePartition(), identity.sourceOffset())).isTrue();
+
+        var beforeDue = restartedService.claim(identity, "consumer-after-restart", Duration.ofMinutes(1), 5);
+        assertThat(beforeDue.status()).isEqualTo("NOT_DUE");
+        assertThat(beforeDue.attemptCount()).isEqualTo(1);
+        assertThat(beforeDue.claimToken()).isEqualTo(first.claimToken());
+
+        jdbcTemplate.update("""
+                UPDATE task_execution_consumer_retry
+                SET next_attempt_at = DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 1 SECOND)
+                WHERE consumer_group_id = ? AND source_cluster_id = ? AND source_topic_id = ?
+                  AND source_partition = ? AND source_offset = ?
+                """, identity.consumerGroupId(), identity.sourceClusterId(), identity.sourceTopicId(),
+                identity.sourcePartition(), identity.sourceOffset());
+
+        var afterDue = restartedService.claim(identity, "consumer-after-restart", Duration.ofMinutes(1), 5);
+        assertThat(afterDue.status()).isEqualTo("CLAIMED");
+        assertThat(afterDue.attemptCount()).isEqualTo(2);
+        assertThat(afterDue.claimToken()).isEqualTo(first.claimToken() + 1);
+    }
+
     @Test
     void shouldPersistAttemptCountAndIncrementClaimTokenOnRetry() {
         var identity = identity();
