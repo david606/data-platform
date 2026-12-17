@@ -32,7 +32,7 @@ class PipelineDefinitionIntegrationTest {
     void shouldPersistExactSnapshotAndEnforceLifecycleWhileKeepingRetiredVersionReadable() throws Exception {
         String definition = mvc.perform(post("/internal/pipelines")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("""{"name":"orders pipeline","description":"initial"}"""))
+                        .content("{\"name\":\"orders pipeline\",\"description\":\"initial\"}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.pipelineId").exists())
                 .andReturn().getResponse().getContentAsString();
@@ -92,12 +92,12 @@ class PipelineDefinitionIntegrationTest {
     @Test
     void shouldUpdateDefinitionMetadataWithoutChangingItsIdentity() throws Exception {
         String body = mvc.perform(post("/internal/pipelines")
-                        .contentType(MediaType.APPLICATION_JSON).content("""{"name":"before"}"""))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"before\"}"))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
         String id = mapper.readTree(body).get("pipelineId").asText();
         mvc.perform(put("/internal/pipelines/" + id)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("""{"name":"after","description":"updated"}"""))
+                        .content("{\"name\":\"after\",\"description\":\"updated\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.pipelineId").value(id))
                 .andExpect(jsonPath("$.name").value("after"));
@@ -106,7 +106,7 @@ class PipelineDefinitionIntegrationTest {
     @Test
     void shouldRejectInvalidJsonSnapshot() throws Exception {
         String body = mvc.perform(post("/internal/pipelines")
-                        .contentType(MediaType.APPLICATION_JSON).content("""{"name":"invalid-json"}"""))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"invalid-json\"}"))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
         String id = mapper.readTree(body).get("pipelineId").asText();
         mvc.perform(post("/internal/pipelines/" + id + "/versions")
