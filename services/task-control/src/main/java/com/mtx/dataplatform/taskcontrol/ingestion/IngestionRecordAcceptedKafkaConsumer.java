@@ -10,6 +10,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.support.Acknowledgment;
 import org.springframework.stereotype.Component;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
 
@@ -19,6 +21,8 @@ import java.time.Duration;
  */
 @Component
 public class IngestionRecordAcceptedKafkaConsumer {
+
+    private static final Logger log = LoggerFactory.getLogger(IngestionRecordAcceptedKafkaConsumer.class);
 
     private static final String TOPIC = "dp.ingestion.record-accepted.v1";
     private static final String CONSUMER_GROUP = "task-control.ingestion-record-accepted";
@@ -92,8 +96,13 @@ public class IngestionRecordAcceptedKafkaConsumer {
         try {
             ingestionService.processClaimed(record.value(), identity, claim.claimToken());
         } catch (RuntimeException exception) {
+            String errorCode = safeErrorCode(exception);
+            // 记录稳定错误码和 Kafka 物理身份，便于从运行日志定位重试原因；不输出原始业务载荷。
+            log.warn("Ingestion accepted event processing failed: topic={}, partition={}, offset={}, eventId={}, errorCode={}, exceptionType={}",
+                    record.topic(), record.partition(), record.offset(), eventId, errorCode,
+                    exception.getClass().getSimpleName(), exception);
             retryService.markRetry(identity, claim.claimToken(), "INGESTION_PROCESSING",
-                    safeErrorCode(exception), retryDelay(claim.attemptCount()), maxAttempts);
+                    errorCode, retryDelay(claim.attemptCount()), maxAttempts);
             throw exception;
         }
         acknowledgment.acknowledge();
