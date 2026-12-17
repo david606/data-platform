@@ -1,0 +1,146 @@
+package com.mtx.dataplatform.taskcontrol.ingestion;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mtx.dataplatform.contracts.TaskExecutionRequestedPayload;
+import com.mtx.dataplatform.taskcontrol.execution.TaskExecutionService;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
+
+/**
+ * 将已接收的 Ingestion 事件转为 Task。
+ * Pipeline 远程校验先于本地事务；Inbox、Task、Attempt、上下文快照和执行请求 Outbox
+ * 在 Task Control 的同一个 MySQL 事务中提交或回滚。
+ */
+@Service
+public class IngestionRecordAcceptedService {
+    private final ObjectMapper objectMapper;
+    private final JdbcTemplate jdbc;
+    private final TransactionTemplate transaction;
+    private final TaskExecutionService taskExecutionService;
+    private final PipelineVersionClient pipelineClient;
+    private final IngestionSourceRoutes routes;
+
+    public IngestionRecordAcceptedService(ObjectMapper objectMapper, JdbcTemplate jdbc,
+            TransactionTemplate transaction, TaskExecutionService taskExecutionService,
+            PipelineVersionClient pipelineClient, IngestionSourceRoutes routes) {
+        this.objectMapper = objectMapper;
+        this.jdbc = jdbc;
+        this.transaction = transaction;
+        this.taskExecutionService = taskExecutionService;
+        this.pipelineClient = pipelineClient;
+        this.routes = routes;
+    }
+
+    /**
+     * rawMessage 必须是 Kafka 收到的原始 value 字节，摘要不可通过重序列化 JSON 计算。
+     * 当前 C1 仅提供应用服务入口；Kafka Listener 与 Offset 管理由 C2 接入。
+     */
+    public ProcessResult process(byte[] rawMessage) {
+        if (rawMessage == null || rawMessage.length == 0) throw new IllegalArgumentException("event body is required");
+        final JsonNode envelope;
+        try {
+            envelope = objectMapper.readTree(rawMessage);
+        } catch (Exception exception) {
+            throw new IllegalArgumentException("INGESTION_EVENT_INVALID_JSON", exception);
+        }
+
+        String eventId = text(envelope, "eventId");
+        String eventType = text(envelope, "eventType");
+        int schemaVersion = envelope.path("schemaVersion").asInt(-1);
+        if (!"ingestion.record.accepted".equals(eventType) || schemaVersion != 1) {
+            throw new IllegalArgumentException("INGESTION_EVENT_TYPE_OR_VERSION_UNSUPPORTED");
+        }
+        JsonNode payload = envelope.path("payload");
+        String recordId = text(payload, "ingestionRecordId");
+        String sourceId = text(payload, "sourceId");
+        String sourceInstanceId = text(payload, "sourceInstanceId");
+        String sourceEventId = text(payload, "sourceEventId");
+        String payloadSha256 = text(payload, "payloadSha256");
+        String rawPayloadRef = text(payload, "rawPayloadRef");
+        if (!isUuid(recordId) || !payloadSha256.matches("[0-9a-f]{64}")
+                || !sourceId.matches("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
+                || !sourceInstanceId.matches("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
+                || !sourceEventId.matches("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
+                || !rawPayloadRef.matches("ingestion-record/[0-9a-fA-F-]{36}/raw-payload")) {
+            throw new IllegalArgumentException("INGESTION_EVENT_PAYLOAD_INVALID");
+        }
+        if (!isUuid(eventId)) throw new IllegalArgumentException("eventId must be a UUID");
+
+        IngestionSourceRoutes.Route route = routes.getRoutes().get(sourceId);
+        if (route == null) throw new IllegalStateException("INGESTION_SOURCE_ROUTE_NOT_CONFIGURED");
+        requireRoute(route);
+        // 远程调用不能与本地 MySQL 形成分布式事务；此处只保证创建前版本状态符合要求。
+        pipelineClient.requirePublished(route.pipelineId(), route.pipelineVersion());
+
+        String digest = sha256(rawMessage);
+        String correlationId = envelope.path("correlationId").isMissingNode()
+                || envelope.path("correlationId").isNull() ? null : envelope.path("correlationId").asText();
+        return transaction.execute(status -> {
+            int inserted = jdbc.update("""
+                    INSERT IGNORE INTO task_ingestion_event_inbox
+                    (event_id, message_sha256, ingestion_record_id, source_id, source_instance_id,
+                     source_event_id, payload_sha256, raw_payload_ref, disposition, received_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PROCESSING', UTC_TIMESTAMP(6))
+                    """, eventId, digest, recordId, sourceId, sourceInstanceId,
+                    sourceEventId, payloadSha256, rawPayloadRef);
+            if (inserted == 0) {
+                String existingDigest = jdbc.queryForObject(
+                        "SELECT message_sha256 FROM task_ingestion_event_inbox WHERE event_id = ? FOR UPDATE",
+                        String.class, eventId);
+                if (!Objects.equals(existingDigest, digest)) {
+                    throw new IllegalStateException("EVENT_ID_PAYLOAD_CONFLICT");
+                }
+                return new ProcessResult("DUPLICATE", null);
+            }
+
+            var command = new TaskExecutionService.TaskCreationCommand(route.taskType(),
+                    route.pipelineId(), route.pipelineVersion(),
+                    List.of(new TaskExecutionRequestedPayload.ImmutableReference(rawPayloadRef, payloadSha256)),
+                    List.of(), correlationId);
+            TaskExecutionService.TaskAssignment assignment = taskExecutionService.createTask(command);
+            jdbc.update("""
+                    UPDATE task_ingestion_event_inbox
+                    SET task_id = ?, disposition = 'TASK_CREATED', processed_at = UTC_TIMESTAMP(6)
+                    WHERE event_id = ?
+                    """, assignment.taskId(), eventId);
+            return new ProcessResult("TASK_CREATED", assignment.taskId());
+        });
+    }
+
+    private static void requireRoute(IngestionSourceRoutes.Route route) {
+        if (route.pipelineId() == null || !isUuid(route.pipelineId())
+                || route.pipelineVersion() == null || !route.pipelineVersion().matches("v[1-9][0-9]{0,18}")
+                || route.taskType() == null || !route.taskType().matches("[A-Za-z0-9._:-]{1,64}")) {
+            throw new IllegalStateException("INGESTION_SOURCE_ROUTE_INVALID");
+        }
+    }
+
+    private static String text(JsonNode node, String field) {
+        JsonNode value = node == null ? null : node.get(field);
+        if (value == null || !value.isTextual() || value.asText().isBlank()) {
+            throw new IllegalArgumentException("Missing or invalid field: " + field);
+        }
+        return value.asText();
+    }
+
+    private static boolean isUuid(String value) {
+        try { return value != null && UUID.fromString(value).toString().equalsIgnoreCase(value); }
+        catch (IllegalArgumentException exception) { return false; }
+    }
+
+    private static String sha256(byte[] bytes) {
+        try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)); }
+        catch (NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
+    }
+
+    public record ProcessResult(String disposition, String taskId) {}
+}
