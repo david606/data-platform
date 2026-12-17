@@ -85,19 +85,35 @@ public class IngestionRecordAcceptedService {
         String correlationId = envelope.path("correlationId").isMissingNode()
                 || envelope.path("correlationId").isNull() ? null : envelope.path("correlationId").asText();
         return transaction.execute(status -> {
-            int inserted = jdbc.update("""
-                    INSERT IGNORE INTO task_ingestion_event_inbox
-                    (event_id, message_sha256, ingestion_record_id, source_id, source_instance_id,
-                     source_event_id, payload_sha256, raw_payload_ref, disposition, received_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PROCESSING', UTC_TIMESTAMP(6))
-                    """, eventId, digest, recordId, sourceId, sourceInstanceId,
-                    sourceEventId, payloadSha256, rawPayloadRef);
-            if (inserted == 0) {
-                String existingDigest = jdbc.queryForObject(
-                        "SELECT message_sha256 FROM task_ingestion_event_inbox WHERE event_id = ? FOR UPDATE",
-                        String.class, eventId);
+            try {
+                // 只捕获唯一键冲突；INSERT IGNORE 会把截断等其他数据错误也降级为警告。
+                jdbc.update("""
+                        INSERT INTO task_ingestion_event_inbox
+                        (event_id, message_sha256, ingestion_record_id, source_id, source_instance_id,
+                         source_event_id, payload_sha256, raw_payload_ref, disposition, received_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PROCESSING', UTC_TIMESTAMP(6))
+                        """, eventId, digest, recordId, sourceId, sourceInstanceId,
+                        sourceEventId, payloadSha256, rawPayloadRef);
+            } catch (org.springframework.dao.DuplicateKeyException duplicateKey) {
+                String existingDigest = null;
+                try {
+                    existingDigest = jdbc.queryForObject(
+                            "SELECT message_sha256 FROM task_ingestion_event_inbox WHERE event_id = ? FOR UPDATE",
+                            String.class, eventId);
+                } catch (org.springframework.dao.EmptyResultDataAccessException ignored) {
+                    // 同一个 ingestionRecordId 被另一个 eventId 占用，不能误判为重复投递。
+                }
+                if (existingDigest == null) {
+                    Integer recordExists = jdbc.queryForObject(
+                            "SELECT COUNT(*) FROM task_ingestion_event_inbox WHERE ingestion_record_id = ? FOR UPDATE",
+                            Integer.class, recordId);
+                    if (recordExists != null && recordExists > 0) {
+                        throw new IllegalStateException("INGESTION_RECORD_ALREADY_CLAIMED_BY_DIFFERENT_EVENT", duplicateKey);
+                    }
+                    throw duplicateKey;
+                }
                 if (!Objects.equals(existingDigest, digest)) {
-                    throw new IllegalStateException("EVENT_ID_PAYLOAD_CONFLICT");
+                    throw new IllegalStateException("EVENT_ID_PAYLOAD_CONFLICT", duplicateKey);
                 }
                 return new ProcessResult("DUPLICATE", null);
             }
