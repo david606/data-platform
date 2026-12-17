@@ -569,11 +569,31 @@ jobs:
           set -euo pipefail
 
           suffix="${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}"
-          request="$(jq -n --arg suffix "$suffix" '{
+
+          # Direct Task Control smoke tasks must use the same immutable Ingestion reference
+          # contract as callback-created tasks; arbitrary ci:// references are not resolvable.
+          input_payload="$(jq -cn --arg suffix "$suffix" '{orderId:("CI-WORKER-INPUT-" + $suffix),amount:12.50,currency:"USD"}')"
+          input_event_id="ci-worker-input-$suffix"
+          occurred_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          input_receipt="$(curl -fsS -X POST http://127.0.0.1:8084/internal/ingestion/events/ORDER \
+            -H 'Content-Type: application/json' \
+            -H 'X-Source-Id: cie2e' \
+            -H 'X-Source-Instance-Id: ci-runner' \
+            -H "X-Source-Event-Id: $input_event_id" \
+            -H "X-Occurred-At: $occurred_at" \
+            -H "X-Correlation-Id: ci-worker-input-$suffix" \
+            -d "$input_payload")"
+          input_ingestion_id="$(jq -er '.ingestionId' <<< "$input_receipt")"
+          curl -fsS "http://127.0.0.1:8084/internal/ingestion/records/$input_ingestion_id/raw-payload" \
+            -o "$RUNNER_TEMP/worker-input-$suffix.json"
+          input_digest="$(sha256sum "$RUNNER_TEMP/worker-input-$suffix.json" | awk '{print $1}')"
+          input_ref="ingestion-record/$input_ingestion_id/raw-payload"
+
+          request="$(jq -n --arg suffix "$suffix" --arg inputRef "$input_ref" --arg inputDigest "$input_digest" '{
             taskType: "PIPELINE_EXECUTION",
             pipelineId: ("ci-cross-service-" + $suffix),
             pipelineVersion: "v1",
-            inputRefs: [{ref: ("ci://cross-service/" + $suffix), version: "v1"}],
+            inputRefs: [{ref: $inputRef, version: $inputDigest}],
             resourceRefs: [],
             correlationId: ("ci-cross-service-" + $suffix)
           }')"
