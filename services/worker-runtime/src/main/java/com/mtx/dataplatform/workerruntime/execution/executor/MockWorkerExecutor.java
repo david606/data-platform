@@ -34,7 +34,10 @@ public class MockWorkerExecutor implements WorkerExecutor {
         } catch (RuntimeException exception) {
             throw new IllegalArgumentException("INVALID_MOCK_EXECUTOR_MODE", exception);
         }
-        this.outputContent = outputContent;
+        // Compose may pass an explicitly empty environment value; treat it as unset so the mock still emits the read-contract shape.
+        this.outputContent = outputContent == null || outputContent.isBlank()
+                ? DEFAULT_OUTPUT_CONTENT
+                : outputContent;
         this.failureCategory = failureCategory;
         this.safeErrorCode = safeErrorCode;
     }

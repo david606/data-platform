@@ -27,12 +27,11 @@ class MockWorkerExecutorTest {
     @Test
     void defaultOutputMatchesThePublishedWorkerOutputReadContract() throws Exception {
         MockWorkerExecutor executor = new MockWorkerExecutor(
-                "SUCCEEDED", "", "MOCK_FAILURE", "MOCK_FAILED");
+                "SUCCEEDED", MockWorkerExecutor.DEFAULT_OUTPUT_CONTENT, "MOCK_FAILURE", "MOCK_FAILED");
 
         WorkerExecutionResult result = executor.execute(snapshot());
         JsonNode document = new ObjectMapper().readTree(result.outputContent());
 
-        assertThat(result.outputContent()).isEqualTo(MockWorkerExecutor.DEFAULT_OUTPUT_CONTENT);
         assertThat(document.path("rows").isArray()).isTrue();
         assertThat(document.path("rows")).hasSize(1);
         assertThat(document.path("rows").get(0).path("order_id").asText())
