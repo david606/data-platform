@@ -45,7 +45,7 @@ class WorkerExecutorRegistryTest {
             }
 
             @Override
-            public WorkerExecutionResult execute(ExecutionSnapshot snapshot) {
+            public WorkerExecutionResult execute(WorkerExecutionContext context) {
                 started.countDown();
                 try {
                     if (!release.await(3, TimeUnit.SECONDS)) {
@@ -60,7 +60,7 @@ class WorkerExecutorRegistryTest {
         };
         WorkerExecutorRegistry registry = new WorkerExecutorRegistry(List.of(blocking));
         FutureTask<WorkerExecutionResult> invocation = new FutureTask<>(
-                () -> registry.resolve("PIPELINE_EXECUTION").execute(snapshot()));
+                () -> registry.resolve("PIPELINE_EXECUTION").execute(new WorkerExecutionContext(snapshot(), List.of())));
         Thread caller = new Thread(invocation, "test-runner-caller");
         caller.start();
 
@@ -77,12 +77,15 @@ class WorkerExecutorRegistryTest {
     private static ExecutionSnapshot snapshot() {
         return new ExecutionSnapshot(1, "event-1", Instant.parse("2026-12-10T00:00:00Z"),
                 "task-1", "attempt-1", 1, "PIPELINE_EXECUTION", "pipeline-1", "v1",
-                List.of(), List.of());
+                List.of(new com.mtx.dataplatform.contracts.TaskExecutionRequestedPayload.ImmutableReference(
+                        "ingestion-record/00000000-0000-0000-0000-000000000001/raw-payload",
+                        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")),
+                List.of());
     }
 
     private record StubExecutor(String taskType) implements WorkerExecutor {
         @Override
-        public WorkerExecutionResult execute(ExecutionSnapshot snapshot) {
+        public WorkerExecutionResult execute(WorkerExecutionContext context) {
             return WorkerExecutionResult.succeeded("stub");
         }
     }

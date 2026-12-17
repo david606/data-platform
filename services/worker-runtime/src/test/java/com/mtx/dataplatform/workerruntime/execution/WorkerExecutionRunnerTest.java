@@ -2,6 +2,7 @@ package com.mtx.dataplatform.workerruntime.execution;
 
 import com.mtx.dataplatform.workerruntime.execution.claim.WorkerExecutionClaimRepository;
 import com.mtx.dataplatform.workerruntime.execution.claim.WorkerExecutionClaimRepository.Claim;
+import com.mtx.dataplatform.workerruntime.execution.executor.WorkerExecutionContext;
 import com.mtx.dataplatform.workerruntime.execution.executor.WorkerExecutionResult;
 import com.mtx.dataplatform.workerruntime.execution.executor.WorkerExecutor;
 import com.mtx.dataplatform.workerruntime.execution.executor.WorkerExecutorRegistry;
@@ -28,6 +29,7 @@ class WorkerExecutionRunnerTest {
     private WorkerExecutionClaimRepository claims;
     private ExecutionRegistrationSnapshotLoader snapshots;
     private WorkerExecutorRegistry executors;
+    private IngestionRawPayloadResolver rawPayloadResolver;
     private ClaimAwareExecutionResultService results;
     private WorkerExecutionRunner runner;
     private Claim claim;
@@ -38,14 +40,19 @@ class WorkerExecutionRunnerTest {
         claims = mock(WorkerExecutionClaimRepository.class);
         snapshots = mock(ExecutionRegistrationSnapshotLoader.class);
         executors = mock(WorkerExecutorRegistry.class);
+        rawPayloadResolver = mock(IngestionRawPayloadResolver.class);
         results = mock(ClaimAwareExecutionResultService.class);
-        runner = new WorkerExecutionRunner(claims, snapshots, executors, results);
+        runner = new WorkerExecutionRunner(claims, snapshots, executors, rawPayloadResolver, results);
         claim = new Claim(41, "task-41", "attempt-41", 7, 1, "claim-token",
                 "runner-test", Instant.parse("2026-12-10T00:01:00Z"));
         snapshot = new ExecutionRegistrationSnapshotLoader.ExecutionSnapshot(
                 9, "event-41", Instant.parse("2026-12-10T00:00:00Z"),
                 "task-41", "attempt-41", 7, "PIPELINE_EXECUTION",
-                "pipeline-1", "v1", List.of(), List.of());
+                "pipeline-1", "v1",
+                List.of(new com.mtx.dataplatform.contracts.TaskExecutionRequestedPayload.ImmutableReference(
+                        "ingestion-record/00000000-0000-0000-0000-000000000041/raw-payload",
+                        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")),
+                List.of());
     }
 
     @Test
@@ -57,7 +64,7 @@ class WorkerExecutionRunnerTest {
         when(claims.claimNext("runner-test", Duration.ofSeconds(30))).thenReturn(claim);
         when(snapshots.load(claim)).thenReturn(snapshot);
         when(executors.resolve(snapshot)).thenReturn(executor);
-        when(executor.execute(snapshot)).thenReturn(execution);
+        when(executor.execute(any(WorkerExecutionContext.class))).thenReturn(execution);
         when(results.submit(eq(claim), any(ExecutionResultRequest.class))).thenReturn(submission);
 
         WorkerExecutionRunner.RunResult result = runner.runOne(
@@ -65,12 +72,13 @@ class WorkerExecutionRunnerTest {
 
         assertThat(result).isEqualTo(new WorkerExecutionRunner.RunResult(
                 41, "task-41", "attempt-41", "result-event", "CREATED", "SUCCEEDED"));
-        var order = inOrder(claims, snapshots, executors, executor, results);
+        var order = inOrder(claims, snapshots, rawPayloadResolver, executors, executor, results);
         order.verify(claims).claimNext("runner-test", Duration.ofSeconds(30));
         order.verify(claims).markRunning(claim);
         order.verify(snapshots).load(claim);
         order.verify(executors).resolve(snapshot);
-        order.verify(executor).execute(snapshot);
+        order.verify(rawPayloadResolver).resolve(snapshot);
+        order.verify(executor).execute(any(WorkerExecutionContext.class));
         order.verify(results).submit(eq(claim), any(ExecutionResultRequest.class));
         verify(claims, never()).renew(any(), any());
     }
@@ -81,7 +89,7 @@ class WorkerExecutionRunnerTest {
         when(claims.claimNext("runner-test", Duration.ofSeconds(30))).thenReturn(claim);
         when(snapshots.load(claim)).thenReturn(snapshot);
         when(executors.resolve(snapshot)).thenReturn(executor);
-        when(executor.execute(snapshot)).thenReturn(
+        when(executor.execute(any(WorkerExecutionContext.class))).thenReturn(
                 WorkerExecutionResult.failed("MOCK_FAILURE", "MOCK_FAILED"));
         when(results.submit(eq(claim), any(ExecutionResultRequest.class))).thenAnswer(invocation -> {
             ExecutionResultRequest request = invocation.getArgument(1);
@@ -101,6 +109,23 @@ class WorkerExecutionRunnerTest {
     }
 
     @Test
+    void doesNotEnterExecutorOrSubmitResultWhenRawInputResolutionFails() {
+        WorkerExecutor executor = mock(WorkerExecutor.class);
+        when(claims.claimNext("runner-test", Duration.ofSeconds(30))).thenReturn(claim);
+        when(snapshots.load(claim)).thenReturn(snapshot);
+        when(executors.resolve(snapshot)).thenReturn(executor);
+        when(rawPayloadResolver.resolve(snapshot)).thenThrow(
+                new IngestionRawPayloadResolver.RawPayloadResolutionException("DIGEST_MISMATCH"));
+
+        assertThatThrownBy(() -> runner.runOne(
+                "runner-test", Duration.ofSeconds(30), Duration.ofSeconds(10)))
+                .isInstanceOf(IngestionRawPayloadResolver.RawPayloadResolutionException.class)
+                .hasMessage("DIGEST_MISMATCH");
+
+        verifyNoInteractions(executor, results);
+    }
+
+    @Test
     void doesNotClaimOrExecuteWhenQueueIsEmpty() {
         when(claims.claimNext("runner-test", Duration.ofSeconds(30))).thenReturn(null);
 
@@ -108,7 +133,7 @@ class WorkerExecutionRunnerTest {
                 Duration.ofSeconds(30), Duration.ofSeconds(10))).isNull();
 
         verify(claims, never()).markRunning(any());
-        verifyNoInteractions(snapshots, executors, results);
+        verifyNoInteractions(snapshots, executors, rawPayloadResolver, results);
     }
 
     @Test
@@ -126,7 +151,7 @@ class WorkerExecutionRunnerTest {
         });
         when(snapshots.load(claim)).thenReturn(snapshot);
         when(executors.resolve(snapshot)).thenReturn(executor);
-        when(executor.execute(snapshot)).thenAnswer(invocation -> {
+        when(executor.execute(any(WorkerExecutionContext.class))).thenAnswer(invocation -> {
             executionStarted.countDown();
             if (!releaseExecution.await(3, TimeUnit.SECONDS)) {
                 throw new IllegalStateException("TEST_EXECUTOR_RELEASE_TIMEOUT");
@@ -160,7 +185,7 @@ class WorkerExecutionRunnerTest {
         when(claims.claimNext("runner-test", Duration.ofSeconds(1))).thenReturn(claim);
         when(snapshots.load(claim)).thenReturn(snapshot);
         when(executors.resolve(snapshot)).thenReturn(executor);
-        when(executor.execute(snapshot)).thenAnswer(invocation -> {
+        when(executor.execute(any(WorkerExecutionContext.class))).thenAnswer(invocation -> {
             executionStarted.countDown();
             if (!releaseExecution.await(3, TimeUnit.SECONDS)) {
                 throw new IllegalStateException("TEST_EXECUTOR_RELEASE_TIMEOUT");
@@ -192,7 +217,7 @@ class WorkerExecutionRunnerTest {
         when(claims.claimNext("runner-test", Duration.ofSeconds(30))).thenReturn(claim);
         when(snapshots.load(claim)).thenReturn(snapshot);
         when(executors.resolve(snapshot)).thenReturn(executor);
-        when(executor.execute(snapshot)).thenThrow(new IllegalStateException("EXECUTOR_CRASH"));
+        when(executor.execute(any(WorkerExecutionContext.class))).thenThrow(new IllegalStateException("EXECUTOR_CRASH"));
 
         assertThatThrownBy(() -> runner.runOne(
                 "runner-test", Duration.ofSeconds(30), Duration.ofSeconds(10)))
@@ -208,7 +233,7 @@ class WorkerExecutionRunnerTest {
                 "runner-test", Duration.ofSeconds(10), Duration.ofSeconds(10)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("INVALID_RUNNER_LEASE_CONFIGURATION");
-        verifyNoInteractions(claims, snapshots, executors, results);
+        verifyNoInteractions(claims, snapshots, executors, rawPayloadResolver, results);
     }
 
     @Test
@@ -232,7 +257,7 @@ class WorkerExecutionRunnerTest {
         when(snapshots.load(claim)).thenReturn(snapshot);
         WorkerExecutor executor = mock(WorkerExecutor.class);
         when(executors.resolve(snapshot)).thenReturn(executor);
-        when(executor.execute(snapshot)).thenReturn(WorkerExecutionResult.succeeded("mock-executor-output"));
+        when(executor.execute(any(WorkerExecutionContext.class))).thenReturn(WorkerExecutionResult.succeeded("mock-executor-output"));
         when(results.submit(eq(claim), any(ExecutionResultRequest.class))).thenReturn(
                 new ExecutionResultService.Submission(
                         "scoped-event", "CREATED", "SUCCEEDED", "ref", "digest", "manifest"));
@@ -251,7 +276,7 @@ class WorkerExecutionRunnerTest {
         when(claims.claimNext("runner-test", Duration.ofSeconds(30))).thenReturn(claim);
         when(snapshots.load(claim)).thenReturn(snapshot);
         when(executors.resolve(snapshot)).thenReturn(executor);
-        when(executor.execute(snapshot)).thenReturn(
+        when(executor.execute(any(WorkerExecutionContext.class))).thenReturn(
                 WorkerExecutionResult.failed("MOCK_EXECUTOR_FAILURE", "MOCK_EXECUTOR_FAILED"));
         when(results.submit(eq(claim), any(ExecutionResultRequest.class))).thenReturn(
                 new ExecutionResultService.Submission(
@@ -272,7 +297,7 @@ class WorkerExecutionRunnerTest {
         when(claims.claimNext("runner-test", Duration.ofSeconds(30))).thenReturn(claim);
         when(snapshots.load(claim)).thenReturn(snapshot);
         when(executors.resolve(snapshot)).thenReturn(executor);
-        when(executor.execute(snapshot)).thenThrow(new IllegalStateException("EXECUTOR_CRASH"));
+        when(executor.execute(any(WorkerExecutionContext.class))).thenThrow(new IllegalStateException("EXECUTOR_CRASH"));
         RunnerClaimBudget budget = new RunnerClaimBudget(1);
 
         assertThatThrownBy(() -> runner.runOne(
@@ -296,7 +321,7 @@ class WorkerExecutionRunnerTest {
         });
         when(snapshots.load(claim)).thenReturn(snapshot);
         when(executors.resolve(snapshot)).thenReturn(executor);
-        when(executor.execute(snapshot)).thenReturn(WorkerExecutionResult.succeeded("mock-executor-output"));
+        when(executor.execute(any(WorkerExecutionContext.class))).thenReturn(WorkerExecutionResult.succeeded("mock-executor-output"));
         when(results.submit(eq(claim), any(ExecutionResultRequest.class))).thenReturn(
                 new ExecutionResultService.Submission(
                         "concurrent-event", "CREATED", "SUCCEEDED", "ref", "digest", "manifest"));

@@ -18,7 +18,7 @@ class MockWorkerExecutorTest {
         MockWorkerExecutor executor = new MockWorkerExecutor(
                 "SUCCEEDED", "mock-output", "MOCK_FAILURE", "MOCK_FAILED");
 
-        WorkerExecutionResult result = executor.execute(snapshot());
+        WorkerExecutionResult result = executor.execute(context());
 
         assertThat(executor.taskType()).isEqualTo("PIPELINE_EXECUTION");
         assertThat(result).isEqualTo(WorkerExecutionResult.succeeded("mock-output"));
@@ -35,7 +35,7 @@ class MockWorkerExecutorTest {
         MockWorkerExecutor executor = new MockWorkerExecutor(
                 "FAILED", "unused", "MOCK_FAILURE", "MOCK_FAILED");
 
-        assertThat(executor.execute(snapshot()))
+        assertThat(executor.execute(context()))
                 .isEqualTo(WorkerExecutionResult.failed("MOCK_FAILURE", "MOCK_FAILED"));
     }
 
@@ -62,7 +62,7 @@ class MockWorkerExecutorTest {
                 Instant.parse("2026-12-10T00:00:00Z"), "task-1", "attempt-1", 1,
                 "OTHER_TASK", "pipeline-1", "v1", List.of(), List.of());
 
-        assertThatThrownBy(() -> executor.execute(wrongType))
+        assertThatThrownBy(() -> executor.execute(new WorkerExecutionContext(wrongType, List.of())))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("MOCK_EXECUTOR_TASK_TYPE_MISMATCH");
     }
@@ -81,7 +81,7 @@ class MockWorkerExecutorTest {
         MockWorkerExecutor executor = new MockWorkerExecutor(
                 "SUCCEEDED", configuredOutput, "MOCK_FAILURE", "MOCK_FAILED");
 
-        WorkerExecutionResult result = executor.execute(snapshot());
+        WorkerExecutionResult result = executor.execute(context());
         JsonNode document = new ObjectMapper().readTree(result.outputContent());
 
         assertThat(result.outputContent()).isEqualTo(MockWorkerExecutor.DEFAULT_OUTPUT_CONTENT);
@@ -91,9 +91,16 @@ class MockWorkerExecutorTest {
                 .isEqualTo("ORDER-POC-001");
     }
 
+    private static WorkerExecutionContext context() {
+        return new WorkerExecutionContext(snapshot(), List.of());
+    }
+
     private static ExecutionSnapshot snapshot() {
         return new ExecutionSnapshot(1, "event-1", Instant.parse("2026-12-10T00:00:00Z"),
                 "task-1", "attempt-1", 1, "PIPELINE_EXECUTION", "pipeline-1", "v1",
-                List.of(), List.of());
+                List.of(new com.mtx.dataplatform.contracts.TaskExecutionRequestedPayload.ImmutableReference(
+                        "ingestion-record/00000000-0000-0000-0000-000000000001/raw-payload",
+                        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")),
+                List.of());
     }
 }

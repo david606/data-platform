@@ -1,6 +1,6 @@
 package com.mtx.dataplatform.workerruntime.execution.executor;
 
-import com.mtx.dataplatform.workerruntime.execution.ExecutionRegistrationSnapshotLoader.ExecutionSnapshot;
+
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -48,11 +48,11 @@ public class MockWorkerExecutor implements WorkerExecutor {
     }
 
     @Override
-    public WorkerExecutionResult execute(ExecutionSnapshot snapshot) {
-        if (snapshot == null) {
+    public WorkerExecutionResult execute(WorkerExecutionContext context) {
+        if (context == null || context.snapshot() == null) {
             throw new IllegalArgumentException("EXECUTION_SNAPSHOT_REQUIRED");
         }
-        if (!taskType().equals(snapshot.taskType())) {
+        if (!taskType().equals(context.snapshot().taskType())) {
             throw new IllegalArgumentException("MOCK_EXECUTOR_TASK_TYPE_MISMATCH");
         }
         return mode == Mode.SUCCEEDED

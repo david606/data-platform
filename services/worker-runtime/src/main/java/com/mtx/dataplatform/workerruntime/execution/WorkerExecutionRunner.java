@@ -2,6 +2,7 @@ package com.mtx.dataplatform.workerruntime.execution;
 
 import com.mtx.dataplatform.workerruntime.execution.claim.WorkerExecutionClaimRepository;
 import com.mtx.dataplatform.workerruntime.execution.claim.WorkerExecutionClaimRepository.Claim;
+import com.mtx.dataplatform.workerruntime.execution.executor.WorkerExecutionContext;
 import com.mtx.dataplatform.workerruntime.execution.executor.WorkerExecutionResult;
 import com.mtx.dataplatform.workerruntime.execution.executor.WorkerExecutor;
 import com.mtx.dataplatform.workerruntime.execution.executor.WorkerExecutorRegistry;
@@ -21,9 +22,9 @@ import java.util.concurrent.locks.ReentrantLock;
  * Coordinates one durable Work Item execution.
  *
  * The Runner owns the short Claim transitions and result handoff, but never holds a
- * database transaction while an Executor runs. Executors receive only an immutable
- * Registration snapshot; output persistence and the final fenced commit remain behind
- * their existing dedicated services.
+ * database transaction while an Executor runs. Executors receive an immutable
+ * Registration snapshot plus input bytes verified against the trusted Ingestion service;
+ * output persistence and the final fenced commit remain behind their dedicated services.
  */
 @Service
 public class WorkerExecutionRunner {
@@ -31,16 +32,19 @@ public class WorkerExecutionRunner {
     private final WorkerExecutionClaimRepository claims;
     private final ExecutionRegistrationSnapshotLoader snapshots;
     private final WorkerExecutorRegistry executors;
+    private final IngestionRawPayloadResolver rawPayloadResolver;
     private final ClaimAwareExecutionResultService results;
 
     public WorkerExecutionRunner(
             WorkerExecutionClaimRepository claims,
             ExecutionRegistrationSnapshotLoader snapshots,
             WorkerExecutorRegistry executors,
+            IngestionRawPayloadResolver rawPayloadResolver,
             ClaimAwareExecutionResultService results) {
         this.claims = claims;
         this.snapshots = snapshots;
         this.executors = executors;
+        this.rawPayloadResolver = rawPayloadResolver;
         this.results = results;
     }
 
@@ -102,7 +106,11 @@ public class WorkerExecutionRunner {
         try (Heartbeat heartbeat = startHeartbeat(claim, leaseDuration, heartbeatInterval)) {
             ExecutionRegistrationSnapshotLoader.ExecutionSnapshot snapshot = snapshots.load(claim);
             WorkerExecutor executor = executors.resolve(snapshot);
-            WorkerExecutionResult execution = executor.execute(snapshot);
+            // 网络读取发生在快照加载之后、Executor 执行之前，不持有数据库事务。
+            // 只有通过固定 Ingestion 服务地址和摘要校验的输入才会进入执行上下文。
+            var resolvedInputs = rawPayloadResolver.resolve(snapshot);
+            WorkerExecutionContext context = new WorkerExecutionContext(snapshot, resolvedInputs);
+            WorkerExecutionResult execution = executor.execute(context);
             if (execution == null) {
                 throw new IllegalStateException("WORKER_EXECUTOR_RETURNED_NULL");
             }

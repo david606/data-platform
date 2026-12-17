@@ -203,6 +203,7 @@ services:
       WORKER_RUNTIME_DB_URL: "jdbc:mysql://mysql:3306/worker_runtime_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8"
       WORKER_RUNTIME_DB_USERNAME: worker_runtime_app
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      WORKER_RUNTIME_INGESTION_BASE_URL: http://ingestion:8084
       # Pass CI-only execution switches into the container; application defaults remain disabled.
       WORKER_RUNTIME_RUNNER_ENABLED: ${WORKER_RUNTIME_RUNNER_ENABLED:-false}
       WORKER_RUNTIME_RUNNER_LEASE_DURATION: ${WORKER_RUNTIME_RUNNER_LEASE_DURATION:-}

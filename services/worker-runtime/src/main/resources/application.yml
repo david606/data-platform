@@ -52,6 +52,11 @@ info:
     name: Worker Runtime
     version: 1.0.0-SNAPSHOT
 worker-runtime:
+  input:
+    ingestion:
+      base-url: ${WORKER_RUNTIME_INGESTION_BASE_URL:http://127.0.0.1:8084}
+      timeout-ms: ${WORKER_RUNTIME_INGESTION_TIMEOUT_MS:5000}
+      max-bytes: ${WORKER_RUNTIME_INGESTION_MAX_BYTES:10485760}
   output:
     root: ${WORKER_OUTPUT_ROOT:/var/lib/data-platform/worker-output}
   execution-result:
