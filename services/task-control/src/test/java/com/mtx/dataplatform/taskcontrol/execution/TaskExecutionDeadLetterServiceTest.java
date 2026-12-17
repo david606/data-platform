@@ -20,6 +20,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.sql.ResultSet;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -49,24 +50,29 @@ class TaskExecutionDeadLetterServiceTest {
                 jdbcTemplate, transactionTemplate, kafkaTemplate,
                 "dp.task.execution-dead-letter.v1", "test-instance");
 
-        when(transactionTemplate.execute(any(TransactionCallback.class))).thenAnswer(invocation -> {
+        lenient().when(transactionTemplate.execute(any(TransactionCallback.class))).thenAnswer(invocation -> {
             TransactionCallback callback = invocation.getArgument(0);
             return callback.doInTransaction(mock(TransactionStatus.class));
         });
-        when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
-        when(resultSet.getString("forwarding_status")).thenReturn("PENDING");
-        when(resultSet.getInt("forwarding_attempt_count")).thenReturn(0);
-        when(resultSet.getLong("claim_token")).thenReturn(0L);
-        when(resultSet.getBoolean("lease_active")).thenReturn(false);
+        lenient().when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
+        lenient().when(resultSet.getString("forwarding_status")).thenReturn("PENDING");
+        lenient().when(resultSet.getInt("forwarding_attempt_count")).thenReturn(0);
+        lenient().when(resultSet.getLong("claim_token")).thenReturn(0L);
+        lenient().when(resultSet.getBoolean("lease_active")).thenReturn(false);
         doAnswer(invocation -> {
             RowMapper mapper = invocation.getArgument(1);
             return mapper.mapRow(resultSet, 0);
         }).when(jdbcTemplate).queryForObject(anyString(), any(RowMapper.class), any(Object[].class));
 
-        when(sendResult.getRecordMetadata()).thenReturn(metadata);
-        when(metadata.topic()).thenReturn("dp.ingestion.record-accepted-dead-letter.v1");
-        when(metadata.partition()).thenReturn(2);
-        when(metadata.offset()).thenReturn(91L);
+        lenient().when(sendResult.getRecordMetadata()).thenReturn(metadata);
+        lenient().when(metadata.topic()).thenReturn("dp.ingestion.record-accepted-dead-letter.v1");
+        lenient().when(metadata.partition()).thenReturn(2);
+        lenient().when(metadata.offset()).thenReturn(91L);
+        lenient().doAnswer(invocation -> {
+            Consumer<TransactionStatus> callback = invocation.getArgument(0);
+            callback.accept(mock(TransactionStatus.class));
+            return null;
+        }).when(transactionTemplate).executeWithoutResult(any());
     }
 
     @Test
