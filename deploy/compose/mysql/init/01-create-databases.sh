@@ -32,6 +32,8 @@ validate_password DATA_SERVICE_DB_PASSWORD "$DATA_SERVICE_DB_PASSWORD"
 mysql --protocol=socket -uroot --password="$MYSQL_ROOT_PASSWORD" <<-SQL
 CREATE DATABASE IF NOT EXISTS ingestion_db
   CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+CREATE DATABASE IF NOT EXISTS ingestion_test_db
+  CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 CREATE DATABASE IF NOT EXISTS task_control_db
   CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 CREATE DATABASE IF NOT EXISTS task_control_test_db
@@ -58,6 +60,7 @@ CREATE USER IF NOT EXISTS 'data_service_app'@'%' IDENTIFIED BY '${DATA_SERVICE_D
 CREATE USER IF NOT EXISTS 'data_service_test_app'@'%' IDENTIFIED BY '${DATA_SERVICE_DB_PASSWORD}';
 
 GRANT ALL PRIVILEGES ON ingestion_db.* TO 'ingestion_app'@'%';
+GRANT ALL PRIVILEGES ON ingestion_test_db.* TO 'ingestion_app'@'%';
 GRANT ALL PRIVILEGES ON task_control_db.* TO 'task_control_app'@'%';
 GRANT ALL PRIVILEGES ON task_control_test_db.* TO 'task_control_app'@'%';
 GRANT ALL PRIVILEGES ON worker_runtime_db.* TO 'worker_runtime_app'@'%';

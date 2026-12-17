@@ -150,6 +150,13 @@ jobs:
           docker compose ps mysql || true
           docker compose logs mysql --no-color || true
           exit 1
+      - name: Provision isolated Ingestion test database
+        run: |
+          docker compose exec -T mysql bash /opt/data-platform/mysql-upgrade/03-provision-ingestion-test-db.sh
+          docker compose exec -T mysql bash -c '
+            set -euo pipefail
+            mysql --protocol=socket -uingestion_app --password="$INGESTION_DB_PASSWORD" -D ingestion_test_db -e "SELECT 1" >/dev/null
+          '
       - name: Verify idempotent Platform Management database provisioning
         run: docker compose exec -T mysql bash /opt/data-platform/mysql-upgrade/01-provision-platform-management.sh
       - name: Provision Data Service databases for existing MySQL volumes

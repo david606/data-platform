@@ -1,5 +1,6 @@
 package com.mtx.dataplatform.ingestion.event;
 
+import com.mtx.dataplatform.ingestion.outbox.IngestionOutboxStore;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -12,6 +13,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -65,6 +69,39 @@ class IngestionEventServiceReliabilityIntegrationTest {
                 "{\"orderId\":\"order-1\",\"amount\":99.00}".getBytes(StandardCharsets.UTF_8)))
                 .isInstanceOf(IngestionConflictException.class)
                 .hasMessage("INGESTION_IDEMPOTENCY_CONFLICT");
+    }
+
+
+    @Test
+    void concurrentSameIdentityAndSameBytesCreateOnlyOneRecordAndOutbox() throws Exception {
+        sourceId = "it-" + UUID.randomUUID().toString().replace("-", "");
+        String sourceEventId = "provider-concurrent-1";
+        byte[] payload = bytes();
+        var ready = new CountDownLatch(2);
+        var start = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> ingestTogether(ready, start, sourceEventId, payload));
+            var second = executor.submit(() -> ingestTogether(ready, start, sourceEventId, payload));
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+
+            IngestionReceipt a = first.get(15, TimeUnit.SECONDS);
+            IngestionReceipt b = second.get(15, TimeUnit.SECONDS);
+            assertThat(a.eventId()).isEqualTo(b.eventId());
+            assertThat(jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM ingestion_record WHERE source_id = ? AND source_event_id = ?",
+                    Integer.class, sourceId, sourceEventId)).isEqualTo(1);
+            assertThat(jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM ingestion_event_outbox WHERE event_id = ?",
+                    Integer.class, a.eventId())).isEqualTo(1);
+        }
+    }
+
+    private IngestionReceipt ingestTogether(CountDownLatch ready, CountDownLatch start,
+            String sourceEventId, byte[] payload) throws InterruptedException {
+        ready.countDown();
+        if (!start.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("Concurrent intake start timed out");
+        return ingest(sourceEventId, BusinessEventType.ORDER, payload);
     }
 
     @Test

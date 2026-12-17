@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mtx.dataplatform.contracts.PlatformEventEnvelope;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.dao.DuplicateKeyException;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -80,7 +80,7 @@ public class IngestionEventService {
             return transactions.execute(status -> ingestInTransaction(sourceId, sourceEventId, eventType,
                     occurredAt, baseContentType(contentType), normalizedCorrelationId,
                     rawPayload, rawPayloadNode, digest, receivedAt));
-        } catch (DuplicateKeyException race) {
+        } catch (DataAccessException race) {
             // A concurrent request may win the unique idempotency key after our initial lookup.
             ExistingRecord winner = findExisting(sourceId, sourceEventId, eventType);
             if (winner == null) throw race;

@@ -18,8 +18,6 @@ import java.util.concurrent.TimeUnit;
  */
 @Component
 public class IngestionOutboxPublisher {
-    private static final String BUSINESS_EVENT_TOPIC = "dp.ingestion.business-event.v1";
-
     private final IngestionOutboxStore store;
     private final KafkaTemplate<String, byte[]> kafka;
     private final EventPayloadSchemaRegistry schemaRegistry;
@@ -27,13 +25,15 @@ public class IngestionOutboxPublisher {
     private final Duration leaseDuration;
     private final Duration sendTimeout;
     private final int batchSize;
+    private final String businessEventTopic;
 
     public IngestionOutboxPublisher(IngestionOutboxStore store, KafkaTemplate<String, byte[]> kafka,
             EventPayloadSchemaRegistry schemaRegistry,
             @Value("${ingestion.outbox.publisher.enabled:true}") boolean enabled,
             @Value("${ingestion.outbox.publisher.lease-duration:30s}") Duration leaseDuration,
             @Value("${ingestion.outbox.publisher.send-timeout:10s}") Duration sendTimeout,
-            @Value("${ingestion.outbox.publisher.batch-size:20}") int batchSize) {
+            @Value("${ingestion.outbox.publisher.batch-size:20}") int batchSize,
+            @Value("${ingestion.kafka.business-event-topic:dp.ingestion.business-event.v1}") String businessEventTopic) {
         this.store = store;
         this.kafka = kafka;
         this.schemaRegistry = schemaRegistry;
@@ -41,6 +41,7 @@ public class IngestionOutboxPublisher {
         this.leaseDuration = leaseDuration;
         this.sendTimeout = sendTimeout;
         this.batchSize = batchSize;
+        this.businessEventTopic = businessEventTopic;
         if (batchSize < 1) throw new IllegalArgumentException("INGESTION_OUTBOX_BATCH_SIZE_INVALID");
     }
 
@@ -52,7 +53,7 @@ public class IngestionOutboxPublisher {
             if (claim == null) return;
             try {
                 EventPayloadSchemaRegistry.ValidatedEvent event = schemaRegistry.validate(claim.eventPayload());
-                if (!BUSINESS_EVENT_TOPIC.equals(claim.topic())
+                if (!businessEventTopic.equals(claim.topic())
                         || !claim.eventId().equals(event.eventId())
                         || !claim.correlationId().equals(event.correlationId())
                         || !("source/" + event.payload().path("sourceId").asText()

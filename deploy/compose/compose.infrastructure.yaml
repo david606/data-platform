@@ -33,6 +33,7 @@ services:
     networks:
       - platform
 
+
   # Local single-broker topic provisioning. Defaults are development values, not production topology decisions.
   kafka-topic-init:
     image: apache/kafka:4.1.2

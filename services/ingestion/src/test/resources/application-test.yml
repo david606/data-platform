@@ -1,7 +1,7 @@
 spring:
   datasource:
     # Isolated CI/local test database; override explicitly rather than using production credentials.
-    url: ${INGESTION_TEST_DB_URL:jdbc:mysql://127.0.0.1:3306/ingestion_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8}
+    url: ${INGESTION_TEST_DB_URL:jdbc:mysql://127.0.0.1:3306/ingestion_test_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8}
     username: ${INGESTION_TEST_DB_USERNAME:ingestion_app}
     password: ${INGESTION_DB_PASSWORD}
   kafka:
