@@ -9,7 +9,7 @@
 
 ## 0. 文档准入与现状边界
 
-本文长期保存平台内部事件的统一模型和 Kafka 使用规则。总体架构把 Topic、分区和消息契约留给专项设计。应用架构确定服务边界和可靠发布原则；Topic、分区、保留和死信参数仍待 ADR 批准后才可冻结。本文是该专项的提议稿。
+本文长期保存平台内部事件的统一模型和 Kafka 使用规则。总体架构把 Topic、分区和消息契约留给专项设计。应用架构确定服务边界和可靠发布原则；ADR-0002 已批准事件信封、Topic 名称、Key 与 Schema 治理规则。初始分区数、副本数、保留和死信参数仍须按部署与容量评估确定。
 
 本文只约束平台内部事件。它不定义外部来源的回调协议，不把任何单一来源平台的字段提升为全局信封，也不描述订单、支付、退款的业务状态机。
 
@@ -22,8 +22,8 @@
 | JSON Schema、Schema Registry、契约测试 | `ingestion.record.accepted/v1` JSON Schema 与契约测试已加入；不引入外部 Schema Registry，其他事件按对应实施阶段补齐 |
 | Kafka Topic | Compose 已 provision `dp.ingestion.record-accepted.v1`；旧 `dp.ingestion.business-event.v1` 保留用于排空迁移前已提交的 Outbox 记录 |
 | Kafka Broker | 开发 Compose 已有单节点 `apache/kafka:4.1.2`。自动建 Topic 关闭，默认分区数为 3，副本因子相关配置为 1 |
-| Topic、生产者、消费者、Outbox、Inbox、死信 | 未实现 |
-| MySQL 按服务分库 | ingestion、task-control、worker-runtime 已有独立库和账号。Outbox/Inbox 表未建 |
+| Ingestion 生产者与 Outbox | 已实现接入记录与 Outbox 同事务提交，并发布已批准的接入事件；旧格式仅用于排空迁移前遗留记录 |
+| MySQL 按服务分库 | ingestion、task-control、worker-runtime 已有独立库和账号；Ingestion Outbox 表已建，Task Control Inbox/消费台账仍待 M1-02C 与可靠性专项实施 |
 | Redis、Doris、追踪后端 | 未接入当前 Compose。本文不假定它们已经可用 |
 
 开发 Broker 的 `KAFKA_NUM_PARTITIONS=3` 只是自动建 Topic 时的 Broker 默认值。自动建 Topic 已经关闭。该数字不是任何业务 Topic 的生产分区数。
@@ -617,7 +617,7 @@ Task Control 收到结果事件后，在单个本地事务中锁定任务和当�
 | 编号 | 冲突 | 建议 |
 |---|---|---|
 | C1 | 应用架构原先把 Worker 到 Task Control 写成 REST 与 Kafka 都能提交执行结果 | 已在应用架构中澄清：执行结果只通过 Kafka 报告，REST 只保留控制操作。Topic 名称、校验细则和重试参数仍以本文提议为准，待 ADR 批准 |
-| C2 | ADR-0002 已批准首期 Topic 目录与事件契约；现有 Ingestion 代码仍使用旧 Topic 和旧 Payload | 按 M1-02A 迁移 Ingestion 与公开 Schema，再按 M1-02C 接入 Task Control；迁移完成前不得宣称运行契约已统一 |
+| C2 | ADR-0002 已批准首期 Topic 目录与事件契约；Ingestion 已发布新接入事件，但 Task Control 消费者尚未实现 | M1-02A 完成生产端与契约验证后，M1-02C 实现 Task Control 消费；在消费者验收前不得宣称端到端链路已统一 |
 | C3 | 总体架构的数据流示意图把 Kafka 直接连到 Pipeline/Worker，没有画出 Task Control | 保持应用架构中的 Task Control 权威路径。以后修正示意图，不按示意图绕过 Task Control |
 | C4 | 部署架构第 9 节和第 12 节仍写 MySQL、Kafka 的 Compose 尚未实现。当前 `deploy/compose/compose.infrastructure.yaml` 已包含 MySQL 8.0.46 和 Kafka 4.1.2；Redis 与 Doris 仍未进入 Compose | 以后用事实修正部署架构的现状描述。单节点 Broker 仍然不是生产 HA 方案 |
 | C5 | 统一信封以 `producer` 表示平台服务，外部来源身份放入接入 Payload；旧 Outbox 记录仍可能使用旧事件格式 | 新接入记录使用 `producer=ingestion` 和批准的 `ingestion.record.accepted` Payload；旧 Topic 与旧 Schema 暂时保留，仅用于原 Outbox 记录安全排空，不再产生新的旧格式事件 |
@@ -634,15 +634,15 @@ Task Control 收到结果事件后，在单个本地事务中锁定任务和当�
 5. M1-02D：验证 Ingestion → Task Control → Worker Runtime 端到端链路。
 6. 在实现 `PlatformEventEnvelope` 时继续遵守 `createdAt` 表示 Outbox 持久化时间，不增加表示 Broker 发布时间的信封字段。
 7. 为四个首期事件添加 JSON Schema 和兼容性检查。
-4. 按批准的分区与保留参数创建 Topic 和死信 Topic，不使用 Broker 默认分区数代替 Topic 配置。
-5. 为三个已声明 Kafka 依赖的服务配置 Broker 地址、手动提交、生产者确认和序列化，并接入 Outbox/Inbox。
-6. 实现四个事件的生产者与消费者。消费者只把结果交给 Task Control 的状态机。
-7. 把 `correlationId` 从 HTTP `X-Correlation-Id` 传递到信封和 Kafka Header。
-8. 在追踪方案确定后接入 `traceparent` 与 `tracestate`。
-9. 修正部署架构中已经过时的 Compose 现状描述。
-10. 为每个消费组建立受版本控制的生命周期登记，接入运行态消费组与部署制品核对；物理存储实现另行确定。
-11. 为普通消费重试建立服务本地持久化台账，验证进程重启、分区重分配、处理租约过期、`claimToken` 接管 fencing 和 Offset 提交失败场景。
-12. DLT 转发台账实现确定性 `dltRecordId`、来源 Cluster ID/Topic ID 记录、独立转发尝试计数和人工恢复审计。
+8. 按批准的分区与保留参数创建 Topic 和死信 Topic，不使用 Broker 默认分区数代替 Topic 配置。
+9. 为三个已声明 Kafka 依赖的服务配置 Broker 地址、手动提交、生产者确认和序列化，并接入 Outbox/Inbox。
+10. 实现四个事件的生产者与消费者。消费者只把结果交给 Task Control 的状态机。
+11. 把 `correlationId` 从 HTTP `X-Correlation-Id` 传递到信封和 Kafka Header。
+12. 在追踪方案确定后接入 `traceparent` 与 `tracestate`。
+13. 修正部署架构中已经过时的 Compose 现状描述。
+14. 为每个消费组建立受版本控制的生命周期登记，接入运行态消费组与部署制品核对；物理存储实现另行确定。
+15. 为普通消费重试建立服务本地持久化台账，验证进程重启、分区重分配、处理租约过期、`claimToken` 接管 fencing 和 Offset 提交失败场景。
+16. DLT 转发台账实现确定性 `dltRecordId`、来源 Cluster ID/Topic ID 记录、独立转发尝试计数和人工恢复审计。
 13. 增加消费者故障注入测试，证明旧 `claimToken` 不能在接管后提交业务副作用。
 
 ## 13. 对应的 ADR
