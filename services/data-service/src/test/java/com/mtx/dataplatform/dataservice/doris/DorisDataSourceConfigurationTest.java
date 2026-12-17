@@ -109,7 +109,7 @@ class DorisDataSourceConfigurationTest {
         runner.withInitializer(context -> context.getEnvironment().getPropertySources().addFirst(
                         new SystemEnvironmentPropertySource(
                                 "test-environment",
-                                Map.of("PLATFORM_DORIS_DATASOURCE_CONNECTIONTIMEOUT", "250ms"))))
+                                Map.of("PLATFORM_DORIS_DATASOURCE_CONNECTION_TIMEOUT", "250ms"))))
                 .withPropertyValues(
                         "platform.doris.enabled=true",
                         "platform.doris.datasource.url=" + FICTIONAL_POC_URL,
