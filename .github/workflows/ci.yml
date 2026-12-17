@@ -319,7 +319,7 @@ jobs:
           # 通过 Compose 环境变量绑定一个隔离 CI Source Route，不向事件开放 Pipeline 路由控制权。
           export TASK_CONTROL_INGESTION_ROUTES_CIE2E_PIPELINEID="$pipeline_id"
           export TASK_CONTROL_INGESTION_ROUTES_CIE2E_PIPELINEVERSION="$pipeline_version"
-          export TASK_CONTROL_INGESTION_ROUTES_CIE2E_TASKTYPE="INGESTION_ORDER"
+          export TASK_CONTROL_INGESTION_ROUTES_CIE2E_TASKTYPE="PIPELINE_EXECUTION"
           docker compose up -d --force-recreate task-control
 
           task_control_ready=false
@@ -416,7 +416,7 @@ jobs:
           record_count="$(ingestion_sql "SELECT COUNT(*) FROM ingestion_record WHERE ingestion_id = '$ingestion_id' AND payload_sha256 = '$expected_digest'")"
           ingestion_outbox_count="$(ingestion_sql "SELECT COUNT(*) FROM ingestion_event_outbox WHERE event_id = '$accepted_event_id' AND delivery_status = 'PUBLISHED'")"
           inbox_count="$(task_control_sql "SELECT COUNT(*) FROM task_ingestion_event_inbox WHERE event_id = '$accepted_event_id' AND ingestion_record_id = '$ingestion_id' AND disposition = 'TASK_CREATED'")"
-          task_count="$(task_control_sql "SELECT COUNT(*) FROM task_instance WHERE task_id = '$task_id' AND task_type = 'INGESTION_ORDER'")"
+          task_count="$(task_control_sql "SELECT COUNT(*) FROM task_instance WHERE task_id = '$task_id' AND task_type = 'PIPELINE_EXECUTION'")"
           if [ -z "$task_id" ] || [ "$task_status" != "SUCCEEDED" ] || [ "$accepted_count" != "1" ] \
             || [ "$record_count" != "1" ] || [ "$ingestion_outbox_count" != "1" ] \
             || [ "$inbox_count" != "1" ] || [ "$task_count" != "1" ] \
