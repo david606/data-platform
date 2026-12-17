@@ -11,10 +11,12 @@ import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
 import org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration;
 import org.springframework.boot.jdbc.autoconfigure.JdbcTemplateAutoConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.core.env.SystemEnvironmentPropertySource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 
 import javax.sql.DataSource;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -100,6 +102,24 @@ class DorisDataSourceConfigurationTest {
             assertThat(mysql.isClosed()).isTrue();
             assertThat(doris.isClosed()).isTrue();
         });
+    }
+
+    @Test
+    void canonicalEnvironmentVariableBindsTheEffectiveDorisConnectionTimeout() {
+        runner.withInitializer(context -> context.getEnvironment().getPropertySources().addFirst(
+                        new SystemEnvironmentPropertySource(
+                                "test-environment",
+                                Map.of("PLATFORM_DORIS_DATASOURCE_CONNECTIONTIMEOUT", "250ms"))))
+                .withPropertyValues(
+                        "platform.doris.enabled=true",
+                        "platform.doris.datasource.url=" + FICTIONAL_POC_URL,
+                        "platform.doris.datasource.username=doris-assembly",
+                        "platform.doris.datasource.password=")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    HikariDataSource doris = context.getBean("dorisDataSource", HikariDataSource.class);
+                    assertThat(doris.getConnectionTimeout()).isEqualTo(250L);
+                });
     }
 
     @Test
