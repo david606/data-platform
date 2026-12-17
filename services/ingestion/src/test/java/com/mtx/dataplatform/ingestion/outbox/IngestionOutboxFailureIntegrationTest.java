@@ -3,6 +3,7 @@ package com.mtx.dataplatform.ingestion.outbox;
 import com.mtx.dataplatform.ingestion.event.BusinessEventType;
 import com.mtx.dataplatform.ingestion.event.IngestionEventService;
 import com.mtx.dataplatform.ingestion.event.IngestionReceipt;
+import org.apache.kafka.clients.producer.ProducerRecord;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -58,12 +59,12 @@ class IngestionOutboxFailureIntegrationTest {
     @Test
     void brokerSendFailureKeepsCommittedIntakeRecordAndRetriesSameEvent() {
         sourceId = "failure-it-" + UUID.randomUUID().toString().replace("-", "");
-        byte[] rawPayload = "{\"orderId\":\"failure-order-1\"}".getBytes(StandardCharsets.UTF_8);
+        byte[] rawPayload = "{\\"orderId\\":\\"failure-order-1\\"}".getBytes(StandardCharsets.UTF_8);
         IngestionReceipt receipt = service.ingest(sourceId, "provider-failure-1", BusinessEventType.ORDER,
                 Instant.parse("2026-12-17T00:00:00Z"), "application/json",
                 "corr-failure-" + sourceId, rawPayload);
 
-        when(kafka.send(any())).thenReturn(CompletableFuture.failedFuture(
+        when(kafka.send(any(ProducerRecord.class))).thenReturn(CompletableFuture.failedFuture(
                 new IllegalStateException("simulated broker send failure")));
 
         publisher.publishPending();
@@ -84,6 +85,6 @@ class IngestionOutboxFailureIntegrationTest {
         assertThat(jdbc.queryForObject(
                 "SELECT attempt_count FROM ingestion_event_outbox WHERE event_id = ?",
                 Integer.class, receipt.eventId())).isEqualTo(1);
-        verify(kafka).send(any());
+        verify(kafka).send(any(ProducerRecord.class));
     }
 }
