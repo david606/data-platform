@@ -59,7 +59,7 @@ class IngestionOutboxFailureIntegrationTest {
     @Test
     void brokerSendFailureKeepsCommittedIntakeRecordAndRetriesSameEvent() {
         sourceId = "failure-it-" + UUID.randomUUID().toString().replace("-", "");
-        byte[] rawPayload = "{\\"orderId\\":\\"failure-order-1\\"}".getBytes(StandardCharsets.UTF_8);
+        byte[] rawPayload = "{\"orderId\":\"failure-order-1\"}".getBytes(StandardCharsets.UTF_8);
         IngestionReceipt receipt = service.ingest(sourceId, "provider-failure-1", BusinessEventType.ORDER,
                 Instant.parse("2026-12-17T00:00:00Z"), "application/json",
                 "corr-failure-" + sourceId, rawPayload);
