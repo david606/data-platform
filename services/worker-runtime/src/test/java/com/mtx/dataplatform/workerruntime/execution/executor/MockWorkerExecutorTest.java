@@ -1,5 +1,7 @@
 package com.mtx.dataplatform.workerruntime.execution.executor;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mtx.dataplatform.workerruntime.execution.ExecutionRegistrationSnapshotLoader.ExecutionSnapshot;
 import org.junit.jupiter.api.Test;
 
@@ -20,6 +22,20 @@ class MockWorkerExecutorTest {
 
         assertThat(executor.taskType()).isEqualTo("PIPELINE_EXECUTION");
         assertThat(result).isEqualTo(WorkerExecutionResult.succeeded("mock-output"));
+    }
+
+    @Test
+    void defaultOutputMatchesThePublishedWorkerOutputReadContract() throws Exception {
+        MockWorkerExecutor executor = new MockWorkerExecutor(
+                "SUCCEEDED", MockWorkerExecutor.DEFAULT_OUTPUT_CONTENT, "MOCK_FAILURE", "MOCK_FAILED");
+
+        WorkerExecutionResult result = executor.execute(snapshot());
+        JsonNode document = new ObjectMapper().readTree(result.outputContent());
+
+        assertThat(document.path("rows").isArray()).isTrue();
+        assertThat(document.path("rows")).hasSize(1);
+        assertThat(document.path("rows").get(0).path("order_id").asText())
+                .isEqualTo("ORDER-POC-001");
     }
 
     @Test

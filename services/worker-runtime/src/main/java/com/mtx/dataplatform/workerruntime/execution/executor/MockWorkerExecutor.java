@@ -17,6 +17,8 @@ import org.springframework.stereotype.Component;
         matchIfMissing = false)
 public class MockWorkerExecutor implements WorkerExecutor {
 
+    static final String DEFAULT_OUTPUT_CONTENT = "{\"rows\":[{\"order_id\":\"ORDER-POC-001\"}]}";
+
     private final Mode mode;
     private final String outputContent;
     private final String failureCategory;
@@ -24,7 +26,7 @@ public class MockWorkerExecutor implements WorkerExecutor {
 
     public MockWorkerExecutor(
             @Value("${worker-runtime.executor.mock.mode:SUCCEEDED}") String mode,
-            @Value("${worker-runtime.executor.mock.output-content:mock-executor-output}") String outputContent,
+            @Value("${worker-runtime.executor.mock.output-content:" + DEFAULT_OUTPUT_CONTENT + "}") String outputContent,
             @Value("${worker-runtime.executor.mock.failure-category:MOCK_EXECUTOR_FAILURE}") String failureCategory,
             @Value("${worker-runtime.executor.mock.safe-error-code:MOCK_EXECUTOR_FAILED}") String safeErrorCode) {
         try {

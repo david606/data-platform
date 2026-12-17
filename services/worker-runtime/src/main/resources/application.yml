@@ -65,7 +65,7 @@ worker-runtime:
     mock:
       enabled: ${WORKER_RUNTIME_MOCK_EXECUTOR_ENABLED:false}
       mode: ${WORKER_RUNTIME_MOCK_EXECUTOR_MODE:SUCCEEDED}
-      output-content: ${WORKER_RUNTIME_MOCK_EXECUTOR_OUTPUT:mock-executor-output}
+      output-content: ${WORKER_RUNTIME_MOCK_EXECUTOR_OUTPUT:{"rows":[{"order_id":"ORDER-POC-001"}]}}
       failure-category: ${WORKER_RUNTIME_MOCK_EXECUTOR_FAILURE_CATEGORY:MOCK_EXECUTOR_FAILURE}
       safe-error-code: ${WORKER_RUNTIME_MOCK_EXECUTOR_SAFE_ERROR_CODE:MOCK_EXECUTOR_FAILED}
   outbox:
