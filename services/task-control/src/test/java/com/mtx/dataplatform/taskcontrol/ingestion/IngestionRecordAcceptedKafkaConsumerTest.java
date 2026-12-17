@@ -3,6 +3,7 @@ package com.mtx.dataplatform.taskcontrol.ingestion;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mtx.dataplatform.taskcontrol.execution.KafkaRecordIdentityResolver;
 import com.mtx.dataplatform.taskcontrol.execution.TaskExecutionConsumerRetryService;
+import com.mtx.dataplatform.taskcontrol.execution.TaskExecutionDeadLetterService;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -20,6 +21,7 @@ class IngestionRecordAcceptedKafkaConsumerTest {
     private KafkaRecordIdentityResolver identityResolver;
     private TaskExecutionConsumerRetryService retryService;
     private IngestionRecordAcceptedService ingestionService;
+    private TaskExecutionDeadLetterService deadLetterService;
     private Acknowledgment acknowledgment;
     private IngestionRecordAcceptedKafkaConsumer consumer;
 
@@ -28,9 +30,12 @@ class IngestionRecordAcceptedKafkaConsumerTest {
         identityResolver = mock(KafkaRecordIdentityResolver.class);
         retryService = mock(TaskExecutionConsumerRetryService.class);
         ingestionService = mock(IngestionRecordAcceptedService.class);
+        deadLetterService = mock(TaskExecutionDeadLetterService.class);
         acknowledgment = mock(Acknowledgment.class);
         consumer = new IngestionRecordAcceptedKafkaConsumer(new ObjectMapper(), identityResolver,
-                retryService, ingestionService, "test-consumer", 5, Duration.ofMinutes(2));
+                retryService, ingestionService, deadLetterService,
+                "dp.ingestion.record-accepted-dead-letter.v1",
+                "test-consumer", 5, Duration.ofMinutes(2));
     }
 
     @Test
@@ -91,6 +96,74 @@ class IngestionRecordAcceptedKafkaConsumerTest {
         verify(retryService).markRetry(eq(identity), eq(4L), eq("INGESTION_PROCESSING"),
                 eq("PIPELINE_VERSION_NOT_PUBLISHED"), eq(Duration.ofSeconds(2)), eq(5));
         verify(acknowledgment, never()).acknowledge();
+    }
+
+    @Test
+    void forwardsExhaustedIngestionRecordToDedicatedDltBeforeAcknowledging() {
+        String eventId = "9f3d3e1a-8a53-4e6b-9a8e-cc1f2a8e4a01";
+        byte[] bytes = ("{\"eventId\":\"" + eventId + "\"}").getBytes(StandardCharsets.UTF_8);
+        var record = new ConsumerRecord<String, byte[]>("dp.ingestion.record-accepted.v1", 0, 31L, null, bytes);
+        var physical = new KafkaRecordIdentityResolver.KafkaPhysicalIdentity("cluster-id", "topic-id");
+        var identity = new TaskExecutionConsumerRetryService.RecordIdentity(
+                "task-control.ingestion-record-accepted", "cluster-id", "topic-id",
+                record.topic(), 0, 31L, eventId);
+        when(identityResolver.resolve(record.topic())).thenReturn(physical);
+        when(retryService.claim(eq(identity), eq("test-consumer"), any(), eq(5)))
+                .thenReturn(new TaskExecutionConsumerRetryService.ClaimDecision("DLT_PENDING", 5L, 5));
+        when(deadLetterService.forward(record, identity, "INGESTION_PROCESSING",
+                "RETRY_EXHAUSTED", "dp.ingestion.record-accepted-dead-letter.v1")).thenReturn(true);
+
+        consumer.consume(record, acknowledgment);
+
+        verify(deadLetterService).forward(record, identity, "INGESTION_PROCESSING",
+                "RETRY_EXHAUSTED", "dp.ingestion.record-accepted-dead-letter.v1");
+        verify(acknowledgment).acknowledge();
+        verifyNoInteractions(ingestionService);
+    }
+
+    @Test
+    void doesNotAcknowledgeWhenIngestionDltForwardingIsBusy() {
+        byte[] bytes = "{".getBytes(StandardCharsets.UTF_8);
+        var record = new ConsumerRecord<String, byte[]>("dp.ingestion.record-accepted.v1", 0, 32L, null, bytes);
+        var physical = new KafkaRecordIdentityResolver.KafkaPhysicalIdentity("cluster-id", "topic-id");
+        var identity = new TaskExecutionConsumerRetryService.RecordIdentity(
+                "task-control.ingestion-record-accepted", "cluster-id", "topic-id",
+                record.topic(), 0, 32L, null);
+        when(identityResolver.resolve(record.topic())).thenReturn(physical);
+        when(retryService.claim(eq(identity), eq("test-consumer"), any(), eq(5)))
+                .thenReturn(new TaskExecutionConsumerRetryService.ClaimDecision("DLT_PENDING", 5L, 5));
+        when(deadLetterService.forward(record, identity, "INGESTION_PROCESSING",
+                "RETRY_EXHAUSTED", "dp.ingestion.record-accepted-dead-letter.v1")).thenReturn(false);
+
+        assertThatThrownBy(() -> consumer.consume(record, acknowledgment))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("INGESTION_DLT_FORWARDING_CLAIM_BUSY");
+
+        verify(acknowledgment, never()).acknowledge();
+        verifyNoInteractions(ingestionService);
+    }
+
+    @Test
+    void doesNotAcknowledgeWhenIngestionDltBrokerConfirmationFails() {
+        byte[] bytes = "{".getBytes(StandardCharsets.UTF_8);
+        var record = new ConsumerRecord<String, byte[]>("dp.ingestion.record-accepted.v1", 0, 33L, null, bytes);
+        var physical = new KafkaRecordIdentityResolver.KafkaPhysicalIdentity("cluster-id", "topic-id");
+        var identity = new TaskExecutionConsumerRetryService.RecordIdentity(
+                "task-control.ingestion-record-accepted", "cluster-id", "topic-id",
+                record.topic(), 0, 33L, null);
+        when(identityResolver.resolve(record.topic())).thenReturn(physical);
+        when(retryService.claim(eq(identity), eq("test-consumer"), any(), eq(5)))
+                .thenReturn(new TaskExecutionConsumerRetryService.ClaimDecision("DLT_PENDING", 5L, 5));
+        when(deadLetterService.forward(record, identity, "INGESTION_PROCESSING",
+                "RETRY_EXHAUSTED", "dp.ingestion.record-accepted-dead-letter.v1"))
+                .thenThrow(new IllegalStateException("DLT_BROKER_CONFIRMATION_FAILED"));
+
+        assertThatThrownBy(() -> consumer.consume(record, acknowledgment))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("DLT_BROKER_CONFIRMATION_FAILED");
+
+        verify(acknowledgment, never()).acknowledge();
+        verifyNoInteractions(ingestionService);
     }
 
     @Test

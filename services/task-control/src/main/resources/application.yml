@@ -62,6 +62,8 @@ task-control:
     metadata-timeout: 5s
     dlt:
       topic: ${TASK_CONTROL_DLT_TOPIC:dp.task.execution-dead-letter.v1}
+    ingestion-dlt:
+      topic: ${TASK_CONTROL_INGESTION_DLT_TOPIC:dp.ingestion.record-accepted-dead-letter.v1}
     retry:
       max-attempts: ${TASK_CONTROL_KAFKA_MAX_ATTEMPTS:5}
       lease-duration: ${TASK_CONTROL_KAFKA_LEASE_DURATION:2m}

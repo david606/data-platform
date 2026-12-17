@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mtx.dataplatform.taskcontrol.execution.KafkaRecordIdentityResolver;
 import com.mtx.dataplatform.taskcontrol.execution.TaskExecutionConsumerRetryService;
+import com.mtx.dataplatform.taskcontrol.execution.TaskExecutionDeadLetterService;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.annotation.KafkaListener;
@@ -26,6 +27,8 @@ public class IngestionRecordAcceptedKafkaConsumer {
     private final KafkaRecordIdentityResolver identityResolver;
     private final TaskExecutionConsumerRetryService retryService;
     private final IngestionRecordAcceptedService ingestionService;
+    private final TaskExecutionDeadLetterService deadLetterService;
+    private final String deadLetterTopic;
     private final String leaseOwner;
     private final int maxAttempts;
     private final Duration leaseDuration;
@@ -35,6 +38,8 @@ public class IngestionRecordAcceptedKafkaConsumer {
             KafkaRecordIdentityResolver identityResolver,
             TaskExecutionConsumerRetryService retryService,
             IngestionRecordAcceptedService ingestionService,
+            TaskExecutionDeadLetterService deadLetterService,
+            @Value("${task-control.kafka.ingestion-dlt.topic:dp.ingestion.record-accepted-dead-letter.v1}") String deadLetterTopic,
             @Value("${task-control.kafka.consumer-instance-id:${HOSTNAME:task-control}}") String leaseOwner,
             @Value("${task-control.kafka.retry.max-attempts:5}") int maxAttempts,
             @Value("${task-control.kafka.retry.lease-duration:2m}") Duration leaseDuration) {
@@ -42,10 +47,13 @@ public class IngestionRecordAcceptedKafkaConsumer {
         this.identityResolver = identityResolver;
         this.retryService = retryService;
         this.ingestionService = ingestionService;
+        this.deadLetterService = deadLetterService;
+        this.deadLetterTopic = deadLetterTopic;
         this.leaseOwner = leaseOwner;
         this.maxAttempts = maxAttempts;
         this.leaseDuration = leaseDuration;
-        if (maxAttempts < 1 || leaseDuration == null || leaseDuration.isZero() || leaseDuration.isNegative()) {
+        if (maxAttempts < 1 || leaseDuration == null || leaseDuration.isZero() || leaseDuration.isNegative()
+                || deadLetterTopic == null || deadLetterTopic.isBlank()) {
             throw new IllegalArgumentException("Invalid ingestion Kafka retry configuration");
         }
     }
@@ -71,7 +79,12 @@ public class IngestionRecordAcceptedKafkaConsumer {
             case "CLAIMED" -> {
                 // 业务服务会在 Inbox/Task 事务中再次校验 Claim Token，并原子标记 PROCESSED。
             }
-            case "BUSY", "NOT_DUE", "DLT_PENDING" ->
+            case "DLT_PENDING" -> {
+                forwardToDeadLetter(record, identity, "INGESTION_PROCESSING", "RETRY_EXHAUSTED");
+                acknowledgment.acknowledge();
+                return;
+            }
+            case "BUSY", "NOT_DUE" ->
                     throw new IllegalStateException("INGESTION_RECORD_" + claim.status());
             default -> throw new IllegalStateException("UNKNOWN_INGESTION_RETRY_CLAIM_STATUS");
         }
@@ -84,6 +97,22 @@ public class IngestionRecordAcceptedKafkaConsumer {
             throw exception;
         }
         acknowledgment.acknowledge();
+    }
+
+    /**
+     * <pre>
+     * 转发达到普通处理重试上限的 Ingestion 原始记录
+     * 用途：只有 DLT Broker 确认且转发账本持久化成功后，调用方才允许确认源 Offset。
+     * </pre>
+     */
+    private void forwardToDeadLetter(
+            ConsumerRecord<String, byte[]> record,
+            TaskExecutionConsumerRetryService.RecordIdentity identity,
+            String failureCategory,
+            String errorCode) {
+        if (!deadLetterService.forward(record, identity, failureCategory, errorCode, deadLetterTopic)) {
+            throw new IllegalStateException("INGESTION_DLT_FORWARDING_CLAIM_BUSY");
+        }
     }
 
     private String extractEventId(byte[] value) {

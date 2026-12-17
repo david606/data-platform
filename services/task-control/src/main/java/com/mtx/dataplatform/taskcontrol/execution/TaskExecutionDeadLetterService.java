@@ -71,6 +71,24 @@ public class TaskExecutionDeadLetterService {
             TaskExecutionConsumerRetryService.RecordIdentity identity,
             String failureCategory,
             String errorCode) {
+        return forward(source, identity, failureCategory, errorCode, topic);
+    }
+
+    /**
+     * <pre>
+     * 将源记录转发到指定的 DLT Topic
+     * 用途：复用物理身份、租约和确认账本，同时隔离不同消费链路的死信流。
+     * </pre>
+     */
+    public boolean forward(
+            ConsumerRecord<String, byte[]> source,
+            TaskExecutionConsumerRetryService.RecordIdentity identity,
+            String failureCategory,
+            String errorCode,
+            String targetTopic) {
+        if (targetTopic == null || targetTopic.isBlank() || targetTopic.length() > 249) {
+            throw new IllegalArgumentException("Invalid DLT target topic");
+        }
         String dltRecordId = dltRecordId(identity);
         Claim claim = claim(identity, dltRecordId);
         if (claim.confirmed()) {
@@ -96,7 +114,7 @@ public class TaskExecutionDeadLetterService {
             }
 
             ProducerRecord<String, byte[]> dltRecord = new ProducerRecord<>(
-                    topic, null, null, source.key(), source.value(), headers);
+                    targetTopic, null, null, source.key(), source.value(), headers);
             var metadata = kafkaTemplate.send(dltRecord)
                     .get(SEND_TIMEOUT_SECONDS, TimeUnit.SECONDS);
 
