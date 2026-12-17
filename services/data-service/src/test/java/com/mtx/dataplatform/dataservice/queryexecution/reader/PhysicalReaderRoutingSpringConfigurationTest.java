@@ -1,0 +1,158 @@
+package com.mtx.dataplatform.dataservice.queryexecution.reader;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mtx.dataplatform.contracts.DatasetReadContractIdentity;
+import com.mtx.dataplatform.contracts.QueryDefinition;
+import com.mtx.dataplatform.contracts.QueryDefinitionDigestCalculator;
+import com.mtx.dataplatform.dataservice.doris.DorisDataSourceConfiguration;
+import com.mtx.dataplatform.dataservice.queryexecution.QueryPlanner;
+import com.zaxxer.hikari.HikariDataSource;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import javax.sql.DataSource;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * 不连接 Doris 或 MySQL。验证 LOCAL_FILE 与 DORIS Reader 在 Spring 中的注册与路由。
+ */
+class PhysicalReaderRoutingSpringConfigurationTest {
+
+    private static final String FICTIONAL_POC_URL =
+            "jdbc:mysql://doris-assembly.invalid:9030/data_platform_poc";
+
+    @TempDir
+    private Path localFileRoot;
+
+    private ApplicationContextRunner dualReaderRunner() {
+        return new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(DataSourceAutoConfiguration.class))
+                .withUserConfiguration(
+                        DorisDataSourceConfiguration.class,
+                        ReaderAssemblyConfiguration.class)
+                .withPropertyValues(
+                        "spring.datasource.url=jdbc:mysql://127.0.0.1:3306/data_service_assembly_marker",
+                        "spring.datasource.username=data_service_app",
+                        "spring.datasource.password=metadata-secret",
+                        "spring.datasource.hikari.initialization-fail-timeout=-1",
+                        "platform.doris.enabled=true",
+                        "platform.doris.datasource.url=" + FICTIONAL_POC_URL,
+                        "platform.doris.datasource.username=doris-assembly",
+                        "platform.doris.datasource.password=",
+                        "platform.data-service.local-file-reader-enabled=true",
+                        "platform.data-service.local-file-root=" + localFileRoot.toAbsolutePath(),
+                        "platform.data-service.storage-profiles[0].storage-engine=LOCAL_FILE",
+                        "platform.data-service.storage-profiles[0].storage-profile-id=local-worker-output-v1",
+                        "platform.data-service.storage-profiles[1].storage-engine=DORIS",
+                        "platform.data-service.storage-profiles[1].storage-profile-id=doris-poc-events-v1");
+    }
+
+    @Test
+    void disabledDorisRegistersOnlyLocalFileReader() {
+        new ApplicationContextRunner()
+                .withUserConfiguration(ReaderAssemblyConfiguration.class)
+                .withPropertyValues(
+                        "platform.doris.enabled=false",
+                        "platform.data-service.local-file-reader-enabled=true",
+                        "platform.data-service.local-file-root=" + localFileRoot.toAbsolutePath(),
+                        "platform.data-service.storage-profiles[0].storage-engine=LOCAL_FILE",
+                        "platform.data-service.storage-profiles[0].storage-profile-id=local-worker-output-v1")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).doesNotHaveBean(DorisPhysicalReader.class);
+                    assertThat(context).doesNotHaveBean("dorisDataSource");
+                    assertThat(context.getBeansOfType(RoutedPhysicalReader.class)).hasSize(1);
+                    assertThat(context.getBean(RoutedPhysicalReader.class))
+                            .isInstanceOf(LocalFilePhysicalReader.class);
+                });
+    }
+
+    @Test
+    void registersLocalFileAndDorisReadersAndRoutesByProfile() {
+        dualReaderRunner().run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context.getBeansOfType(RoutedPhysicalReader.class)).hasSize(2);
+
+            LocalFilePhysicalReader localReader = context.getBean(LocalFilePhysicalReader.class);
+            DorisPhysicalReader dorisReader = context.getBean(DorisPhysicalReader.class);
+            HikariDataSource dorisPool = context.getBean("dorisDataSource", HikariDataSource.class);
+            assertThat(ReflectionTestUtils.getField(dorisReader, "dataSource")).isSameAs(dorisPool);
+
+            PhysicalReaderRegistry registry = context.getBean(PhysicalReaderRegistry.class);
+            assertThat(registry.resolve(plan(member("LOCAL_FILE", "local-worker-output-v1"))))
+                    .isSameAs(localReader);
+            assertThat(registry.resolve(plan(member("DORIS", "doris-poc-events-v1"))))
+                    .isSameAs(dorisReader);
+
+            context.close();
+            assertThat(dorisPool.isClosed()).isTrue();
+        });
+    }
+
+    @Test
+    void failsWhenDorisReaderIsActiveWithoutAllowListedProfile() {
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(DataSourceAutoConfiguration.class))
+                .withUserConfiguration(
+                        DorisDataSourceConfiguration.class,
+                        ReaderAssemblyConfiguration.class)
+                .withPropertyValues(
+                        "spring.datasource.url=jdbc:mysql://127.0.0.1:3306/data_service_assembly_marker",
+                        "spring.datasource.username=data_service_app",
+                        "spring.datasource.password=metadata-secret",
+                        "spring.datasource.hikari.initialization-fail-timeout=-1",
+                        "platform.doris.enabled=true",
+                        "platform.doris.datasource.url=" + FICTIONAL_POC_URL,
+                        "platform.doris.datasource.username=doris-assembly",
+                        "platform.doris.datasource.password=",
+                        "platform.data-service.local-file-reader-enabled=true",
+                        "platform.data-service.local-file-root=" + localFileRoot.toAbsolutePath(),
+                        "platform.data-service.storage-profiles[0].storage-engine=LOCAL_FILE",
+                        "platform.data-service.storage-profiles[0].storage-profile-id=local-worker-output-v1")
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .hasRootCauseInstanceOf(IllegalStateException.class)
+                            .hasStackTraceContaining("undeclared Storage Profile");
+                });
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @EnableConfigurationProperties(StorageProfileProperties.class)
+    @Import({PhysicalReaderRegistry.class, LocalFilePhysicalReader.class, DorisPhysicalReader.class})
+    static class ReaderAssemblyConfiguration {
+        @Bean
+        ObjectMapper objectMapper() {
+            return new ObjectMapper();
+        }
+    }
+
+    private static QueryPlanner.PhysicalMember member(String engine, String profile) {
+        return new QueryPlanner.PhysicalMember("part", "TABLE", "ignored://locator", "v1",
+                "a".repeat(64), null, 0L, 0L, engine, profile);
+    }
+
+    private static QueryPlanner.LogicalQueryPlan plan(QueryPlanner.PhysicalMember... members) {
+        return new QueryPlanner.LogicalQueryPlan("query", "v1", "dataset", "version", "publication",
+                1, "manifest-1", "a".repeat(64), "1",
+                new DatasetReadContractIdentity("dataset", "dataset-read", "v1", "schema-v1", "b".repeat(64)),
+                QueryDefinitionDigestCalculator.PROFILE, "c".repeat(64),
+                new QueryDefinition.PagePolicy(20, 100),
+                new QueryDefinition.ExecutionLimits(100, 3000, 2, 2),
+                "orders", "orders_table", List.of(members),
+                List.of(new QueryPlanner.FieldBinding("field.id", "id")),
+                List.of(), List.of(), Map.of(), 1, 10);
+    }
+}
