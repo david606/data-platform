@@ -162,7 +162,8 @@ class IngestionRecordAcceptedServiceTest {
         assertThatThrownBy(() -> service.process(MESSAGE.getBytes(StandardCharsets.UTF_8)))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("PIPELINE_VERSION_NOT_PUBLISHED");
-        verifyNoInteractions(transaction, jdbc);
+        verifyNoInteractions(transaction);
+        verify(jdbc).queryForList(anyString(), eq(String.class), eq(EVENT_ID));
         verifyNoInteractions(taskExecution);
     }
 
