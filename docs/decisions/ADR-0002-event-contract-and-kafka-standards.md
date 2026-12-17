@@ -1,6 +1,6 @@
 # ADR-0002：平台事件契约与 Kafka 通信标准
 
-- **状态**：Proposed（待评审批准）
+- **状态**：Accepted（项目负责人已批准）
 - **日期**：2026-12-08
 - **决策范围**：平台内部事件信封、Kafka Header、Payload Schema 治理、首期 Topic 目录与消息 Key
 - **上位依据**：[新工程总体架构](../architecture/01-overall-architecture.md)、[应用架构](../architecture/02-application-architecture.md)
@@ -122,6 +122,7 @@ Topic 主版本表示传输契约、Key/分区路由和顺序承诺的兼容边�
 
 ## 7. 评审记录
 
-- 当前状态：Proposed，尚未批准。
-- 批准人、批准日期和评审结论：待项目负责人确认。
+- 当前状态：Accepted。
+- 批准日期：2026-12-17。
+- 评审结论：项目负责人明确批准按本 ADR 的事件契约目标实施 M1-02；实现按 M1-02A 至 M1-02D 分阶段交付，批准不代表代码能力已完成。
 - 批准后更新专项文档、应用架构和文档索引；实现工作另行安排。

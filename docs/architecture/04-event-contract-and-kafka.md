@@ -1,7 +1,7 @@
 # 事件契约与 Kafka 消息规范 V1.0
 
 > 文档类型：架构专项设计  
-> 状态：提议 / 未实现。第三轮架构修订已补齐，待 ADR 评审批准；本文不是已批准 ADR，也不是已交付能力说明。
+> 状态：ADR-0002 已批准；本文为已批准契约的实施基线，代码能力仍按 M1-02 分阶段交付，不得将未实现项描述为已交付。
 > 文档修订基线：`main` `99e68b00c6d5eb38509660fdf8e0c38f3cd0f019`；代码现状核验基线仍为 `0ec8749990650d338c6d3a53d6905ddf34a89340`
 > 上位约束：[新工程总体架构设计 V1.0](01-overall-architecture.md)、[应用架构设计 V1.0](02-application-architecture.md)  
 > 维护责任：架构主题。事件目录、Topic、信封字段、兼容规则或可靠性语义变化时更新本文。  
@@ -617,19 +617,23 @@ Task Control 收到结果事件后，在单个本地事务中锁定任务和当�
 | 编号 | 冲突 | 建议 |
 |---|---|---|
 | C1 | 应用架构原先把 Worker 到 Task Control 写成 REST 与 Kafka 都能提交执行结果 | 已在应用架构中澄清：执行结果只通过 Kafka 报告，REST 只保留控制操作。Topic 名称、校验细则和重试参数仍以本文提议为准，待 ADR 批准 |
-| C2 | 应用架构要求 Kafka 专项冻结 Topic。本文仍是提议，不能提前视为冻结 | 先评审并形成 ADR，再把已批准的目录回写应用架构 |
+| C2 | ADR-0002 已批准首期 Topic 目录与事件契约；现有 Ingestion 代码仍使用旧 Topic 和旧 Payload | 按 M1-02A 迁移 Ingestion 与公开 Schema，再按 M1-02C 接入 Task Control；迁移完成前不得宣称运行契约已统一 |
 | C3 | 总体架构的数据流示意图把 Kafka 直接连到 Pipeline/Worker，没有画出 Task Control | 保持应用架构中的 Task Control 权威路径。以后修正示意图，不按示意图绕过 Task Control |
 | C4 | 部署架构第 9 节和第 12 节仍写 MySQL、Kafka 的 Compose 尚未实现。当前 `deploy/compose/compose.infrastructure.yaml` 已包含 MySQL 8.0.46 和 Kafka 4.1.2；Redis 与 Doris 仍未进入 Compose | 以后用事实修正部署架构的现状描述。单节点 Broker 仍然不是生产 HA 方案 |
-| C5 | 当前信封使用 `source`，应用架构要求事件带“来源”。来源可能指平台服务，也可能指外部业务系统 | 提议用 `producer` 表示平台服务，外部来源放入 Payload。批准前保留现有 Java 字段 |
+| C5 | 统一信封以 `producer` 表示平台服务，外部来源身份放入接入 Payload；当前 Ingestion 代码已使用 `producer`，但事件类型和 Payload 尚未迁移到批准目录 | 保留 `producer` 语义，M1-02A 将旧 `ingestion.{order,payment,refund}.received` 迁移为 `ingestion.record.accepted`，并按第 9.1 节携带来源实例、接入记录身份、摘要和原始数据引用 |
 | C6 | 工程骨架记录写 MySQL、Kafka 尚未进入 Compose | 该文件是当时的验收记录，不回溯改写。当前事实以代码和部署架构的后续修正为准 |
 
 ## 12. 后续实现任务
 
-以下任务不属于本文交付：
+以下任务按批准后的实施计划交付；文档批准与代码交付状态分别管理：
 
-1. 评审并决定是否批准 ADR-0002、ADR-0003、ADR-0004；批准后按决策范围回写本文和应用架构。
-2. 在批准后调整 `PlatformEventEnvelope`：使用 `createdAt` 表示 Outbox 持久化时间，不增加表示 Broker 发布时间的信封字段。
-3. 为四个首期事件添加 JSON Schema 和兼容性检查。
+1. ADR-0002 已于 2026-12-17 获批；ADR-0003、ADR-0004 仍为 Proposed，不因本次批准自动生效。
+2. M1-02A：将 Ingestion 生产事件迁移到 `dp.ingestion.record-accepted.v1` / `ingestion.record.accepted`，调整原始数据引用与不可变 Schema，并补齐契约测试。
+3. M1-02B：实现 Pipeline 最小不可变版本管理。
+4. M1-02C：由 Task Control 消费接入事件并在本地事务内创建任务和执行 Outbox。
+5. M1-02D：验证 Ingestion → Task Control → Worker Runtime 端到端链路。
+6. 在实现 `PlatformEventEnvelope` 时继续遵守 `createdAt` 表示 Outbox 持久化时间，不增加表示 Broker 发布时间的信封字段。
+7. 为四个首期事件添加 JSON Schema 和兼容性检查。
 4. 按批准的分区与保留参数创建 Topic 和死信 Topic，不使用 Broker 默认分区数代替 Topic 配置。
 5. 为三个已声明 Kafka 依赖的服务配置 Broker 地址、手动提交、生产者确认和序列化，并接入 Outbox/Inbox。
 6. 实现四个事件的生产者与消费者。消费者只把结果交给 Task Control 的状态机。
@@ -651,7 +655,7 @@ Kafka 专项中的提议决策拆分为三个独立 ADR，避免把传输契约�
 | [ADR-0003：Kafka 消息可靠性与消费治理](../decisions/ADR-0003-kafka-delivery-reliability-and-consumer-governance.md) | 投递可靠性与消费治理 | 至少一次、Outbox/Inbox、持久化重试、DLT、重放、消费组生命周期与 Schema 发布门禁 |
 | [ADR-0004：任务执行权与结果裁决](../decisions/ADR-0004-task-execution-authority-and-result-fencing.md) | 执行权与结果接受 | Task Control 唯一权威、attemptId/fencingToken、旧令牌拒绝、迟到/冲突结果与数据集发布边界 |
 
-三个 ADR 当前均为 Proposed，尚未批准。批准后应将批准范围回写本文和应用架构；不在 ADR 范围内的参数继续保持待验证状态。
+ADR-0002 已 Accepted；ADR-0003 与 ADR-0004 仍为 Proposed，尚未批准。只实施已批准 ADR-0002 的决策范围；不在其范围内的可靠性参数与任务执行权决策继续保持待评审/待验证状态。
 
 Task Control 完整状态机、租约时长、续租频率和取消语义仍应单独形成设计，不放入上述 Kafka ADR。Doris 暂存、发布、回滚和数据集可见性切换由数据写入专项定义。
 
@@ -673,4 +677,4 @@ Task Control 完整状态机、租约时长、续租频率和取消语义仍应�
 | V1.0 | 提议 / 未实现 | 建立统一信封、Header、命名、首期 Topic 目录、可靠性和 Schema 规则 |
 | V1.0 评审修订 1 | 提议 / 未实现 | 区分 `createdAt` 与 Broker 记录时间；补充基础重试、死信确认和执行结果校验 |
 | V1.0 评审修订 2 | 提议 / 未实现 | 固定 Schema 不可变版本与 expand/contract 发布；增加 fencing token 执行权；补齐 DLT 持久化转发台账、重复识别、重试耗尽和人工处置规则 |
-| V1.0 评审修订 3 | 提议 / 未实现，待 ADR 评审 | 补齐普通消费重试持久化与崩溃恢复；以 Cluster ID/Topic ID 定义 DLT 物理身份；明确消费组生命周期与 Schema 发布门禁；固定信封与 Payload 版本边界；增加 claimToken 与 dltClaimToken 防止过期消费实例/死信发布器覆盖状态；将重试上限明确为可配置默认值；补充普通消费台账的 `claimToken` 接管 fencing |
+| V1.0 评审修订 3 | 已由 ADR-0002 批准；代码实施中 | 补齐普通消费重试持久化与崩溃恢复；以 Cluster ID/Topic ID 定义 DLT 物理身份；明确消费组生命周期与 Schema 发布门禁；固定信封与 Payload 版本边界；增加 claimToken 与 dltClaimToken 防止过期消费实例/死信发布器覆盖状态；将重试上限明确为可配置默认值；补充普通消费台账的 `claimToken` 接管 fencing |
