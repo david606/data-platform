@@ -70,6 +70,7 @@ class ClaimCommitUncertaintyIntegrationTest {
                         failingClaims,
                         mock(ExecutionRegistrationSnapshotLoader.class),
                         mock(WorkerExecutorRegistry.class),
+                        mock(IngestionRawPayloadResolver.class),
                         mock(ClaimAwareExecutionResultService.class));
                 RunnerClaimBudget budget = new RunnerClaimBudget(1);
 
