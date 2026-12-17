@@ -80,6 +80,7 @@
 | [ADR-0006：Worker Runtime 执行领取与 Runner 生命周期](decisions/ADR-0006-worker-runtime-execution-claim-and-runner-lifecycle.md) | Worker 本地 Claim、Runner 生命周期、恢复与 Executor SPI | Proposed |
 | [ADR-0007：查询执行超时与取消边界](decisions/ADR-0007-query-execution-timeout-and-cancellation.md) | 查询预算、前置解析限时、Reader 超时/取消、资源回收与 API 错误语义 | Proposed（Definition JDBC Statement 限时已实现；连接池预算、真实 Reader 取消与 504 未完成） |
 | [ADR-0008：Dataset Read Contract 唯一键与稳定分页排序语义](decisions/ADR-0008-dataset-unique-key-and-stable-pagination-ordering.md) | 逻辑对象唯一键、完整唯一性验证、稳定全序与分页快照固定 | Proposed；Schema 与实现设计评审中，稳定分页能力未实现 |
+| [ADR-0009：Pipeline 定义与不可变版本管理](decisions/ADR-0009-pipeline-definition-and-immutable-versions.md) | Pipeline Definition、不可变快照、版本生命周期及 Task Control 精确版本引用 | Accepted；实现待完成 |
 
 Proposed 表示待评审批准，不代表已经冻结或实现。ADR 状态变化时同步更新本表。
 
