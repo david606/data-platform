@@ -14,6 +14,7 @@ import org.apache.kafka.common.header.Headers;
 import org.apache.kafka.common.header.internals.RecordHeader;
 import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.StringDeserializer;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -22,6 +23,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -61,6 +64,16 @@ class WorkerExecutionEndToEndIntegrationTest {
     @Autowired private JdbcTemplate jdbc;
     @Value("${spring.kafka.bootstrap-servers}") private String bootstrapServers;
 
+    @DynamicPropertySource
+    static void ingestionEndpoint(DynamicPropertyRegistry registry) {
+        registry.add("worker-runtime.input.ingestion.base-url", TestIngestionRawPayloadServer::start);
+    }
+
+    @AfterAll
+    static void stopIngestionEndpoint() {
+        TestIngestionRawPayloadServer.stop();
+    }
+
     private String taskId;
     private String eventId;
 
@@ -83,10 +96,12 @@ class WorkerExecutionEndToEndIntegrationTest {
         eventId = UUID.randomUUID().toString();
         String correlationId = "runner-e2e-" + suffix;
 
+        var input = TestIngestionRawPayloadServer.register(
+                "{\"order_id\":\"ORDER-E2E-" + suffix + "\"}");
         var payload = new TaskExecutionRequestedPayload(
                 taskId, attemptId, 1L, "PIPELINE_EXECUTION",
                 "pipeline-e2e", "v1",
-                List.of(new TaskExecutionRequestedPayload.ImmutableReference("input/e2e", "v1")),
+                List.of(new TaskExecutionRequestedPayload.ImmutableReference(input.ref(), input.digest())),
                 List.of());
         var envelope = new PlatformEventEnvelope<>(
                 eventId, "task.execution.requested", 1,

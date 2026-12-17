@@ -12,6 +12,7 @@ import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.header.Headers;
 import org.apache.kafka.common.header.internals.RecordHeader;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -20,6 +21,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -54,6 +57,16 @@ class TaskExecutionRequestedProcessRestartIntegrationTest {
     @Autowired private KafkaListenerEndpointRegistry listenerRegistry;
     @Value("${spring.kafka.bootstrap-servers}") private String bootstrapServers;
 
+    @DynamicPropertySource
+    static void ingestionEndpoint(DynamicPropertyRegistry registry) {
+        registry.add("worker-runtime.input.ingestion.base-url", TestIngestionRawPayloadServer::start);
+    }
+
+    @AfterAll
+    static void stopIngestionEndpoint() {
+        TestIngestionRawPayloadServer.stop();
+    }
+
     @Test
     void shouldRecoverCommittedRegistrationAfterWorkerRuntimeJvmRestart() throws Exception {
         String suffix = UUID.randomUUID().toString().replace("-", "");
@@ -61,10 +74,12 @@ class TaskExecutionRequestedProcessRestartIntegrationTest {
         String taskId = "process-restart-" + suffix;
         String attemptId = "attempt-" + suffix;
         String correlationId = "process-restart-" + suffix;
+        var input = TestIngestionRawPayloadServer.register(
+                "{\"order_id\":\"ORDER-RESTART-" + suffix + "\"}");
         var payload = new TaskExecutionRequestedPayload(
                 taskId, attemptId, 1L, "PIPELINE_EXECUTION",
                 "pipeline-process-restart", "v1",
-                List.of(new TaskExecutionRequestedPayload.ImmutableReference("input/process-restart", "v1")),
+                List.of(new TaskExecutionRequestedPayload.ImmutableReference(input.ref(), input.digest())),
                 List.of());
         var envelope = new PlatformEventEnvelope<>(
                 eventId, "task.execution.requested", 1,
@@ -157,6 +172,7 @@ class TaskExecutionRequestedProcessRestartIntegrationTest {
                 "--worker-runtime.runner.shutdown-timeout=10s",
                 "--worker-runtime.executor.mock.enabled=true",
                 "--worker-runtime.executor.mock.mode=SUCCEEDED",
+                "--worker-runtime.input.ingestion.base-url=" + TestIngestionRawPayloadServer.start(),
                 "--server.port=0");
         builder.redirectErrorStream(true);
         builder.redirectOutput(logFile.toFile());
