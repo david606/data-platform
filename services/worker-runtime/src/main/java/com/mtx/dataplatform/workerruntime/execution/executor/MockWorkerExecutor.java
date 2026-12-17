@@ -26,7 +26,7 @@ public class MockWorkerExecutor implements WorkerExecutor {
 
     public MockWorkerExecutor(
             @Value("${worker-runtime.executor.mock.mode:SUCCEEDED}") String mode,
-            @Value("${worker-runtime.executor.mock.output-content:" + DEFAULT_OUTPUT_CONTENT + "}") String outputContent,
+            @Value("${worker-runtime.executor.mock.output-content:}") String outputContent,
             @Value("${worker-runtime.executor.mock.failure-category:MOCK_EXECUTOR_FAILURE}") String failureCategory,
             @Value("${worker-runtime.executor.mock.safe-error-code:MOCK_EXECUTOR_FAILED}") String safeErrorCode) {
         try {
@@ -34,7 +34,9 @@ public class MockWorkerExecutor implements WorkerExecutor {
         } catch (RuntimeException exception) {
             throw new IllegalArgumentException("INVALID_MOCK_EXECUTOR_MODE", exception);
         }
-        this.outputContent = outputContent;
+        this.outputContent = outputContent == null || outputContent.isBlank()
+                ? DEFAULT_OUTPUT_CONTENT
+                : outputContent;
         this.failureCategory = failureCategory;
         this.safeErrorCode = safeErrorCode;
     }
