@@ -190,6 +190,64 @@ class TaskExecutionConsumerRetryServiceIntegrationTest {
     }
 
     /**
+     * <pre>
+     * 验证租约接管后旧 Claim 无法提交业务事务
+     * 用途：覆盖真正的业务事务 fencing，而不只验证旧消费者无法写入重试失败状态。
+     * </pre>
+     */
+    @Test
+    void shouldFenceStaleClaimFromCommittingBusinessTransactionAfterLeaseTakeover() {
+        var identity = identity();
+        var first = retryService.claim(identity, "consumer-a", Duration.ofMinutes(1), 5);
+        assertThat(first.status()).isEqualTo("CLAIMED");
+
+        // 使用数据库时间推进租约到期，避免依赖测试线程 sleep 和机器时钟。
+        jdbcTemplate.update("""
+                UPDATE task_execution_consumer_retry
+                SET lease_expires_at = DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 1 SECOND)
+                WHERE consumer_group_id = ? AND source_cluster_id = ? AND source_topic_id = ?
+                  AND source_partition = ? AND source_offset = ?
+                """, identity.consumerGroupId(), identity.sourceClusterId(), identity.sourceTopicId(),
+                identity.sourcePartition(), identity.sourceOffset());
+
+        var takeover = retryService.claim(identity, "consumer-b", Duration.ofMinutes(1), 5);
+        assertThat(takeover.status()).isEqualTo("CLAIMED");
+        assertThat(takeover.claimToken()).isEqualTo(first.claimToken() + 1);
+
+        // 旧消费者即使迟到进入业务事务，也必须在任何业务写入前被拒绝。
+        assertThatThrownBy(() -> transactionTemplate.executeWithoutResult(status -> {
+            retryService.assertClaimCurrentInTransaction(identity, first.claimToken());
+            retryService.markProcessedInTransaction(identity, first.claimToken());
+        }))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("RETRY_CLAIM_TOKEN_STALE");
+
+        var afterStaleAttempt = jdbcTemplate.queryForMap("""
+                SELECT processing_status, claim_token, attempt_count
+                FROM task_execution_consumer_retry
+                WHERE consumer_group_id = ? AND source_cluster_id = ? AND source_topic_id = ?
+                  AND source_partition = ? AND source_offset = ?
+                """, identity.consumerGroupId(), identity.sourceClusterId(), identity.sourceTopicId(),
+                identity.sourcePartition(), identity.sourceOffset());
+        assertThat(afterStaleAttempt.get("processing_status")).isEqualTo("PROCESSING");
+        assertThat(afterStaleAttempt.get("claim_token")).isEqualTo(takeover.claimToken());
+        assertThat(afterStaleAttempt.get("attempt_count")).isEqualTo(2);
+
+        // 只有接管者持有的新 Token 可以完成账本事务。
+        transactionTemplate.executeWithoutResult(status -> {
+            retryService.assertClaimCurrentInTransaction(identity, takeover.claimToken());
+            retryService.markProcessedInTransaction(identity, takeover.claimToken());
+        });
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT processing_status FROM task_execution_consumer_retry
+                WHERE consumer_group_id = ? AND source_cluster_id = ? AND source_topic_id = ?
+                  AND source_partition = ? AND source_offset = ?
+                """, String.class, identity.consumerGroupId(), identity.sourceClusterId(),
+                identity.sourceTopicId(), identity.sourcePartition(), identity.sourceOffset()))
+                .isEqualTo("PROCESSED");
+    }
+
+    /**
 
 
      * <pre>
