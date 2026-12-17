@@ -35,12 +35,9 @@ services:
     ports:
       - "127.0.0.1:8848:8848"
     env_file:
-      # Nacos 2.5.1 官方镜像通过环境变量读取 JWT 与节点身份密钥；文件仅保存在本机 Secret 目录。
       - ./secrets/nacos-server.env
     volumes:
       - nacos-data:/home/nacos/data
-    # Nacos may take over a minute to finish standalone startup. Do not start
-    # application clients merely because the container process has started.
     healthcheck:
       test:
         - CMD-SHELL
@@ -106,10 +103,15 @@ services:
         condition: service_healthy
       mysql:
         condition: service_healthy
+      kafka:
+        condition: service_healthy
+      kafka-topic-init:
+        condition: service_completed_successfully
     environment:
       <<: *app-environment
       INGESTION_DB_URL: "jdbc:mysql://mysql:3306/ingestion_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8"
       INGESTION_DB_USERNAME: ingestion_app
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
     secrets:
       - source: nacos_username
         target: spring.cloud.nacos.discovery.username
@@ -178,7 +180,6 @@ services:
       WORKER_RUNTIME_DB_URL: "jdbc:mysql://mysql:3306/worker_runtime_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8"
       WORKER_RUNTIME_DB_USERNAME: worker_runtime_app
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
-      # Pass CI-only execution switches into the container; application defaults remain disabled.
       WORKER_RUNTIME_RUNNER_ENABLED: ${WORKER_RUNTIME_RUNNER_ENABLED:-false}
       WORKER_RUNTIME_RUNNER_LEASE_DURATION: ${WORKER_RUNTIME_RUNNER_LEASE_DURATION:-}
       WORKER_RUNTIME_RUNNER_HEARTBEAT_INTERVAL: ${WORKER_RUNTIME_RUNNER_HEARTBEAT_INTERVAL:-}
@@ -211,7 +212,6 @@ services:
       <<: *app-environment
       DATA_SERVICE_DB_URL: "jdbc:mysql://mysql:3306/data_service_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8"
       DATA_SERVICE_DB_USERNAME: data_service_app
-      # 容器内必须通过 Compose 服务名访问控制面，不能使用指向自身容器的 127.0.0.1。
       PLATFORM_MANAGEMENT_BASE_URL: http://platform-management:8083
       SPRING_PROFILES_ACTIVE: ${DATA_SERVICE_SPRING_PROFILES_ACTIVE:-local}
       PLATFORM_POC_BOOTSTRAP_ENABLED: ${PLATFORM_POC_BOOTSTRAP_ENABLED:-false}

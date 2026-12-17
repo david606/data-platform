@@ -33,7 +33,6 @@ services:
     networks:
       - platform
 
-
   # Local single-broker topic provisioning. Defaults are development values, not production topology decisions.
   kafka-topic-init:
     image: apache/kafka:4.1.2
@@ -57,7 +56,8 @@ services:
           dp.task.execution-requested.v1 \
           dp.task.execution-succeeded.v1 \
           dp.task.execution-failed.v1 \
-          dp.task.execution-dead-letter.v1; do
+          dp.task.execution-dead-letter.v1 \
+          dp.ingestion.business-event.v1; do
           /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists \
             --topic "$$topic" \
             --partitions "$$TASK_EXECUTION_REQUEST_TOPIC_PARTITIONS" \
