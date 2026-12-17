@@ -93,7 +93,8 @@ jobs:
           # Keep the host directory private while making only mounted application credentials readable in-container.
           chmod 444 "$secret_dir/ingestion_db_password" "$secret_dir/task_control_db_password" \
             "$secret_dir/worker_runtime_db_password" "$secret_dir/platform_management_db_password" \
-            "$secret_dir/data_service_db_password" "$secret_dir/nacos_username" "$secret_dir/nacos_password"
+            "$secret_dir/data_service_db_password" "$secret_dir/pipeline_db_password" \
+            "$secret_dir/nacos_username" "$secret_dir/nacos_password"
       - name: Validate combined Compose configuration
         run: docker compose config --quiet
       - name: Start MySQL
