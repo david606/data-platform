@@ -14,16 +14,16 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** Verifies intake idempotency, immutable raw bytes, and Outbox claim fencing against MySQL. */
+/** Verifies source-instance idempotency, immutable raw bytes, and Outbox claim fencing against MySQL. */
 @ActiveProfiles("test")
 @SpringBootTest(properties = "ingestion.outbox.publisher.enabled=false")
 class IngestionEventServiceReliabilityIntegrationTest {
+    private static final String SOURCE_INSTANCE = "store-instance-001";
     @Autowired private IngestionEventService service;
     @Autowired private IngestionOutboxStore outboxStore;
     @Autowired private JdbcTemplate jdbc;
@@ -46,10 +46,10 @@ class IngestionEventServiceReliabilityIntegrationTest {
     void sameIdentityAndSameBytesAreIdempotentButDifferentBytesConflict() {
         sourceId = "it-" + UUID.randomUUID().toString().replace("-", "");
         String sourceEventId = "provider-event-1";
-        byte[] payload = "{\"orderId\":\"order-1\",\"amount\":12.50}".getBytes(StandardCharsets.UTF_8);
+        byte[] payload = bytes();
 
-        IngestionReceipt accepted = ingest(sourceEventId, BusinessEventType.ORDER, payload);
-        IngestionReceipt duplicate = ingest(sourceEventId, BusinessEventType.ORDER, payload);
+        IngestionReceipt accepted = ingest(sourceInstance("a"), sourceEventId, BusinessEventType.ORDER, payload);
+        IngestionReceipt duplicate = ingest(sourceInstance("a"), sourceEventId, BusinessEventType.ORDER, payload);
 
         assertThat(accepted.duplicate()).isFalse();
         assertThat(duplicate.duplicate()).isTrue();
@@ -65,12 +65,22 @@ class IngestionEventServiceReliabilityIntegrationTest {
                 "SELECT raw_payload FROM ingestion_record WHERE event_id = ?", byte[].class, accepted.eventId());
         assertThat(persisted).containsExactly(payload);
 
-        assertThatThrownBy(() -> ingest(sourceEventId, BusinessEventType.ORDER,
+        assertThatThrownBy(() -> ingest(sourceInstance("a"), sourceEventId, BusinessEventType.ORDER,
                 "{\"orderId\":\"order-1\",\"amount\":99.00}".getBytes(StandardCharsets.UTF_8)))
                 .isInstanceOf(IngestionConflictException.class)
                 .hasMessage("INGESTION_IDEMPOTENCY_CONFLICT");
     }
 
+    @Test
+    void sourceEventIdentityIsScopedBySourceInstance() {
+        sourceId = "it-" + UUID.randomUUID().toString().replace("-", "");
+        IngestionReceipt first = ingest(sourceInstance("a"), "same-provider-id", BusinessEventType.ORDER, bytes());
+        IngestionReceipt second = ingest(sourceInstance("b"), "same-provider-id", BusinessEventType.ORDER, bytes());
+        assertThat(first.ingestionId()).isNotEqualTo(second.ingestionId());
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM ingestion_record WHERE source_id = ? AND source_event_id = ?",
+                Integer.class, sourceId, "same-provider-id")).isEqualTo(2);
+    }
 
     @Test
     void concurrentSameIdentityAndSameBytesCreateOnlyOneRecordAndOutbox() throws Exception {
@@ -79,7 +89,7 @@ class IngestionEventServiceReliabilityIntegrationTest {
         byte[] payload = bytes();
         var ready = new CountDownLatch(2);
         var start = new CountDownLatch(1);
-        try (var executor = Executors.newFixedThreadPool(2)) {
+        try (var executor = java.util.concurrent.Executors.newFixedThreadPool(2)) {
             var first = executor.submit(() -> ingestTogether(ready, start, sourceEventId, payload));
             var second = executor.submit(() -> ingestTogether(ready, start, sourceEventId, payload));
             assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
@@ -89,8 +99,8 @@ class IngestionEventServiceReliabilityIntegrationTest {
             IngestionReceipt b = second.get(15, TimeUnit.SECONDS);
             assertThat(a.eventId()).isEqualTo(b.eventId());
             assertThat(jdbc.queryForObject(
-                    "SELECT COUNT(*) FROM ingestion_record WHERE source_id = ? AND source_event_id = ?",
-                    Integer.class, sourceId, sourceEventId)).isEqualTo(1);
+                    "SELECT COUNT(*) FROM ingestion_record WHERE source_id = ? AND source_instance_id = ? AND source_event_id = ?",
+                    Integer.class, sourceId, SOURCE_INSTANCE, sourceEventId)).isEqualTo(1);
             assertThat(jdbc.queryForObject(
                     "SELECT COUNT(*) FROM ingestion_event_outbox WHERE event_id = ?",
                     Integer.class, a.eventId())).isEqualTo(1);
@@ -101,13 +111,13 @@ class IngestionEventServiceReliabilityIntegrationTest {
             String sourceEventId, byte[] payload) throws InterruptedException {
         ready.countDown();
         if (!start.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("Concurrent intake start timed out");
-        return ingest(sourceEventId, BusinessEventType.ORDER, payload);
+        return ingest(SOURCE_INSTANCE, sourceEventId, BusinessEventType.ORDER, payload);
     }
 
     @Test
     void outboxRetryKeepsEventIdentityAndExpiredClaimIsFenced() {
         sourceId = "it-" + UUID.randomUUID().toString().replace("-", "");
-        IngestionReceipt receipt = ingest("provider-event-2", BusinessEventType.PAYMENT,
+        IngestionReceipt receipt = ingest(SOURCE_INSTANCE, "provider-event-2", BusinessEventType.PAYMENT,
                 "{\"paymentId\":\"payment-1\"}".getBytes(StandardCharsets.UTF_8));
 
         IngestionOutboxStore.Claim original = outboxStore.claimNext(Duration.ofMinutes(1));
@@ -139,17 +149,32 @@ class IngestionEventServiceReliabilityIntegrationTest {
     @Test
     void orderPaymentAndRefundAreAcceptedByTheSameIntakePath() {
         sourceId = "it-" + UUID.randomUUID().toString().replace("-", "");
-        assertThat(ingest("order-1", BusinessEventType.ORDER, bytes()).duplicate()).isFalse();
-        assertThat(ingest("payment-1", BusinessEventType.PAYMENT, bytes()).duplicate()).isFalse();
-        assertThat(ingest("refund-1", BusinessEventType.REFUND, bytes()).duplicate()).isFalse();
+        assertThat(ingest(SOURCE_INSTANCE, "order-1", BusinessEventType.ORDER, bytes()).duplicate()).isFalse();
+        assertThat(ingest(SOURCE_INSTANCE, "payment-1", BusinessEventType.PAYMENT, bytes()).duplicate()).isFalse();
+        assertThat(ingest(SOURCE_INSTANCE, "refund-1", BusinessEventType.REFUND, bytes()).duplicate()).isFalse();
         assertThat(jdbc.queryForObject(
                 "SELECT COUNT(*) FROM ingestion_record WHERE source_id = ?", Integer.class, sourceId))
                 .isEqualTo(3);
     }
 
-    private IngestionReceipt ingest(String sourceEventId, BusinessEventType type, byte[] payload) {
-        return service.ingest(sourceId, sourceEventId, type, Instant.parse("2026-12-17T00:00:00Z"),
+    @Test
+    void rawPayloadReferenceResolvesTheOriginalBytesAndDigest() {
+        sourceId = "it-" + UUID.randomUUID().toString().replace("-", "");
+        byte[] original = bytes();
+        IngestionReceipt receipt = ingest(SOURCE_INSTANCE, "raw-ref-1", BusinessEventType.ORDER, original);
+        IngestionEventService.RawPayload resolved = service.loadRawPayload(receipt.ingestionId());
+        assertThat(resolved.bytes()).containsExactly(original);
+        assertThat(resolved.sha256()).isEqualTo(jdbc.queryForObject(
+                "SELECT payload_sha256 FROM ingestion_record WHERE ingestion_id = ?", String.class, receipt.ingestionId()));
+    }
+
+    private IngestionReceipt ingest(String instance, String sourceEventId, BusinessEventType type, byte[] payload) {
+        return service.ingest(sourceId, instance, sourceEventId, type, Instant.parse("2026-12-17T00:00:00Z"),
                 "application/json; charset=utf-8", "corr-" + sourceEventId, payload);
+    }
+
+    private static String sourceInstance(String suffix) {
+        return SOURCE_INSTANCE + "-" + suffix;
     }
 
     private static byte[] bytes() {

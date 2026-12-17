@@ -45,7 +45,8 @@ ingestion:
   event:
     max-payload-bytes: ${INGESTION_MAX_PAYLOAD_BYTES:1048576}
   kafka:
-    business-event-topic: dp.ingestion.business-event.v1
+    record-accepted-topic: dp.ingestion.record-accepted.v1
+    legacy-business-event-topic: dp.ingestion.business-event.v1
   outbox:
     publisher:
       enabled: ${INGESTION_OUTBOX_PUBLISHER_ENABLED:true}

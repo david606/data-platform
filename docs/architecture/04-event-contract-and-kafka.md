@@ -13,14 +13,14 @@
 
 本文只约束平台内部事件。它不定义外部来源的回调协议，不把任何单一来源平台的字段提升为全局信封，也不描述订单、支付、退款的业务状态机。
 
-对照 `0ec8749990650d338c6d3a53d6905ddf34a89340` 的代码与 Compose，能力边界如下。
+对照批准后的实施基线，M1-02A 正在将 Ingestion 生产路径迁移到统一接入事件。已实现的代码以当前分支为准；本节未列出的能力仍不得视为已交付。
 
 | 能力 | 现状 |
 |---|---|
-| `PlatformEventEnvelope` | 已有 Java record，字段少于本文目标模型。尚无生产者或消费者使用它 |
+| `PlatformEventEnvelope` | 已有 Java record；Ingestion 已开始生产 `ingestion.record.accepted`，其余事件生产者/消费者仍按各自里程碑实施 |
 | `CorrelationId` 与 HTTP `X-Correlation-Id` | 已实现。只覆盖 HTTP 入口，没有传入 Kafka |
-| JSON Schema、Schema Registry、契约测试 | 未实现。首期不引入 Schema Registry |
-| `spring.kafka` 与应用 Compose 中的 Kafka 地址 | 未配置。ingestion、task-control、worker-runtime 仅声明了 `spring-boot-starter-kafka` |
+| JSON Schema、Schema Registry、契约测试 | `ingestion.record.accepted/v1` JSON Schema 与契约测试已加入；不引入外部 Schema Registry，其他事件按对应实施阶段补齐 |
+| Kafka Topic | Compose 已 provision `dp.ingestion.record-accepted.v1`；旧 `dp.ingestion.business-event.v1` 保留用于排空迁移前已提交的 Outbox 记录 |
 | Kafka Broker | 开发 Compose 已有单节点 `apache/kafka:4.1.2`。自动建 Topic 关闭，默认分区数为 3，副本因子相关配置为 1 |
 | Topic、生产者、消费者、Outbox、Inbox、死信 | 未实现 |
 | MySQL 按服务分库 | ingestion、task-control、worker-runtime 已有独立库和账号。Outbox/Inbox 表未建 |
@@ -543,7 +543,7 @@ Task Control 收到结果事件后，在单个本地事务中锁定任务和当�
 
 | eventType | Payload 最小字段 | 信封 `subject` | Kafka Key | 业务身份与幂等规则 |
 |---|---|---|---|---|
-| `ingestion.record.accepted` | `ingestionRecordId`、`sourceId`、`sourceInstanceId`、`payloadSha256`、`rawPayloadRef`；来源提供稳定事件标识时包含 `sourceEventId` | `ingestion-record/{ingestionRecordId}` | Payload 的 `ingestionRecordId` | Ingestion 在接收登记时按来源作用域执行去重：优先使用 `sourceId + sourceInstanceId + sourceEventId`；来源不提供稳定事件标识时，必须由该来源适配器定义并持久化确定性替代幂等键，不得仅凭通用规则臆造。识别为重复接收时不得创建新的接入事实或新的 accepted 事件。 |
+| `ingestion.record.accepted` | `ingestionRecordId`、`sourceId`、`sourceInstanceId`、`payloadSha256`、`rawPayloadRef`；当前 Ingestion API 要求提供 `sourceEventId` | `ingestion-record/{ingestionRecordId}` | Payload 的 `ingestionRecordId` | Ingestion 在接收登记时按来源作用域执行去重：优先使用 `sourceId + sourceInstanceId + sourceEventId`；来源不提供稳定事件标识时，必须由该来源适配器定义并持久化确定性替代幂等键，不得仅凭通用规则臆造。识别为重复接收时不得创建新的接入事实或新的 accepted 事件。 |
 | `task.execution.requested` | `taskId`、`attemptId`、`fencingToken`、`taskType`、输入引用、`pipelineId`、不可变 `pipelineVersion`、资源引用 | `task/{taskId}` | Payload 的 `taskId` | 一次执行授权由 `taskId + attemptId` 唯一标识，`fencingToken` 必须与 Task Control 当前授权一致。同一授权的 Outbox 重发复用原 `eventId`；Worker 对 `taskId + attemptId` 建立唯一执行登记，不得因重复投递再次启动同一尝试。 |
 | `task.execution.succeeded` | `taskId`、`attemptId`、原样回传的 `fencingToken`、输出引用 | `task/{taskId}` | Payload 的 `taskId` | Task Control 先按 `eventId` 去重，再按 `taskId + attemptId + fencingToken` 裁决执行结果。同一尝试已有结论时，相同结论只记幂等命中；相反结论记冲突，不覆盖首次接受的结论。 |
 | `task.execution.failed` | `taskId`、`attemptId`、原样回传的 `fencingToken`、`failureCategory`、`safeErrorCode` | `task/{taskId}` | Payload 的 `taskId` | 与成功事件使用同一结果身份规则；同一尝试不能因成功/失败事件分别位于不同 Topic 而获得两个终态。Task Control 是唯一裁决方。 |
@@ -557,7 +557,7 @@ Task Control 收到结果事件后，在单个本地事务中锁定任务和当�
 5. 成功与失败结果分属不同 Topic，Kafka 不提供跨 Topic 的总顺序。Task Control 必须依靠执行权令牌和任务状态机裁决，而不能把两个 Topic 的到达先后当作任务终态顺序。
 6. 首期执行请求 Payload 不携带 `leaseExpiresAt`。执行租约时长、续租频率和取消语义尚未冻结；在形成独立决策并定义新的不可变 Payload Schema 版本前，不得将租约字段加入当前契约。结果是否有效仍以 Task Control 当前持久化的 `attemptId`、`fencingToken` 和状态为准。
 
-这四项是提议目录。仓库中还没有对应的 Schema、Topic 或运行代码。
+事件目录是 ADR-0002 已批准的契约。M1-02A 已开始交付 Ingestion 生产者、接入 Schema 和 Topic；Task Control 消费者仍属于 M1-02C，不能据此宣称端到端链路已完成。
 
 
 ### 9.2 数据引用、版本固定与重放安全
@@ -620,7 +620,7 @@ Task Control 收到结果事件后，在单个本地事务中锁定任务和当�
 | C2 | ADR-0002 已批准首期 Topic 目录与事件契约；现有 Ingestion 代码仍使用旧 Topic 和旧 Payload | 按 M1-02A 迁移 Ingestion 与公开 Schema，再按 M1-02C 接入 Task Control；迁移完成前不得宣称运行契约已统一 |
 | C3 | 总体架构的数据流示意图把 Kafka 直接连到 Pipeline/Worker，没有画出 Task Control | 保持应用架构中的 Task Control 权威路径。以后修正示意图，不按示意图绕过 Task Control |
 | C4 | 部署架构第 9 节和第 12 节仍写 MySQL、Kafka 的 Compose 尚未实现。当前 `deploy/compose/compose.infrastructure.yaml` 已包含 MySQL 8.0.46 和 Kafka 4.1.2；Redis 与 Doris 仍未进入 Compose | 以后用事实修正部署架构的现状描述。单节点 Broker 仍然不是生产 HA 方案 |
-| C5 | 统一信封以 `producer` 表示平台服务，外部来源身份放入接入 Payload；当前 Ingestion 代码已使用 `producer`，但事件类型和 Payload 尚未迁移到批准目录 | 保留 `producer` 语义，M1-02A 将旧 `ingestion.{order,payment,refund}.received` 迁移为 `ingestion.record.accepted`，并按第 9.1 节携带来源实例、接入记录身份、摘要和原始数据引用 |
+| C5 | 统一信封以 `producer` 表示平台服务，外部来源身份放入接入 Payload；旧 Outbox 记录仍可能使用旧事件格式 | 新接入记录使用 `producer=ingestion` 和批准的 `ingestion.record.accepted` Payload；旧 Topic 与旧 Schema 暂时保留，仅用于原 Outbox 记录安全排空，不再产生新的旧格式事件 |
 | C6 | 工程骨架记录写 MySQL、Kafka 尚未进入 Compose | 该文件是当时的验收记录，不回溯改写。当前事实以代码和部署架构的后续修正为准 |
 
 ## 12. 后续实现任务

@@ -58,6 +58,7 @@ services:
           dp.task.execution-succeeded.v1 \
           dp.task.execution-failed.v1 \
           dp.task.execution-dead-letter.v1 \
+          dp.ingestion.record-accepted.v1 \
           dp.ingestion.business-event.v1; do
           /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists \
             --topic "$$topic" \

@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.mtx.example/events/ingestion.record.accepted/v1.schema.json",
+  "title": "Ingestion Record Accepted Payload",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "ingestionRecordId",
+    "sourceId",
+    "sourceInstanceId",
+    "sourceEventId",
+    "payloadSha256",
+    "rawPayloadRef"
+  ],
+  "properties": {
+    "ingestionRecordId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "sourceId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "sourceInstanceId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "sourceEventId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "payloadSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "rawPayloadRef": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^ingestion-record/[0-9a-fA-F-]{36}/raw-payload$"
+    }
+  }
+}

@@ -7,6 +7,7 @@ public record IngestionReceipt(
         String ingestionId,
         String eventId,
         String sourceId,
+        String sourceInstanceId,
         String sourceEventId,
         String businessEventType,
         Instant receivedAt,

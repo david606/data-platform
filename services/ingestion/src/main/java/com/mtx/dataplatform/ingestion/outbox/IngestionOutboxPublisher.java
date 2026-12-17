@@ -13,8 +13,8 @@ import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Publishes only committed Outbox rows. A timeout after broker acceptance can cause a duplicate,
- * so the original eventId is retained for downstream idempotency.
+ * Publishes committed Outbox rows. The legacy route remains drainable during rolling migration;
+ * new intake records are validated and sent only through the accepted-record v1 contract.
  */
 @Component
 public class IngestionOutboxPublisher {
@@ -25,7 +25,8 @@ public class IngestionOutboxPublisher {
     private final Duration leaseDuration;
     private final Duration sendTimeout;
     private final int batchSize;
-    private final String businessEventTopic;
+    private final String acceptedRecordTopic;
+    private final String legacyBusinessEventTopic;
 
     public IngestionOutboxPublisher(IngestionOutboxStore store, KafkaTemplate<String, byte[]> kafka,
             EventPayloadSchemaRegistry schemaRegistry,
@@ -33,7 +34,8 @@ public class IngestionOutboxPublisher {
             @Value("${ingestion.outbox.publisher.lease-duration:30s}") Duration leaseDuration,
             @Value("${ingestion.outbox.publisher.send-timeout:10s}") Duration sendTimeout,
             @Value("${ingestion.outbox.publisher.batch-size:20}") int batchSize,
-            @Value("${ingestion.kafka.business-event-topic:dp.ingestion.business-event.v1}") String businessEventTopic) {
+            @Value("${ingestion.kafka.record-accepted-topic:dp.ingestion.record-accepted.v1}") String acceptedRecordTopic,
+            @Value("${ingestion.kafka.legacy-business-event-topic:dp.ingestion.business-event.v1}") String legacyBusinessEventTopic) {
         this.store = store;
         this.kafka = kafka;
         this.schemaRegistry = schemaRegistry;
@@ -41,7 +43,8 @@ public class IngestionOutboxPublisher {
         this.leaseDuration = leaseDuration;
         this.sendTimeout = sendTimeout;
         this.batchSize = batchSize;
-        this.businessEventTopic = businessEventTopic;
+        this.acceptedRecordTopic = acceptedRecordTopic;
+        this.legacyBusinessEventTopic = legacyBusinessEventTopic;
         if (batchSize < 1) throw new IllegalArgumentException("INGESTION_OUTBOX_BATCH_SIZE_INVALID");
     }
 
@@ -53,15 +56,7 @@ public class IngestionOutboxPublisher {
             if (claim == null) return;
             try {
                 EventPayloadSchemaRegistry.ValidatedEvent event = schemaRegistry.validate(claim.eventPayload());
-                if (!businessEventTopic.equals(claim.topic())
-                        || !claim.eventId().equals(event.eventId())
-                        || !claim.correlationId().equals(event.correlationId())
-                        || !("source/" + event.payload().path("sourceId").asText()
-                            + "/event/" + event.payload().path("sourceEventId").asText()).equals(event.subject())
-                        || !claim.kafkaKey().equals(event.payload().path("sourceId").asText())) {
-                    throw new EventPayloadSchemaRegistry.ContractValidationException(
-                            "INGESTION_OUTBOX_IDENTITY_OR_ROUTE_MISMATCH");
-                }
+                validateRoute(claim, event);
                 ProducerRecord<String, byte[]> record = new ProducerRecord<>(claim.topic(), claim.kafkaKey(),
                         claim.eventPayload().getBytes(StandardCharsets.UTF_8));
                 add(record, "eventId", event.eventId());
@@ -78,6 +73,42 @@ public class IngestionOutboxPublisher {
                 store.markRetry(claim, safeErrorCode(exception));
             }
         }
+    }
+
+    private void validateRoute(IngestionOutboxStore.Claim claim,
+            EventPayloadSchemaRegistry.ValidatedEvent event) {
+        var payload = event.payload();
+        boolean identityMatches = claim.eventId().equals(event.eventId())
+                && claim.correlationId().equals(event.correlationId());
+        if (!identityMatches) throw routeMismatch();
+
+        if ("ingestion.record.accepted".equals(event.eventType())) {
+            String recordId = payload.path("ingestionRecordId").asText();
+            String expectedSubject = "ingestion-record/" + recordId;
+            String expectedRef = expectedSubject + "/raw-payload";
+            if (!acceptedRecordTopic.equals(claim.topic())
+                    || !recordId.equals(claim.kafkaKey())
+                    || !expectedSubject.equals(event.subject())
+                    || !expectedRef.equals(payload.path("rawPayloadRef").asText())) {
+                throw routeMismatch();
+            }
+            return;
+        }
+
+        // Existing committed Outbox rows are allowed to drain on their original route unchanged.
+        String sourceId = payload.path("sourceId").asText();
+        String sourceEventId = payload.path("sourceEventId").asText();
+        String expectedLegacySubject = "source/" + sourceId + "/event/" + sourceEventId;
+        if (!legacyBusinessEventTopic.equals(claim.topic())
+                || !claim.kafkaKey().equals(sourceId)
+                || !expectedLegacySubject.equals(event.subject())) {
+            throw routeMismatch();
+        }
+    }
+
+    private static EventPayloadSchemaRegistry.ContractValidationException routeMismatch() {
+        return new EventPayloadSchemaRegistry.ContractValidationException(
+                "INGESTION_OUTBOX_IDENTITY_OR_ROUTE_MISMATCH");
     }
 
     private static void add(ProducerRecord<String, byte[]> record, String name, String value) {

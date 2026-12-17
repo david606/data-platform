@@ -26,7 +26,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Verifies scheduled Outbox delivery to the real CI Kafka broker and broker-position persistence. */
+/** Verifies accepted-record delivery and broker-position persistence against the real CI Kafka broker. */
 @ActiveProfiles("test")
 @SpringBootTest(properties = {
         "ingestion.outbox.publisher.enabled=true",
@@ -36,7 +36,7 @@ import static org.assertj.core.api.Assertions.assertThat;
         "ingestion.outbox.publisher.batch-size=5"
 })
 class IngestionOutboxKafkaIntegrationTest {
-    private static final String TOPIC = "dp.ingestion.business-event.v1";
+    private static final String TOPIC = "dp.ingestion.record-accepted.v1";
 
     @Autowired private IngestionEventService service;
     @Autowired private JdbcTemplate jdbc;
@@ -57,7 +57,7 @@ class IngestionOutboxKafkaIntegrationTest {
     }
 
     @Test
-    void scheduledPublisherSendsCommittedEventAndPersistsBrokerPosition() throws Exception {
+    void scheduledPublisherSendsAcceptedRecordAndPersistsBrokerPosition() throws Exception {
         sourceId = "kafka-it-" + UUID.randomUUID().toString().replace("-", "");
         try (var consumer = new KafkaConsumer<String, byte[]>(consumerProperties())) {
             consumer.subscribe(List.of(TOPIC));
@@ -68,16 +68,19 @@ class IngestionOutboxKafkaIntegrationTest {
             assertThat(consumer.assignment()).isNotEmpty();
 
             byte[] payload = "{\"orderId\":\"kafka-order-1\"}".getBytes(StandardCharsets.UTF_8);
-            IngestionReceipt receipt = service.ingest(sourceId, "provider-kafka-1", BusinessEventType.ORDER,
-                    Instant.parse("2026-12-17T00:00:00Z"), "application/json",
+            IngestionReceipt receipt = service.ingest(sourceId, "store-instance-001", "provider-kafka-1",
+                    BusinessEventType.ORDER, Instant.parse("2026-12-17T00:00:00Z"), "application/json",
                     "corr-kafka-" + sourceId, payload);
 
             ConsumerRecord<String, byte[]> received = awaitEvent(consumer, receipt.eventId());
             assertThat(received.topic()).isEqualTo(TOPIC);
-            assertThat(received.key()).isEqualTo(sourceId);
-            assertThat(new String(received.value(), StandardCharsets.UTF_8))
-                    .contains("\"eventType\":\"ingestion.order.received\"")
-                    .contains("\"sourceEventId\":\"provider-kafka-1\"");
+            assertThat(received.key()).isEqualTo(receipt.ingestionId());
+            String json = new String(received.value(), StandardCharsets.UTF_8);
+            assertThat(json).contains("\"eventType\":\"ingestion.record.accepted\"")
+                    .contains("\"ingestionRecordId\":\"" + receipt.ingestionId() + "\"")
+                    .contains("\"sourceInstanceId\":\"store-instance-001\"")
+                    .contains("\"rawPayloadRef\":\"ingestion-record/" + receipt.ingestionId() + "/raw-payload\"")
+                    .doesNotContain("\"rawPayload\"");
 
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
             String status = null;
