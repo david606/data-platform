@@ -299,6 +299,139 @@ jobs:
             fi
           done
 
+      - name: Verify Ingestion to Task Control to Worker Runtime end-to-end flow
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          suffix="${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}"
+          pipeline_request='{"name":"CI Ingestion E2E","description":"Disposable Pipeline for the Ingestion to Worker Runtime CI acceptance."}'
+          pipeline_response="$(curl -fsS -X POST http://127.0.0.1:8085/internal/pipelines \
+            -H 'Content-Type: application/json' -d "$pipeline_request")"
+          pipeline_id="$(jq -er '.pipelineId' <<< "$pipeline_response")"
+          snapshot='{"name":"ci-ingestion-e2e","version":1}'
+          version_request="$(jq -n --arg snapshot "$snapshot" '{snapshot:$snapshot}')"
+          version_response="$(curl -fsS -X POST "http://127.0.0.1:8085/internal/pipelines/$pipeline_id/versions" \
+            -H 'Content-Type: application/json' -d "$version_request")"
+          pipeline_version="$(jq -er '.pipelineVersion' <<< "$version_response")"
+          curl -fsS -X POST "http://127.0.0.1:8085/internal/pipelines/$pipeline_id/versions/$pipeline_version/publish" >/dev/null
+
+          # 通过 Compose 环境变量绑定一个隔离 CI Source Route，不向事件开放 Pipeline 路由控制权。
+          export TASK_CONTROL_INGESTION_ROUTES_CIE2E_PIPELINEID="$pipeline_id"
+          export TASK_CONTROL_INGESTION_ROUTES_CIE2E_PIPELINEVERSION="$pipeline_version"
+          export TASK_CONTROL_INGESTION_ROUTES_CIE2E_TASKTYPE="INGESTION_ORDER"
+          docker compose up -d --force-recreate task-control
+
+          task_control_ready=false
+          for attempt in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:8087/actuator/health/readiness | jq -e '.status == "UP"' >/dev/null; then
+              task_control_ready=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$task_control_ready" != true ]; then
+            echo "Task Control did not become ready with the CI ingestion route"
+            docker compose logs task-control --no-color || true
+            exit 1
+          fi
+
+          source_event_id="ci-ingestion-$suffix"
+          correlation_id="ci-ingestion-e2e-$suffix"
+          occurred_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          payload="$(jq -cn --arg suffix "$suffix" '{orderId:("CI-INGESTION-ORDER-" + $suffix),amount:12.50,currency:"USD"}')"
+          headers=(
+            -H 'Content-Type: application/json'
+            -H 'X-Source-Id: cie2e'
+            -H 'X-Source-Instance-Id: ci-runner'
+            -H "X-Source-Event-Id: $source_event_id"
+            -H "X-Occurred-At: $occurred_at"
+            -H "X-Correlation-Id: $correlation_id"
+          )
+          first_status="$(curl -sS -o "$RUNNER_TEMP/ingestion-first.json" -w '%{http_code}' \
+            -X POST http://127.0.0.1:8084/internal/ingestion/events/ORDER "${headers[@]}" -d "$payload")"
+          if [ "$first_status" != "202" ]; then
+            echo "Expected first Ingestion intake to return 202; got $first_status"
+            cat "$RUNNER_TEMP/ingestion-first.json"
+            exit 1
+          fi
+          ingestion_id="$(jq -er '.ingestionId' "$RUNNER_TEMP/ingestion-first.json")"
+          accepted_event_id="$(jq -er '.eventId' "$RUNNER_TEMP/ingestion-first.json")"
+
+          duplicate_status="$(curl -sS -o "$RUNNER_TEMP/ingestion-duplicate.json" -w '%{http_code}' \
+            -X POST http://127.0.0.1:8084/internal/ingestion/events/ORDER "${headers[@]}" -d "$payload")"
+          if [ "$duplicate_status" != "200" ]; then
+            echo "Expected duplicate Ingestion intake to return 200; got $duplicate_status"
+            cat "$RUNNER_TEMP/ingestion-duplicate.json"
+            exit 1
+          fi
+          jq -e --arg ingestionId "$ingestion_id" --arg eventId "$accepted_event_id" \
+            '.duplicate == true and .ingestionId == $ingestionId and .eventId == $eventId' \
+            "$RUNNER_TEMP/ingestion-duplicate.json" >/dev/null
+
+          curl -fsS "http://127.0.0.1:8084/internal/ingestion/records/$ingestion_id/raw-payload" \
+            -o "$RUNNER_TEMP/ingestion-raw-payload.json" -D "$RUNNER_TEMP/ingestion-raw-headers.txt"
+          expected_digest="$(printf '%s' "$payload" | sha256sum | awk '{print $1}')"
+          actual_digest="$(sha256sum "$RUNNER_TEMP/ingestion-raw-payload.json" | awk '{print $1}')"
+          header_digest="$(awk 'BEGIN{IGNORECASE=1} /^X-Payload-SHA256:/ {gsub("\r",""); print $2}' "$RUNNER_TEMP/ingestion-raw-headers.txt" | tail -n 1)"
+          test "$actual_digest" = "$expected_digest"
+          test "$header_digest" = "$expected_digest"
+
+          ingestion_sql() {
+            docker compose exec -T mysql mysql --protocol=socket -uroot \
+              --password="$MYSQL_ROOT_PASSWORD" --batch --skip-column-names \
+              -D ingestion_db -e "$1"
+          }
+          task_control_sql() {
+            docker compose exec -T mysql mysql --protocol=socket -uroot \
+              --password="$MYSQL_ROOT_PASSWORD" --batch --skip-column-names \
+              -D task_control_db -e "$1"
+          }
+          worker_sql() {
+            docker compose exec -T mysql mysql --protocol=socket -uroot \
+              --password="$MYSQL_ROOT_PASSWORD" --batch --skip-column-names \
+              -D worker_runtime_db -e "$1"
+          }
+
+          task_id=""
+          task_status=""
+          accepted_count=0
+          for attempt in $(seq 1 120); do
+            task_id="$(task_control_sql "SELECT task_id FROM task_ingestion_event_inbox WHERE ingestion_record_id = '$ingestion_id' AND disposition = 'TASK_CREATED' LIMIT 1")"
+            if [ -n "$task_id" ]; then
+              task_status="$(task_control_sql "SELECT status FROM task_instance WHERE task_id = '$task_id'")"
+              accepted_count="$(task_control_sql "SELECT COUNT(*) FROM task_execution_result_report WHERE task_id = '$task_id' AND disposition = 'ACCEPTED'")"
+              work_count="$(worker_sql "SELECT COUNT(*) FROM worker_execution_work_item WHERE task_id = '$task_id' AND work_status = 'RESULT_REPORTED'")"
+              worker_outbox_count="$(worker_sql "SELECT COUNT(*) FROM worker_event_outbox WHERE task_id = '$task_id' AND delivery_status = 'SENT'")"
+              request_outbox_count="$(task_control_sql "SELECT COUNT(*) FROM task_execution_request_outbox WHERE task_id = '$task_id' AND delivery_status = 'PUBLISHED'")"
+              if [ "$task_status" = "SUCCEEDED" ] && [ "$accepted_count" = "1" ] \
+                && [ "$work_count" = "1" ] && [ "$worker_outbox_count" = "1" ] \
+                && [ "$request_outbox_count" = "1" ]; then
+                break
+              fi
+            fi
+            sleep 2
+          done
+
+          record_count="$(ingestion_sql "SELECT COUNT(*) FROM ingestion_record WHERE ingestion_id = '$ingestion_id' AND payload_sha256 = '$expected_digest'")"
+          ingestion_outbox_count="$(ingestion_sql "SELECT COUNT(*) FROM ingestion_event_outbox WHERE event_id = '$accepted_event_id' AND delivery_status = 'PUBLISHED'")"
+          inbox_count="$(task_control_sql "SELECT COUNT(*) FROM task_ingestion_event_inbox WHERE event_id = '$accepted_event_id' AND ingestion_record_id = '$ingestion_id' AND disposition = 'TASK_CREATED'")"
+          task_count="$(task_control_sql "SELECT COUNT(*) FROM task_instance WHERE task_id = '$task_id' AND task_type = 'INGESTION_ORDER'")"
+          if [ -z "$task_id" ] || [ "$task_status" != "SUCCEEDED" ] || [ "$accepted_count" != "1" ] \
+            || [ "$record_count" != "1" ] || [ "$ingestion_outbox_count" != "1" ] \
+            || [ "$inbox_count" != "1" ] || [ "$task_count" != "1" ] \
+            || [ "$work_count" != "1" ] || [ "$worker_outbox_count" != "1" ] \
+            || [ "$request_outbox_count" != "1" ]; then
+            echo "Ingestion end-to-end flow did not reach one accepted SUCCEEDED task"
+            echo "ingestionId=$ingestion_id eventId=$accepted_event_id taskId=${task_id:-missing}"
+            echo "record=$record_count ingestionOutboxPublished=$ingestion_outbox_count inbox=$inbox_count task=$task_count"
+            echo "taskStatus=${task_status:-missing} acceptedResults=${accepted_count:-0}"
+            echo "workerWork=${work_count:-0} workerOutboxSent=${worker_outbox_count:-0} taskOutboxPublished=${request_outbox_count:-0}"
+            docker compose logs ingestion task-control worker-runtime --no-color || true
+            exit 1
+          fi
+          echo "Ingestion E2E passed: HTTP intake -> raw evidence -> Ingestion Outbox -> Kafka -> Task Control Inbox/Task -> Worker Runtime -> accepted result"
+          echo "Idempotency passed: repeated source identity returned the same ingestionId/eventId without creating another task."
       - name: Verify Task Control to Worker Runtime execution and result acceptance
         shell: bash
         run: |
