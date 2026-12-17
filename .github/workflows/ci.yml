@@ -317,9 +317,9 @@ jobs:
           curl -fsS -X POST "http://127.0.0.1:8085/internal/pipelines/$pipeline_id/versions/$pipeline_version/publish" >/dev/null
 
           # 通过 Compose 环境变量绑定一个隔离 CI Source Route，不向事件开放 Pipeline 路由控制权。
-          export TASK_CONTROL_INGESTION_ROUTES_CIE2E_PIPELINEID="$pipeline_id"
-          export TASK_CONTROL_INGESTION_ROUTES_CIE2E_PIPELINEVERSION="$pipeline_version"
-          export TASK_CONTROL_INGESTION_ROUTES_CIE2E_TASKTYPE="PIPELINE_EXECUTION"
+          export TASKCONTROL_INGESTION_ROUTES_CIE2E_PIPELINEID="$pipeline_id"
+          export TASKCONTROL_INGESTION_ROUTES_CIE2E_PIPELINEVERSION="$pipeline_version"
+          export TASKCONTROL_INGESTION_ROUTES_CIE2E_TASKTYPE="PIPELINE_EXECUTION"
           docker compose up -d --force-recreate task-control
 
           task_control_ready=false
