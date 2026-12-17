@@ -32,6 +32,8 @@ class IngestionRecordAcceptedServiceIntegrationTest {
     void rollsBackInboxTaskAttemptContextAndOutboxWhenExecutionOutboxInsertFails() {
         String suffix = UUID.randomUUID().toString().replace("-", "");
         String eventId = UUID.randomUUID().toString();
+        String recordId = UUID.randomUUID().toString();
+        String pipelineId = UUID.randomUUID().toString();
         String correlationId = "ingestion-atomicity-" + suffix;
         String taskType = "INGESTION_ATOMICITY_" + suffix.substring(0, 16);
         String constraintName = "chk_ingestion_atomicity_" + suffix.substring(0, 16);
@@ -47,7 +49,7 @@ class IngestionRecordAcceptedServiceIntegrationTest {
         try {
             IngestionSourceRoutes routes = new IngestionSourceRoutes();
             routes.setRoutes(Map.of("pos", new IngestionSourceRoutes.Route(
-                    PIPELINE_ID, "v1", taskType)));
+                    pipelineId, "v1", taskType)));
             PipelineVersionClient pipeline = mock(PipelineVersionClient.class);
             IngestionRecordAcceptedService service = new IngestionRecordAcceptedService(
                     new ObjectMapper(), jdbc, transaction, taskExecutionService, pipeline, routes);
@@ -59,7 +61,7 @@ class IngestionRecordAcceptedServiceIntegrationTest {
                      "sourceEventId":"atomicity-%s",
                      "payloadSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                      "rawPayloadRef":"ingestion-record/%s/raw-payload"}}
-                    """.formatted(eventId, correlationId, RECORD_ID, suffix, RECORD_ID);
+                    """.formatted(eventId, correlationId, recordId, suffix, recordId);
 
             assertThatThrownBy(() -> service.process(message.getBytes(StandardCharsets.UTF_8)))
                     .isInstanceOf(DataAccessException.class);
@@ -71,7 +73,7 @@ class IngestionRecordAcceptedServiceIntegrationTest {
                     JOIN task_instance t ON t.task_id = a.task_id WHERE t.task_type = ?
                     """, Integer.class, taskType)).isZero();
             assertThat(count("SELECT COUNT(*) FROM task_execution_context_snapshot WHERE pipeline_id = ?",
-                    PIPELINE_ID)).isZero();
+                    pipelineId)).isZero();
             assertThat(count("SELECT COUNT(*) FROM task_execution_request_outbox WHERE correlation_id = ?",
                     correlationId)).isZero();
         } finally {
@@ -81,7 +83,7 @@ class IngestionRecordAcceptedServiceIntegrationTest {
             // 防御性清理：若断言本身失败，也不把测试数据留给后续用例。
             jdbc.update("DELETE FROM task_ingestion_event_inbox WHERE event_id = ?", eventId);
             jdbc.update("DELETE FROM task_execution_request_outbox WHERE correlation_id = ?", correlationId);
-            jdbc.update("DELETE FROM task_execution_context_snapshot WHERE pipeline_id = ?", PIPELINE_ID);
+            jdbc.update("DELETE FROM task_execution_context_snapshot WHERE pipeline_id = ?", pipelineId);
             jdbc.update("DELETE FROM task_attempt WHERE task_id IN (SELECT task_id FROM task_instance WHERE task_type = ?)", taskType);
             jdbc.update("DELETE FROM task_instance WHERE task_type = ?", taskType);
         }
