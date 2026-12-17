@@ -66,6 +66,7 @@ public class IngestionRecordAcceptedKafkaConsumer {
             topics = TOPIC,
             groupId = CONSUMER_GROUP,
             concurrency = "${task-control.kafka.ingestion-listener.concurrency:3}",
+            autoStartup = "${task-control.kafka.ingestion-listener.auto-startup:true}",
             containerFactory = "kafkaListenerContainerFactory")
     public void consume(ConsumerRecord<String, byte[]> record, Acknowledgment acknowledgment) {
         String eventId = extractEventId(record.value());
