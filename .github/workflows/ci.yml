@@ -27,6 +27,7 @@ jobs:
       WORKER_RUNTIME_DB_PASSWORD: ci-worker-runtime-db-password
       PLATFORM_MANAGEMENT_DB_PASSWORD: ci-platform-management-db-password
       DATA_SERVICE_DB_PASSWORD: ci-data-service-db-password
+      PIPELINE_DB_PASSWORD: ci-pipeline-db-password
       # 验证 Nacos 真实客户端认证；仅使用每次 CI 临时生成的管理员凭据。
       NACOS_AUTH_ENABLE: "true"
       KAFKA_CLUSTER_ID: 5L6g3nShT-eMCtK--X86sw
@@ -71,6 +72,7 @@ jobs:
           write_secret worker_runtime_db_password "$WORKER_RUNTIME_DB_PASSWORD"
           write_secret platform_management_db_password "$PLATFORM_MANAGEMENT_DB_PASSWORD"
           write_secret data_service_db_password "$DATA_SERVICE_DB_PASSWORD"
+          write_secret pipeline_db_password "$PIPELINE_DB_PASSWORD"
           nacos_admin_password="$(openssl rand -hex 32)"
           echo "::add-mask::$nacos_admin_password"
           echo "NACOS_ADMIN_PASSWORD=$nacos_admin_password" >> "$GITHUB_ENV"
@@ -167,6 +169,15 @@ jobs:
             set -euo pipefail
             mysql --protocol=socket -udata_service_app --password="$DATA_SERVICE_DB_PASSWORD" -D data_service_db -e "SELECT 1" >/dev/null
             mysql --protocol=socket -udata_service_test_app --password="$DATA_SERVICE_DB_PASSWORD" -D data_service_test_db -e "SELECT 1" >/dev/null
+          '
+      - name: Provision Pipeline databases for existing MySQL volumes
+        run: |
+          docker compose exec -T mysql bash /opt/data-platform/mysql-upgrade/03-provision-pipeline.sh
+          docker compose exec -T mysql bash /opt/data-platform/mysql-upgrade/03-provision-pipeline.sh
+          docker compose exec -T mysql bash -c '
+            set -euo pipefail
+            mysql --protocol=socket -upipeline_app --password="$PIPELINE_DB_PASSWORD" -D pipeline_db -e "SELECT 1" >/dev/null
+            mysql --protocol=socket -upipeline_test_app --password="$PIPELINE_DB_PASSWORD" -D pipeline_test_db -e "SELECT 1" >/dev/null
           '
       - name: Start Kafka and provision Task Execution topics
         shell: bash

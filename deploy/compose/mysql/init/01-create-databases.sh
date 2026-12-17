@@ -22,12 +22,14 @@ validate_password() {
 : "${WORKER_RUNTIME_DB_PASSWORD:?WORKER_RUNTIME_DB_PASSWORD is required}"
 : "${PLATFORM_MANAGEMENT_DB_PASSWORD:?PLATFORM_MANAGEMENT_DB_PASSWORD is required}"
 : "${DATA_SERVICE_DB_PASSWORD:?DATA_SERVICE_DB_PASSWORD is required}"
+: "${PIPELINE_DB_PASSWORD:?PIPELINE_DB_PASSWORD is required}"
 
 validate_password INGESTION_DB_PASSWORD "$INGESTION_DB_PASSWORD"
 validate_password TASK_CONTROL_DB_PASSWORD "$TASK_CONTROL_DB_PASSWORD"
 validate_password WORKER_RUNTIME_DB_PASSWORD "$WORKER_RUNTIME_DB_PASSWORD"
 validate_password PLATFORM_MANAGEMENT_DB_PASSWORD "$PLATFORM_MANAGEMENT_DB_PASSWORD"
 validate_password DATA_SERVICE_DB_PASSWORD "$DATA_SERVICE_DB_PASSWORD"
+validate_password PIPELINE_DB_PASSWORD "$PIPELINE_DB_PASSWORD"
 
 mysql --protocol=socket -uroot --password="$MYSQL_ROOT_PASSWORD" <<-SQL
 CREATE DATABASE IF NOT EXISTS ingestion_db
@@ -50,6 +52,10 @@ CREATE DATABASE IF NOT EXISTS data_service_db
   CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 CREATE DATABASE IF NOT EXISTS data_service_test_db
   CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+CREATE DATABASE IF NOT EXISTS pipeline_db
+  CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+CREATE DATABASE IF NOT EXISTS pipeline_test_db
+  CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
 CREATE USER IF NOT EXISTS 'ingestion_app'@'%' IDENTIFIED BY '${INGESTION_DB_PASSWORD}';
 CREATE USER IF NOT EXISTS 'task_control_app'@'%' IDENTIFIED BY '${TASK_CONTROL_DB_PASSWORD}';
@@ -58,6 +64,8 @@ CREATE USER IF NOT EXISTS 'platform_management_app'@'%' IDENTIFIED BY '${PLATFOR
 CREATE USER IF NOT EXISTS 'platform_management_test_app'@'%' IDENTIFIED BY '${PLATFORM_MANAGEMENT_DB_PASSWORD}';
 CREATE USER IF NOT EXISTS 'data_service_app'@'%' IDENTIFIED BY '${DATA_SERVICE_DB_PASSWORD}';
 CREATE USER IF NOT EXISTS 'data_service_test_app'@'%' IDENTIFIED BY '${DATA_SERVICE_DB_PASSWORD}';
+CREATE USER IF NOT EXISTS 'pipeline_app'@'%' IDENTIFIED BY '${PIPELINE_DB_PASSWORD}';
+CREATE USER IF NOT EXISTS 'pipeline_test_app'@'%' IDENTIFIED BY '${PIPELINE_DB_PASSWORD}';
 
 GRANT ALL PRIVILEGES ON ingestion_db.* TO 'ingestion_app'@'%';
 GRANT ALL PRIVILEGES ON ingestion_test_db.* TO 'ingestion_app'@'%';
@@ -69,4 +77,6 @@ GRANT ALL PRIVILEGES ON platform_management_db.* TO 'platform_management_app'@'%
 GRANT ALL PRIVILEGES ON platform_management_test_db.* TO 'platform_management_test_app'@'%';
 GRANT ALL PRIVILEGES ON data_service_db.* TO 'data_service_app'@'%';
 GRANT ALL PRIVILEGES ON data_service_test_db.* TO 'data_service_test_app'@'%';
+GRANT ALL PRIVILEGES ON pipeline_db.* TO 'pipeline_app'@'%';
+GRANT ALL PRIVILEGES ON pipeline_test_db.* TO 'pipeline_test_app'@'%';
 SQL

@@ -129,6 +129,22 @@ services:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.service
       args: { MODULE_PATH: services/pipeline, ARTIFACT_ID: pipeline-service }
+    depends_on:
+      nacos:
+        condition: service_healthy
+      mysql:
+        condition: service_healthy
+    environment:
+      <<: *app-environment
+      PIPELINE_DB_URL: "jdbc:mysql://mysql:3306/pipeline_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8"
+      PIPELINE_DB_USERNAME: pipeline_app
+    secrets:
+      - source: nacos_username
+        target: spring.cloud.nacos.discovery.username
+      - source: nacos_password
+        target: spring.cloud.nacos.discovery.password
+      - source: pipeline_db_password
+        target: spring.datasource.password
     ports: ["127.0.0.1:8085:8085"]
   scheduler:
     <<: *app-defaults
@@ -255,3 +271,5 @@ secrets:
     file: ./secrets/platform_management_db_password
   data_service_db_password:
     file: ./secrets/data_service_db_password
+  pipeline_db_password:
+    file: ./secrets/pipeline_db_password
