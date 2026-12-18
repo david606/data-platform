@@ -29,11 +29,8 @@ import java.util.Set;
 @Component
 public class TaskExecutionResultKafkaConsumer {
 
-    private static final String SUCCEEDED_TOPIC = "dp.task.execution-succeeded.v1";
-    private static final String FAILED_TOPIC = "dp.task.execution-failed.v1";
     private static final String SUCCEEDED_TYPE = "task.execution.succeeded";
     private static final String FAILED_TYPE = "task.execution.failed";
-    private static final String CONSUMER_GROUP = "task-control.task-execution-results";
 
     private final ObjectMapper objectMapper;
     private final KafkaRecordIdentityResolver identityResolver;
@@ -43,6 +40,9 @@ public class TaskExecutionResultKafkaConsumer {
     private final String leaseOwner;
     private final int maxAttempts;
     private final Duration leaseDuration;
+    private final String succeededTopic;
+    private final String failedTopic;
+    private final String consumerGroupId;
 
     /**
      * <pre>
@@ -58,7 +58,10 @@ public class TaskExecutionResultKafkaConsumer {
             TaskExecutionDeadLetterService deadLetterService,
             @Value("${task-control.kafka.consumer-instance-id:${HOSTNAME:task-control}}") String leaseOwner,
             @Value("${task-control.kafka.retry.max-attempts:5}") int maxAttempts,
-            @Value("${task-control.kafka.retry.lease-duration:2m}") Duration leaseDuration) {
+            @Value("${task-control.kafka.retry.lease-duration:2m}") Duration leaseDuration,
+            @Value("${task-control.kafka.result-listener.succeeded-topic:dp.task.execution-succeeded.v1}") String succeededTopic,
+            @Value("${task-control.kafka.result-listener.failed-topic:dp.task.execution-failed.v1}") String failedTopic,
+            @Value("${task-control.kafka.result-listener.group-id:task-control.task-execution-results}") String consumerGroupId) {
         this.objectMapper = objectMapper;
         this.identityResolver = identityResolver;
         this.retryService = retryService;
@@ -67,6 +70,9 @@ public class TaskExecutionResultKafkaConsumer {
         this.leaseOwner = leaseOwner;
         this.maxAttempts = maxAttempts;
         this.leaseDuration = leaseDuration;
+        this.succeededTopic = succeededTopic;
+        this.failedTopic = failedTopic;
+        this.consumerGroupId = consumerGroupId;
         if (maxAttempts < 1 || leaseDuration.isNegative() || leaseDuration.isZero()) {
             throw new IllegalArgumentException("Invalid Task Control Kafka retry configuration");
         }
@@ -82,15 +88,21 @@ public class TaskExecutionResultKafkaConsumer {
      * </pre>
      */
     @KafkaListener(
-            topics = {SUCCEEDED_TOPIC, FAILED_TOPIC},
-            groupId = CONSUMER_GROUP,
+            topics = {
+                    "${task-control.kafka.result-listener.succeeded-topic:dp.task.execution-succeeded.v1}",
+                    "${task-control.kafka.result-listener.failed-topic:dp.task.execution-failed.v1}"
+            },
+            groupId = "${task-control.kafka.result-listener.group-id:task-control.task-execution-results}",
             containerFactory = "kafkaListenerContainerFactory")
     public void consume(ConsumerRecord<String, byte[]> record, Acknowledgment acknowledgment) {
-        String expectedType = switch (record.topic()) {
-            case SUCCEEDED_TOPIC -> SUCCEEDED_TYPE;
-            case FAILED_TOPIC -> FAILED_TYPE;
-            default -> throw new IllegalArgumentException("UNSUPPORTED_TASK_RESULT_TOPIC");
-        };
+        String expectedType;
+        if (succeededTopic.equals(record.topic())) {
+            expectedType = SUCCEEDED_TYPE;
+        } else if (failedTopic.equals(record.topic())) {
+            expectedType = FAILED_TYPE;
+        } else {
+            throw new IllegalArgumentException("UNSUPPORTED_TASK_RESULT_TOPIC");
+        }
 
         Envelope envelope = null;
         String eventId = null;
@@ -116,7 +128,7 @@ public class TaskExecutionResultKafkaConsumer {
         KafkaRecordIdentityResolver.KafkaPhysicalIdentity physical =
                 identityResolver.resolve(record.topic());
         var identity = new TaskExecutionConsumerRetryService.RecordIdentity(
-                CONSUMER_GROUP, physical.clusterId(), physical.topicId(), record.topic(),
+                consumerGroupId, physical.clusterId(), physical.topicId(), record.topic(),
                 record.partition(), record.offset(), eventId);
         var claim = retryService.claim(identity, leaseOwner, leaseDuration, maxAttempts);
         switch (claim.status()) {
@@ -163,7 +175,7 @@ public class TaskExecutionResultKafkaConsumer {
         KafkaRecordIdentityResolver.KafkaPhysicalIdentity physical =
                 identityResolver.resolve(record.topic());
         var identity = new TaskExecutionConsumerRetryService.RecordIdentity(
-                CONSUMER_GROUP, physical.clusterId(), physical.topicId(), record.topic(),
+                consumerGroupId, physical.clusterId(), physical.topicId(), record.topic(),
                 record.partition(), record.offset(), eventId);
         var claim = retryService.claim(identity, leaseOwner, leaseDuration, maxAttempts);
 
