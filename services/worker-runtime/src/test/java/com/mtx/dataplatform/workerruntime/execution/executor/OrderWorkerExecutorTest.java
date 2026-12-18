@@ -91,12 +91,12 @@ class OrderWorkerExecutorTest {
     }
 
     @Test
-    void rejectsMissingResolvedInputIdentity() {
-        ResolvedExecutionInput invalid = new ResolvedExecutionInput(
+    void resolvedInputRejectsMissingIdentityBeforeExecutorInvocation() {
+        assertThatThrownBy(() -> new ResolvedExecutionInput(
                 "", "a".repeat(64), "application/json",
-                "{\"order_id\":\"ORDER-1\"}".getBytes(StandardCharsets.UTF_8));
-        assertThat(executor.execute(new WorkerExecutionContext(snapshot(), List.of(invalid))))
-                .isEqualTo(WorkerExecutionResult.failed("INPUT_VALIDATION", "ORDER_INPUT_REFERENCE_INVALID"));
+                "{\"order_id\":\"ORDER-1\"}".getBytes(StandardCharsets.UTF_8)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("INVALID_RESOLVED_EXECUTION_INPUT");
     }
 
     private void assertFailure(String contentType, String json, String code) {
