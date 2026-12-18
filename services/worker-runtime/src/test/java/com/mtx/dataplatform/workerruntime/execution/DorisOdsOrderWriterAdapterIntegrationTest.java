@@ -182,7 +182,8 @@ class DorisOdsOrderWriterAdapterIntegrationTest {
         assertThat(odsWriter.read(
                 secondTaskId, secondAttemptId, secondFencingToken, secondClaimGeneration).row())
                 .isEqualTo(secondRow);
-        Integer rowsForOrder = jdbc.queryForObject(
+        // 业务订单行位于 Doris；jdbc 是 Worker Runtime 的 MySQL 元数据库连接。
+        Integer rowsForOrder = new JdbcTemplate(doris).queryForObject(
                 "SELECT COUNT(*) FROM data_platform_poc.ods_order_poc WHERE order_id = ?",
                 Integer.class, "ORDER-ODS-POC-001");
         assertThat(rowsForOrder).isGreaterThanOrEqualTo(2);
