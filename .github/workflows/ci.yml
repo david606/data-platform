@@ -808,7 +808,9 @@ jobs:
           query_result="$(curl -fsS -X POST \
             http://127.0.0.1:8089/internal/datasets/dataset.poc.orders/queries/orders.search/versions/v1/execute \
             -H 'Content-Type: application/json' -d "$query_request")"
-          jq -e '.totalRows == 2 and ([.rows[]."field.order-id"] | sort) == ["CI-ORDER-001","CI-ORDER-002"]' \
+          expected_order_id="CI-WORKER-INPUT-$suffix"
+          jq -e --arg orderId "$expected_order_id" \
+            '.totalRows == 1 and .rows[0]."field.order-id" == $orderId' \
             <<< "$query_result" >/dev/null
           echo "End-to-end POC passed: Worker output -> Manifest -> Validation -> Publication -> Published Pointer -> Data Service rows"
 
