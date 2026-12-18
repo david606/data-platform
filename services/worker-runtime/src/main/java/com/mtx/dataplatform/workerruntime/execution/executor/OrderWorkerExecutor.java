@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -15,6 +16,11 @@ import java.util.Locale;
  * emits the published Worker output shape. Storage and Task state remain Runner-owned.
  */
 @Component
+@ConditionalOnProperty(
+        prefix = "worker-runtime.executor.mock",
+        name = "enabled",
+        havingValue = "false",
+        matchIfMissing = true)
 public class OrderWorkerExecutor implements WorkerExecutor {
 
     private static final String TASK_TYPE = "PIPELINE_EXECUTION";
