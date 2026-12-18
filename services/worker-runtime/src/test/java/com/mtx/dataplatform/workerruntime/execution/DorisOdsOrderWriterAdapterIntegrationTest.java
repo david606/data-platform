@@ -206,8 +206,7 @@ class DorisOdsOrderWriterAdapterIntegrationTest {
         DorisOdsOrderWriter faultingWriter = new DorisOdsOrderWriter(
                 dataSourceWithInsertFailure(doris, true));
 
-        WorkerOutputWriter.OutputArtifact artifact = adapterFor(
-                faultingWriter, taskId, attemptId, fencingToken, claimGeneration)
+        WorkerOutputWriter.OutputArtifact artifact = adapterFor(faultingWriter)
                 .persistForClaim(taskId, attemptId, fencingToken, claimGeneration, output);
 
         assertThat(artifact.outputManifestRef()).startsWith("localmanifest://");
@@ -227,7 +226,7 @@ class DorisOdsOrderWriterAdapterIntegrationTest {
         DorisOdsOrderWriter faultingWriter = new DorisOdsOrderWriter(
                 dataSourceWithInsertFailure(doris, false));
 
-        assertThatThrownBy(() -> adapterFor(faultingWriter, taskId, attemptId, fencingToken, claimGeneration)
+        assertThatThrownBy(() -> adapterFor(faultingWriter)
                 .persistForClaim(taskId, attemptId, fencingToken, claimGeneration, output))
                 .isInstanceOf(RuntimeException.class);
 
@@ -249,7 +248,7 @@ class DorisOdsOrderWriterAdapterIntegrationTest {
         odsWriter.write(existing);
 
         String output = outputFor("ORDER-ODS-REQUESTED", "ingestion/requested-1", "e".repeat(64));
-        assertThatThrownBy(() -> adapterFor(odsWriter, taskId, attemptId, fencingToken, claimGeneration)
+        assertThatThrownBy(() -> adapterFor(odsWriter)
                 .persistForClaim(taskId, attemptId, fencingToken, claimGeneration, output))
                 .isInstanceOf(LocalWorkerOutputWriter.OutputConflictException.class);
 
@@ -257,9 +256,7 @@ class DorisOdsOrderWriterAdapterIntegrationTest {
         assertThat(Files.exists(manifestPathFor(taskId, attemptId, fencingToken, claimGeneration))).isFalse();
     }
 
-    private DorisWorkerOutputWriterAdapter adapterFor(
-            DorisOdsOrderWriter writer, String taskId, String attemptId,
-            long fencingToken, long claimGeneration) throws Exception {
+    private DorisWorkerOutputWriterAdapter adapterFor(DorisOdsOrderWriter writer) throws Exception {
         Path directory = temporaryDirectory.toRealPath();
         return new DorisWorkerOutputWriterAdapter(
                 legacyWriter, writer, registrations,
