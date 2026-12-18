@@ -113,7 +113,8 @@ class WorkerExecutionClaimRepositoryIntegrationTest {
         claims.markRunning(oldClaim);
         expireLease(fixture);
 
-        var newClaim = claims.claimNext("runner-running-new", Duration.ofSeconds(60));
+        // Scope this takeover to the fixture: the shared test database may contain other eligible work items.
+        var newClaim = claims.claimNext("runner-running-new", Duration.ofSeconds(60), fixture.taskId());
         assertThat(newClaim).isNotNull();
         assertThat(newClaim.workItemId()).isEqualTo(fixture.workItemId());
         assertThat(newClaim.claimGeneration()).isEqualTo(oldClaim.claimGeneration() + 1);
