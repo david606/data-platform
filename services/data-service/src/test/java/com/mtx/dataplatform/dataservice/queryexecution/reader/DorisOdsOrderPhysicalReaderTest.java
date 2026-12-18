@@ -3,6 +3,7 @@ package com.mtx.dataplatform.dataservice.queryexecution.reader;
 import com.mtx.dataplatform.contracts.DatasetReadContractIdentity;
 import com.mtx.dataplatform.contracts.QueryDefinition;
 import com.mtx.dataplatform.contracts.QueryDefinitionDigestCalculator;
+import com.mtx.dataplatform.contracts.poc.OdsOrderPocReadModel;
 import com.mtx.dataplatform.contracts.poc.OdsOrderPocRow;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryCancellationContext;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryExecutionDeadline;
@@ -124,10 +125,12 @@ class DorisOdsOrderPhysicalReaderTest {
     }
 
     private static QueryPlanner.LogicalQueryPlan plan(QueryPlanner.PhysicalMember member) {
-        return new QueryPlanner.LogicalQueryPlan("orders.search", "v1", "dataset.poc.orders",
+        var contractIdentity = OdsOrderPocReadModel.datasetReadContract().identity();
+        return new QueryPlanner.LogicalQueryPlan(
+                OdsOrderPocReadModel.QUERY_ID, OdsOrderPocReadModel.QUERY_VERSION,
+                OdsOrderPocReadModel.DATASET_ID,
                 "version-1", "publication-1", 1, "manifest-1", "a".repeat(64), "2",
-                new DatasetReadContractIdentity("dataset.poc.orders", "poc.ods-order", "v1",
-                        "ods-order-poc-v1", "b".repeat(64)),
+                contractIdentity,
                 QueryDefinitionDigestCalculator.PROFILE, "c".repeat(64),
                 new QueryDefinition.PagePolicy(10, 100),
                 new QueryDefinition.ExecutionLimits(100, 3000, 0, 0),

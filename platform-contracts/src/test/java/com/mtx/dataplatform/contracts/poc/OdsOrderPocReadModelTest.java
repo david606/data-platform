@@ -1,6 +1,7 @@
 package com.mtx.dataplatform.contracts.poc;
 
 import com.mtx.dataplatform.contracts.DatasetReadContractDigestCalculator;
+import com.mtx.dataplatform.contracts.QueryDefinitionDigestCalculator;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -13,6 +14,8 @@ class OdsOrderPocReadModelTest {
         var recalculated = OdsOrderPocReadModel.datasetReadContract();
         var query = OdsOrderPocReadModel.queryDefinition();
 
+        assertThat(OdsOrderPocReadModel.DATASET_ID).isEqualTo("dataset.poc.ods-orders");
+        assertThat(OdsOrderPocReadModel.DATASET_ID).isNotEqualTo(PocReadModel.DATASET_ID);
         assertThat(contract.identity().datasetId()).isEqualTo(OdsOrderPocReadModel.DATASET_ID);
         assertThat(contract.identity().contractId()).isEqualTo(OdsOrderPocReadModel.CONTRACT_ID);
         assertThat(contract.identity().contractVersion()).isEqualTo(OdsOrderPocReadModel.CONTRACT_VERSION);
@@ -34,6 +37,8 @@ class OdsOrderPocReadModelTest {
 
         assertThat(query.queryId()).isEqualTo(OdsOrderPocReadModel.QUERY_ID);
         assertThat(query.queryVersion()).isEqualTo(OdsOrderPocReadModel.QUERY_VERSION);
+        assertThat(new QueryDefinitionDigestCalculator().calculate(query))
+                .isEqualTo(new QueryDefinitionDigestCalculator().calculate(OdsOrderPocReadModel.queryDefinition()));
         assertThat(query.contractIdentity()).isEqualTo(contract.identity());
         assertThat(query.logicalObjectId()).isEqualTo(OdsOrderPocReadModel.LOGICAL_OBJECT_ID);
         assertThat(query.outputFieldIds()).containsExactly("field.order-id");
@@ -44,7 +49,10 @@ class OdsOrderPocReadModelTest {
         var workerContract = PocReadModel.datasetReadContract();
         var workerQuery = PocReadModel.queryDefinition();
 
+        assertThat(workerContract.identity().datasetId()).isEqualTo(PocReadModel.DATASET_ID);
         assertThat(workerContract.identity().contractId()).isEqualTo(PocReadModel.CONTRACT_ID);
+        assertThat(workerContract.identity().contractDigest())
+                .isEqualTo(new DatasetReadContractDigestCalculator().calculate(workerContract));
         assertThat(workerQuery.queryId()).isEqualTo(PocReadModel.QUERY_ID);
         assertThat(workerQuery.logicalObjectId()).isEqualTo(PocReadModel.LOGICAL_OBJECT_ID);
         assertThat(OdsOrderPocReadModel.CONTRACT_ID).isNotEqualTo(PocReadModel.CONTRACT_ID);

@@ -45,6 +45,9 @@ class OdsOrderPocDatasetReadModelBootstrapIntegrationTest {
         var odsIdentity = OdsOrderPocReadModel.datasetReadContract().identity();
         var workerIdentity = PocReadModel.datasetReadContract().identity();
 
+        assertThat(odsIdentity.datasetId()).isEqualTo(OdsOrderPocReadModel.DATASET_ID);
+        assertThat(workerIdentity.datasetId()).isEqualTo(PocReadModel.DATASET_ID);
+        assertThat(odsIdentity.datasetId()).isNotEqualTo(workerIdentity.datasetId());
         assertThat(statusOf(odsIdentity)).containsExactly("PUBLISHED");
         assertThat(statusOf(workerIdentity)).containsExactly("PUBLISHED");
     }

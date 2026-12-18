@@ -39,8 +39,11 @@ class OdsOrderPocQueryDefinitionBootstrapIntegrationTest {
     @Test
     @Order(1)
     void shouldPublishOdsOrderQueryAndKeepWorkerOutputQuery() {
+        assertThat(OdsOrderPocReadModel.DATASET_ID).isNotEqualTo(PocReadModel.DATASET_ID);
         assertThat(statusOf(OdsOrderPocReadModel.QUERY_ID)).isEqualTo("PUBLISHED");
         assertThat(statusOf(PocReadModel.QUERY_ID)).isEqualTo("PUBLISHED");
+        assertThat(datasetIdOf(OdsOrderPocReadModel.QUERY_ID)).isEqualTo(OdsOrderPocReadModel.DATASET_ID);
+        assertThat(datasetIdOf(PocReadModel.QUERY_ID)).isEqualTo(PocReadModel.DATASET_ID);
     }
 
     @Test
@@ -94,7 +97,28 @@ class OdsOrderPocQueryDefinitionBootstrapIntegrationTest {
                 FROM query_definition_version
                 WHERE dataset_id = ? AND query_id = ? AND query_version = ?
                 """, String.class,
-                OdsOrderPocReadModel.DATASET_ID, queryId, OdsOrderPocReadModel.QUERY_VERSION);
+                datasetIdFor(queryId), queryId, queryVersionFor(queryId));
+    }
+
+    private String datasetIdOf(String queryId) {
+        return jdbcTemplate.queryForObject("""
+                SELECT dataset_id
+                FROM query_definition_version
+                WHERE dataset_id IN (?, ?) AND query_id = ? AND query_version = ?
+                """, String.class,
+                OdsOrderPocReadModel.DATASET_ID, PocReadModel.DATASET_ID, queryId, queryVersionFor(queryId));
+    }
+
+    private static String datasetIdFor(String queryId) {
+        return OdsOrderPocReadModel.QUERY_ID.equals(queryId)
+                ? OdsOrderPocReadModel.DATASET_ID
+                : PocReadModel.DATASET_ID;
+    }
+
+    private static String queryVersionFor(String queryId) {
+        return OdsOrderPocReadModel.QUERY_ID.equals(queryId)
+                ? OdsOrderPocReadModel.QUERY_VERSION
+                : PocReadModel.QUERY_VERSION;
     }
 
     @AfterAll

@@ -21,7 +21,7 @@ import java.util.Set;
  */
 public final class OdsOrderPocReadModel {
 
-    public static final String DATASET_ID = PocReadModel.DATASET_ID;
+    public static final String DATASET_ID = "dataset.poc.ods-orders";
     public static final String CONTRACT_ID = "poc.ods-order";
     public static final String CONTRACT_VERSION = "v1";
     public static final String SCHEMA_VERSION = "ods-order-poc-v1";
