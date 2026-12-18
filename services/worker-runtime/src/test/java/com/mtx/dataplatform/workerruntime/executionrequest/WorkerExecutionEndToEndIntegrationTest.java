@@ -43,6 +43,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest(properties = {
         "spring.kafka.listener.auto-startup=true",
         "spring.kafka.listener.concurrency=1",
+        "worker-runtime.kafka.consumer.execution-requested-topic=dp.task.execution-requested.it.v1",
+        "worker-runtime.kafka.consumer.execution-requested-group=worker-runtime.task-execution-requested-e2e",
         "worker-runtime.executor.mock.enabled=false",
         "worker-runtime.runner.enabled=true",
         "worker-runtime.runner.poll-delay=50ms",
@@ -56,9 +58,9 @@ import static org.assertj.core.api.Assertions.assertThat;
         "worker-runtime.outbox.publisher.send-timeout=5s"
 })
 class WorkerExecutionEndToEndIntegrationTest {
-    private static final String REQUEST_TOPIC = "dp.task.execution-requested.v1";
+    private static final String REQUEST_TOPIC = "dp.task.execution-requested.it.v1";
     private static final String RESULT_TOPIC = "dp.task.execution-succeeded.v1";
-    private static final String INGRESS_GROUP = TaskExecutionRequestedKafkaConsumer.GROUP;
+    private static final String INGRESS_GROUP = "worker-runtime.task-execution-requested-e2e";
 
     @Autowired private KafkaTemplate<String, byte[]> kafkaTemplate;
     @Autowired private ObjectMapper objectMapper;

@@ -56,6 +56,7 @@ services:
         esac
         for topic in \
           dp.task.execution-requested.v1 \
+          dp.task.execution-requested.it.v1 \
           dp.task.execution-succeeded.v1 \
           dp.task.execution-failed.v1 \
           dp.task.execution-succeeded.it.v1 \

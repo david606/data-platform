@@ -65,6 +65,9 @@ worker-runtime:
       enabled: ${WORKER_RUNTIME_LEGACY_RESULT_HTTP_ENABLED:false}
   kafka:
     consumer:
+      # Listener routing is configurable; defaults preserve the production event contract.
+      execution-requested-topic: ${WORKER_RUNTIME_EXECUTION_REQUESTED_TOPIC:dp.task.execution-requested.v1}
+      execution-requested-group: ${WORKER_RUNTIME_EXECUTION_REQUESTED_GROUP:worker-runtime.task-execution-requested}
       retry-backoff-ms: ${WORKER_RUNTIME_KAFKA_RETRY_BACKOFF_MS:1000}
   executor:
     mock:

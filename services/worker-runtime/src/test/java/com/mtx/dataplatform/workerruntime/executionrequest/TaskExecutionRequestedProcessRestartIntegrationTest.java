@@ -44,11 +44,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 @ActiveProfiles("test")
 @SpringBootTest(properties = {
         "spring.kafka.listener.auto-startup=true",
-        "spring.kafka.listener.concurrency=1"
+        "spring.kafka.listener.concurrency=1",
+        "worker-runtime.kafka.consumer.execution-requested-topic=dp.task.execution-requested.it.v1",
+        "worker-runtime.kafka.consumer.execution-requested-group=worker-runtime.task-execution-requested-restart"
 })
 class TaskExecutionRequestedProcessRestartIntegrationTest {
-    private static final String TOPIC = "dp.task.execution-requested.v1";
-    private static final String GROUP = TaskExecutionRequestedKafkaConsumer.GROUP;
+    private static final String TOPIC = "dp.task.execution-requested.it.v1";
+    private static final String GROUP = "worker-runtime.task-execution-requested-restart";
     private static final String LISTENER_ID = "worker-runtime-task-execution-requested-listener";
 
     @Autowired private KafkaTemplate<String, byte[]> kafkaTemplate;
@@ -160,6 +162,8 @@ class TaskExecutionRequestedProcessRestartIntegrationTest {
                 "--spring.profiles.active=test",
                 "--spring.kafka.listener.auto-startup=true",
                 "--spring.kafka.listener.concurrency=1",
+                "--worker-runtime.kafka.consumer.execution-requested-topic=dp.task.execution-requested.it.v1",
+                "--worker-runtime.kafka.consumer.execution-requested-group=worker-runtime.task-execution-requested-restart",
                 "--worker-runtime.outbox.publisher.enabled=" + enableRunner,
                 "--worker-runtime.outbox.publisher.poll-delay=50",
                 "--worker-runtime.outbox.publisher.lease-duration=10s",

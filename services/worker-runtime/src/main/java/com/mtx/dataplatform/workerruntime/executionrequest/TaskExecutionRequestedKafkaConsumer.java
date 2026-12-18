@@ -18,9 +18,6 @@ import java.util.List;
  */
 @Component
 public class TaskExecutionRequestedKafkaConsumer {
-    static final String TOPIC = "dp.task.execution-requested.v1";
-    static final String GROUP = "worker-runtime.task-execution-requested";
-
     private final EventPayloadSchemaRegistry schemas;
     private final ObjectMapper objectMapper;
     private final ExecutionRequestRegistrationService registrations;
@@ -34,7 +31,8 @@ public class TaskExecutionRequestedKafkaConsumer {
     }
 
     @KafkaListener(id = "worker-runtime-task-execution-requested-listener",
-            topics = TOPIC, groupId = GROUP,
+            topics = "${worker-runtime.kafka.consumer.execution-requested-topic}",
+            groupId = "${worker-runtime.kafka.consumer.execution-requested-group}",
             containerFactory = "kafkaListenerContainerFactory")
     public void consume(ConsumerRecord<String, byte[]> record, Acknowledgment acknowledgment) {
         String eventId = extractEventId(record.value());
