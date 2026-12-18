@@ -444,7 +444,8 @@ jobs:
           esac
           object_relative="${object_locator#localobject://}"
           output_json="$(docker compose exec -T worker-runtime cat "/var/lib/data-platform/worker-output/$object_relative")"
-          jq -e --arg order_id "CI-INGESTION-ORDER-$suffix"             '.rows | length == 1 and .[0].order_id == $order_id' <<< "$output_json" >/dev/null
+          jq -e --arg order_id "CI-INGESTION-ORDER-$suffix" \
+            '(.rows | length) == 1 and .rows[0].order_id == $order_id' <<< "$output_json" >/dev/null
           echo "Ingestion E2E passed: HTTP intake -> raw evidence -> Ingestion Outbox -> Kafka -> Task Control Inbox/Task -> Worker Runtime -> accepted result"
           echo "Idempotency passed: repeated source identity returned the same ingestionId/eventId without creating another task."
       - name: Verify Task Control retry recovery after process restart

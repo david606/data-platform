@@ -1,6 +1,7 @@
 package com.mtx.dataplatform.workerruntime.execution.executor;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Component;
@@ -49,7 +50,9 @@ public class OrderWorkerExecutor implements WorkerExecutor {
 
         final JsonNode document;
         try {
-            document = mapper.readTree(input.content());
+            document = mapper.reader()
+                    .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                    .readTree(input.content());
         } catch (IOException exception) {
             return invalid("ORDER_INPUT_INVALID_JSON");
         }
@@ -73,8 +76,11 @@ public class OrderWorkerExecutor implements WorkerExecutor {
     }
 
     private static boolean isJsonContentType(String contentType) {
-        return contentType != null
-                && contentType.toLowerCase(Locale.ROOT).startsWith("application/json");
+        if (contentType == null) {
+            return false;
+        }
+        String mediaType = contentType.split(";", 2)[0].trim();
+        return "application/json".equals(mediaType.toLowerCase(Locale.ROOT));
     }
 
     private static WorkerExecutionResult invalid(String safeErrorCode) {

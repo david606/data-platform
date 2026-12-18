@@ -49,7 +49,6 @@ import static org.assertj.core.api.Assertions.assertThat;
         "worker-runtime.runner.lease-duration=10s",
         "worker-runtime.runner.heartbeat-interval=2s",
         "worker-runtime.runner.shutdown-timeout=10s",
-        "worker-runtime.executor.mock.mode=SUCCEEDED",
         "worker-runtime.outbox.publisher.enabled=true",
         "worker-runtime.outbox.publisher.poll-delay=50",
         "worker-runtime.outbox.publisher.lease-duration=10s",
@@ -147,7 +146,7 @@ class WorkerExecutionEndToEndIntegrationTest {
                 SELECT w.work_status, w.claim_generation, w.result_event_id AS work_result_event_id,
                        r.event_id AS result_event_id, r.outcome,
                        r.claim_generation AS result_generation, r.runner_id,
-                       o.event_id AS outbox_event_id, o.delivery_status, o.event_payload,
+                       o.event_id AS outbox_event_id, o.delivery_status,
                        o.broker_partition, o.broker_offset
                 FROM worker_execution_work_item w
                 JOIN worker_execution_result r
