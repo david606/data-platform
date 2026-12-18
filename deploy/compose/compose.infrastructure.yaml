@@ -58,6 +58,8 @@ services:
           dp.task.execution-requested.v1 \
           dp.task.execution-succeeded.v1 \
           dp.task.execution-failed.v1 \
+          dp.task.execution-succeeded.it.v1 \
+          dp.task.execution-failed.it.v1 \
           dp.task.execution-dead-letter.v1 \
           dp.ingestion.record-accepted.v1 \
           dp.ingestion.record-accepted-dead-letter.v1 \
