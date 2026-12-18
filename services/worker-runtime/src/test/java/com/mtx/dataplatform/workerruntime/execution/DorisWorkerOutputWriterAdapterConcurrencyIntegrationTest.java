@@ -67,16 +67,16 @@ class DorisWorkerOutputWriterAdapterConcurrencyIntegrationTest {
     private static final String MYSQL_DATABASE = "worker_runtime_test_db";
     private static final String STORAGE_ENGINE = "DORIS";
     private static final String STORAGE_PROFILE_ID = "doris-poc-events-v1";
-    // dorisadpracesame0001 已留下一致的 Registration 与 Doris 行，Manifest 未写出，禁止复用或覆盖。
+    // 每次运行的三组身份互相独立；已有数据检查仍禁止覆盖任何历史身份。
     private static final ClaimIdentity SAME = new ClaimIdentity(
-            "dorisadpracesame0002", "attempt-adp-same-2", 54, 1);
+            DorisIntegrationTestIdentity.task("dorisadpracesame"), DorisIntegrationTestIdentity.attempt("attempt-adp-same-2"), 54, 1);
     private static final String SAME_CONTENT = "adapter-race-same-v1";
     private static final ClaimIdentity DIFFERENT = new ClaimIdentity(
-            "dorisadpracediff0001", "attempt-adp-diff", 52, 1);
+            DorisIntegrationTestIdentity.task("dorisadpracediff"), DorisIntegrationTestIdentity.attempt("attempt-adp-diff"), 52, 1);
     private static final String LEFT_CONTENT = "adapter-race-left-v1";
     private static final String RIGHT_CONTENT = "adapter-race-right-v1";
     private static final ClaimIdentity RETRY = new ClaimIdentity(
-            "dorisadpraceretry0001", "attempt-adp-retry", 53, 1);
+            DorisIntegrationTestIdentity.task("dorisadpraceretry"), DorisIntegrationTestIdentity.attempt("attempt-adp-retry"), 53, 1);
     private static final String RETRY_CONTENT = "adapter-race-retry-v1";
 
     static {

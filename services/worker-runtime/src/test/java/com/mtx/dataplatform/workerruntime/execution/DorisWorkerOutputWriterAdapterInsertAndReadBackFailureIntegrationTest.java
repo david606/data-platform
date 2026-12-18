@@ -62,10 +62,10 @@ class DorisWorkerOutputWriterAdapterInsertAndReadBackFailureIntegrationTest {
     private static final String INSERT_FAILURE_MESSAGE = "SIMULATED_DORIS_INSERT_FAILURE";
     private static final String READ_BACK_FAILURE_MESSAGE = "SIMULATED_DORIS_READ_BACK_FAILURE";
     private static final ClaimIdentity ABSENT = new ClaimIdentity(
-            "dorisadpinsreadabsent0001", "attempt-adp-insread-absent", 71, 1,
+            DorisIntegrationTestIdentity.task("dorisadpinsreadabsent"), DorisIntegrationTestIdentity.attempt("attempt-adp-insread-absent"), 71, 1,
             "adapter-insert-readback-absent-v1");
     private static final ClaimIdentity READ_FAILS = new ClaimIdentity(
-            "dorisadpinsreadfail0001", "attempt-adp-insread-fail", 72, 1,
+            DorisIntegrationTestIdentity.task("dorisadpinsreadfail"), DorisIntegrationTestIdentity.attempt("attempt-adp-insread-fail"), 72, 1,
             "adapter-insert-readback-fail-v1");
 
     static {

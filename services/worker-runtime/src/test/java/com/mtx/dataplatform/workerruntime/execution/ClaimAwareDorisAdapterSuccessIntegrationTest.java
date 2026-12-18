@@ -33,7 +33,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * 真实 Claim 领取后，经 ClaimAware 使用 Spring 选出的 Doris Adapter 完成登记、物理写入、Manifest 和结果提交。
  * 未设置 DORIS_IT_ENABLED=true 时整个类跳过，不创建 Doris 连接。
- * 身份 dorisadpclaimok0001 必须事先不存在。本测试不删除、不覆盖已有数据。
+ * 本次运行生成的测试身份必须事先不存在。本测试不删除、不覆盖已有数据。
  */
 @EnabledIfEnvironmentVariable(named = "DORIS_IT_ENABLED", matches = "true")
 @ActiveProfiles("test")
@@ -54,17 +54,17 @@ class ClaimAwareDorisAdapterSuccessIntegrationTest {
     private static final String POC_JDBC_URL = "jdbc:mysql://192.168.0.198:9030/data_platform_poc";
     private static final String MYSQL_DATABASE = "worker_runtime_test_db";
     private static final String DORIS_DATABASE = "data_platform_poc";
-    private static final String TASK_ID = "dorisadpclaimok0001";
-    private static final String ATTEMPT_ID = "attempt-adp-claim-ok";
+    private static final String TASK_ID = DorisIntegrationTestIdentity.task("dorisadpclaimok0001");
+    private static final String ATTEMPT_ID = DorisIntegrationTestIdentity.attempt("attempt-adp-claim-ok");
     private static final long FENCING_TOKEN = 91;
     private static final long CLAIM_GENERATION = 1;
     private static final String CONTENT = "adapter-claim-success-v1";
     private static final String RUNNER_ID = "runner-doris-claim-ok";
     private static final String SCHEMA_SOURCE = "worker-runtime-simulation-output/v1";
     private static final String LOCATOR =
-            "doris://data_platform_poc/poc_events/dorisadpclaimok0001/attempt-adp-claim-ok/91/1";
+            "doris://data_platform_poc/poc_events/" + TASK_ID + "/" + ATTEMPT_ID + "/91/1";
     private static final String MANIFEST_REF =
-            "localmanifest://dorisadpclaimok0001/attempt-adp-claim-ok/91/1/manifest.json";
+            "localmanifest://" + TASK_ID + "/" + ATTEMPT_ID + "/91/1/manifest.json";
 
     static {
         if ("true".equals(System.getenv("DORIS_IT_ENABLED"))) {

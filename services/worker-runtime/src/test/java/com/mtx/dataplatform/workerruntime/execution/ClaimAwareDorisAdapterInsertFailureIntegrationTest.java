@@ -65,8 +65,8 @@ class ClaimAwareDorisAdapterInsertFailureIntegrationTest {
     private static final String POC_JDBC_URL = "jdbc:mysql://192.168.0.198:9030/data_platform_poc";
     private static final String MYSQL_DATABASE = "worker_runtime_test_db";
     private static final String DORIS_DATABASE = "data_platform_poc";
-    private static final String TASK_ID = "dorisadpclaimfail0001";
-    private static final String ATTEMPT_ID = "attempt-adp-claim-fail";
+    private static final String TASK_ID = DorisIntegrationTestIdentity.task("dorisadpclaimfail0001");
+    private static final String ATTEMPT_ID = DorisIntegrationTestIdentity.attempt("attempt-adp-claim-fail");
     private static final long FENCING_TOKEN = 92;
     private static final long CLAIM_GENERATION = 1;
     private static final String CONTENT = "adapter-claim-insert-fail-v1";

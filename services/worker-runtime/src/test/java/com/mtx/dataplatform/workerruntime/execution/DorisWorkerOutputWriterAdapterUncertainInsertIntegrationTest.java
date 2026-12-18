@@ -36,7 +36,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * 真实 INSERT 已成功、客户端随后报告通信异常时的写后读取确认。
  * 未设置 DORIS_IT_ENABLED=true 时整个类跳过，不创建 Doris 连接。
- * 只使用固定身份 dorisadpuncertain0001。身份已存在时停止，不删除、不覆盖。
+ * 每次测试运行使用独立身份。身份已存在时停止，不删除、不覆盖。
  */
 @EnabledIfEnvironmentVariable(named = "DORIS_IT_ENABLED", matches = "true")
 @ActiveProfiles("test")
@@ -57,15 +57,15 @@ class DorisWorkerOutputWriterAdapterUncertainInsertIntegrationTest {
     private static final String POC_JDBC_URL = "jdbc:mysql://192.168.0.198:9030/data_platform_poc";
     private static final String MYSQL_DATABASE = "worker_runtime_test_db";
     private static final String COMMUNICATION_SQL_STATE = "08S01";
-    private static final String TASK_ID = "dorisadpuncertain0001";
-    private static final String ATTEMPT_ID = "attempt-adp-uncertain";
+    private static final String TASK_ID = DorisIntegrationTestIdentity.task("dorisadpuncertain0001");
+    private static final String ATTEMPT_ID = DorisIntegrationTestIdentity.attempt("attempt-adp-uncertain");
     private static final long FENCING_TOKEN = 61;
     private static final long CLAIM_GENERATION = 1;
     private static final String CONTENT = "adapter-uncertain-write-v1";
     private static final String LOCATOR =
-            "doris://data_platform_poc/poc_events/dorisadpuncertain0001/attempt-adp-uncertain/61/1";
+            "doris://data_platform_poc/poc_events/" + TASK_ID + "/" + ATTEMPT_ID + "/61/1";
     private static final String MANIFEST_REF =
-            "localmanifest://dorisadpuncertain0001/attempt-adp-uncertain/61/1/manifest.json";
+            "localmanifest://" + TASK_ID + "/" + ATTEMPT_ID + "/61/1/manifest.json";
 
     static {
         if ("true".equals(System.getenv("DORIS_IT_ENABLED"))) {
