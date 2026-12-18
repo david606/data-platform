@@ -51,6 +51,11 @@ info:
     version: 1.0.0-SNAPSHOT
 
 task-control:
+  pipeline:
+    base-url: ${TASK_CONTROL_PIPELINE_BASE_URL:http://pipeline:8085}
+    connect-timeout: ${TASK_CONTROL_PIPELINE_CONNECT_TIMEOUT:2s}
+    read-timeout: ${TASK_CONTROL_PIPELINE_READ_TIMEOUT:5s}
+
   kafka:
     consumer-instance-id: ${TASK_CONTROL_CONSUMER_INSTANCE_ID:${HOSTNAME:task-control}}
     listener:

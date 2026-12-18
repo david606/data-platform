@@ -468,9 +468,9 @@ jobs:
               -D task_control_db -e "$1"
           }
 
-          # 等待真实 Listener 将第一次 Pipeline 连接失败持久化为 RETRY_WAIT。
+          # PipelineVersionClient 默认读取超时为 5 秒；为 Listener 调度和持久化留出余量，最多等待 30 秒。
           retry_status=""
-          for attempt in $(seq 1 100); do
+          for attempt in $(seq 1 300); do
             retry_status="$(task_control_sql "SELECT processing_status FROM task_execution_consumer_retry WHERE consumer_group_id = 'task-control.ingestion-record-accepted' AND event_id = '$event_id' ORDER BY source_offset DESC LIMIT 1")"
             if [ "$retry_status" = "RETRY_WAIT" ]; then
               break
@@ -483,7 +483,9 @@ jobs:
           done
           if [ "$retry_status" != "RETRY_WAIT" ]; then
             echo "Task Control did not persist RETRY_WAIT before restart; status=${retry_status:-missing}"
-            docker compose logs task-control --no-color || true
+            echo "Persisted retry row for event $event_id:"
+            task_control_sql "SELECT event_id, attempt_count, processing_status, next_attempt_at, last_failure_category, last_error_code, updated_at FROM task_execution_consumer_retry WHERE consumer_group_id = 'task-control.ingestion-record-accepted' AND event_id = '$event_id' ORDER BY source_offset DESC LIMIT 1\\G" || true
+            docker compose logs task-control pipeline --no-color || true
             exit 1
           fi
 
