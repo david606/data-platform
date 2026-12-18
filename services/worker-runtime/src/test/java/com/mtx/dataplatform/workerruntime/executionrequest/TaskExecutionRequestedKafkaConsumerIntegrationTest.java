@@ -141,11 +141,10 @@ class TaskExecutionRequestedKafkaConsumerIntegrationTest {
     void shouldKeepKafkaOffsetPendingUntilTransientDatabaseFailureRecovers() throws Exception {
         var message = createMessage("db-retry-worker-ingress");
         String constraint = "chk_test_worker_inbox_retry";
-        jdbcTemplate.execute("""
-                ALTER TABLE worker_execution_request_inbox
-                ADD CONSTRAINT chk_test_worker_inbox_retry
-                CHECK (correlation_id NOT LIKE 'db-retry-%')
-                """);
+        // 仅拒绝本次动态 fixture，避免共享测试库中的历史 db-retry 记录阻止添加约束。
+        jdbcTemplate.execute("ALTER TABLE worker_execution_request_inbox "
+                + "ADD CONSTRAINT chk_test_worker_inbox_retry "
+                + "CHECK (correlation_id <> '" + message.correlationId() + "')");
         org.apache.kafka.clients.producer.RecordMetadata metadata;
         try {
             metadata = send(message);
@@ -212,11 +211,10 @@ class TaskExecutionRequestedKafkaConsumerIntegrationTest {
     void shouldNotAcknowledgeWhenInboxWriteFailsAndShouldRollbackRegistrationTransaction() throws Exception {
         var message = createMessage("db-failure-worker-ingress");
         String constraint = "chk_test_worker_inbox_reject";
-        jdbcTemplate.execute("""
-                ALTER TABLE worker_execution_request_inbox
-                ADD CONSTRAINT chk_test_worker_inbox_reject
-                CHECK (correlation_id NOT LIKE 'db-failure-%')
-                """);
+        // 与重试场景保持一致，将故障约束限定到本次动态 fixture。
+        jdbcTemplate.execute("ALTER TABLE worker_execution_request_inbox "
+                + "ADD CONSTRAINT chk_test_worker_inbox_reject "
+                + "CHECK (correlation_id <> '" + message.correlationId() + "')");
         try {
             var record = new org.apache.kafka.clients.consumer.ConsumerRecord<>(
                     TOPIC, 0, 999_999L, message.taskId(), message.bytes());
