@@ -251,6 +251,33 @@ jobs:
           PLATFORM_MANIFEST_REGISTRATION_ENABLED: "true"
           PLATFORM_POC_BOOTSTRAP_ENABLED: "true"
         run: docker compose up -d --build
+      - name: Verify POC Dataset Read Contract bootstrap
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          bootstrap_enabled="$(docker compose exec -T platform-management printenv PLATFORM_POC_BOOTSTRAP_ENABLED)"
+          if [ "$bootstrap_enabled" != "true" ]; then
+            echo "Platform Management container did not receive PLATFORM_POC_BOOTSTRAP_ENABLED=true"
+            exit 1
+          fi
+
+          if ! docker compose logs platform-management --no-color 2>&1 \
+            | grep -F "Published POC Dataset Read Contract bootstrap completed"; then
+            echo "Platform Management did not report successful POC Dataset Read Contract bootstrap"
+            docker compose logs platform-management --no-color
+            exit 1
+          fi
+
+          contract_status="$(docker compose exec -T mysql mysql --protocol=socket -uroot \
+            --password="$MYSQL_ROOT_PASSWORD" --batch --skip-column-names -D platform_management_db \
+            -e "SELECT status FROM dataset_read_contract_version WHERE dataset_id = 'dataset.poc.orders' AND contract_id = 'poc.worker-output' AND contract_version = 'v1' AND schema_version = 'worker-output-v1'")"
+          if [ "$contract_status" != "PUBLISHED" ]; then
+            echo "Expected POC Dataset Read Contract status PUBLISHED; got: ${contract_status:-<missing>}"
+            exit 1
+          fi
+          echo "POC Dataset Read Contract bootstrap verified: container property=true, startup runner completed, registry status=PUBLISHED"
+
       - name: Verify health, Nacos registration, and graceful deregistration
         shell: bash
         run: |
