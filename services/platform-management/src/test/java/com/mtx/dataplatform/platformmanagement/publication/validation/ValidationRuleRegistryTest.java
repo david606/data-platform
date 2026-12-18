@@ -61,7 +61,7 @@ class ValidationRuleRegistryTest {
     private static ValidationRuleContext.ManifestMember member() {
         return new ValidationRuleContext.ManifestMember(
                 "orders", "orders", "TABLE", "doris://db/orders", "v1",
-                "b".repeat(64), null, 10L, 1024L
+                "b".repeat(64), null, 10L, 1024L, null, null
         );
     }
 

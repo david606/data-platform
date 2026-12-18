@@ -127,7 +127,8 @@ public class ValidationRuleContextSnapshotLoader {
 
         List<ValidationRuleContext.ManifestMember> members = jdbcTemplate.query("""
                 SELECT object_key, logical_object_id, object_kind, physical_locator,
-                       physical_object_version, schema_digest, content_digest, row_count, byte_size
+                       physical_object_version, schema_digest, content_digest, row_count, byte_size,
+                       storage_engine, storage_profile_id
                 FROM dataset_manifest_object
                 WHERE manifest_id = ?
                 ORDER BY object_key
@@ -142,7 +143,9 @@ public class ValidationRuleContextSnapshotLoader {
                         rs.getBytes("content_digest") == null
                                 ? null : HexFormat.of().formatHex(rs.getBytes("content_digest")),
                         rs.getObject("row_count") == null ? null : rs.getLong("row_count"),
-                        rs.getObject("byte_size") == null ? null : rs.getLong("byte_size")
+                        rs.getObject("byte_size") == null ? null : rs.getLong("byte_size"),
+                        rs.getString("storage_engine"),
+                        rs.getString("storage_profile_id")
                 ),
                 manifest.manifestId()
         );

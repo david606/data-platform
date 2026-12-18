@@ -69,7 +69,9 @@ public final class PhysicalOutputIntegrityValidationRule implements ValidationRu
                     member.schemaDigest(),
                     member.contentDigest(),
                     member.rowCount(),
-                    member.byteSize()
+                    member.byteSize(),
+                    member.storageEngine(),
+                    member.storageProfileId()
             );
             PhysicalOutputVerifier.VerificationResult result = Objects.requireNonNull(
                     verifier.verify(new PhysicalOutputVerifier.VerificationRequest(

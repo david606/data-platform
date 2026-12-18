@@ -52,7 +52,9 @@ public record ValidationRuleContext(
             String schemaDigest,
             String contentDigest,
             Long rowCount,
-            Long byteSize
+            Long byteSize,
+            String storageEngine,
+            String storageProfileId
     ) {
         public ManifestMember {
             requireText(objectKey, "objectKey");
@@ -66,6 +68,14 @@ public record ValidationRuleContext(
             }
             if (rowCount != null && rowCount < 0 || byteSize != null && byteSize < 0) {
                 throw new IllegalArgumentException("Manifest member counts and sizes must not be negative");
+            }
+            if ((storageEngine == null) != (storageProfileId == null)) {
+                throw new IllegalArgumentException(
+                        "storageEngine and storageProfileId must both be present or both absent");
+            }
+            if (storageEngine != null) {
+                requireText(storageEngine, "storageEngine");
+                requireText(storageProfileId, "storageProfileId");
             }
         }
     }

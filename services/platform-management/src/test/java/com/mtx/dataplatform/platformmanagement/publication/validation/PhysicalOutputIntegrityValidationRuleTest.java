@@ -1,8 +1,12 @@
 package com.mtx.dataplatform.platformmanagement.publication.validation;
 
+import com.mtx.dataplatform.contracts.poc.OdsOrderPocRow;
+import com.mtx.dataplatform.platformmanagement.publication.manifest.DorisPhysicalOutputVerifier;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.OutputManifest;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.PhysicalOutputVerifier;
 import org.junit.jupiter.api.Test;
+import java.sql.SQLException;
+import javax.sql.DataSource;
 
 import java.util.List;
 import java.util.Map;
@@ -83,6 +87,49 @@ class PhysicalOutputIntegrityValidationRuleTest {
     }
 
     @Test
+    void shouldForwardStorageEvidenceToPhysicalOutputVerifier() {
+        PhysicalOutputVerifier verifier = mock(PhysicalOutputVerifier.class);
+        when(verifier.verify(any())).thenReturn(
+                PhysicalOutputVerifier.VerificationResult.verified(null, null, null, null, null)
+        );
+        ValidationRuleContext context = new ValidationRuleContext(
+                "run-1", "intent-1", "contract-v1", "manifest-1", "a".repeat(64),
+                "quality", "v1", List.of(odsMember("DORIS", OdsOrderPocRow.STORAGE_PROFILE_ID)),
+                Map.of("taskId", "task-1", "attemptId", "attempt-1",
+                        "fencingToken", "7", "claimGeneration", "3")
+        );
+
+        new PhysicalOutputIntegrityValidationRule(verifier).evaluate(context);
+
+        org.mockito.ArgumentCaptor<PhysicalOutputVerifier.VerificationRequest> captor =
+                org.mockito.ArgumentCaptor.forClass(PhysicalOutputVerifier.VerificationRequest.class);
+        verify(verifier).verify(captor.capture());
+        OutputManifest.Member outputMember = captor.getValue().member();
+        assertThat(outputMember.storageEngine()).isEqualTo("DORIS");
+        assertThat(outputMember.storageProfileId()).isEqualTo(OdsOrderPocRow.STORAGE_PROFILE_ID);
+    }
+
+    @Test
+    void shouldRejectOdsManifestWhenStorageEvidenceMissingFromSnapshot() {
+        DataSource mustNotConnect = () -> {
+            throw new SQLException("ODS evidence validation must not open Doris before rejecting missing storage fields");
+        };
+        PhysicalOutputIntegrityValidationRule rule =
+                new PhysicalOutputIntegrityValidationRule(new DorisPhysicalOutputVerifier(mustNotConnect));
+        ValidationRuleContext context = new ValidationRuleContext(
+                "run-1", "intent-1", "contract-v1", "manifest-1", "a".repeat(64),
+                "quality", "v1", List.of(odsMember(null, null)),
+                Map.of("taskId", "task-1", "attemptId", "attempt-1",
+                        "fencingToken", "7", "claimGeneration", "1")
+        );
+
+        ValidationRuleResult result = rule.evaluate(context);
+
+        assertThat(result.result()).isEqualTo("FAILED");
+        assertThat(result.diagnosticCode()).isEqualTo("DORIS_ODS_ORDER_MANIFEST_EVIDENCE_INVALID");
+    }
+
+    @Test
     void shouldFailClosedWhenSnapshotLacksExecutionIdentity() {
         PhysicalOutputVerifier verifier = mock(PhysicalOutputVerifier.class);
         ValidationRuleContext incomplete = new ValidationRuleContext(
@@ -107,7 +154,25 @@ class PhysicalOutputIntegrityValidationRuleTest {
         return new ValidationRuleContext.ManifestMember(
                 "orders-part", "orders", "OBJECT",
                 "localobject://task-1/attempt-1/7/3/objects/output.json",
-                "sha256:" + "b".repeat(64), "c".repeat(64), "b".repeat(64), null, 12L
+                "sha256:" + "b".repeat(64), "c".repeat(64), "b".repeat(64), null, 12L,
+                null, null
+        );
+    }
+
+    private static ValidationRuleContext.ManifestMember odsMember(String storageEngine, String storageProfileId) {
+        String digest = "b".repeat(64);
+        return new ValidationRuleContext.ManifestMember(
+                OdsOrderPocRow.TABLE,
+                OdsOrderPocRow.LOGICAL_OBJECT_ID,
+                "OBJECT",
+                "doris://data_platform_poc/ods_order_poc/task-1/attempt-1/7/1",
+                "sha256:" + digest,
+                OdsOrderPocRow.schemaDigest(),
+                digest,
+                1L,
+                128L,
+                storageEngine,
+                storageProfileId
         );
     }
 }

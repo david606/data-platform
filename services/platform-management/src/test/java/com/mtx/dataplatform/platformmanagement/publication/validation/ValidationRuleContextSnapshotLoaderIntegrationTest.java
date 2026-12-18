@@ -114,6 +114,22 @@ class ValidationRuleContextSnapshotLoaderIntegrationTest {
     }
 
     @Test
+    void shouldPreserveManifestStorageEvidenceFromDatabaseSnapshot() {
+        jdbcTemplate.update("""
+                UPDATE dataset_manifest_object
+                SET storage_engine = 'DORIS', storage_profile_id = 'doris-ods-order-poc-v1'
+                WHERE manifest_id = ?
+                """, manifestId);
+
+        var started = start();
+        var member = loader.load(started.validationRunId(), started.executionToken())
+                .manifestMembers().getFirst();
+
+        assertThat(member.storageEngine()).isEqualTo("DORIS");
+        assertThat(member.storageProfileId()).isEqualTo("doris-ods-order-poc-v1");
+    }
+
+    @Test
     void shouldLoadImmutableContextAndRuleDefinitionsFromOneSnapshot() {
         var started = start();
         var snapshot = loader.loadSnapshot(started.validationRunId(), started.executionToken());
