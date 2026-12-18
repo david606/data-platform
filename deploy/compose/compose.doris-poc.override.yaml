@@ -35,9 +35,9 @@ services:
       PLATFORM_DORIS_ENABLED: "true"
       PLATFORM_DORIS_DATASOURCE_URL: "jdbc:mysql://192.168.0.198:9030/data_platform_poc"
       PLATFORM_DORIS_DATASOURCE_USERNAME: "root"
-      PLATFORM_DORIS_DATASOURCE_CONNECTION_TIMEOUT: "250ms"
-      # SPRING_APPLICATION_JSON replaces the indexed list as a whole; retain LOCAL_FILE and add Doris.
-      SPRING_APPLICATION_JSON: '{"platform":{"data-service":{"storage-profiles":[{"storage-engine":"LOCAL_FILE","storage-profile-id":"local-worker-output-v1"},{"storage-engine":"DORIS","storage-profile-id":"doris-poc-events-v1"}]}}}'
+      PLATFORM_DORIS_DATASOURCE_CONNECTION_TIMEOUT: "5000ms"
+      # SPRING_APPLICATION_JSON replaces the indexed list as a whole; retain LOCAL_FILE and both Doris profiles.
+      SPRING_APPLICATION_JSON: '{"platform":{"data-service":{"storage-profiles":[{"storage-engine":"LOCAL_FILE","storage-profile-id":"local-worker-output-v1"},{"storage-engine":"DORIS","storage-profile-id":"doris-poc-events-v1"},{"storage-engine":"DORIS","storage-profile-id":"doris-ods-order-poc-v1"}]}}}'
     secrets:
       - source: platform_doris_datasource_password
         target: platform.doris.datasource.password
