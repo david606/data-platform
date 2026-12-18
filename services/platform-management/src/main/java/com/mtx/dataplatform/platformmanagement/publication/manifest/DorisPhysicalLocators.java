@@ -1,18 +1,21 @@
 package com.mtx.dataplatform.platformmanagement.publication.manifest;
 
 import java.net.URI;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * 解析 Worker Doris Writer 产生的物理定位符。
- * 形式固定为 doris://data_platform_poc/poc_events/{taskId}/{attemptId}/{fencingToken}/{claimGeneration}。
- * 只检查定位符结构和 Attempt 归属，不访问 Doris。
+ * 解析 Worker Doris Writer 产生的受控物理定位符。
+ * 支持的表名为固定白名单；调用方不能通过 locator 指定任意数据库或表。
  */
 final class DorisPhysicalLocators {
 
     static final String DATABASE = "data_platform_poc";
-    static final String TABLE = "poc_events";
+    static final String LEGACY_TABLE = "poc_events";
+    static final String ODS_ORDER_TABLE = "ods_order_poc";
+
     private static final String SCHEME = "doris";
+    private static final Set<String> ALLOWED_TABLES = Set.of(LEGACY_TABLE, ODS_ORDER_TABLE);
     private static final Pattern SAFE_SEGMENT = Pattern.compile("[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}");
     private static final Pattern POSITIVE_INTEGER = Pattern.compile("[1-9][0-9]{0,18}");
 
@@ -58,14 +61,14 @@ final class DorisPhysicalLocators {
             throw new IllegalArgumentException("Doris physical locator path is not canonical");
         }
         String[] segments = rawPath.substring(1).split("/", -1);
-        if (segments.length != 5 || !TABLE.equals(segments[0])) {
-            throw new IllegalArgumentException("Doris physical locator must identify one poc_events row");
+        if (segments.length != 5 || !ALLOWED_TABLES.contains(segments[0])) {
+            throw new IllegalArgumentException("Doris physical locator table or path is not allowed");
         }
         String taskId = requireSegment(segments[1]);
         String attemptId = requireSegment(segments[2]);
         long fencingToken = positiveLong(segments[3], "fencingToken");
         long claimGeneration = positiveLong(segments[4], "claimGeneration");
-        return new ParsedLocator(taskId, attemptId, fencingToken, claimGeneration);
+        return new ParsedLocator(segments[0], taskId, attemptId, fencingToken, claimGeneration);
     }
 
     private static String requireSegment(String segment) {
@@ -86,6 +89,12 @@ final class DorisPhysicalLocators {
         }
     }
 
-    record ParsedLocator(String taskId, String attemptId, long fencingToken, long claimGeneration) {
+    record ParsedLocator(
+            String table,
+            String taskId,
+            String attemptId,
+            long fencingToken,
+            long claimGeneration
+    ) {
     }
 }

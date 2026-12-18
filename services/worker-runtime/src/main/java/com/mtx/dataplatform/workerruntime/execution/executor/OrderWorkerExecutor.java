@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mtx.dataplatform.contracts.poc.OdsOrderPocRow;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
@@ -26,7 +27,7 @@ import java.util.Locale;
         matchIfMissing = true)
 public class OrderWorkerExecutor implements WorkerExecutor {
 
-    static final String OUTPUT_TYPE = "ODS_ORDER_POC_V1";
+    static final String OUTPUT_TYPE = OdsOrderPocRow.OUTPUT_TYPE;
     private static final String TASK_TYPE = "PIPELINE_EXECUTION";
     private static final String FAILURE_CATEGORY = "INPUT_VALIDATION";
     private static final int MAX_ORDER_ID_LENGTH = 128;
@@ -55,10 +56,11 @@ public class OrderWorkerExecutor implements WorkerExecutor {
         }
 
         ResolvedExecutionInput input = context.inputs().get(0);
-        if (!isJsonContentType(input.contentType())) {
+        if (!isJsonContentType(input.contentType()) || input.contentType().length() > 128) {
             return invalid("ORDER_INPUT_UNSUPPORTED_CONTENT_TYPE");
         }
-        if (isBlank(input.ref()) || isBlank(input.version())) {
+        if (isBlank(input.ref()) || input.ref().length() > 512
+                || isBlank(input.version()) || input.version().length() > 256) {
             return invalid("ORDER_INPUT_REFERENCE_INVALID");
         }
 

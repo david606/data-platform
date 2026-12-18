@@ -2,6 +2,7 @@ package com.mtx.dataplatform.workerruntime.execution;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mtx.dataplatform.contracts.poc.OdsOrderPocRow;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -20,9 +21,8 @@ import java.util.Objects;
 
 /**
  * 本地 Manifest 的生成和不可变写入。
- * 只负责 manifest.json 与 localmanifest:// 引用，不写 output.json。
- * 物理引擎和 Storage Profile 由调用方指定，本类不选择存储。
- * 字段顺序和摘要沿用原来的 Manifest v2 字节。
+ * 只负责 manifest.json 与 localmanifest:// 引用，不写物理输出。
+ * 物理引擎、Storage Profile 和成员契约由调用方指定，本类不选择存储。
  */
 final class LocalWorkerManifestWriter {
 
@@ -31,7 +31,7 @@ final class LocalWorkerManifestWriter {
     private static final String STORAGE_ENGINE_PATTERN = "[A-Z][A-Z0-9_]{0,63}";
     private static final String STORAGE_PROFILE_ID_PATTERN = "[A-Za-z0-9][A-Za-z0-9._:-]{0,127}";
 
-    private static final String SCHEMA_DIGEST = sha256Hex(
+    private static final String LEGACY_SCHEMA_DIGEST = sha256Hex(
             "worker-runtime-simulation-output/v1".getBytes(StandardCharsets.UTF_8)
     );
 
@@ -43,11 +43,6 @@ final class LocalWorkerManifestWriter {
         this.mapper = Objects.requireNonNull(mapper, "mapper");
     }
 
-    /**
-     * 把已经确定的物理对象描述写成 Manifest。
-     * storageEngine 与 storageProfileId 写入成员快照，并在创建文件前按 Manifest v2 格式拒绝非法值。
-     * 相同字节可以重试；已有文件内容不同则拒绝覆盖。
-     */
     WrittenManifest writeManifest(
             Path attemptDirectory,
             String taskId,
@@ -60,6 +55,48 @@ final class LocalWorkerManifestWriter {
             String storageEngine,
             String storageProfileId
     ) throws IOException {
+        return writeManifest(
+                attemptDirectory, taskId, attemptId, fencingToken, claimGeneration,
+                physicalLocator, contentDigest, byteSize, storageEngine, storageProfileId,
+                "output.json", "worker-output", LEGACY_SCHEMA_DIGEST, null);
+    }
+
+    /**
+     * ODS Order 使用独立逻辑对象和行级证据；不复用旧 worker-output 的 Schema Digest。
+     */
+    WrittenManifest writeOdsOrderManifest(
+            Path attemptDirectory,
+            String taskId,
+            String attemptId,
+            long fencingToken,
+            long claimGeneration,
+            String physicalLocator,
+            String contentDigest,
+            long byteSize
+    ) throws IOException {
+        return writeManifest(
+                attemptDirectory, taskId, attemptId, fencingToken, claimGeneration,
+                physicalLocator, contentDigest, byteSize, "DORIS", OdsOrderPocRow.STORAGE_PROFILE_ID,
+                OdsOrderPocRow.TABLE, OdsOrderPocRow.LOGICAL_OBJECT_ID,
+                OdsOrderPocRow.schemaDigest(), 1L);
+    }
+
+    private WrittenManifest writeManifest(
+            Path attemptDirectory,
+            String taskId,
+            String attemptId,
+            long fencingToken,
+            Long claimGeneration,
+            String physicalLocator,
+            String contentDigest,
+            long byteSize,
+            String storageEngine,
+            String storageProfileId,
+            String objectKey,
+            String logicalObjectId,
+            String schemaDigest,
+            Long rowCount
+    ) throws IOException {
         validateStorageIdentity(storageEngine, storageProfileId);
         String namespace = taskId + "/" + attemptId + "/" + fencingToken
                 + (claimGeneration == null ? "" : "/" + claimGeneration);
@@ -68,28 +105,20 @@ final class LocalWorkerManifestWriter {
                 manifestId(taskId, attemptId, fencingToken, claimGeneration),
                 taskId, attemptId, fencingToken, claimGeneration,
                 physicalLocator, contentDigest, byteSize,
-                storageEngine, storageProfileId
+                storageEngine, storageProfileId, objectKey, logicalObjectId, schemaDigest, rowCount
         );
         writeImmutable(attemptDirectory.resolve(MANIFEST_FILE), manifestBytes);
         return new WrittenManifest(manifestRef, sha256Hex(manifestBytes));
     }
 
-    /**
-     * 定位一次 Attempt 的 Manifest 目录。
-     * 层级与本地输出一致；Claim Generation 为空时不追加最后一段。本方法不创建目录，也不写 output.json。
-     */
     Path attemptDirectory(String taskId, String attemptId, long fencingToken, Long claimGeneration) {
         Path directory = rootDirectory.resolve(taskId).resolve(attemptId).resolve(Long.toString(fencingToken));
         if (claimGeneration != null) {
-            directory = directory.resolve(Long.toString(claimGeneration));
+            directory = directory.resolve(claimGeneration.toString());
         }
         return directory.normalize();
     }
 
-    /**
-     * 在固定根目录内创建并校验 Attempt 目录。
-     * 创建后逐级拒绝符号链接，并确认路径仍位于受控根目录。
-     */
     void ensureDirectory(Path directory) {
         try {
             Path normalized = directory.toAbsolutePath().normalize();
@@ -103,7 +132,7 @@ final class LocalWorkerManifestWriter {
                 try {
                     Files.createDirectory(current);
                 } catch (FileAlreadyExistsException ignored) {
-                    // 目录已存在时继续检查其真实类型；绝不沿符号链接创建子目录。
+                    // 已存在时仍检查真实类型，不能沿符号链接创建子目录。
                 }
                 if (Files.isSymbolicLink(current)
                         || !Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS)) {
@@ -121,10 +150,6 @@ final class LocalWorkerManifestWriter {
         }
     }
 
-    /**
-     * 只创建不可变文件。
-     * 通过同目录临时文件和硬链接发布；目标已存在时只允许字节完全相同。
-     */
     void writeImmutable(Path target, byte[] content) throws IOException {
         if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
             verifyExisting(target, content);
@@ -173,19 +198,25 @@ final class LocalWorkerManifestWriter {
             String contentDigest,
             long byteSize,
             String storageEngine,
-            String storageProfileId
+            String storageProfileId,
+            String objectKey,
+            String logicalObjectId,
+            String schemaDigest,
+            Long rowCount
     ) {
         Map<String, Object> member = new LinkedHashMap<>();
-        member.put("objectKey", "output.json");
-        member.put("logicalObjectId", "worker-output");
+        member.put("objectKey", objectKey);
+        member.put("logicalObjectId", logicalObjectId);
         member.put("objectKind", "OBJECT");
-        // V2 将物理引擎与部署内 Storage Profile 写入成员快照，供验证和查询路由使用。
         member.put("storageEngine", storageEngine);
         member.put("storageProfileId", storageProfileId);
         member.put("physicalLocator", physicalLocator);
         member.put("physicalObjectVersion", "sha256:" + contentDigest);
-        member.put("schemaDigest", SCHEMA_DIGEST);
+        member.put("schemaDigest", schemaDigest);
         member.put("contentDigest", contentDigest);
+        if (rowCount != null) {
+            member.put("rowCount", rowCount);
+        }
         member.put("byteSize", byteSize);
 
         Map<String, Object> manifest = new LinkedHashMap<>();
