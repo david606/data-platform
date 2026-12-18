@@ -164,6 +164,25 @@ class DorisWorkerOutputWriterAdapterOdsOrderTest {
         verify(registrations).register(TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION, OUTPUT);
     }
 
+    @Test
+    void doesNotWriteManifestWhenDorisReadBackIsAmbiguous() {
+        DorisOdsOrderWriter odsWriter = mock(DorisOdsOrderWriter.class);
+        WorkerOutputRegistrationRepository registrations = mock(WorkerOutputRegistrationRepository.class);
+        when(odsWriter.read(TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION))
+                .thenThrow(new DorisOdsOrderWriter.AmbiguousOdsOrderException());
+
+        DorisWorkerOutputWriterAdapter adapter = new DorisWorkerOutputWriterAdapter(
+                mock(DorisWorkerOutputWriter.class), odsWriter, registrations,
+                new LocalWorkerManifestWriter(temporaryDirectory, new ObjectMapper()), new ObjectMapper());
+
+        assertThatThrownBy(() -> adapter.persistForClaim(
+                TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION, OUTPUT))
+                .isInstanceOf(DorisOdsOrderWriter.AmbiguousOdsOrderException.class);
+        verify(registrations, never()).register(TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION, OUTPUT);
+        verify(odsWriter, never()).write(eq(expectedRow()));
+        assertThat(Files.exists(temporaryDirectory.resolve(TASK_ID))).isFalse();
+    }
+
     private static OdsOrderPocRow expectedRow() {
         return new OdsOrderPocRow(
                 TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION, "ORDER-1",
