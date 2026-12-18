@@ -47,6 +47,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 @EnabledIfEnvironmentVariable(named = "DORIS_IT_ENABLED", matches = "true")
 @ActiveProfiles("test")
 @SpringBootTest(properties = {
+        "spring.datasource.url=${WORKER_RUNTIME_CLAIM_AWARE_IT_DB_URL:jdbc:mysql://127.0.0.1:3306/worker_runtime_claim_aware_it_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8}",
         "spring.kafka.listener.auto-startup=false",
         "worker-runtime.outbox.publisher.enabled=false",
         "spring.main.allow-bean-definition-overriding=true",
@@ -63,7 +64,7 @@ class ClaimAwareDorisAdapterInsertFailureIntegrationTest {
     private static final Logger log = LoggerFactory.getLogger(
             ClaimAwareDorisAdapterInsertFailureIntegrationTest.class);
     private static final String POC_JDBC_URL = "jdbc:mysql://192.168.0.198:9030/data_platform_poc";
-    private static final String MYSQL_DATABASE = "worker_runtime_test_db";
+    private static final String MYSQL_DATABASE = "worker_runtime_claim_aware_it_db";
     private static final String DORIS_DATABASE = "data_platform_poc";
     private static final String TASK_ID = DorisIntegrationTestIdentity.task("dorisadpclaimfail0001");
     private static final String ATTEMPT_ID = DorisIntegrationTestIdentity.attempt("attempt-adp-claim-fail");
