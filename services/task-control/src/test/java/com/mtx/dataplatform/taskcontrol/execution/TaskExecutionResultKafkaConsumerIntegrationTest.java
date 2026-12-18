@@ -28,7 +28,8 @@ import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Verifies the Task Control result consumer against the real Compose Kafka broker and MySQL schema.
+ * Verifies the Task Control result consumer against the real Kafka broker and isolated test schema.
+ * The dedicated test Topic and Group prevent the running Compose service from stealing test records.
  * Worker Runtime publishes the same envelope and payload shape through its transactional Outbox.
  */
 @ActiveProfiles("test")
@@ -39,8 +40,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 })
 class TaskExecutionResultKafkaConsumerIntegrationTest {
 
-    private static final String SUCCEEDED_TOPIC = "dp.task.execution-succeeded.v1";
-    private static final String CONSUMER_GROUP = "task-control.task-execution-results";
+    @Value("${task-control.kafka.result-listener.succeeded-topic}") private String succeededTopic;
+    @Value("${task-control.kafka.result-listener.group-id}") private String consumerGroupId;
 
     @Autowired private TaskExecutionService taskExecutionService;
     @Autowired private JdbcTemplate jdbc;
@@ -157,7 +158,7 @@ class TaskExecutionResultKafkaConsumerIntegrationTest {
 
     private org.apache.kafka.clients.producer.RecordMetadata publish(String taskId, byte[] event)
             throws Exception {
-        return kafka.send(new ProducerRecord<>(SUCCEEDED_TOPIC, taskId, event))
+        return kafka.send(new ProducerRecord<>(succeededTopic, taskId, event))
                 .get(10, TimeUnit.SECONDS).getRecordMetadata();
     }
 
@@ -184,7 +185,7 @@ class TaskExecutionResultKafkaConsumerIntegrationTest {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
         try (AdminClient admin = AdminClient.create(properties)) {
             while (System.nanoTime() < deadline) {
-                var offsets = admin.listConsumerGroupOffsets(CONSUMER_GROUP)
+                var offsets = admin.listConsumerGroupOffsets(consumerGroupId)
                         .partitionsToOffsetAndMetadata().get(5, TimeUnit.SECONDS);
                 var committed = offsets.get(partition);
                 if (committed != null && committed.offset() > metadata.offset()) return;
