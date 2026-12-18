@@ -58,7 +58,8 @@ class DorisWorkerOutputWriterAdapterAmbiguousReadBackIntegrationTest {
     private static final String DORIS_DATABASE = "data_platform_poc";
     private static final String INSERT_FAILURE_MESSAGE = "SIMULATED_DORIS_INSERT_FAILURE";
     private static final ClaimIdentity IDENTITY = new ClaimIdentity(
-            DorisIntegrationTestIdentity.task("dorisadpambiguous0001"), DorisIntegrationTestIdentity.attempt("attempt-adp-ambiguous"), 81, 1,
+            DorisIntegrationTestIdentity.task("dorisadpambiguous0001"),
+            DorisIntegrationTestIdentity.attempt("attempt-adp-ambiguous"), 81, 1,
             "adapter-ambiguous-readback-v1");
 
     static {

@@ -69,14 +69,17 @@ class DorisWorkerOutputWriterAdapterConcurrencyIntegrationTest {
     private static final String STORAGE_PROFILE_ID = "doris-poc-events-v1";
     // 每次运行的三组身份互相独立；已有数据检查仍禁止覆盖任何历史身份。
     private static final ClaimIdentity SAME = new ClaimIdentity(
-            DorisIntegrationTestIdentity.task("dorisadpracesame"), DorisIntegrationTestIdentity.attempt("attempt-adp-same-2"), 54, 1);
+            DorisIntegrationTestIdentity.task("dorisadpracesame"),
+            DorisIntegrationTestIdentity.attempt("attempt-adp-same-2"), 54, 1);
     private static final String SAME_CONTENT = "adapter-race-same-v1";
     private static final ClaimIdentity DIFFERENT = new ClaimIdentity(
-            DorisIntegrationTestIdentity.task("dorisadpracediff"), DorisIntegrationTestIdentity.attempt("attempt-adp-diff"), 52, 1);
+            DorisIntegrationTestIdentity.task("dorisadpracediff"),
+            DorisIntegrationTestIdentity.attempt("attempt-adp-diff"), 52, 1);
     private static final String LEFT_CONTENT = "adapter-race-left-v1";
     private static final String RIGHT_CONTENT = "adapter-race-right-v1";
     private static final ClaimIdentity RETRY = new ClaimIdentity(
-            DorisIntegrationTestIdentity.task("dorisadpraceretry"), DorisIntegrationTestIdentity.attempt("attempt-adp-retry"), 53, 1);
+            DorisIntegrationTestIdentity.task("dorisadpraceretry"),
+            DorisIntegrationTestIdentity.attempt("attempt-adp-retry"), 53, 1);
     private static final String RETRY_CONTENT = "adapter-race-retry-v1";
 
     static {
