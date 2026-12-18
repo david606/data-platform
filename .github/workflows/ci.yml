@@ -457,7 +457,7 @@ jobs:
           source_event_id="ci-ingestion-restart-$suffix"
           correlation_id="ci-ingestion-restart-$suffix"
           occurred_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          payload="$(jq -cn --arg suffix "$suffix" '{orderId:("CI-INGESTION-RESTART-" + $suffix),amount:17.25,currency:"USD"}')"
+          payload="$(jq -cn --arg suffix "$suffix" '{order_id:("CI-INGESTION-RESTART-" + $suffix)}')"
 
           # 暂停 Pipeline 服务，制造可恢复的外部依赖故障；Ingestion 仍正常接收并发布事件。
           docker compose stop pipeline
