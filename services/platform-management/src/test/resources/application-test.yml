@@ -1,6 +1,6 @@
 spring:
   datasource:
-    url: ${PLATFORM_MANAGEMENT_TEST_DB_URL:jdbc:mysql://127.0.0.1:3306/platform_management_test_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8}
+    url: ${PLATFORM_MANAGEMENT_TEST_DB_URL:jdbc:mysql://127.0.0.1:3306/platform_management_test_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}
     username: platform_management_test_app
     password: ${PLATFORM_MANAGEMENT_DB_PASSWORD}
     hikari:
@@ -10,6 +10,13 @@ spring:
       discovery:
         enabled: false
 platform:
+  publication:
+    manifest-registration:
+      # Full Reactor 默认不启用生产 Manifest 注册；专项测试可显式开启。
+      enabled: false
+      local:
+        # 测试环境不得继承生产默认的 /var/lib/data-platform 路径。
+        root: ${java.io.tmpdir}/data-platform-platform-management-manifest-test
   doris:
     # 测试进程固定关闭 Doris，避免本机环境变量创建连接池。
     enabled: false
