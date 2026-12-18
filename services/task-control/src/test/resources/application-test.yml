@@ -14,6 +14,11 @@ spring:
 
 task-control:
   kafka:
+    result-listener:
+      # 独立 Topic + Group：测试消息不进入 Compose 正式消费者，也不会污染正式重试账本。
+      succeeded-topic: dp.task.execution-succeeded.it.v1
+      failed-topic: dp.task.execution-failed.it.v1
+      group-id: task-control.task-execution-results-it
     ingestion-listener:
       # 结果消费者集成测试会开启全局 Kafka Listener；禁止顺带启动 Ingestion Listener，
       # 避免测试 Topic 中的无路由记录污染后续 Compose E2E 消费组。
