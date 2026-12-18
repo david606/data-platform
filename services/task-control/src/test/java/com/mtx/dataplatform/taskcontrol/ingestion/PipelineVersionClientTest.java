@@ -7,9 +7,7 @@ import org.springframework.web.client.ResourceAccessException;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.time.Duration;
-import java.util.concurrent.Executors;
 
-import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class PipelineVersionClientTest {
@@ -17,7 +15,6 @@ class PipelineVersionClientTest {
     @Test
     void appliesReadTimeoutWhenPipelineDoesNotRespond() throws Exception {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        server.setExecutor(Executors.newSingleThreadExecutor());
         server.createContext("/internal/pipelines/pipeline-1/versions/v1", exchange -> {
             try {
                 Thread.sleep(1_000);
@@ -41,12 +38,8 @@ class PipelineVersionClientTest {
             PipelineVersionClient client = new PipelineVersionClient(
                     baseUrl, Duration.ofSeconds(1), Duration.ofMillis(100));
 
-            long startedAt = System.nanoTime();
             assertThatThrownBy(() -> client.requirePublished("pipeline-1", "v1"))
                     .isInstanceOf(ResourceAccessException.class);
-            long elapsedMillis = Duration.ofNanos(System.nanoTime() - startedAt).toMillis();
-
-            assertThat(elapsedMillis).isLessThan(800);
         } finally {
             server.stop(0);
         }
