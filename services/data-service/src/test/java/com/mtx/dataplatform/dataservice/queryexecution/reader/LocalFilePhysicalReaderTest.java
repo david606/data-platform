@@ -55,6 +55,29 @@ class LocalFilePhysicalReaderTest {
     }
 
     @Test
+    void readsVersionedOrderOutputWithScalarMetadataAndRowsArray() throws Exception {
+        byte[] bytes = """
+                {"output_type":"ODS_ORDER_POC_V1","rows":[{"order_id":"ORDER-REAL-001","input_ref":"ingestion-record/1/raw-payload"}]}
+                """.getBytes(StandardCharsets.UTF_8);
+        Path output = root.resolve("task-2/attempt-1/9/1/objects/output.json");
+        Files.createDirectories(output.getParent());
+        Files.write(output, bytes);
+        String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+
+        LocalFilePhysicalReader reader = new LocalFilePhysicalReader(root.toString(), mapper);
+        QueryPlanner.LogicalQueryPlan plan = plan(new QueryPlanner.PhysicalMember(
+                "output.json", "OBJECT", "localobject://task-2/attempt-1/9/1/objects/output.json",
+                "sha256:" + digest, "a".repeat(64), digest, null, (long) bytes.length,
+                "LOCAL_FILE", "local-worker-output-v1"));
+
+        PhysicalReadResult result = reader.read(plan,
+                QueryExecutionDeadline.start(Duration.ofSeconds(5)), new QueryCancellationContext());
+
+        assertThat(result.totalRows()).isEqualTo(1);
+        assertThat(result.rows()).containsExactly(Map.of("field.order-id", "ORDER-REAL-001"));
+    }
+
+    @Test
     void rejectsContentDigestMismatchBeforeReturningRows() throws Exception {
         byte[] bytes = "{\"rows\":[{\"order_id\":\"ORDER-1\"}]}".getBytes(StandardCharsets.UTF_8);
         Path output = root.resolve("task-1/attempt-1/7/objects/output.json");

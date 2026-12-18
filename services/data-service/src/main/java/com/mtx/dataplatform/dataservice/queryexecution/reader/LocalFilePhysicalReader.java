@@ -1,7 +1,8 @@
 package com.mtx.dataplatform.dataservice.queryexecution.reader;
 
-import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryCancellationContext;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryExecutionDeadline;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryExecutionService;
@@ -87,12 +88,23 @@ public final class LocalFilePhysicalReader implements RoutedPhysicalReader {
             ensureActive(deadline, cancellationContext);
             byte[] bytes = readVerifiedObject(member);
             try {
-                Map<String, List<Map<String, Object>>> document = mapper.readValue(
-                        bytes, new TypeReference<>() { });
-                List<Map<String, Object>> rows = document.get("rows");
-                if (rows == null) {
+                JsonNode document = mapper.readTree(bytes);
+                if (document == null || !document.isObject()) {
+                    throw new IllegalArgumentException("LOCAL_FILE_OUTPUT_JSON_INVALID");
+                }
+                // Output contracts may add scalar metadata (for example output_type).
+                // Parse rows independently so unrelated top-level fields are not coerced into row lists.
+                JsonNode rowsNode = document.get("rows");
+                if (rowsNode == null || !rowsNode.isArray()) {
                     throw new IllegalArgumentException("LOCAL_FILE_OUTPUT_ROWS_REQUIRED");
                 }
+                for (JsonNode row : rowsNode) {
+                    if (!row.isObject()) {
+                        throw new IllegalArgumentException("LOCAL_FILE_OUTPUT_ROW_INVALID");
+                    }
+                }
+                List<Map<String, Object>> rows = mapper.convertValue(
+                        rowsNode, new TypeReference<List<Map<String, Object>>>() { });
                 rowsByLocator.put(member.physicalLocator(), rows);
             } catch (IOException exception) {
                 throw new IllegalArgumentException("LOCAL_FILE_OUTPUT_JSON_INVALID", exception);
