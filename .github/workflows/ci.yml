@@ -617,7 +617,7 @@ jobs:
 
           # Direct Task Control smoke tasks must use the same immutable Ingestion reference
           # contract as callback-created tasks; arbitrary ci:// references are not resolvable.
-          input_payload="$(jq -cn --arg suffix "$suffix" '{orderId:("CI-WORKER-INPUT-" + $suffix),amount:12.50,currency:"USD"}')"
+          input_payload="$(jq -cn --arg suffix "$suffix" '{order_id:("CI-WORKER-INPUT-" + $suffix),amount:12.50,currency:"USD"}')"
           input_event_id="ci-worker-input-$suffix"
           occurred_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           input_receipt="$(curl -fsS -X POST http://127.0.0.1:8084/internal/ingestion/events/ORDER \
