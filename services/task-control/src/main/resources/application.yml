@@ -58,6 +58,11 @@ task-control:
 
   kafka:
     consumer-instance-id: ${TASK_CONTROL_CONSUMER_INSTANCE_ID:${HOSTNAME:task-control}}
+    result-listener:
+      # 默认值是正式执行结果 Topic/Group；集成测试通过 test profile 覆盖为隔离资源。
+      succeeded-topic: ${TASK_CONTROL_RESULT_SUCCEEDED_TOPIC:dp.task.execution-succeeded.v1}
+      failed-topic: ${TASK_CONTROL_RESULT_FAILED_TOPIC:dp.task.execution-failed.v1}
+      group-id: ${TASK_CONTROL_RESULT_CONSUMER_GROUP:task-control.task-execution-results}
     listener:
       # Six threads map one-to-one to the two current three-partition result topics.
       # Increase this together with partition count if the local topic topology changes.
