@@ -49,7 +49,7 @@ class DorisWorkerOutputWriterAdapterOdsOrderTest {
                 .thenReturn(DorisOdsOrderWriter.ReadResult.found(row));
 
         LocalWorkerManifestWriter manifestWriter =
-                new LocalWorkerManifestWriter(temporaryDirectory, new ObjectMapper());
+                newManifestWriter();
         DorisWorkerOutputWriterAdapter adapter = new DorisWorkerOutputWriterAdapter(
                 legacyWriter, odsWriter, registrations, manifestWriter, new ObjectMapper());
 
@@ -91,7 +91,7 @@ class DorisWorkerOutputWriterAdapterOdsOrderTest {
 
         DorisWorkerOutputWriterAdapter adapter = new DorisWorkerOutputWriterAdapter(
                 mock(DorisWorkerOutputWriter.class), odsWriter, registrations,
-                new LocalWorkerManifestWriter(temporaryDirectory, new ObjectMapper()), new ObjectMapper());
+                newManifestWriter(), new ObjectMapper());
 
         WorkerOutputWriter.OutputArtifact artifact = adapter.persistForClaim(
                 TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION, OUTPUT);
@@ -112,7 +112,7 @@ class DorisWorkerOutputWriterAdapterOdsOrderTest {
 
         DorisWorkerOutputWriterAdapter adapter = new DorisWorkerOutputWriterAdapter(
                 mock(DorisWorkerOutputWriter.class), odsWriter, registrations,
-                new LocalWorkerManifestWriter(temporaryDirectory, new ObjectMapper()), new ObjectMapper());
+                newManifestWriter(), new ObjectMapper());
 
         assertThatThrownBy(() -> adapter.persistForClaim(
                 TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION, OUTPUT))
@@ -136,7 +136,7 @@ class DorisWorkerOutputWriterAdapterOdsOrderTest {
 
         DorisWorkerOutputWriterAdapter adapter = new DorisWorkerOutputWriterAdapter(
                 mock(DorisWorkerOutputWriter.class), odsWriter, registrations,
-                new LocalWorkerManifestWriter(temporaryDirectory, new ObjectMapper()), new ObjectMapper());
+                newManifestWriter(), new ObjectMapper());
 
         assertThatThrownBy(() -> adapter.persistForClaim(
                 TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION, OUTPUT))
@@ -155,7 +155,7 @@ class DorisWorkerOutputWriterAdapterOdsOrderTest {
 
         DorisWorkerOutputWriterAdapter adapter = new DorisWorkerOutputWriterAdapter(
                 mock(DorisWorkerOutputWriter.class), odsWriter, registrations,
-                new LocalWorkerManifestWriter(temporaryDirectory, new ObjectMapper()), new ObjectMapper());
+                newManifestWriter(), new ObjectMapper());
 
         WorkerOutputWriter.OutputArtifact artifact = adapter.persistForClaim(
                 TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION, OUTPUT);
@@ -174,7 +174,7 @@ class DorisWorkerOutputWriterAdapterOdsOrderTest {
 
         DorisWorkerOutputWriterAdapter adapter = new DorisWorkerOutputWriterAdapter(
                 mock(DorisWorkerOutputWriter.class), odsWriter, registrations,
-                new LocalWorkerManifestWriter(temporaryDirectory, new ObjectMapper()), new ObjectMapper());
+                newManifestWriter(), new ObjectMapper());
 
         assertThatThrownBy(() -> adapter.persistForClaim(
                 TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION, OUTPUT))
