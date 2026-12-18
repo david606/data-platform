@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.dao.DataAccessResourceFailureException;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -181,6 +182,20 @@ class DorisWorkerOutputWriterAdapterOdsOrderTest {
         verify(registrations, never()).register(TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION, OUTPUT);
         verify(odsWriter, never()).write(eq(expectedRow()));
         assertThat(Files.exists(temporaryDirectory.resolve(TASK_ID))).isFalse();
+    }
+
+
+    /**
+     * 与生产 LocalWorkerOutputWriter 一致，Manifest 根目录使用真实路径。
+     * JUnit 临时目录在部分 macOS 环境下可能经过 /var -> /private/var 符号链接；
+     * ensureDirectory 会校验 real path，测试夹具也必须传入 canonical root。
+     */
+    private LocalWorkerManifestWriter newManifestWriter() {
+        try {
+            return new LocalWorkerManifestWriter(temporaryDirectory.toRealPath(), new ObjectMapper());
+        } catch (IOException exception) {
+            throw new IllegalStateException("Cannot resolve test output root", exception);
+        }
     }
 
     private static OdsOrderPocRow expectedRow() {
