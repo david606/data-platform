@@ -43,6 +43,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest(properties = {
         "spring.kafka.listener.auto-startup=true",
         "spring.kafka.listener.concurrency=1",
+        "worker-runtime.executor.mock.enabled=false",
         "worker-runtime.runner.enabled=true",
         "worker-runtime.runner.poll-delay=50ms",
         "worker-runtime.runner.max-concurrency=1",
