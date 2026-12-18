@@ -6,7 +6,9 @@ import com.mtx.dataplatform.workerruntime.execution.ExecutionRegistrationSnapsho
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Instant;
+import java.util.HexFormat;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -18,15 +20,22 @@ class OrderWorkerExecutorTest {
     private final OrderWorkerExecutor executor = new OrderWorkerExecutor(mapper);
 
     @Test
-    void derivesPublishedOrderRowFromResolvedRawInput() throws Exception {
-        WorkerExecutionResult result = execute("application/json; charset=utf-8",
-                "{\"order_id\":\"ORDER-REAL-001\",\"amount\":12.50,\"currency\":\"USD\"}");
+    void emitsVersionedOdsContractWithVerifiedInputEvidence() throws Exception {
+        String raw = "{\"order_id\":\"ORDER-REAL-001\",\"amount\":12.50,\"currency\":\"USD\"}";
+        WorkerExecutionResult result = execute("application/json; charset=utf-8", raw);
 
         assertThat(result.outcome()).isEqualTo(WorkerExecutionResult.Outcome.SUCCEEDED);
         JsonNode output = mapper.readTree(result.outputContent());
+        JsonNode row = output.path("rows").get(0);
+        assertThat(output.path("output_type").asText()).isEqualTo("ODS_ORDER_POC_V1");
         assertThat(output.path("rows")).hasSize(1);
-        assertThat(output.path("rows").get(0).path("order_id").asText()).isEqualTo("ORDER-REAL-001");
-        assertThat(output.path("rows").get(0).has("amount")).isFalse();
+        assertThat(row.path("order_id").asText()).isEqualTo("ORDER-REAL-001");
+        assertThat(row.path("input_ref").asText()).isEqualTo(
+                "ingestion-record/00000000-0000-0000-0000-000000000001/raw-payload");
+        assertThat(row.path("input_version").asText()).isEqualTo("a".repeat(64));
+        assertThat(row.path("input_content_type").asText()).isEqualTo("application/json; charset=utf-8");
+        assertThat(row.path("raw_payload_sha256").asText()).isEqualTo(sha256(raw.getBytes(StandardCharsets.UTF_8)));
+        assertThat(row.has("amount")).isFalse();
     }
 
     @Test
@@ -42,10 +51,11 @@ class OrderWorkerExecutorTest {
     }
 
     @Test
-    void requiresNonBlankStringOrderId() {
-        assertFailure("application/json", "{\"amount\":12.50}", "ORDER_ID_REQUIRED");
-        assertFailure("application/json", "{\"order_id\":123}", "ORDER_ID_REQUIRED");
-        assertFailure("application/json", "{\"order_id\":\"  \"}", "ORDER_ID_REQUIRED");
+    void requiresNonBlankBoundedStringOrderId() {
+        assertFailure("application/json", "{\"amount\":12.50}", "ORDER_ID_INVALID");
+        assertFailure("application/json", "{\"order_id\":123}", "ORDER_ID_INVALID");
+        assertFailure("application/json", "{\"order_id\":\"  \"}", "ORDER_ID_INVALID");
+        assertFailure("application/json", "{\"order_id\":\"" + "x".repeat(129) + "\"}", "ORDER_ID_INVALID");
     }
 
     @Test
@@ -80,6 +90,15 @@ class OrderWorkerExecutorTest {
                 .hasMessage("EXECUTION_SNAPSHOT_REQUIRED");
     }
 
+    @Test
+    void rejectsMissingResolvedInputIdentity() {
+        ResolvedExecutionInput invalid = new ResolvedExecutionInput(
+                "", "a".repeat(64), "application/json",
+                "{\"order_id\":\"ORDER-1\"}".getBytes(StandardCharsets.UTF_8));
+        assertThat(executor.execute(new WorkerExecutionContext(snapshot(), List.of(invalid))))
+                .isEqualTo(WorkerExecutionResult.failed("INPUT_VALIDATION", "ORDER_INPUT_REFERENCE_INVALID"));
+    }
+
     private void assertFailure(String contentType, String json, String code) {
         assertThat(execute(contentType, json)).isEqualTo(
                 WorkerExecutionResult.failed("INPUT_VALIDATION", code));
@@ -94,6 +113,10 @@ class OrderWorkerExecutorTest {
         return new ResolvedExecutionInput(
                 "ingestion-record/00000000-0000-0000-0000-000000000001/raw-payload",
                 "a".repeat(64), contentType, json.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static String sha256(byte[] content) throws Exception {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
     }
 
     private static ExecutionSnapshot snapshot() {
