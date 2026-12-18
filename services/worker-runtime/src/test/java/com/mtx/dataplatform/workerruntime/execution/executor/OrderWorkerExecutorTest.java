@@ -37,7 +37,7 @@ class OrderWorkerExecutorTest {
     @Test
     void rejectsNonObjectJsonAndTrailingTokensAsStructuredFailures() {
         assertFailure("application/json", "[]", "ORDER_INPUT_INVALID");
-        assertFailure("application/json", "{\\"order_id\\":\\"ORDER-1\\"} {\\"extra\\":true}",
+        assertFailure("application/json", "{\"order_id\":\"ORDER-1\"} {\"extra\":true}",
                 "ORDER_INPUT_INVALID_JSON");
     }
 
