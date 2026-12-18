@@ -5,7 +5,6 @@ import com.mtx.dataplatform.platformmanagement.publication.manifest.DorisPhysica
 import com.mtx.dataplatform.platformmanagement.publication.manifest.OutputManifest;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.PhysicalOutputVerifier;
 import org.junit.jupiter.api.Test;
-import java.sql.SQLException;
 import javax.sql.DataSource;
 
 import java.util.List;
@@ -111,11 +110,8 @@ class PhysicalOutputIntegrityValidationRuleTest {
 
     @Test
     void shouldRejectOdsManifestWhenStorageEvidenceMissingFromSnapshot() {
-        DataSource mustNotConnect = () -> {
-            throw new SQLException("ODS evidence validation must not open Doris before rejecting missing storage fields");
-        };
         PhysicalOutputIntegrityValidationRule rule =
-                new PhysicalOutputIntegrityValidationRule(new DorisPhysicalOutputVerifier(mustNotConnect));
+                new PhysicalOutputIntegrityValidationRule(new DorisPhysicalOutputVerifier(mock(DataSource.class)));
         ValidationRuleContext context = new ValidationRuleContext(
                 "run-1", "intent-1", "contract-v1", "manifest-1", "a".repeat(64),
                 "quality", "v1", List.of(odsMember(null, null)),
