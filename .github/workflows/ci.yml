@@ -38,10 +38,8 @@ jobs:
       WORKER_RUNTIME_RUNNER_ENABLED: "true"
       WORKER_RUNTIME_RUNNER_LEASE_DURATION: 30s
       WORKER_RUNTIME_RUNNER_HEARTBEAT_INTERVAL: 5s
-      WORKER_RUNTIME_MOCK_EXECUTOR_ENABLED: "true"
-      WORKER_RUNTIME_MOCK_EXECUTOR_MODE: SUCCEEDED
-      # POC-only: Worker writes structured order rows; Data Service reads the same shared volume.
-      WORKER_RUNTIME_MOCK_EXECUTOR_OUTPUT: '{"rows":[{"order_id":"CI-ORDER-001","amount":12.50},{"order_id":"CI-ORDER-002","amount":19.90}]}'
+      # CI exercises the concrete order executor; the configurable mock stays disabled.
+      WORKER_RUNTIME_MOCK_EXECUTOR_ENABLED: "false"
       DATA_SERVICE_SPRING_PROFILES_ACTIVE: local
       WORKER_OUTBOX_PUBLISHER_ENABLED: "true"
       TASK_CONTROL_OUTBOX_PUBLISHER_ENABLED: "true"
@@ -339,7 +337,7 @@ jobs:
           source_event_id="ci-ingestion-$suffix"
           correlation_id="ci-ingestion-e2e-$suffix"
           occurred_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          payload="$(jq -cn --arg suffix "$suffix" '{orderId:("CI-INGESTION-ORDER-" + $suffix),amount:12.50,currency:"USD"}')"
+          payload="$(jq -cn --arg suffix "$suffix" '{order_id:("CI-INGESTION-ORDER-" + $suffix)}')"
           headers=(
             -H 'Content-Type: application/json'
             -H 'X-Source-Id: cie2e'
@@ -430,6 +428,23 @@ jobs:
             docker compose logs ingestion task-control worker-runtime --no-color || true
             exit 1
           fi
+          # Read the immutable Worker artifact and prove its row came from this request's raw payload.
+          worker_event="$(worker_sql "SELECT event_payload FROM worker_event_outbox WHERE task_id = '$task_id' AND event_type = 'task.execution.succeeded' LIMIT 1")"
+          manifest_ref="$(jq -er '.payload.outputManifestRef' <<< "$worker_event")"
+          case "$manifest_ref" in
+            localmanifest://*) ;;
+            *) echo "Unexpected Worker output manifest reference: $manifest_ref"; exit 1 ;;
+          esac
+          manifest_relative="${manifest_ref#localmanifest://}"
+          manifest_json="$(docker compose exec -T worker-runtime cat "/var/lib/data-platform/worker-output/$manifest_relative")"
+          object_locator="$(jq -er '.members[0].physicalLocator' <<< "$manifest_json")"
+          case "$object_locator" in
+            localobject://*) ;;
+            *) echo "Unexpected Worker output object locator: $object_locator"; exit 1 ;;
+          esac
+          object_relative="${object_locator#localobject://}"
+          output_json="$(docker compose exec -T worker-runtime cat "/var/lib/data-platform/worker-output/$object_relative")"
+          jq -e --arg order_id "CI-INGESTION-ORDER-$suffix"             '.rows | length == 1 and .[0].order_id == $order_id' <<< "$output_json" >/dev/null
           echo "Ingestion E2E passed: HTTP intake -> raw evidence -> Ingestion Outbox -> Kafka -> Task Control Inbox/Task -> Worker Runtime -> accepted result"
           echo "Idempotency passed: repeated source identity returned the same ingestionId/eventId without creating another task."
       - name: Verify Task Control retry recovery after process restart

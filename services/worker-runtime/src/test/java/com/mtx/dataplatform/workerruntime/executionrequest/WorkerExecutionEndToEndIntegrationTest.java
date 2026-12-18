@@ -27,6 +27,8 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -47,7 +49,6 @@ import static org.assertj.core.api.Assertions.assertThat;
         "worker-runtime.runner.lease-duration=10s",
         "worker-runtime.runner.heartbeat-interval=2s",
         "worker-runtime.runner.shutdown-timeout=10s",
-        "worker-runtime.executor.mock.enabled=true",
         "worker-runtime.executor.mock.mode=SUCCEEDED",
         "worker-runtime.outbox.publisher.enabled=true",
         "worker-runtime.outbox.publisher.poll-delay=50",
@@ -64,14 +65,36 @@ class WorkerExecutionEndToEndIntegrationTest {
     @Autowired private JdbcTemplate jdbc;
     @Value("${spring.kafka.bootstrap-servers}") private String bootstrapServers;
 
+    private static final Path OUTPUT_ROOT = createOutputRoot();
+
     @DynamicPropertySource
     static void ingestionEndpoint(DynamicPropertyRegistry registry) {
         registry.add("worker-runtime.input.ingestion.base-url", TestIngestionRawPayloadServer::start);
+        registry.add("worker-runtime.output.root", () -> OUTPUT_ROOT.toString());
     }
 
     @AfterAll
     static void stopIngestionEndpoint() {
         TestIngestionRawPayloadServer.stop();
+        try (var paths = Files.walk(OUTPUT_ROOT)) {
+            paths.sorted(java.util.Comparator.reverseOrder()).forEach(path -> {
+                try {
+                    Files.deleteIfExists(path);
+                } catch (java.io.IOException exception) {
+                    throw new java.io.UncheckedIOException(exception);
+                }
+            });
+        } catch (java.io.IOException exception) {
+            throw new java.io.UncheckedIOException(exception);
+        }
+    }
+
+    private static Path createOutputRoot() {
+        try {
+            return Files.createTempDirectory("worker-runtime-e2e-output-");
+        } catch (java.io.IOException exception) {
+            throw new ExceptionInInitializerError(exception);
+        }
     }
 
     private String taskId;
@@ -124,7 +147,7 @@ class WorkerExecutionEndToEndIntegrationTest {
                 SELECT w.work_status, w.claim_generation, w.result_event_id AS work_result_event_id,
                        r.event_id AS result_event_id, r.outcome,
                        r.claim_generation AS result_generation, r.runner_id,
-                       o.event_id AS outbox_event_id, o.delivery_status,
+                       o.event_id AS outbox_event_id, o.delivery_status, o.event_payload,
                        o.broker_partition, o.broker_offset
                 FROM worker_execution_work_item w
                 JOIN worker_execution_result r
@@ -150,6 +173,22 @@ class WorkerExecutionEndToEndIntegrationTest {
         assertThat(published.path("eventId").asText()).isEqualTo(row.get("result_event_id"));
         assertThat(published.path("payload").path("taskId").asText()).isEqualTo(taskId);
         assertThat(published.path("payload").path("attemptId").asText()).isEqualTo(attemptId);
+
+        String manifestRef = published.path("payload").path("outputManifestRef").asText();
+        assertThat(manifestRef).startsWith("localmanifest://");
+        Path manifestPath = OUTPUT_ROOT.resolve(
+                manifestRef.substring("localmanifest://".length())).normalize();
+        assertThat(manifestPath.startsWith(OUTPUT_ROOT)).isTrue();
+        JsonNode manifest = objectMapper.readTree(Files.readAllBytes(manifestPath));
+        String objectLocator = manifest.path("members").get(0).path("physicalLocator").asText();
+        assertThat(objectLocator).startsWith("localobject://");
+        Path outputPath = OUTPUT_ROOT.resolve(
+                objectLocator.substring("localobject://".length())).normalize();
+        assertThat(outputPath.startsWith(OUTPUT_ROOT)).isTrue();
+        JsonNode output = objectMapper.readTree(Files.readAllBytes(outputPath));
+        assertThat(output.path("rows")).hasSize(1);
+        assertThat(output.path("rows").get(0).path("order_id").asText())
+                .isEqualTo("ORDER-E2E-" + suffix);
 
         var duplicate = new ProducerRecord<String, byte[]>(REQUEST_TOPIC, taskId, raw);
         addHeaders(duplicate.headers(), eventId, correlationId);
