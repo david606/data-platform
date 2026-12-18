@@ -48,7 +48,9 @@ class TaskExecutionResultKafkaConsumerTest {
     void setUp() {
         consumer = new TaskExecutionResultKafkaConsumer(new ObjectMapper(), identityResolver,
                 retryService, inboxService, deadLetterService,
-                "test-consumer", 5, Duration.ofMinutes(2));
+                "test-consumer", 5, Duration.ofMinutes(2),
+                "dp.task.execution-succeeded.v1", "dp.task.execution-failed.v1",
+                "task-control.task-execution-results");
     }
 
     /**
