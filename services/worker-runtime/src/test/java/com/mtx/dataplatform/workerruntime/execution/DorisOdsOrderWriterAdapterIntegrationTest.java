@@ -23,6 +23,10 @@ import org.springframework.test.context.ActiveProfiles;
 import javax.sql.DataSource;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
+import java.sql.SQLException;
+import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -187,6 +191,141 @@ class DorisOdsOrderWriterAdapterIntegrationTest {
                 "SELECT COUNT(*) FROM data_platform_poc.ods_order_poc WHERE order_id = ?",
                 Integer.class, "ORDER-ODS-POC-001");
         assertThat(rowsForOrder).isGreaterThanOrEqualTo(2);
+    }
+
+    @Test
+    @Order(4)
+    void confirmsCommittedDorisInsertWhenClientReceivesAnException() throws Exception {
+        String taskId = "dorisodsambiguous0001";
+        String attemptId = "attempt-ambiguous-1";
+        long fencingToken = 61;
+        long claimGeneration = 1;
+        String output = outputFor("ORDER-ODS-AMBIGUOUS", "ingestion/ambiguous-1", "b".repeat(64));
+        DorisOdsOrderWriter faultingWriter = new DorisOdsOrderWriter(
+                dataSourceWithInsertFailure(doris, true));
+
+        WorkerOutputWriter.OutputArtifact artifact = adapterFor(
+                faultingWriter, taskId, attemptId, fencingToken, claimGeneration)
+                .persistForClaim(taskId, attemptId, fencingToken, claimGeneration, output);
+
+        assertThat(artifact.outputManifestRef()).startsWith("localmanifest://");
+        OdsOrderPocRow physical = odsWriter.read(taskId, attemptId, fencingToken, claimGeneration).row();
+        assertThat(physical.orderId()).isEqualTo("ORDER-ODS-AMBIGUOUS");
+        assertThat(Files.exists(manifestPathFor(taskId, attemptId, fencingToken, claimGeneration))).isTrue();
+    }
+
+    @Test
+    @Order(5)
+    void doesNotWriteManifestWhenDorisInsertFailsBeforePhysicalWrite() {
+        String taskId = "dorisodsfailed0001";
+        String attemptId = "attempt-failed-1";
+        long fencingToken = 62;
+        long claimGeneration = 1;
+        String output = outputFor("ORDER-ODS-FAILED", "ingestion/failed-1", "c".repeat(64));
+        DorisOdsOrderWriter faultingWriter = new DorisOdsOrderWriter(
+                dataSourceWithInsertFailure(doris, false));
+
+        assertThatThrownBy(() -> adapterFor(faultingWriter, taskId, attemptId, fencingToken, claimGeneration)
+                .persistForClaim(taskId, attemptId, fencingToken, claimGeneration, output))
+                .isInstanceOf(RuntimeException.class);
+
+        assertThat(odsWriter.read(taskId, attemptId, fencingToken, claimGeneration).present()).isFalse();
+        assertThat(Files.exists(manifestPathFor(taskId, attemptId, fencingToken, claimGeneration))).isFalse();
+    }
+
+    @Test
+    @Order(6)
+    void rejectsMismatchedExistingDorisRowWithoutWritingManifest() {
+        String taskId = "dorisodsconflict0001";
+        String attemptId = "attempt-conflict-1";
+        long fencingToken = 63;
+        long claimGeneration = 1;
+        OdsOrderPocRow existing = new OdsOrderPocRow(
+                taskId, attemptId, fencingToken, claimGeneration,
+                "ORDER-ODS-EXISTING", "ingestion/existing-1", "v1",
+                "application/json", "d".repeat(64));
+        odsWriter.write(existing);
+
+        String output = outputFor("ORDER-ODS-REQUESTED", "ingestion/requested-1", "e".repeat(64));
+        assertThatThrownBy(() -> adapterFor(odsWriter, taskId, attemptId, fencingToken, claimGeneration)
+                .persistForClaim(taskId, attemptId, fencingToken, claimGeneration, output))
+                .isInstanceOf(LocalWorkerOutputWriter.OutputConflictException.class);
+
+        assertThat(odsWriter.read(taskId, attemptId, fencingToken, claimGeneration).row()).isEqualTo(existing);
+        assertThat(Files.exists(manifestPathFor(taskId, attemptId, fencingToken, claimGeneration))).isFalse();
+    }
+
+    private DorisWorkerOutputWriterAdapter adapterFor(
+            DorisOdsOrderWriter writer, String taskId, String attemptId,
+            long fencingToken, long claimGeneration) throws Exception {
+        Path directory = temporaryDirectory.toRealPath();
+        return new DorisWorkerOutputWriterAdapter(
+                legacyWriter, writer, registrations,
+                new LocalWorkerManifestWriter(directory, mapper), mapper);
+    }
+
+    private Path manifestPathFor(
+            String taskId, String attemptId, long fencingToken, long claimGeneration) {
+        return temporaryDirectory.resolve(taskId).resolve(attemptId)
+                .resolve(Long.toString(fencingToken)).resolve(Long.toString(claimGeneration))
+                .resolve("manifest.json");
+    }
+
+    private static String outputFor(String orderId, String inputRef, String digest) {
+        return """
+                {"output_type":"ODS_ORDER_POC_V1","rows":[{"order_id":"%s",
+                "input_ref":"%s","input_version":"v1",
+                "input_content_type":"application/json","raw_payload_sha256":"%s"}]}
+                """.formatted(orderId, inputRef, digest);
+    }
+
+    /**
+     * 通过 JDBC 代理模拟 INSERT 请求在客户端边界失败：
+     * afterExecution=true 表示 Doris 已执行 INSERT 后客户端才收到异常；
+     * false 表示 INSERT 发出前失败。SELECT 始终直连真实 Doris。
+     */
+    private static DataSource dataSourceWithInsertFailure(DataSource delegate, boolean afterExecution) {
+        return (DataSource) Proxy.newProxyInstance(
+                DataSource.class.getClassLoader(), new Class<?>[]{DataSource.class},
+                (proxy, method, args) -> {
+                    Object result = invoke(delegate, method, args);
+                    if (result instanceof Connection connection) {
+                        return Proxy.newProxyInstance(
+                                Connection.class.getClassLoader(), new Class<?>[]{Connection.class},
+                                (connectionProxy, connectionMethod, connectionArgs) -> {
+                                    Object connectionResult = invoke(connection, connectionMethod, connectionArgs);
+                                    if (connectionResult instanceof PreparedStatement statement) {
+                                        return Proxy.newProxyInstance(
+                                                PreparedStatement.class.getClassLoader(),
+                                                new Class<?>[]{PreparedStatement.class},
+                                                (statementProxy, statementMethod, statementArgs) -> {
+                                                    if ("executeUpdate".equals(statementMethod.getName())
+                                                            && !afterExecution) {
+                                                        throw new SQLException("simulated pre-execution transport failure");
+                                                    }
+                                                    Object statementResult = invoke(
+                                                            statement, statementMethod, statementArgs);
+                                                    if ("executeUpdate".equals(statementMethod.getName())
+                                                            && afterExecution) {
+                                                        throw new SQLException("simulated lost INSERT response");
+                                                    }
+                                                    return statementResult;
+                                                });
+                                    }
+                                    return connectionResult;
+                                });
+                    }
+                    return result;
+                });
+    }
+
+    private static Object invoke(Object target, java.lang.reflect.Method method, Object[] args)
+            throws Throwable {
+        try {
+            return method.invoke(target, args);
+        } catch (InvocationTargetException exception) {
+            throw exception.getCause();
+        }
     }
 
     private static OdsOrderPocRow expectedRow() {
