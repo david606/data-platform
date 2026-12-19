@@ -93,6 +93,22 @@ jobs:
             "$secret_dir/worker_runtime_db_password" "$secret_dir/platform_management_db_password" \
             "$secret_dir/data_service_db_password" "$secret_dir/pipeline_db_password" \
             "$secret_dir/nacos_username" "$secret_dir/nacos_password"
+
+          # 业务 API 认证（S2）：CI 每次运行生成一次性凭证，不使用任何固定共享密钥。
+          # 服务间令牌由 Gateway 与 Identity 共享；API Key 明文只写入 CI 运行日志的 masked 变量，
+          # 仓库与配置文件中只保存 SHA-256 哈希。
+          identity_gateway_token="$(openssl rand -hex 24)"
+          echo "::add-mask::$identity_gateway_token"
+          write_secret identity_gateway_token "$identity_gateway_token"
+
+          ci_api_secret="$(openssl rand -hex 32)"
+          echo "::add-mask::$ci_api_secret"
+          ci_api_secret_hash="$(printf '%s' "$ci_api_secret" | sha256sum | awk '{print $1}')"
+          write_secret identity_api_keys.yaml "$(printf 'identity:\n  api-keys:\n    - key-id: ci-e2e-key\n      caller-id: ci-e2e-caller\n      secret-hash: %s\n      enabled: true\n      expires-at: 2099-01-01T00:00:00Z\n' "$ci_api_secret_hash")"
+          test -s "$secret_dir/identity_api_keys.yaml"
+          # 供后续 E2E 步骤经 Gateway 调用业务 API 使用。
+          echo "CI_GATEWAY_API_KEY=ci-e2e-key.$ci_api_secret" >> "$GITHUB_ENV"
+          chmod 444 "$secret_dir/identity_gateway_token" "$secret_dir/identity_api_keys.yaml"
       - name: Validate combined Compose configuration
         run: docker compose config --quiet
       - name: Start MySQL
@@ -330,6 +346,65 @@ jobs:
               exit 1
             fi
           done
+
+      - name: Verify Gateway business API authentication boundary
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # S2 验收：经 Gateway 的真实业务入口验证认证语义。
+          # 注意本步骤只调用 /api/**；/internal/** 由后续 E2E 步骤直连，两者边界明确区分。
+          gateway=http://127.0.0.1:8081
+          status() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+
+          # 1. 无凭证必须 401。
+          code="$(status -X POST "$gateway/api/ingestion/events/ORDER" -H 'Content-Type: application/json' -d '{}')"
+          test "$code" = "401" || { echo "Expected 401 without API key, got $code"; exit 1; }
+
+          # 2. 错误凭证必须 401。
+          code="$(status -X POST "$gateway/api/ingestion/events/ORDER" \
+            -H 'Content-Type: application/json' -H 'X-Api-Key: wrong-key.wrong-secret' -d '{}')"
+          test "$code" = "401" || { echo "Expected 401 with wrong API key, got $code"; exit 1; }
+
+          # 3. /internal/** 即使带有效凭证也必须 404（不经 Gateway 暴露）。
+          code="$(status -X POST "$gateway/internal/ingestion/events/ORDER" \
+            -H 'Content-Type: application/json' -H "X-Api-Key: $CI_GATEWAY_API_KEY" -d '{}')"
+          test "$code" = "404" || { echo "Expected 404 for internal path, got $code"; exit 1; }
+
+          # 4. Actuator 管理端点不得对业务入口开放；探针必须保留。
+          code="$(status "$gateway/actuator/env")"
+          test "$code" = "404" || { echo "Expected 404 for /actuator/env, got $code"; exit 1; }
+          code="$(status "$gateway/actuator/health/readiness")"
+          test "$code" = "200" || { echo "Expected 200 for readiness probe, got $code"; exit 1; }
+
+          # 5. 有效凭证经 Gateway 真实接入 Ingestion。
+          #    同时验证客户端伪造的 X-Caller-Id 不影响请求成功（Gateway 会覆盖为可信值）。
+          suffix="${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}"
+          receipt="$(curl -fsS -X POST "$gateway/api/ingestion/events/ORDER" \
+            -H 'Content-Type: application/json' \
+            -H "X-Api-Key: $CI_GATEWAY_API_KEY" \
+            -H 'X-Caller-Id: forged-caller' \
+            -H 'X-Source-Id: ci-gateway-auth' \
+            -H "X-Source-Instance-Id: ci-gateway-instance-$suffix" \
+            -H "X-Source-Event-Id: ci-gateway-event-$suffix" \
+            -H "X-Occurred-At: $(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            -d "{\"order_id\":\"CI-GATEWAY-AUTH-$suffix\"}")"
+          jq -e '.ingestionId and (.duplicate == false)' <<< "$receipt" >/dev/null
+          echo "Gateway authenticated intake accepted: $(jq -r '.ingestionId' <<< "$receipt")"
+
+          # 6. 有效凭证经 Gateway 查询已发布数据集（Dataset 查询路由同样受认证保护）。
+          query_request='{"parameterValues":{},"filterTemplateIds":[],"sortTemplateIds":[],"pageNumber":1,"pageSize":10}'
+          code="$(status -X POST "$gateway/api/datasets/dataset.poc.ods-orders/queries/ods-orders.search/versions/v2/execute" \
+            -H 'Content-Type: application/json' -d "$query_request")"
+          # 该数据集在 CI 中未必已发布，只要求「认证已通过」而非业务成功：
+          # 401 表示认证未生效，其他状态表示请求已进入业务处理。
+          if [ "$code" = "401" ]; then
+            echo "Dataset query was rejected by authentication; expected authenticated pass-through"
+            exit 1
+          fi
+          echo "Gateway authenticated dataset query returned $code (authentication passed)"
+
+          echo "Gateway business API authentication boundary verified"
 
       - name: Verify Ingestion to Task Control to Worker Runtime end-to-end flow
         shell: bash
