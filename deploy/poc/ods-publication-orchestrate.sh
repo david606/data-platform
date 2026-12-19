@@ -26,6 +26,12 @@ fi
 "$ROOT/mvnw" -q -pl services/platform-management -DskipTests package
 
 CP="$(cd services/platform-management && "$ROOT/mvnw" -q dependency:build-classpath -Dmdep.outputFile=/dev/stdout -DincludeScope=compile)"
+# Bash 3.2 (macOS /bin/bash) treats "${array[@]}" on an empty array as unset under nounset;
+# build one argv list so dry-run never expands an empty EXECUTE_ARGS.
+CLI_ARGS=("${PASS_ARGS[@]}")
+if [[ ${#EXECUTE_ARGS[@]} -gt 0 ]]; then
+  CLI_ARGS=("${EXECUTE_ARGS[@]}" "${PASS_ARGS[@]}")
+fi
 java -cp "services/platform-management/target/classes:$CP" \
   com.mtx.dataplatform.platformmanagement.publication.poc.OdsPublicationOrchestratorCli \
-  "${EXECUTE_ARGS[@]}" "${PASS_ARGS[@]}"
+  "${CLI_ARGS[@]}"
