@@ -145,8 +145,43 @@ Gateway 以**显式白名单**方式暴露业务 API，未登记路径一律由 
 1. 不使用 `/api/**` 之类的全路径通配转发；事件类型逐条枚举，新增事件族必须显式增加路由。
 2. 每条路由同时限定 HTTP 方法与精确路径形态，方法不匹配同样返回 404。
 3. Actuator 仅保留 `health`、`info`；`env`、`beans`、`configprops` 等不对业务入口开放。
-4. **认证尚未实现（S1 范围外，S2 承担）**。当前 Gateway 不得暴露到公网或不可信业务网络，仅允许受控开发网络使用。
+4. **认证已实现（S2）**：所有 `/api/**` 路由默认要求 API Key，详见 §4.3。
 5. 下游不可用时返回受控 `500 UPSTREAM_UNAVAILABLE`，不回传下游异常文本。
+
+### 4.3 业务 API 认证与调用方身份（已实现，S2）
+
+Gateway 在路由转发之前统一完成认证，业务服务不实现认证逻辑，也不直接暴露给业务方。
+
+```
+业务方 ──X-Api-Key──▶ Gateway ──POST /internal/auth/verify（含 X-Gateway-Token）──▶ Identity
+                          │                                                          │
+                          │◀────────────── callerId ─────────────────────────────────┘
+                          │
+                          └──X-Caller-Id: <可信 callerId>──▶ 下游业务服务
+```
+
+| 项 | 约定 |
+|---|---|
+| 客户端凭证头 | `X-Api-Key: <keyId>.<secret>` |
+| 凭证存储 | Identity 只保存 SHA-256 哈希，不保存明文 |
+| 凭证来源 | 外部配置（环境变量或受保护文件），**不含任何内置默认凭证** |
+| 认证接口 | `POST /internal/auth/verify`，仅接受携带 `X-Gateway-Token` 的调用 |
+| 下游身份头 | `X-Caller-Id`，由 Gateway 在认证后写入 |
+| 不透传下游 | `X-Api-Key`、`X-Gateway-Token`；客户端提交的 `X-Caller-Id` 一律被覆盖 |
+
+错误语义（严格区分）：
+
+| 场景 | HTTP | code |
+|---|---|---|
+| 无凭证 / 凭证无效 / 已禁用 / 已过期 | 401 | `UNAUTHORIZED` |
+| 无权限 | 403 | （保留，当前最小实现未产生此分支） |
+| Identity 不可用或超时 | 503 | `AUTHENTICATION_UNAVAILABLE` |
+| 路由未登记 | 404 | `ROUTE_NOT_FOUND` |
+
+**认证服务故障绝不等于放行**：Identity 超时、连接失败或响应不可解析时，Gateway 返回 503 并拒绝转发。
+
+凭证轮换：为同一 `callerId` 新增一个 `keyId`，旧凭证设为 `enabled: false` 或等待 `expires-at` 到期。
+
 
 | Worker | Resource | REST（按需） | 获取经授权的连接配置/凭证引用 |
 | Worker | Doris | 数据库协议/受控写入组件 | 写入 ODS/DWD 等目标数据层 |

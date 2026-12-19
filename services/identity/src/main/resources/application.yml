@@ -11,6 +11,25 @@ spring:
         password: ${NACOS_PASSWORD:}
 server:
   port: ${SERVER_PORT:8082}
+identity:
+  internal-auth:
+    # Gateway 调用内部认证接口时必须携带的服务间令牌。
+    # 未配置时接口一律拒绝（不会退化为匿名），因此本项是启用认证的硬前提。
+    # 通过环境变量或受保护的配置注入，不得提交真实值到 Git。
+    gateway-token: ${IDENTITY_GATEWAY_TOKEN:}
+  # API Key 凭证表。只保存 SHA-256 哈希，不保存明文。
+  # 明文仅在发放给调用方时存在；轮换时新增一个 keyId，旧凭证禁用或等到过期自然失效。
+  #
+  # 配置形态（YAML）：
+  #   identity.api-keys[0].key-id=...
+  #   identity.api-keys[0].caller-id=...
+  #   identity.api-keys[0].secret-hash=<64 位小写十六进制>
+  #   identity.api-keys[0].enabled=true
+  #   identity.api-keys[0].expires-at=2026-12-31T00:00:00Z
+  #
+  # 这里不提供任何默认凭证：未配置时所有业务请求都会被拒绝，
+  # 避免出现「内置测试密钥」被误当成生产默认值。
+  api-keys: []
 management:
   endpoints:
     web:

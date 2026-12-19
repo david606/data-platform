@@ -89,6 +89,16 @@ spring:
                 - 'RewritePath=/api/datasets/(?<datasetId>[^/]+)/read-contract, /internal/datasets/$\{datasetId}/read-contract'
 server:
   port: ${SERVER_PORT:8081}
+gateway:
+  auth:
+    # Gateway 调用 Identity 内部认证接口的地址。走服务发现解析 identity。
+    # 该路径固定在 /internal/auth/verify，不经由业务路由对外暴露。
+    identity-verify-url: ${GATEWAY_IDENTITY_VERIFY_URL:http://identity:8082/internal/auth/verify}
+    # 服务间令牌，必须与 Identity 的 identity.internal-auth.gateway-token 一致。
+    # 未配置时 Gateway 不会放行任何 /api/** 请求（认证服务视为不可用）。
+    gateway-token: ${IDENTITY_GATEWAY_TOKEN:}
+    # 认证调用超时：Identity 响应缓慢时快速失败为 503，不长时间占用请求线程。
+    request-timeout: ${GATEWAY_AUTH_REQUEST_TIMEOUT:2s}
 management:
   endpoints:
     web:

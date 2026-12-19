@@ -1,5 +1,7 @@
 package com.mtx.dataplatform.gateway;
 
+import com.mtx.dataplatform.contracts.auth.CallerAuthentication;
+import com.mtx.dataplatform.gateway.auth.StubIdentityServer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -52,6 +54,12 @@ class GatewayRoutingIntegrationTest {
 
     private static final Map<String, StubServer> STUBS = new ConcurrentHashMap<>();
 
+    /** 认证替身与测试凭证：仅用于让路由用例通过认证，不是生产默认值。 */
+    private static StubIdentityServer IDENTITY;
+    private static final String TEST_API_KEY = "route-test-key.secret";
+    private static final String TEST_CALLER_ID = "route-test-caller";
+    private static final String TEST_GATEWAY_TOKEN = "route-test-gateway-token";
+
     @LocalServerPort
     private int gatewayPort;
 
@@ -64,6 +72,9 @@ class GatewayRoutingIntegrationTest {
     void stopStubs() {
         STUBS.values().forEach(StubServer::stop);
         STUBS.clear();
+        if (IDENTITY != null) {
+            IDENTITY.stop();
+        }
     }
 
     /**
@@ -86,6 +97,12 @@ class GatewayRoutingIntegrationTest {
                 () -> "http://127.0.0.1:" + STUBS.get("data-service").port());
         registry.add("spring.cloud.discovery.client.simple.instances.platform-management[0].uri",
                 () -> "http://127.0.0.1:" + STUBS.get("platform-management").port());
+
+        // 认证已启用：本类只验证「路由转发是否正确」，因此提供一个恒为通过的 Identity 替身
+        // 与一个有效凭证，让请求能进入路由逻辑。认证本身的用例在 GatewayAuthenticationIntegrationTest。
+        IDENTITY = StubIdentityServer.start(java.util.Map.of(TEST_API_KEY, TEST_CALLER_ID));
+        registry.add("gateway.auth.identity-verify-url", () -> IDENTITY.verifyUrl());
+        registry.add("gateway.auth.gateway-token", () -> TEST_GATEWAY_TOKEN);
     }
 
     // ---------------------------------------------------------------- Ingestion 路由
@@ -115,7 +132,7 @@ class GatewayRoutingIntegrationTest {
 
         String body = "{\"order_id\":\"ORDER-" + eventType + "-1\"}";
         HttpResponse<String> response = client.send(
-                HttpRequest.newBuilder(URI.create(base() + "/api/ingestion/events/" + eventType))
+                authenticated(base() + "/api/ingestion/events/" + eventType)
                         .timeout(Duration.ofSeconds(10))
                         .header("Content-Type", "application/json")
                         .header("X-Source-Id", "src-1")
@@ -148,7 +165,7 @@ class GatewayRoutingIntegrationTest {
         ingestion.reset();
 
         HttpResponse<String> response = client.send(
-                HttpRequest.newBuilder(URI.create(base() + "/api/ingestion/events/UNKNOWN"))
+                authenticated(base() + "/api/ingestion/events/UNKNOWN")
                         .timeout(Duration.ofSeconds(10))
                         .header("Content-Type", "application/json")
                         .POST(HttpRequest.BodyPublishers.ofString("{}"))
@@ -166,7 +183,7 @@ class GatewayRoutingIntegrationTest {
         ingestion.reset();
 
         HttpResponse<String> response = client.send(
-                HttpRequest.newBuilder(URI.create(base() + "/api/ingestion/events/ORDER"))
+                authenticated(base() + "/api/ingestion/events/ORDER")
                         .timeout(Duration.ofSeconds(10))
                         .GET()
                         .build(),
@@ -186,9 +203,9 @@ class GatewayRoutingIntegrationTest {
         String body = "{\"parameterValues\":{},\"filterTemplateIds\":[],\"sortTemplateIds\":[],"
                 + "\"pageNumber\":2,\"pageSize\":25}";
         HttpResponse<String> response = client.send(
-                HttpRequest.newBuilder(URI.create(base()
+                authenticated(base()
                         + "/api/datasets/dataset.poc.ods-orders/queries/ods-orders.search/versions/v2/execute"
-                        + "?trace=true&tenant=acme"))
+                        + "?trace=true&tenant=acme")
                         .timeout(Duration.ofSeconds(10))
                         .header("Content-Type", "application/json")
                         .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
@@ -213,7 +230,7 @@ class GatewayRoutingIntegrationTest {
         platformManagement.reset();
 
         HttpResponse<String> response = client.send(
-                HttpRequest.newBuilder(URI.create(base() + "/api/datasets/dataset.poc.orders/published-version"))
+                authenticated(base() + "/api/datasets/dataset.poc.orders/published-version")
                         .timeout(Duration.ofSeconds(10))
                         .GET()
                         .build(),
@@ -232,7 +249,7 @@ class GatewayRoutingIntegrationTest {
         dataService.reset();
 
         HttpResponse<String> response = client.send(
-                HttpRequest.newBuilder(URI.create(base() + "/api/datasets/dataset.poc.orders/read-resolution"))
+                authenticated(base() + "/api/datasets/dataset.poc.orders/read-resolution")
                         .timeout(Duration.ofSeconds(10))
                         .GET()
                         .build(),
@@ -254,7 +271,7 @@ class GatewayRoutingIntegrationTest {
                 "/internal/write-intents",
                 "/internal/publications/pub-1/publish")) {
             HttpResponse<String> response = client.send(
-                    HttpRequest.newBuilder(URI.create(base() + path))
+                    authenticated(base() + path)
                             .timeout(Duration.ofSeconds(10))
                             .POST(HttpRequest.BodyPublishers.ofString("{}"))
                             .build(),
@@ -275,7 +292,7 @@ class GatewayRoutingIntegrationTest {
         for (String path : List.of("/api", "/api/", "/api/unknown", "/api/datasets", "/api/datasets/",
                 "/api/datasets/x/unknown-op", "/actuator/env", "/actuator/beans", "/actuator/configprops")) {
             HttpResponse<String> response = client.send(
-                    HttpRequest.newBuilder(URI.create(base() + path))
+                    authenticated(base() + path)
                             .timeout(Duration.ofSeconds(10))
                             .GET()
                             .build(),
@@ -295,7 +312,7 @@ class GatewayRoutingIntegrationTest {
         // 存活/就绪端点必须保留：Compose 与 CI 依赖它们。
         for (String path : List.of("/actuator/health", "/actuator/health/readiness", "/actuator/health/liveness")) {
             HttpResponse<String> response = client.send(
-                    HttpRequest.newBuilder(URI.create(base() + path)).timeout(Duration.ofSeconds(10)).GET().build(),
+                    authenticated(base() + path).timeout(Duration.ofSeconds(10)).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertThat(response.statusCode()).as("probe endpoint must stay available: %s", path).isEqualTo(200);
         }
@@ -304,7 +321,7 @@ class GatewayRoutingIntegrationTest {
         for (String path : List.of("/actuator/env", "/actuator/beans", "/actuator/configprops",
                 "/actuator/threaddump", "/actuator/heapdump", "/actuator/loggers")) {
             HttpResponse<String> response = client.send(
-                    HttpRequest.newBuilder(URI.create(base() + path)).timeout(Duration.ofSeconds(10)).GET().build(),
+                    authenticated(base() + path).timeout(Duration.ofSeconds(10)).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertThat(response.statusCode()).as("management endpoint must be closed: %s", path)
                     .isIn(404, 401, 403);
@@ -317,8 +334,8 @@ class GatewayRoutingIntegrationTest {
         STUBS.get("data-service").stop();
 
         HttpResponse<String> response = client.send(
-                HttpRequest.newBuilder(URI.create(base()
-                        + "/api/datasets/dataset.poc.orders/queries/orders.search/versions/v2/execute"))
+                authenticated(base()
+                        + "/api/datasets/dataset.poc.orders/queries/orders.search/versions/v2/execute")
                         .timeout(Duration.ofSeconds(20))
                         .header("Content-Type", "application/json")
                         .POST(HttpRequest.BodyPublishers.ofString("{\"parameterValues\":{}}"))
@@ -337,6 +354,17 @@ class GatewayRoutingIntegrationTest {
 
     private String base() {
         return "http://127.0.0.1:" + gatewayPort;
+    }
+
+    /**
+     * 构造一个携带有效凭证的请求。
+     *
+     * <p>认证已在 S2 启用，所有 /api/** 路由默认要求凭证；本类只验证路由转发，
+     * 因此统一注入测试凭证。认证语义本身由 {@code GatewayAuthenticationIntegrationTest} 覆盖。</p>
+     */
+    private HttpRequest.Builder authenticated(String url) {
+        return HttpRequest.newBuilder(URI.create(url))
+                .header(CallerAuthentication.API_KEY_HEADER, TEST_API_KEY);
     }
 
     private record Recorded(String method, String path, String query, String body, Map<String, List<String>> headers) {

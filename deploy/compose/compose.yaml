@@ -58,6 +58,10 @@ services:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.service
       args: { MODULE_PATH: services/gateway, ARTIFACT_ID: gateway-service }
+    secrets:
+      # 与 Identity 共享同一服务间令牌；文件名映射为 gateway.auth.gateway-token。
+      - source: identity_gateway_token
+        target: gateway/auth/gateway-token
     ports: ["127.0.0.1:8081:8081"]
   identity:
     <<: *app-defaults
@@ -65,6 +69,17 @@ services:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.service
       args: { MODULE_PATH: services/identity, ARTIFACT_ID: identity-service }
+    secrets:
+      # configtree 会把文件名映射为配置键：identity_gateway_token → identity.internal-auth.gateway-token
+      # 注意：configtree 需要 kebab-case 的目录层级，因此使用下面的嵌套目录形式。
+      - source: identity_gateway_token
+        target: identity/internal-auth/gateway-token
+      - source: identity_api_keys
+        target: identity/api-keys.yaml
+    environment:
+      <<: *app-environment
+      # 凭证表以外部文件提供，不写入镜像或代码。
+      SPRING_CONFIG_ADDITIONAL_LOCATION: optional:file:/run/secrets/identity/api-keys.yaml
     ports: ["127.0.0.1:8082:8082"]
   platform-management:
     <<: *app-defaults
@@ -278,3 +293,9 @@ secrets:
     file: ./secrets/data_service_db_password
   pipeline_db_password:
     file: ./secrets/pipeline_db_password
+  # 业务 API 认证：Gateway 与 Identity 共享的服务间令牌，以及 Identity 的 API Key 凭证表。
+  # 仅保存在本机 Secret 目录，不提交到 Git。
+  identity_gateway_token:
+    file: ./secrets/identity_gateway_token
+  identity_api_keys:
+    file: ./secrets/identity_api_keys.yaml
