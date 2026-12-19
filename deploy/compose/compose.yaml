@@ -59,6 +59,12 @@ services:
       dockerfile: deploy/docker/Dockerfile.service
       args: { MODULE_PATH: services/gateway, ARTIFACT_ID: gateway-service }
     secrets:
+      # 注意：YAML 中列表不会被 << 合并覆盖，必须显式重复 app-defaults 的 Nacos 凭证，
+      # 否则 Nacos 注册会因缺少用户名/密码而失败（user not found）。
+      - source: nacos_username
+        target: spring.cloud.nacos.discovery.username
+      - source: nacos_password
+        target: spring.cloud.nacos.discovery.password
       # 与 Identity 共享同一服务间令牌；文件名映射为 gateway.auth.gateway-token。
       - source: identity_gateway_token
         target: gateway/auth/gateway-token
@@ -70,8 +76,12 @@ services:
       dockerfile: deploy/docker/Dockerfile.service
       args: { MODULE_PATH: services/identity, ARTIFACT_ID: identity-service }
     secrets:
+      # 注意：YAML 中列表不会被 << 合并覆盖，必须显式重复 app-defaults 的 Nacos 凭证。
+      - source: nacos_username
+        target: spring.cloud.nacos.discovery.username
+      - source: nacos_password
+        target: spring.cloud.nacos.discovery.password
       # configtree 会把文件名映射为配置键：identity_gateway_token → identity.internal-auth.gateway-token
-      # 注意：configtree 需要 kebab-case 的目录层级，因此使用下面的嵌套目录形式。
       - source: identity_gateway_token
         target: identity/internal-auth/gateway-token
       - source: identity_api_keys
