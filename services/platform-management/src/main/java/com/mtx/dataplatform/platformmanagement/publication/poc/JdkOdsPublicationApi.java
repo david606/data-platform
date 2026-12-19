@@ -2,6 +2,7 @@ package com.mtx.dataplatform.platformmanagement.publication.poc;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.mtx.dataplatform.contracts.AcceptedExecutionResult;
 import com.mtx.dataplatform.contracts.PublishedDatasetSnapshot;
 
@@ -20,7 +21,17 @@ public final class JdkOdsPublicationApi implements OdsPublicationApi {
     private final ObjectMapper objectMapper;
 
     public JdkOdsPublicationApi() {
-        this(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build(), new ObjectMapper());
+        this(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build(), createPublicationObjectMapper());
+    }
+
+    /**
+     * Publication CLI 经 JDK HttpClient 直连内部 API，不经过 Spring Boot Jackson 自动配置；
+     * 契约中的 {@code LocalDateTime} 字段依赖 JSR-310 模块才能解码服务端 ISO-8601 时间字符串。
+     */
+    private static ObjectMapper createPublicationObjectMapper() {
+        ObjectMapper mapper = new ObjectMapper();
+        mapper.registerModule(new JavaTimeModule());
+        return mapper;
     }
 
     JdkOdsPublicationApi(HttpClient httpClient, ObjectMapper objectMapper) {
@@ -139,7 +150,7 @@ public final class JdkOdsPublicationApi implements OdsPublicationApi {
         try {
             return objectMapper.treeToValue(node, type);
         } catch (IOException exception) {
-            throw new ApiCallException(0, false, "Unable to decode response from " + url);
+            throw new ApiCallException(0, false, "Unable to decode response from " + url, exception);
         }
     }
 

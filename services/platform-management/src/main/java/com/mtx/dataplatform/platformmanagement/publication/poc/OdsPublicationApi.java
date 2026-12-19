@@ -100,7 +100,11 @@ public interface OdsPublicationApi {
         private final boolean transientFailure;
 
         public ApiCallException(int statusCode, boolean transientFailure, String message) {
-            super(message);
+            this(statusCode, transientFailure, message, null);
+        }
+
+        public ApiCallException(int statusCode, boolean transientFailure, String message, Throwable cause) {
+            super(message, cause);
             this.statusCode = statusCode;
             this.transientFailure = transientFailure;
         }
