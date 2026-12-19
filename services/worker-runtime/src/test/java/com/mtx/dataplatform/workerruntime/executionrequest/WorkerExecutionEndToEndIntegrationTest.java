@@ -45,19 +45,42 @@ import static org.assertj.core.api.Assertions.assertThat;
         "spring.kafka.listener.concurrency=1",
         "worker-runtime.kafka.consumer.execution-requested-topic=dp.task.execution-requested.it.v1",
         "worker-runtime.kafka.consumer.execution-requested-group=worker-runtime.task-execution-requested-e2e",
-        "worker-runtime.executor.mock.enabled=false",
-        "worker-runtime.runner.enabled=true",
-        "worker-runtime.runner.poll-delay=50ms",
-        "worker-runtime.runner.max-concurrency=1",
-        "worker-runtime.runner.lease-duration=10s",
-        "worker-runtime.runner.heartbeat-interval=2s",
-        "worker-runtime.runner.shutdown-timeout=10s",
         "worker-runtime.outbox.publisher.enabled=true",
         "worker-runtime.outbox.publisher.poll-delay=50",
         "worker-runtime.outbox.publisher.lease-duration=10s",
         "worker-runtime.outbox.publisher.send-timeout=5s"
 })
 class WorkerExecutionEndToEndIntegrationTest {
+
+    /**
+     * <pre>
+     * 显式覆盖 Runner 相关配置，使其不受开发者 Shell 环境变量影响。
+     *
+     * 为什么不能只用 @SpringBootTest(properties=...)：
+     * Spring 属性源优先级中 systemEnvironment 高于 @SpringBootTest 的 properties。
+     * 开发者若为本地 POC 执行 export 过 WORKER_RUNTIME_RUNNER_TARGET_TASK_ID 等变量，
+     * 本测试的 runner.enabled=true 会被环境变量覆盖，Runner 被固定到某个已完成的
+     * Task 而领取不到本测试新建的任务，最终等待结果超时。
+     *
+     * @DynamicPropertySource 注册的属性源优先级高于 systemEnvironment，
+     * 因此这里显式写入本测试需要的 Runner 行为，测试不再依赖外部 Shell 状态。
+     * 生产配置不受影响：本方法只作用于该测试的 ApplicationContext。
+     * </pre>
+     */
+    @DynamicPropertySource
+    static void pinRunnerConfiguration(DynamicPropertyRegistry registry) {
+        registry.add("worker-runtime.executor.mock.enabled", () -> "false");
+        registry.add("worker-runtime.runner.enabled", () -> "true");
+        registry.add("worker-runtime.runner.poll-delay", () -> "50ms");
+        registry.add("worker-runtime.runner.max-concurrency", () -> "1");
+        registry.add("worker-runtime.runner.lease-duration", () -> "10s");
+        registry.add("worker-runtime.runner.heartbeat-interval", () -> "2s");
+        registry.add("worker-runtime.runner.shutdown-timeout", () -> "10s");
+        // 空串表示不限定目标：本测试必须能领取自己刚创建的任务。
+        registry.add("worker-runtime.runner.target-task-id", () -> "");
+        registry.add("worker-runtime.runner.target-attempt-id", () -> "");
+        registry.add("worker-runtime.runner.max-claims", () -> "");
+    }
     private static final String REQUEST_TOPIC = "dp.task.execution-requested.it.v1";
     private static final String RESULT_TOPIC = "dp.task.execution-succeeded.v1";
     private static final String INGRESS_GROUP = "worker-runtime.task-execution-requested-e2e";

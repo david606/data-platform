@@ -174,10 +174,25 @@ class TaskExecutionRequestedProcessRestartIntegrationTest {
                 "--worker-runtime.runner.lease-duration=10s",
                 "--worker-runtime.runner.heartbeat-interval=2s",
                 "--worker-runtime.runner.shutdown-timeout=10s",
+                // 子进程不得继承父 Shell 的 Runner 目标过滤，否则会领取不到本测试的任务。
+                // 显式传入空值，覆盖任何继承来的环境变量。
+                "--worker-runtime.runner.target-task-id=",
+                "--worker-runtime.runner.target-attempt-id=",
+                "--worker-runtime.runner.max-claims=",
                 "--worker-runtime.executor.mock.enabled=true",
                 "--worker-runtime.executor.mock.mode=SUCCEEDED",
                 "--worker-runtime.input.ingestion.base-url=" + TestIngestionRawPayloadServer.start(),
                 "--server.port=0");
+        // 命令行参数优先级高于环境变量，但这里再显式清理一次，
+        // 避免将来某个配置项改从环境变量读取时又被开发者 Shell 影响。
+        Map<String, String> childEnvironment = builder.environment();
+        childEnvironment.remove("WORKER_RUNTIME_RUNNER_ENABLED");
+        childEnvironment.remove("WORKER_RUNTIME_RUNNER_TARGET_TASK_ID");
+        childEnvironment.remove("WORKER_RUNTIME_RUNNER_TARGET_ATTEMPT_ID");
+        childEnvironment.remove("WORKER_RUNTIME_RUNNER_MAX_CLAIMS");
+        childEnvironment.remove("WORKER_RUNTIME_MOCK_EXECUTOR_ENABLED");
+        childEnvironment.remove("WORKER_RUNTIME_MOCK_EXECUTOR_MODE");
+        childEnvironment.remove("WORKER_RUNTIME_MOCK_EXECUTOR_OUTPUT");
         builder.redirectErrorStream(true);
         builder.redirectOutput(logFile.toFile());
         builder.environment().put("NACOS_DISCOVERY_ENABLED", "false");
