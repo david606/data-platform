@@ -37,7 +37,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /**
  * 真实 MySQL 登记、真实 Doris 写入和真实本地 Manifest 的适配器验证。
  * 未设置 DORIS_IT_ENABLED=true 时整个类跳过，不创建 Doris 连接。
- * 只使用固定身份 dorisadpconfirm0001。不删除、不覆盖已有不同内容。
+ *
+ * <p>使用 v2 专用固定身份（{@code dorisadpconfirmv20001}），而不是 Worker Output v1 时代的
+ * {@code dorisadpconfirm0001}：后者在 Doris 中仍是 v1 不透明内容，而本测试内容常量已升级为
+ * v2 JSON rows，复用旧身份会在 {@code @BeforeAll} 因“存量内容不同”直接中止。
+ * 独立身份既保留“不覆盖已有不同内容”的保护，也让 Platform Management / Data Service 的
+ * 真实 Doris v2 验证可以引用同一份稳定物理记录。</p>
  */
 @EnabledIfEnvironmentVariable(named = "DORIS_IT_ENABLED", matches = "true")
 @ActiveProfiles("test")
@@ -57,14 +62,14 @@ class DorisWorkerOutputWriterAdapterIntegrationTest {
     private static final Logger log = LoggerFactory.getLogger(DorisWorkerOutputWriterAdapterIntegrationTest.class);
     private static final String POC_JDBC_URL = "jdbc:mysql://192.168.0.198:9030/data_platform_poc";
     private static final String MYSQL_DATABASE = "worker_runtime_test_db";
-    private static final String TASK_ID = "dorisadpconfirm0001";
-    private static final String ATTEMPT_ID = "attempt-adp-1";
+    private static final String TASK_ID = "dorisadpconfirmv20001";
+    private static final String ATTEMPT_ID = "attempt-adp-confirm-v2";
     private static final long FENCING_TOKEN = 41;
     private static final long CLAIM_GENERATION = 1;
     private static final String CONTENT = "{\"rows\":[{\"order_id\":\"adapter-confirm-v1\"}]}";
     private static final String REJECTED_CONTENT = "{\"rows\":[{\"order_id\":\"adapter-confirm-rejected\"}]}";
     private static final String LOCATOR =
-            "doris://data_platform_poc/poc_events/dorisadpconfirm0001/attempt-adp-1/41/1";
+            "doris://data_platform_poc/poc_events/" + TASK_ID + "/" + ATTEMPT_ID + "/41/1";
 
     static {
         if ("true".equals(System.getenv("DORIS_IT_ENABLED"))) {
@@ -149,7 +154,7 @@ class DorisWorkerOutputWriterAdapterIntegrationTest {
         String contentDigest = LocalWorkerOutputWriter.sha256Hex(CONTENT.getBytes(StandardCharsets.UTF_8));
 
         assertThat(firstArtifact.outputManifestRef()).isEqualTo(
-                "localmanifest://dorisadpconfirm0001/attempt-adp-1/41/1/manifest.json");
+                "localmanifest://" + TASK_ID + "/" + ATTEMPT_ID + "/41/1/manifest.json");
         assertThat(firstArtifact.resultDigest()).isEqualTo(LocalWorkerOutputWriter.workerResultDigest(
                 TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION, contentDigest));
         assertThat(firstArtifact.manifestDigest()).isEqualTo(
