@@ -28,10 +28,13 @@ public final class OdsOrderPocReadModel {
     public static final String LOGICAL_OBJECT_ID = OdsOrderPocRow.LOGICAL_OBJECT_ID;
     public static final String QUERY_ID = "ods-orders.search";
     public static final String QUERY_VERSION = "v1";
+    /** 与 v1 并存的不可变查询版本；不得覆盖或改写已发布的 v1。 */
+    public static final String QUERY_VERSION_V2 = "v2";
     public static final String PHYSICAL_OBJECT_NAME = OdsOrderPocRow.TABLE;
     public static final String STORAGE_PROFILE_ID = OdsOrderPocRow.STORAGE_PROFILE_ID;
 
     private static final String ORDER_ID_FIELD = "field.order-id";
+    private static final int QUERY_TIMEOUT_MILLIS_V2 = 10_000;
 
     private OdsOrderPocReadModel() {
     }
@@ -88,6 +91,28 @@ public final class OdsOrderPocReadModel {
                 List.of(),
                 new QueryDefinition.PagePolicy(10, 100),
                 new QueryDefinition.ExecutionLimits(100, 3000, 0, 0)
+        );
+    }
+
+    /**
+     * ODS Order POC Query 的不可变 v2 定义。
+     *
+     * <p>查询语义、字段、过滤、排序、分页和契约绑定与 {@link #queryDefinition()} 相同，
+     * 仅版本为 v2、{@code timeoutMillis} 为 10000。</p>
+     */
+    public static QueryDefinition queryDefinitionV2() {
+        DatasetReadContractIdentity identity = datasetReadContract().identity();
+        return new QueryDefinition(
+                QUERY_ID,
+                QUERY_VERSION_V2,
+                identity,
+                LOGICAL_OBJECT_ID,
+                List.of(ORDER_ID_FIELD),
+                List.of(),
+                List.of(),
+                List.of(),
+                new QueryDefinition.PagePolicy(10, 100),
+                new QueryDefinition.ExecutionLimits(100, QUERY_TIMEOUT_MILLIS_V2, 0, 0)
         );
     }
 }

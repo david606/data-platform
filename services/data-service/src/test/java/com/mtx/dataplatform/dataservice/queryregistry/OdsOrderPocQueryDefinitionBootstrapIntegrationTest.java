@@ -1,5 +1,7 @@
 package com.mtx.dataplatform.dataservice.queryregistry;
 
+import com.mtx.dataplatform.contracts.QueryDefinition;
+import com.mtx.dataplatform.contracts.QueryDefinitionDigestCalculator;
 import com.mtx.dataplatform.contracts.poc.OdsOrderPocReadModel;
 import com.mtx.dataplatform.contracts.poc.PocReadModel;
 import org.junit.jupiter.api.AfterAll;
@@ -44,6 +46,22 @@ class OdsOrderPocQueryDefinitionBootstrapIntegrationTest {
         assertThat(statusOf(PocReadModel.QUERY_ID)).isEqualTo("PUBLISHED");
         assertThat(datasetIdOf(OdsOrderPocReadModel.QUERY_ID)).isEqualTo(OdsOrderPocReadModel.DATASET_ID);
         assertThat(datasetIdOf(PocReadModel.QUERY_ID)).isEqualTo(PocReadModel.DATASET_ID);
+        assertPublishedVersion(
+                OdsOrderPocReadModel.DATASET_ID,
+                OdsOrderPocReadModel.queryDefinition(),
+                3000);
+        assertPublishedVersion(
+                OdsOrderPocReadModel.DATASET_ID,
+                OdsOrderPocReadModel.queryDefinitionV2(),
+                10_000);
+        assertPublishedVersion(
+                PocReadModel.DATASET_ID,
+                PocReadModel.queryDefinition(),
+                3000);
+        assertPublishedVersion(
+                PocReadModel.DATASET_ID,
+                PocReadModel.queryDefinitionV2(),
+                10_000);
     }
 
     @Test
@@ -63,6 +81,70 @@ class OdsOrderPocQueryDefinitionBootstrapIntegrationTest {
         )).get()
                 .extracting(QueryDefinitionRegistryRepository.StoredQueryDefinition::status)
                 .isEqualTo(QueryDefinitionRegistryRepository.LifecycleStatus.PUBLISHED);
+    }
+
+    @Test
+    @Order(2)
+    void shouldKeepV1AndV2AsIndependentImmutableVersions() {
+        var odsV1 = registry.findExact(
+                OdsOrderPocReadModel.DATASET_ID,
+                OdsOrderPocReadModel.QUERY_ID,
+                OdsOrderPocReadModel.QUERY_VERSION).orElseThrow();
+        var odsV2 = registry.findExact(
+                OdsOrderPocReadModel.DATASET_ID,
+                OdsOrderPocReadModel.QUERY_ID,
+                OdsOrderPocReadModel.QUERY_VERSION_V2).orElseThrow();
+        var ordersV1 = registry.findExact(
+                PocReadModel.DATASET_ID,
+                PocReadModel.QUERY_ID,
+                PocReadModel.QUERY_VERSION).orElseThrow();
+        var ordersV2 = registry.findExact(
+                PocReadModel.DATASET_ID,
+                PocReadModel.QUERY_ID,
+                PocReadModel.QUERY_VERSION_V2).orElseThrow();
+
+        assertThat(odsV1.queryDigest()).isNotEqualTo(odsV2.queryDigest());
+        assertThat(ordersV1.queryDigest()).isNotEqualTo(ordersV2.queryDigest());
+        assertThat(odsV1.canonicalContent()).contains("\"timeoutMillis\":3000");
+        assertThat(odsV2.canonicalContent()).contains("\"timeoutMillis\":10000");
+        assertThat(ordersV1.canonicalContent()).contains("\"timeoutMillis\":3000");
+        assertThat(ordersV2.canonicalContent()).contains("\"timeoutMillis\":10000");
+    }
+
+    @Test
+    @Order(2)
+    void shouldBeIdempotentOnRepeatedV2Registration() {
+        assertIdempotentPublished(OdsOrderPocReadModel.queryDefinitionV2());
+        assertIdempotentPublished(PocReadModel.queryDefinitionV2());
+    }
+
+    @Test
+    @Order(2)
+    void shouldRejectDifferentContentForExistingV2WithoutChangingStoredBody() {
+        QueryDefinition original = OdsOrderPocReadModel.queryDefinitionV2();
+        QueryDefinition changed = new QueryDefinition(
+                original.queryId(),
+                original.queryVersion(),
+                original.contractIdentity(),
+                original.logicalObjectId(),
+                original.outputFieldIds(),
+                original.parameters(),
+                original.filterTemplates(),
+                original.sortTemplates(),
+                original.pagePolicy(),
+                new QueryDefinition.ExecutionLimits(100, 3000, 0, 0)
+        );
+
+        assertThatThrownBy(() -> registry.register(changed))
+                .isInstanceOf(QueryDefinitionRegistryRepository.QueryDefinitionVersionConflictException.class);
+
+        var stored = registry.findExact(
+                original.contractIdentity().datasetId(),
+                original.queryId(),
+                original.queryVersion()).orElseThrow();
+        assertThat(stored.queryDigest()).isEqualTo(
+                new QueryDefinitionDigestCalculator().calculate(original));
+        assertThat(stored.canonicalContent()).contains("\"timeoutMillis\":10000");
     }
 
     @Test
@@ -89,6 +171,30 @@ class OdsOrderPocQueryDefinitionBootstrapIntegrationTest {
                 QueryDefinitionRegistryRepository.LifecycleStatus.PUBLISHED,
                 deprecated.stateRevision()))
                 .isInstanceOf(QueryDefinitionRegistryRepository.InvalidLifecycleTransitionException.class);
+    }
+
+    private void assertPublishedVersion(String datasetId, QueryDefinition definition, int timeoutMillis) {
+        var stored = registry.findExact(datasetId, definition.queryId(), definition.queryVersion()).orElseThrow();
+        QueryDefinitionDigestCalculator calculator = new QueryDefinitionDigestCalculator();
+        assertThat(stored.status()).isEqualTo(QueryDefinitionRegistryRepository.LifecycleStatus.PUBLISHED);
+        assertThat(stored.queryDigest()).isEqualTo(calculator.calculate(definition));
+        assertThat(stored.canonicalContent()).isEqualTo(calculator.canonicalContent(definition));
+        assertThat(stored.canonicalContent()).contains("\"timeoutMillis\":" + timeoutMillis);
+        assertThat(definition.executionLimits().timeoutMillis()).isEqualTo(timeoutMillis);
+    }
+
+    private void assertIdempotentPublished(QueryDefinition definition) {
+        var first = registry.register(definition);
+        var second = registry.register(definition);
+        assertThat(first.created()).isFalse();
+        assertThat(second.created()).isFalse();
+        assertThat(registry.findExact(
+                definition.contractIdentity().datasetId(),
+                definition.queryId(),
+                definition.queryVersion()
+        )).get()
+                .extracting(QueryDefinitionRegistryRepository.StoredQueryDefinition::status)
+                .isEqualTo(QueryDefinitionRegistryRepository.LifecycleStatus.PUBLISHED);
     }
 
     private String statusOf(String queryId) {
@@ -126,13 +232,25 @@ class OdsOrderPocQueryDefinitionBootstrapIntegrationTest {
         if (staticJdbcTemplate == null) {
             return;
         }
-        staticJdbcTemplate.update("""
-                DELETE FROM query_definition_version
-                WHERE dataset_id = ? AND query_id = ? AND query_version = ?
-                """,
+        deleteQueryVersions(
                 OdsOrderPocReadModel.DATASET_ID,
                 OdsOrderPocReadModel.QUERY_ID,
-                OdsOrderPocReadModel.QUERY_VERSION);
+                OdsOrderPocReadModel.QUERY_VERSION,
+                OdsOrderPocReadModel.QUERY_VERSION_V2);
+        deleteQueryVersions(
+                PocReadModel.DATASET_ID,
+                PocReadModel.QUERY_ID,
+                PocReadModel.QUERY_VERSION_V2);
+    }
+
+    private static void deleteQueryVersions(String datasetId, String queryId, String... queryVersions) {
+        for (String queryVersion : queryVersions) {
+            staticJdbcTemplate.update("""
+                    DELETE FROM query_definition_version
+                    WHERE dataset_id = ? AND query_id = ? AND query_version = ?
+                    """,
+                    datasetId, queryId, queryVersion);
+        }
         staticJdbcTemplate.update("""
                 DELETE FROM query_definition
                 WHERE dataset_id = ? AND query_id = ?
@@ -141,10 +259,7 @@ class OdsOrderPocQueryDefinitionBootstrapIntegrationTest {
                       WHERE dataset_id = ? AND query_id = ?
                   )
                 """,
-                OdsOrderPocReadModel.DATASET_ID,
-                OdsOrderPocReadModel.QUERY_ID,
-                OdsOrderPocReadModel.DATASET_ID,
-                OdsOrderPocReadModel.QUERY_ID);
+                datasetId, queryId, datasetId, queryId);
     }
 
     /**
