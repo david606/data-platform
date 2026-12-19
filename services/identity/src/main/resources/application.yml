@@ -1,6 +1,15 @@
 spring:
   application:
     name: identity
+  datasource:
+    url: ${IDENTITY_DB_URL:jdbc:mysql://127.0.0.1:3306/identity_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8}
+    username: ${IDENTITY_DB_USERNAME:identity_app}
+    password: ${IDENTITY_DB_PASSWORD:}
+    hikari:
+      connection-timeout: 5000
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
   cloud:
     nacos:
       discovery:

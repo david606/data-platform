@@ -65,6 +65,22 @@ services:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.service
       args: { MODULE_PATH: services/identity, ARTIFACT_ID: identity-service }
+    depends_on:
+      nacos:
+        condition: service_healthy
+      mysql:
+        condition: service_healthy
+    environment:
+      <<: *app-environment
+      IDENTITY_DB_URL: "jdbc:mysql://mysql:3306/identity_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8"
+      IDENTITY_DB_USERNAME: identity_app
+    secrets:
+      - source: nacos_username
+        target: spring.cloud.nacos.discovery.username
+      - source: nacos_password
+        target: spring.cloud.nacos.discovery.password
+      - source: identity_db_password
+        target: spring.datasource.password
     ports: ["127.0.0.1:8082:8082"]
   platform-management:
     <<: *app-defaults
@@ -278,3 +294,5 @@ secrets:
     file: ./secrets/data_service_db_password
   pipeline_db_password:
     file: ./secrets/pipeline_db_password
+  identity_db_password:
+    file: ./secrets/identity_db_password
