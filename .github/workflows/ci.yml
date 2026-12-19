@@ -156,6 +156,18 @@ jobs:
           docker compose ps mysql || true
           docker compose logs mysql --no-color || true
           exit 1
+      - name: Verify idempotent Identity database provisioning
+        run: |
+          set -euo pipefail
+          # Simulate an existing-volume upgrade: the database and account already exist from first-time init.
+          docker compose exec -T mysql bash /opt/data-platform/mysql-upgrade/04-provision-identity.sh
+          docker compose exec -T mysql bash /opt/data-platform/mysql-upgrade/04-provision-identity.sh
+          docker compose exec -T mysql bash -c '
+            set -euo pipefail
+            mysql --protocol=socket -uidentity_app --password="$IDENTITY_DB_PASSWORD" -D identity_db -e "SELECT 1" >/dev/null
+            mysql --protocol=socket -uroot --password="$MYSQL_ROOT_PASSWORD" --batch --skip-column-names \
+              -e "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '''identity_db'''" | grep -qx "1"
+          '
       - name: Provision isolated Ingestion test database
         run: |
           docker compose exec -T mysql bash /opt/data-platform/mysql-upgrade/03-provision-ingestion-test-db.sh

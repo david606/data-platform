@@ -19,6 +19,10 @@ write_secret task_control_db_password "$(openssl rand -hex 24)"
 write_secret worker_runtime_db_password "$(openssl rand -hex 24)"
 write_secret platform_management_db_password "$(openssl rand -hex 24)"
 write_secret data_service_db_password "$(openssl rand -hex 24)"
+# Identity 是后续新增的独立账号；保留已存在的值，避免此脚本单独旋转该账号密码。
+if [[ ! -s "$secret_dir/identity_db_password" ]]; then
+  write_secret identity_db_password "$(openssl rand -hex 24)"
+fi
 write_secret nacos_username "local_nacos"
 write_secret nacos_password "$(openssl rand -hex 24)"
 # Nacos 2.5.1 官方 Docker 启动脚本要求通过环境变量提供 JWT 与节点身份密钥。
@@ -36,6 +40,7 @@ for name in \
   worker_runtime_db_password \
   platform_management_db_password \
   data_service_db_password \
+  identity_db_password \
   nacos_username \
   nacos_password \
   nacos-server.env; do
