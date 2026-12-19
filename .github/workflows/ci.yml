@@ -165,8 +165,7 @@ jobs:
           docker compose exec -T mysql bash -c '
             set -euo pipefail
             mysql --protocol=socket -uidentity_app --password="$IDENTITY_DB_PASSWORD" -D identity_db -e "SELECT 1" >/dev/null
-            mysql --protocol=socket -uroot --password="$MYSQL_ROOT_PASSWORD" --batch --skip-column-names \
-              -e "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '''identity_db'''" | grep -qx "1"
+            # Successful connection to identity_db proves both schema existence and application grants.
           '
       - name: Provision isolated Ingestion test database
         run: |
