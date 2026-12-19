@@ -94,11 +94,7 @@ public final class OdsPublicationOrchestrator {
                 OdsPublicationOrchestrationIds.ODS_DATASET_ID,
                 published.datasetVersionId()
         );
-        if (!published.publicationId().equals(odsPointer.publicationId())
-                || !published.datasetVersionId().equals(odsPointer.datasetVersionId())) {
-            throw deterministic(OdsPublicationOrchestrationStep.VERIFY_ODS_PUBLISHED_POINTER,
-                    "Published pointer does not match publish response");
-        }
+        verifyOdsPublishedPointerMatches(published, odsPointer);
 
         PublishedDatasetSnapshot workerAfter = recordPointer(
                 request,
@@ -331,6 +327,28 @@ public final class OdsPublicationOrchestrator {
                             + " status=" + step.status()
                             + " id=" + step.relatedId()
                             + " detail=" + step.detail()));
+        }
+    }
+
+    private static void verifyOdsPublishedPointerMatches(
+            OdsPublicationApi.PublishResponse published,
+            PublishedDatasetSnapshot pointer
+    ) {
+        if (!OdsPublicationOrchestrationIds.ODS_DATASET_ID.equals(pointer.datasetId())) {
+            throw deterministic(OdsPublicationOrchestrationStep.VERIFY_ODS_PUBLISHED_POINTER,
+                    "Published pointer datasetId must be " + OdsPublicationOrchestrationIds.ODS_DATASET_ID);
+        }
+        if (!published.publicationId().equals(pointer.publicationId())) {
+            throw deterministic(OdsPublicationOrchestrationStep.VERIFY_ODS_PUBLISHED_POINTER,
+                    "Published pointer publicationId does not match publish response");
+        }
+        if (!published.datasetVersionId().equals(pointer.datasetVersionId())) {
+            throw deterministic(OdsPublicationOrchestrationStep.VERIFY_ODS_PUBLISHED_POINTER,
+                    "Published pointer datasetVersionId does not match publish response");
+        }
+        if (published.pointerRevision() != pointer.pointerRevision()) {
+            throw deterministic(OdsPublicationOrchestrationStep.VERIFY_ODS_PUBLISHED_POINTER,
+                    "Published pointer revision does not match publish response");
         }
     }
 

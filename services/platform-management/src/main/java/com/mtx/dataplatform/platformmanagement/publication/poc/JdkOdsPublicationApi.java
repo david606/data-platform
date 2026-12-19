@@ -160,12 +160,10 @@ public final class JdkOdsPublicationApi implements OdsPublicationApi {
             if (response.statusCode() >= 200 && response.statusCode() < 300) {
                 return objectMapper.readTree(response.body());
             }
-            boolean transientFailure = response.statusCode() == 503 || response.statusCode() == 502
-                    || response.statusCode() == 504 || response.statusCode() == 429;
             throw new ApiCallException(
                     response.statusCode(),
-                    transientFailure,
-                    method + " " + url + " failed with HTTP " + response.statusCode() + ": " + response.body()
+                    isTransientHttpStatus(response.statusCode()),
+                    method + " " + url + " failed with HTTP " + response.statusCode()
             );
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
@@ -185,5 +183,13 @@ public final class JdkOdsPublicationApi implements OdsPublicationApi {
 
     private static String encode(String value) {
         return URLEncoder.encode(value, StandardCharsets.UTF_8);
+    }
+
+    static boolean isTransientHttpStatus(int statusCode) {
+        return statusCode == 429
+                || statusCode == 500
+                || statusCode == 502
+                || statusCode == 503
+                || statusCode == 504;
     }
 }

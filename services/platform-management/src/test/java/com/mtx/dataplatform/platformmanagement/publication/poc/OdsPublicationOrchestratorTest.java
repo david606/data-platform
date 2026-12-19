@@ -91,6 +91,42 @@ class OdsPublicationOrchestratorTest {
     }
 
     @Test
+    void shouldFailDeterministicallyWhenOdsPointerDatasetIdDoesNotMatch() {
+        api.odsPointer = snapshot(
+                "dataset.poc.orders",
+                "ods-version-1",
+                3L,
+                "publication-1"
+        );
+
+        assertThatThrownBy(() -> orchestrator.run(executeRequest))
+                .isInstanceOf(OdsPublicationOrchestrationException.class)
+                .satisfies(exception -> {
+                    var failure = (OdsPublicationOrchestrationException) exception;
+                    assertThat(failure.step()).isEqualTo(OdsPublicationOrchestrationStep.VERIFY_ODS_PUBLISHED_POINTER);
+                    assertThat(failure.failureType()).isEqualTo(OdsPublicationFailureType.DETERMINISTIC);
+                });
+    }
+
+    @Test
+    void shouldFailDeterministicallyWhenOdsPointerRevisionDoesNotMatch() {
+        api.odsPointer = snapshot(
+                OdsPublicationOrchestrationIds.ODS_DATASET_ID,
+                "ods-version-1",
+                99L,
+                "publication-1"
+        );
+
+        assertThatThrownBy(() -> orchestrator.run(executeRequest))
+                .isInstanceOf(OdsPublicationOrchestrationException.class)
+                .satisfies(exception -> {
+                    var failure = (OdsPublicationOrchestrationException) exception;
+                    assertThat(failure.step()).isEqualTo(OdsPublicationOrchestrationStep.VERIFY_ODS_PUBLISHED_POINTER);
+                    assertThat(failure.failureType()).isEqualTo(OdsPublicationFailureType.DETERMINISTIC);
+                });
+    }
+
+    @Test
     void shouldUseStableIdempotencyKeyByDefault() {
         assertThat(OdsPublicationOrchestrationRequest.defaultIdempotencyKey("task-1", "attempt-2"))
                 .isEqualTo("ods-poc-publication-task-1-attempt-2");

@@ -24,43 +24,35 @@ public final class OdsPublicationOrchestratorCli {
                 positional.add(arg);
             }
         }
-        if (positional.size() < 10) {
+        OdsPublicationCliPositionalArgs cliArgs;
+        try {
+            cliArgs = OdsPublicationCliPositionalArgs.parse(positional);
+        } catch (OdsPublicationCliPositionalArgs.CliArgumentException | NumberFormatException exception) {
             printUsage();
             System.exit(2);
+            return;
         }
         String taskControlBaseUrl = env("TASK_CONTROL_BASE_URL", "http://127.0.0.1:8087");
         String platformManagementBaseUrl = env("PLATFORM_MANAGEMENT_BASE_URL", "http://127.0.0.1:8083");
-        String taskId = positional.get(0);
-        String attemptId = positional.get(1);
-        long fencingToken = Long.parseLong(positional.get(2));
-        String acceptedEventId = positional.get(3);
-        String manifestContentDigest = positional.get(4);
-        String inputManifestRef = positional.get(5);
-        String inputManifestDigest = positional.get(6);
-        String pipelineId = positional.get(7);
-        String idempotencyKey = positional.size() > 8
-                ? positional.get(8)
-                : OdsPublicationOrchestrationRequest.defaultIdempotencyKey(taskId, attemptId);
-        String correlationId = positional.size() > 9 ? positional.get(9) : "ods-poc-" + taskId;
         String actorId = env("ODS_PUBLICATION_ACTOR_ID", "ods-poc-orchestrator");
         String callerScope = env("ODS_PUBLICATION_CALLER_SCOPE", "ods-poc-orchestrator");
 
         OdsPublicationOrchestrationRequest request = new OdsPublicationOrchestrationRequest(
                 taskControlBaseUrl,
                 platformManagementBaseUrl,
-                taskId,
-                attemptId,
-                fencingToken,
-                acceptedEventId,
+                cliArgs.taskId(),
+                cliArgs.attemptId(),
+                cliArgs.fencingToken(),
+                cliArgs.acceptedEventId(),
                 callerScope,
-                idempotencyKey,
-                pipelineId,
+                cliArgs.idempotencyKey(),
+                cliArgs.pipelineId(),
                 "v1",
-                inputManifestRef,
-                inputManifestDigest,
+                cliArgs.inputManifestRef(),
+                cliArgs.inputManifestDigest(),
                 actorId,
-                correlationId,
-                manifestContentDigest,
+                cliArgs.correlationId(),
+                cliArgs.manifestContentDigest(),
                 execute
         );
         OdsPublicationOrchestrator orchestrator = new OdsPublicationOrchestrator(
