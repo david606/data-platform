@@ -37,6 +37,9 @@ import java.util.UUID;
 @Service
 public class WriteIntentService {
 
+    /** 与 dataset_write_intent.idempotency_key 及审计列 command_id 的 VARCHAR(128) 上限对齐。 */
+    static final int MAX_IDEMPOTENCY_KEY_LENGTH = 128;
+
     private final JdbcTemplate jdbcTemplate;
     private final TransactionTemplate transactionTemplate;
     private final PublishedPointerRepository pointerRepository;
@@ -384,6 +387,7 @@ public class WriteIntentService {
      * <pre>
      * 校验创建命令的必填字段和格式。
      * 用途：校验创建命令的必填身份、版本字段和摘要格式，在访问数据库前拒绝无效请求。
+     * 幂等键必须非空且不超过 128 个字符；超长请求在进入查询和写事务前失败，不截断、不改写。
      * 数据库长度约束仍是最终边界；这里先给出稳定、可读的输入错误。
      * </pre>
      */
@@ -395,6 +399,10 @@ public class WriteIntentService {
         requireText(command.eventId(), "eventId");
         requireText(command.callerScope(), "callerScope");
         requireText(command.idempotencyKey(), "idempotencyKey");
+        if (command.idempotencyKey().length() > MAX_IDEMPOTENCY_KEY_LENGTH) {
+            throw new IllegalArgumentException(
+                    "idempotencyKey must be at most " + MAX_IDEMPOTENCY_KEY_LENGTH + " characters");
+        }
         requireText(command.pipelineId(), "pipelineId");
         requireText(command.pipelineVersion(), "pipelineVersion");
         requireText(command.inputManifestRef(), "inputManifestRef");

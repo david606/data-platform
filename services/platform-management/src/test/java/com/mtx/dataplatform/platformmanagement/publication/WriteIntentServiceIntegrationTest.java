@@ -16,9 +16,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
 
 import java.time.LocalDateTime;
 import java.util.Optional;
@@ -32,6 +35,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * <pre>
@@ -44,6 +50,7 @@ import static org.mockito.Mockito.when;
  */
 @ActiveProfiles("test")
 @SpringBootTest(properties = "spring.cloud.nacos.discovery.enabled=false")
+@AutoConfigureMockMvc
 class WriteIntentServiceIntegrationTest {
 
     private static final String RESULT_DIGEST =
@@ -62,6 +69,9 @@ class WriteIntentServiceIntegrationTest {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private MockMvc mockMvc;
 
     @MockitoBean
     private TaskControlAcceptedExecutionResultClient taskControlClient;
@@ -367,6 +377,220 @@ class WriteIntentServiceIntegrationTest {
         assertThat(correlationId).isEqualTo(taskId).hasSize(128);
     }
 
+    /**
+     * <pre>
+     * 核验 V14 后 command_id 列定义、索引，以及短值和 NULL 仍可按原样保存。
+     * 用途：确认审计列已放宽到 128，且没有把 command_id 改成唯一幂等键。
+     * </pre>
+     */
+    @Test
+    void widensCommandIdTo128AndKeepsShortAndNullAuditValues() {
+        IdentityColumn commandId = jdbcTemplate.queryForObject("""
+                SELECT COLUMN_NAME, CHARACTER_MAXIMUM_LENGTH, IS_NULLABLE,
+                       CHARACTER_SET_NAME, COLLATION_NAME
+                FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE()
+                  AND TABLE_NAME = 'dataset_publication_state_transition'
+                  AND COLUMN_NAME = 'command_id'
+                """, (rs, rowNum) -> new IdentityColumn(
+                rs.getString("COLUMN_NAME"),
+                rs.getInt("CHARACTER_MAXIMUM_LENGTH"),
+                rs.getString("IS_NULLABLE"),
+                rs.getString("CHARACTER_SET_NAME"),
+                rs.getString("COLLATION_NAME")));
+        assertThat(commandId).isEqualTo(new IdentityColumn("command_id", 128, "YES", "ascii", "ascii_bin"));
+        assertThat(jdbcTemplate.queryForList("""
+                SELECT COLUMN_NAME
+                FROM information_schema.STATISTICS
+                WHERE TABLE_SCHEMA = DATABASE()
+                  AND TABLE_NAME = 'dataset_publication_state_transition'
+                  AND INDEX_NAME = 'idx_transition_command'
+                ORDER BY SEQ_IN_INDEX
+                """, String.class)).containsExactly("command_id");
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT NON_UNIQUE
+                FROM information_schema.STATISTICS
+                WHERE TABLE_SCHEMA = DATABASE()
+                  AND TABLE_NAME = 'dataset_publication_state_transition'
+                  AND INDEX_NAME = 'idx_transition_command'
+                """, Integer.class)).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM flyway_schema_history
+                WHERE version = '14' AND success = 1
+                """, Integer.class)).isEqualTo(1);
+
+        String shortTransitionId = UUID.randomUUID().toString().replace("-", "");
+        String nullTransitionId = UUID.randomUUID().toString().replace("-", "");
+        String shortAggregateId = "short-" + shortTransitionId.substring(0, 20);
+        String nullAggregateId = "null-" + nullTransitionId.substring(0, 20);
+        try {
+            jdbcTemplate.update("""
+                    INSERT INTO dataset_publication_state_transition (
+                        transition_id, aggregate_type, aggregate_id, transition_no,
+                        from_state, to_state, reason_code, actor_id, correlation_id,
+                        command_id, occurred_at
+                    ) VALUES (?, 'WRITE_INTENT', ?, 0, NULL, 'OPEN',
+                              'WRITE_INTENT_CREATED', 'schema-test', 'schema-test',
+                              ?, UTC_TIMESTAMP(6))
+                    """, shortTransitionId, shortAggregateId, "intent-key-1");
+            jdbcTemplate.update("""
+                    INSERT INTO dataset_publication_state_transition (
+                        transition_id, aggregate_type, aggregate_id, transition_no,
+                        from_state, to_state, reason_code, actor_id, correlation_id,
+                        command_id, occurred_at
+                    ) VALUES (?, 'WRITE_INTENT', ?, 0, NULL, 'OPEN',
+                              'WRITE_INTENT_CREATED', 'schema-test', 'schema-test',
+                              NULL, UTC_TIMESTAMP(6))
+                    """, nullTransitionId, nullAggregateId);
+
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT command_id FROM dataset_publication_state_transition
+                    WHERE transition_id = ?
+                    """, String.class, shortTransitionId)).isEqualTo("intent-key-1");
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT command_id FROM dataset_publication_state_transition
+                    WHERE transition_id = ?
+                    """, String.class, nullTransitionId)).isNull();
+        } finally {
+            jdbcTemplate.update(
+                    "DELETE FROM dataset_publication_state_transition WHERE transition_id IN (?, ?)",
+                    shortTransitionId, nullTransitionId);
+        }
+    }
+
+    /**
+     * <pre>
+     * 85 字符幂等键按 05E 结构创建 Intent，并把完整原始键写入 command_id。
+     * </pre>
+     */
+    @Test
+    void persists85CharacterOdsIdempotencyKeyIntoTransitionCommandId() {
+        String idempotencyKey = odsPublicationIdempotencyKey();
+        assertThat(idempotencyKey).hasSize(85);
+        WriteIntentService.CreateWriteIntentCommand longKey = command(datasetId, idempotencyKey, "pipeline-v1");
+
+        WriteIntentService.WriteIntentResult created = writeIntentService.create(longKey);
+
+        assertThat(created.status()).isEqualTo("OPEN");
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT idempotency_key FROM dataset_write_intent WHERE write_intent_id = ?
+                """, String.class, created.writeIntentId())).isEqualTo(idempotencyKey);
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT command_id FROM dataset_publication_state_transition
+                WHERE aggregate_type = 'WRITE_INTENT' AND aggregate_id = ?
+                  AND reason_code = 'WRITE_INTENT_CREATED'
+                """, String.class, created.writeIntentId())).isEqualTo(idempotencyKey).hasSize(85);
+    }
+
+    /**
+     * <pre>
+     * 128 字符幂等键可以创建 Intent，并完整读回 command_id。
+     * </pre>
+     */
+    @Test
+    void persists128CharacterIdempotencyKeyIntoTransitionCommandId() {
+        String idempotencyKey = paddedKey("k128-", 128);
+        WriteIntentService.CreateWriteIntentCommand longKey = command(datasetId, idempotencyKey, "pipeline-v1");
+
+        WriteIntentService.WriteIntentResult created = writeIntentService.create(longKey);
+
+        assertThat(created.status()).isEqualTo("OPEN");
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT command_id FROM dataset_publication_state_transition
+                WHERE aggregate_type = 'WRITE_INTENT' AND aggregate_id = ?
+                  AND reason_code = 'WRITE_INTENT_CREATED'
+                """, String.class, created.writeIntentId())).isEqualTo(idempotencyKey).hasSize(128);
+    }
+
+    /**
+     * <pre>
+     * 同一 85 字符幂等键和相同请求重试时返回原 Intent，不新增状态迁移。
+     * </pre>
+     */
+    @Test
+    void returnsOriginalIntentWhenRetryingSame85CharacterIdempotencyKey() {
+        String idempotencyKey = odsPublicationIdempotencyKey();
+        WriteIntentService.CreateWriteIntentCommand longKey = command(datasetId, idempotencyKey, "pipeline-v1");
+
+        WriteIntentService.WriteIntentResult first = writeIntentService.create(longKey);
+        WriteIntentService.WriteIntentResult repeated = writeIntentService.create(longKey);
+
+        assertThat(repeated).isEqualTo(first);
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM dataset_write_intent WHERE dataset_id = ?
+                """, Integer.class, datasetId)).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM dataset_publication_state_transition
+                WHERE aggregate_type = 'WRITE_INTENT' AND aggregate_id = ?
+                """, Integer.class, first.writeIntentId())).isEqualTo(1);
+        verify(taskControlClient, times(1)).findAccepted(
+                longKey.taskId(), longKey.attemptId(), longKey.fencingToken(), longKey.eventId());
+    }
+
+    /**
+     * <pre>
+     * 同一 85 字符幂等键绑定不同请求内容时，继续返回既有幂等冲突，不新增 transition。
+     * </pre>
+     */
+    @Test
+    void rejects85CharacterIdempotencyKeyReuseWithDifferentRequest() {
+        String idempotencyKey = odsPublicationIdempotencyKey();
+        WriteIntentService.CreateWriteIntentCommand original = command(datasetId, idempotencyKey, "pipeline-v1");
+        WriteIntentService.WriteIntentResult created = writeIntentService.create(original);
+        WriteIntentService.CreateWriteIntentCommand changed = command(datasetId, idempotencyKey, "pipeline-v2");
+
+        assertThatThrownBy(() -> writeIntentService.create(changed))
+                .isInstanceOf(WriteIntentService.IdempotencyConflictException.class);
+
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM dataset_write_intent
+                WHERE dataset_id = ? AND write_intent_id = ?
+                """, Integer.class, datasetId, created.writeIntentId())).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM dataset_publication_state_transition
+                WHERE aggregate_type = 'WRITE_INTENT' AND aggregate_id = ?
+                """, Integer.class, created.writeIntentId())).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT command_id FROM dataset_publication_state_transition
+                WHERE aggregate_type = 'WRITE_INTENT' AND aggregate_id = ?
+                  AND reason_code = 'WRITE_INTENT_CREATED'
+                """, String.class, created.writeIntentId())).isEqualTo(idempotencyKey);
+    }
+
+    /**
+     * <pre>
+     * 129 字符幂等键必须在写事务前拒绝，HTTP 映射为 400，且不留下 Intent 或 transition。
+     * </pre>
+     */
+    @Test
+    void rejects129CharacterIdempotencyKeyBeforePersistenceAndReturnsHttp400() throws Exception {
+        String idempotencyKey = paddedKey("k129-", 129);
+        WriteIntentService.CreateWriteIntentCommand tooLong = command(datasetId, idempotencyKey, "pipeline-v1");
+
+        assertThatThrownBy(() -> writeIntentService.create(tooLong))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("idempotencyKey must be at most 128 characters");
+        verify(taskControlClient, times(0)).findAccepted(
+                tooLong.taskId(), tooLong.attemptId(), tooLong.fencingToken(), tooLong.eventId());
+
+        mockMvc.perform(post("/internal/write-intents")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(writeIntentRequestJson(tooLong)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_WRITE_INTENT"))
+                .andExpect(jsonPath("$.message").value("idempotencyKey must be at most 128 characters"));
+
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM dataset_write_intent WHERE dataset_id = ?
+                """, Integer.class, datasetId)).isZero();
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM dataset_publication_state_transition
+                WHERE aggregate_type = 'WRITE_INTENT'
+                  AND command_id = ?
+                """, Integer.class, idempotencyKey)).isZero();
+        assertThat(pointerRepository.findByDatasetId(datasetId)).isEmpty();
+    }
+
     private record IdentityColumn(
             String name, int maximumLength, String nullable, String characterSet, String collation
     ) {
@@ -439,6 +663,79 @@ class WriteIntentServiceIntegrationTest {
                 null,
                 null,
                 LocalDateTime.of(2026, 12, 9, 12, 0)
+        );
+    }
+
+    /**
+     * <pre>
+     * 构造与 05E 相同结构的 85 字符幂等键
+     * 用途：ods-poc-publication- 前缀加上两个 32 字符身份，覆盖正式 Publication 默认键长度。
+     * </pre>
+     */
+    private static String odsPublicationIdempotencyKey() {
+        return "ods-poc-publication-"
+                + UUID.randomUUID().toString().replace("-", "")
+                + "-"
+                + UUID.randomUUID().toString().replace("-", "");
+    }
+
+    /**
+     * <pre>
+     * 构造指定长度的幂等键
+     * 用途：生成带唯一前缀的定长键，避免测试之间互相占用同一幂等身份。
+     * </pre>
+     */
+    private static String paddedKey(String prefix, int length) {
+        String uniquePrefix = prefix + UUID.randomUUID().toString().replace("-", "");
+        if (uniquePrefix.length() > length) {
+            throw new IllegalArgumentException("prefix is longer than requested key length");
+        }
+        return uniquePrefix + "x".repeat(length - uniquePrefix.length());
+    }
+
+    /**
+     * <pre>
+     * 构造 Write Intent HTTP 请求正文
+     * 用途：把服务层命令映射为内部创建接口 JSON，供长度校验的 HTTP 400 断言使用。
+     * </pre>
+     */
+    private static String writeIntentRequestJson(WriteIntentService.CreateWriteIntentCommand command) {
+        return """
+                {
+                  "datasetId":"%s",
+                  "taskId":"%s",
+                  "attemptId":"%s",
+                  "fencingToken":%d,
+                  "eventId":"%s",
+                  "callerScope":"%s",
+                  "idempotencyKey":"%s",
+                  "pipelineId":"%s",
+                  "pipelineVersion":"%s",
+                  "inputManifestRef":"%s",
+                  "inputManifestDigest":"%s",
+                  "contractId":"%s",
+                  "contractVersion":"%s",
+                  "outputSchemaVersion":"%s",
+                  "contractDigest":"%s",
+                  "actorId":"%s"
+                }
+                """.formatted(
+                command.datasetId(),
+                command.taskId(),
+                command.attemptId(),
+                command.fencingToken(),
+                command.eventId(),
+                command.callerScope(),
+                command.idempotencyKey(),
+                command.pipelineId(),
+                command.pipelineVersion(),
+                command.inputManifestRef(),
+                command.inputManifestDigest(),
+                command.contractId(),
+                command.contractVersion(),
+                command.outputSchemaVersion(),
+                command.contractDigest(),
+                command.actorId()
         );
     }
 }

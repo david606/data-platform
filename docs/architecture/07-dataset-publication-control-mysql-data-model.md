@@ -344,7 +344,7 @@ Validation Run 的执行状态可以从 RUNNING 单向转为 COMPLETED；完成�
 | reason_code | VARCHAR(128) ASCII | NULL | — | 稳定原因码 |
 | actor_id | VARCHAR(64) ASCII | NOT NULL | IDX | 操作者/服务身份 |
 | correlation_id | VARCHAR(128) ASCII | NULL | — | 跨服务关联 ID |
-| command_id | VARCHAR(64) ASCII | NULL | — | 幂等命令/Publication ID |
+| command_id | VARCHAR(128) ASCII | NULL | IDX | 完整幂等命令标识或 Publication ID；可承载最长 128 字符的 idempotency_key |
 | details_ref | VARCHAR(512) ASCII | NULL | — | 受控诊断/审计详情引用 |
 | occurred_at | DATETIME(6) | NOT NULL | IDX | 服务端发生时间 |
 
@@ -352,9 +352,11 @@ Validation Run 的执行状态可以从 RUNNING 单向转为 COMPLETED；完成�
 - PK：transition_id。
 - UQ：uq_transition_aggregate_revision(aggregate_type, aggregate_id, transition_no)。
 - IDX：idx_transition_aggregate_time(aggregate_type, aggregate_id, occurred_at)。
-- IDX：idx_transition_command(command_id)。
+- IDX：idx_transition_command(command_id)。该索引非唯一，command_id 不是幂等判定依据。
 - IDX：idx_transition_actor_time(actor_id, occurred_at)。
 - 多态 aggregate 不建外键；每次状态变更与审计行必须在同一事务提交。
+- Write Intent 创建把完整 idempotency_key 写入 command_id，便于审计还原原命令；幂等权威仍是 dataset_write_intent 上的 UNIQUE(caller_scope, idempotency_key)。
+- V14 将 command_id 从 VARCHAR(64) 放宽到 VARCHAR(128)，与 idempotency_key 上限对齐；不回填历史短值和 NULL。
 - 运行账号不得拥有 UPDATE/DELETE 审计行权限；同时建议触发器拒绝 UPDATE/DELETE，迁移账号单独管理。
 
 ## 5. 关系约束与索引总览
@@ -631,6 +633,8 @@ COMMIT;
 
 首个业务迁移已生成：`services/platform-management/src/main/resources/db/migration/V1__create_dataset_publication_control_tables.sql`。文件创建了九张逻辑表及对应外键、索引和 CHECK 约束；尚未在用户本地 MySQL 执行，不能视为迁移验收通过。
 
+后续放宽迁移包括 `V13__widen_publication_transition_correlation_id.sql` 与 `V14__widen_publication_transition_command_id.sql`。V14 只把 `dataset_publication_state_transition.command_id` 调整为 `VARCHAR(128) ascii_bin NULL`，保留 `idx_transition_command`，不新增唯一约束，不改写历史记录。
+
 如项目已有 Flyway 版本命名约定，应遵循仓库统一规则，不与其他模块迁移版本冲突。Flyway 的 flyway_schema_history 只记录迁移执行元数据，不是业务审计表。
 
 ### 9.2 建表顺序
@@ -751,3 +755,4 @@ COMMIT;
 | V1.1 | Proposed / 待评审 | 评审修正：选定 Validation Run 的复合归属外键、提交时 Dataset Version 可见状态切换、回滚目标资格约束 |
 | V1.2 | Proposed / 未验证 | 生成九张表的首个 Flyway Migration；待本地 MySQL 8.0.46 执行验证 |
 | V1.3 | Proposed / 契约对齐；MySQL 集成验证部分完成 | 明确状态迁移定义唯一引用接口契约 V1.4；当前代码已覆盖 Validation/Publication 主事务路径，恢复、Doris 物理链路和查询可见性仍待实现 |
+| V1.4 | Proposed / 未在服务库执行 | command_id 放宽到 VARCHAR(128)，继续保存完整幂等命令标识；幂等权威仍是 (caller_scope, idempotency_key) |
