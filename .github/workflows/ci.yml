@@ -392,17 +392,23 @@ jobs:
           jq -e '.ingestionId and (.duplicate == false)' <<< "$receipt" >/dev/null
           echo "Gateway authenticated intake accepted: $(jq -r '.ingestionId' <<< "$receipt")"
 
-          # 6. 有效凭证经 Gateway 查询已发布数据集（Dataset 查询路由同样受认证保护）。
+          # 6. 有效凭证经 Gateway 查询数据集，验证 Dataset 查询路由同样受认证保护。
+          #    注意：此时数据集尚未发布（发布发生在后续 E2E 步骤），因此不能断言业务成功。
+          #    这里只断言「认证已通过」：401 说明认证未生效，属失败；
+          #    404/409/502 等业务态说明请求已带可信身份进入下游，认证生效。
           query_request='{"parameterValues":{},"filterTemplateIds":[],"sortTemplateIds":[],"pageNumber":1,"pageSize":10}'
-          code="$(status -X POST "$gateway/api/datasets/dataset.poc.ods-orders/queries/ods-orders.search/versions/v2/execute" \
-            -H 'Content-Type: application/json' -d "$query_request")"
-          # 该数据集在 CI 中未必已发布，只要求「认证已通过」而非业务成功：
-          # 401 表示认证未生效，其他状态表示请求已进入业务处理。
+          code="$(status -X POST "$gateway/api/datasets/dataset.poc.orders/queries/orders.search/versions/v3/execute" \
+            -H 'Content-Type: application/json' -H "X-Api-Key: $CI_GATEWAY_API_KEY" -d "$query_request")"
           if [ "$code" = "401" ]; then
             echo "Dataset query was rejected by authentication; expected authenticated pass-through"
             exit 1
           fi
           echo "Gateway authenticated dataset query returned $code (authentication passed)"
+
+          # 7. 同一路径无凭证必须 401，证明查询路由确实受认证保护。
+          code="$(status -X POST "$gateway/api/datasets/dataset.poc.orders/queries/orders.search/versions/v3/execute" \
+            -H 'Content-Type: application/json' -d "$query_request")"
+          test "$code" = "401" || { echo "Expected 401 for unauthenticated dataset query, got $code"; exit 1; }
 
           echo "Gateway business API authentication boundary verified"
 
