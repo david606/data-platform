@@ -1,0 +1,7 @@
+# Optional fourth compose file: set Worker runner/mock via deploy/compose/.env without editing compose.doris-poc.override.yaml.
+# Example COMPOSE_FILE=compose.infrastructure.yaml:compose.yaml:compose.doris-poc.override.yaml:compose.local.override.yaml
+services:
+  worker-runtime:
+    environment:
+      WORKER_RUNTIME_RUNNER_ENABLED: "${WORKER_RUNTIME_RUNNER_ENABLED:-false}"
+      WORKER_RUNTIME_MOCK_EXECUTOR_ENABLED: "${WORKER_RUNTIME_MOCK_EXECUTOR_ENABLED:-false}"
