@@ -94,6 +94,10 @@ Proposed 表示待评审批准，不代表已经冻结或实现。ADR 状态变�
 - [工程结构与 Maven 模块设计 V1.0](development/01-engineering-structure.md)：Monorepo 目录、共享模块、九个应用模块、依赖规则、测试与构建约定。
 - [工程骨架初始化记录 V1.0](development/02-engineering-skeleton.md)：初始 Maven 模块、九个应用启动入口、技术基线，以及构建、进程健康检查、Compose 运行和 CI 验收结果。
 
+### 业务接入文档
+
+- [ODS v2 订单查询业务接入指南](integration/ods-v2-order-query-onboarding.md)：经 Gateway + API Key 查询已发布订单数据的接口契约、参数、错误码与 curl 示例。对应当前代码实现，供业务开发人员直接使用。
+
 ### 待建立的架构专项
 - 数据架构：业务概念模型、数据流、分层模型、物理模型和质量规则仍需建立；数据写入与数据集发布已有独立提议专项，见[数据写入与数据集发布架构专项 V1.0](architecture/05-data-write-and-publication.md)。
 - 技术契约专项：API 契约和 Task Control 状态机仍待建立。Kafka 消息规范已有提议稿，见[事件契约与 Kafka 消息规范 V1.0](architecture/04-event-contract-and-kafka.md)；该稿尚未批准，也尚未实现。
