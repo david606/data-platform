@@ -29,6 +29,10 @@ jobs:
       DATA_SERVICE_DB_PASSWORD: ci-data-service-db-password
       PIPELINE_DB_PASSWORD: ci-pipeline-db-password
       IDENTITY_DB_PASSWORD: ci-identity-db-password
+      IDENTITY_BOOTSTRAP_ADMIN_USERNAME: ci-platform-admin
+      IDENTITY_BOOTSTRAP_ADMIN_PASSWORD: ci-bootstrap-admin-password-32chars
+      IDENTITY_SERVICE_CLIENT_ID: ci-platform-service
+      IDENTITY_SERVICE_CLIENT_SECRET: ci-service-client-secret-32chars
       # 验证 Nacos 真实客户端认证；仅使用每次 CI 临时生成的管理员凭据。
       NACOS_AUTH_ENABLE: "true"
       KAFKA_CLUSTER_ID: 5L6g3nShT-eMCtK--X86sw
@@ -73,6 +77,11 @@ jobs:
           write_secret data_service_db_password "$DATA_SERVICE_DB_PASSWORD"
           write_secret pipeline_db_password "$PIPELINE_DB_PASSWORD"
           write_secret identity_db_password "$IDENTITY_DB_PASSWORD"
+          write_secret identity_bootstrap_admin_username "$IDENTITY_BOOTSTRAP_ADMIN_USERNAME"
+          write_secret identity_bootstrap_admin_password "$IDENTITY_BOOTSTRAP_ADMIN_PASSWORD"
+          write_secret identity_service_client_secret "$IDENTITY_SERVICE_CLIENT_SECRET"
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$secret_dir/identity_jwk_private_key"
+          openssl pkey -in "$secret_dir/identity_jwk_private_key" -pubout -out "$secret_dir/identity_jwk_public_key"
           nacos_admin_password="$(openssl rand -hex 32)"
           echo "::add-mask::$nacos_admin_password"
           echo "NACOS_ADMIN_PASSWORD=$nacos_admin_password" >> "$GITHUB_ENV"
@@ -95,6 +104,8 @@ jobs:
             "$secret_dir/worker_runtime_db_password" "$secret_dir/platform_management_db_password" \
             "$secret_dir/data_service_db_password" "$secret_dir/pipeline_db_password" \
             "$secret_dir/identity_db_password" \
+            "$secret_dir/identity_bootstrap_admin_username" "$secret_dir/identity_bootstrap_admin_password" \
+            "$secret_dir/identity_service_client_secret" "$secret_dir/identity_jwk_private_key" "$secret_dir/identity_jwk_public_key" \
             "$secret_dir/nacos_username" "$secret_dir/nacos_password"
       - name: Validate combined Compose configuration
         run: docker compose config --quiet
@@ -290,20 +301,74 @@ jobs:
           migration_version="$(docker compose exec -T mysql mysql --protocol=socket -uroot \
             --password="$MYSQL_ROOT_PASSWORD" --batch --skip-column-names -D identity_db \
             -e "SELECT version FROM flyway_schema_history WHERE success = 1 ORDER BY installed_rank DESC LIMIT 1")"
-          if [ "$migration_version" != "1" ]; then
-            echo "Expected Identity Flyway schema version 1; got: ${migration_version:-<missing>}"
+          if [ "$migration_version" != "2" ]; then
+            echo "Expected Identity Flyway schema version 2; got: ${migration_version:-<missing>}"
             docker compose logs identity --no-color || true
             exit 1
           fi
 
           table_count="$(docker compose exec -T mysql mysql --protocol=socket -uroot \
             --password="$MYSQL_ROOT_PASSWORD" --batch --skip-column-names -D identity_db \
-            -e "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ('identity_user','identity_role','identity_permission','identity_user_role','identity_role_permission')")"
-          if [ "$table_count" != "5" ]; then
-            echo "Expected all 5 Identity principal tables; found: $table_count"
+            -e "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ('identity_user','identity_role','identity_permission','identity_user_role','identity_role_permission','oauth2_registered_client','oauth2_authorization','oauth2_authorization_consent')")"
+          if [ "$table_count" != "8" ]; then
+            echo "Expected all 8 Identity and OAuth2 tables; found: $table_count"
             exit 1
           fi
-          echo "Identity Flyway migration verified on MySQL: schema v1 and all 5 principal tables exist"
+          echo "Identity Flyway migration verified on MySQL: schema v2 and all 8 principal/OAuth2 tables exist"
+
+          admin_count="$(docker compose exec -T mysql mysql --protocol=socket -uroot \
+            --password="$MYSQL_ROOT_PASSWORD" --batch --skip-column-names -D identity_db \
+            -e "SELECT COUNT(*) FROM identity_user WHERE username = '$IDENTITY_BOOTSTRAP_ADMIN_USERNAME' AND enabled = TRUE")"
+          if [ "$admin_count" != "1" ]; then
+            echo "Identity bootstrap administrator was not created"
+            exit 1
+          fi
+
+          console_count="$(docker compose exec -T mysql mysql --protocol=socket -uroot \
+            --password="$MYSQL_ROOT_PASSWORD" --batch --skip-column-names -D identity_db \
+            -e "SELECT COUNT(*) FROM oauth2_registered_client WHERE client_id = 'mtx-console' AND authorization_grant_types LIKE '%authorization_code%' AND client_authentication_methods LIKE '%none%'")"
+          if [ "$console_count" != "1" ]; then
+            echo "OAuth2 console authorization-code client was not registered"
+            exit 1
+          fi
+
+          token_response="$(curl -fsS -u "$IDENTITY_SERVICE_CLIENT_ID:$IDENTITY_SERVICE_CLIENT_SECRET" \
+            -d 'grant_type=client_credentials' -d 'scope=identity.read' \
+            http://127.0.0.1:8082/oauth2/token)"
+          access_token="$(jq -er '.access_token' <<< "$token_response")"
+          echo "::add-mask::$access_token"
+          token_type="$(jq -er '.token_type' <<< "$token_response")"
+          if [ "$token_type" != "Bearer" ]; then
+            echo "Identity token endpoint did not issue a Bearer token"
+            exit 1
+          fi
+          jwks_before="$(curl -fsS http://127.0.0.1:8082/oauth2/jwks | jq -S -c '.keys' | sha256sum | awk '{print $1}')"
+          me_response="$(curl -fsS http://127.0.0.1:8082/api/v1/identity/me -H "Authorization: Bearer $access_token")"
+          jq -e --arg clientId "$IDENTITY_SERVICE_CLIENT_ID" '.principalType == "CLIENT" and .clientId == $clientId' \
+            <<< "$me_response" >/dev/null
+
+          docker compose restart identity
+          restarted=false
+          for attempt in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:8082/actuator/health | jq -e '.status == "UP"' >/dev/null; then
+              restarted=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$restarted" != true ]; then
+            echo "Identity did not recover after process restart"
+            docker compose logs identity --no-color || true
+            exit 1
+          fi
+          jwks_after="$(curl -fsS http://127.0.0.1:8082/oauth2/jwks | jq -S -c '.keys' | sha256sum | awk '{print $1}')"
+          if [ "$jwks_before" != "$jwks_after" ]; then
+            echo "Identity JWK set changed after restart; signing key is not stable"
+            exit 1
+          fi
+          curl -fsS http://127.0.0.1:8082/api/v1/identity/me -H "Authorization: Bearer $access_token" \
+            | jq -e --arg clientId "$IDENTITY_SERVICE_CLIENT_ID" '.principalType == "CLIENT" and .clientId == $clientId' >/dev/null
+          echo "Identity OAuth2 acceptance passed: admin bootstrap, persisted console client, client-credentials JWT, /me validation, stable JWK across restart"
 
       - name: Verify POC Dataset Read Contract bootstrap
         shell: bash

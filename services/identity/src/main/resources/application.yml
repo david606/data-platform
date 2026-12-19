@@ -20,6 +20,25 @@ spring:
         password: ${NACOS_PASSWORD:}
 server:
   port: ${SERVER_PORT:8082}
+identity:
+  security:
+    enabled: ${IDENTITY_SECURITY_ENABLED:true}
+    issuer: ${IDENTITY_ISSUER:http://localhost:8082}
+    jwk:
+      private-key-location: ${IDENTITY_JWK_PRIVATE_KEY_LOCATION:file:/run/secrets/identity_jwk_private_key}
+      public-key-location: ${IDENTITY_JWK_PUBLIC_KEY_LOCATION:file:/run/secrets/identity_jwk_public_key}
+    bootstrap:
+      admin:
+        username: ${IDENTITY_BOOTSTRAP_ADMIN_USERNAME:}
+        password: ${IDENTITY_BOOTSTRAP_ADMIN_PASSWORD:}
+    clients:
+      console:
+        id: ${IDENTITY_CONSOLE_CLIENT_ID:mtx-console}
+        secret: ${IDENTITY_CONSOLE_CLIENT_SECRET:}
+        redirect-uri: ${IDENTITY_CONSOLE_REDIRECT_URI:http://127.0.0.1:3000/oauth2/callback}
+      service:
+        id: ${IDENTITY_SERVICE_CLIENT_ID:mtx-platform-service}
+        secret: ${IDENTITY_SERVICE_CLIENT_SECRET:}
 management:
   endpoints:
     web:

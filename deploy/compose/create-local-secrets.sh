@@ -23,6 +23,14 @@ write_secret data_service_db_password "$(openssl rand -hex 24)"
 if [[ ! -s "$secret_dir/identity_db_password" ]]; then
   write_secret identity_db_password "$(openssl rand -hex 24)"
 fi
+# OAuth2 bootstrap credentials and signing keys are stable across script reruns.
+[[ -s "$secret_dir/identity_bootstrap_admin_username" ]] || write_secret identity_bootstrap_admin_username "platform-admin"
+[[ -s "$secret_dir/identity_bootstrap_admin_password" ]] || write_secret identity_bootstrap_admin_password "$(openssl rand -hex 32)"
+[[ -s "$secret_dir/identity_service_client_secret" ]] || write_secret identity_service_client_secret "$(openssl rand -hex 32)"
+if [[ ! -s "$secret_dir/identity_jwk_private_key" || ! -s "$secret_dir/identity_jwk_public_key" ]]; then
+  openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$secret_dir/identity_jwk_private_key"
+  openssl pkey -in "$secret_dir/identity_jwk_private_key" -pubout -out "$secret_dir/identity_jwk_public_key"
+fi
 write_secret nacos_username "local_nacos"
 write_secret nacos_password "$(openssl rand -hex 24)"
 # Nacos 2.5.1 官方 Docker 启动脚本要求通过环境变量提供 JWT 与节点身份密钥。
@@ -41,6 +49,11 @@ for name in \
   platform_management_db_password \
   data_service_db_password \
   identity_db_password \
+  identity_bootstrap_admin_username \
+  identity_bootstrap_admin_password \
+  identity_service_client_secret \
+  identity_jwk_private_key \
+  identity_jwk_public_key \
   nacos_username \
   nacos_password \
   nacos-server.env; do

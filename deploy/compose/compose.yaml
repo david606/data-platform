@@ -74,6 +74,7 @@ services:
       <<: *app-environment
       IDENTITY_DB_URL: "jdbc:mysql://mysql:3306/identity_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8"
       IDENTITY_DB_USERNAME: identity_app
+      IDENTITY_SECURITY_ENABLED: "true"
     secrets:
       - source: nacos_username
         target: spring.cloud.nacos.discovery.username
@@ -81,6 +82,14 @@ services:
         target: spring.cloud.nacos.discovery.password
       - source: identity_db_password
         target: spring.datasource.password
+      - source: identity_jwk_private_key
+      - source: identity_jwk_public_key
+      - source: identity_bootstrap_admin_username
+        target: identity.security.bootstrap.admin.username
+      - source: identity_bootstrap_admin_password
+        target: identity.security.bootstrap.admin.password
+      - source: identity_service_client_secret
+        target: identity.security.clients.service.secret
     ports: ["127.0.0.1:8082:8082"]
   platform-management:
     <<: *app-defaults
@@ -296,3 +305,13 @@ secrets:
     file: ./secrets/pipeline_db_password
   identity_db_password:
     file: ./secrets/identity_db_password
+  identity_jwk_private_key:
+    file: ./secrets/identity_jwk_private_key
+  identity_jwk_public_key:
+    file: ./secrets/identity_jwk_public_key
+  identity_bootstrap_admin_username:
+    file: ./secrets/identity_bootstrap_admin_username
+  identity_bootstrap_admin_password:
+    file: ./secrets/identity_bootstrap_admin_password
+  identity_service_client_secret:
+    file: ./secrets/identity_service_client_secret
