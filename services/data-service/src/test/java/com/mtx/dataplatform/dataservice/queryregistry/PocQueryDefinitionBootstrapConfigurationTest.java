@@ -23,7 +23,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * 不连接数据库。验证 POC Query Definition Bootstrap 在开关关闭时不装配，
- * 开启时按精确版本分别登记 v1 与 v2。
+ * 开启时按精确版本分别登记 v1、v2 与绑定 Worker Output v2 契约的 v3。
  */
 class PocQueryDefinitionBootstrapConfigurationTest {
 
@@ -40,7 +40,7 @@ class PocQueryDefinitionBootstrapConfigurationTest {
     }
 
     @Test
-    void shouldRegisterAndPublishV1AndV2WhenBootstrapIsEnabled() throws Exception {
+    void shouldRegisterAndPublishV1V2AndV3WhenBootstrapIsEnabled() throws Exception {
         RecordingRegistry registry = new RecordingRegistry(false);
         contextRunner(registry).withPropertyValues("platform.poc.bootstrap.enabled=true").run(context -> {
             assertThat(context).hasSingleBean(PocQueryDefinitionBootstrapConfiguration.class);
@@ -52,9 +52,10 @@ class PocQueryDefinitionBootstrapConfigurationTest {
         assertThat(registry.registered()).containsExactly(
                 PocReadModel.queryDefinition(),
                 PocReadModel.queryDefinitionV2(),
+                PocReadModel.queryDefinitionV3(),
                 OdsOrderPocReadModel.queryDefinition(),
                 OdsOrderPocReadModel.queryDefinitionV2());
-        assertThat(registry.publishedVersions()).containsExactly("v1", "v2", "v1", "v2");
+        assertThat(registry.publishedVersions()).containsExactly("v1", "v2", "v3", "v1", "v2");
     }
 
     @Test
@@ -68,9 +69,10 @@ class PocQueryDefinitionBootstrapConfigurationTest {
         assertThat(registry.registered()).containsExactly(
                 PocReadModel.queryDefinition(),
                 PocReadModel.queryDefinitionV2(),
+                PocReadModel.queryDefinitionV3(),
                 OdsOrderPocReadModel.queryDefinition(),
                 OdsOrderPocReadModel.queryDefinitionV2());
-        assertThat(registry.publishedVersions()).containsExactly("v2", "v2");
+        assertThat(registry.publishedVersions()).containsExactly("v2", "v3", "v2");
     }
 
     private static ApplicationContextRunner contextRunner(QueryDefinitionRegistryRepository registry) {

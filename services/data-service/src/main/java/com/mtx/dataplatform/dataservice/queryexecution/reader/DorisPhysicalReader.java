@@ -3,6 +3,8 @@ package com.mtx.dataplatform.dataservice.queryexecution.reader;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mtx.dataplatform.contracts.poc.PocReadModel;
+import com.mtx.dataplatform.contracts.poc.WorkerOutputContentContract;
 import com.mtx.dataplatform.dataservice.doris.DorisProperties;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryCancellationContext;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryCancellationReason;
@@ -182,7 +184,19 @@ public final class DorisPhysicalReader implements RoutedPhysicalReader {
     }
 
     private List<Map<String, Object>> decodeRows(QueryPlanner.PhysicalMember member, String content) {
-        byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
+        // 先按 Schema Digest 分派：v2 使用共享严格内容契约；v1 保持历史 Manifest 的读取语义。
+        boolean workerOutputV2 = member.schemaDigest() != null
+                && member.schemaDigest().equalsIgnoreCase(PocReadModel.workerOutputSchemaDigestV2());
+        final byte[] bytes;
+        if (workerOutputV2) {
+            try {
+                bytes = WorkerOutputContentContract.utf8Bytes(content);
+            } catch (WorkerOutputContentContract.WorkerOutputContentException exception) {
+                throw readerViolation(exception.code());
+            }
+        } else {
+            bytes = content.getBytes(StandardCharsets.UTF_8);
+        }
         if (bytes.length < 1 || bytes.length > MAX_CONTENT_BYTES) {
             throw readerViolation("DORIS_OUTPUT_SIZE_INVALID");
         }
@@ -198,25 +212,47 @@ public final class DorisPhysicalReader implements RoutedPhysicalReader {
         if (member.byteSize() != null && member.byteSize() != bytes.length) {
             throw readerViolation("DORIS_BYTE_SIZE_MISMATCH");
         }
+        if (workerOutputV2) {
+            return decodeWorkerOutputV2(member, bytes);
+        }
         if (member.schemaDigest() == null || !member.schemaDigest().equalsIgnoreCase(expectedSchemaDigest)) {
             throw readerViolation("DORIS_SCHEMA_DIGEST_MISMATCH");
         }
+        return decodeLegacyRows(member, content);
+    }
 
-        final JsonNode document;
+    private static List<Map<String, Object>> decodeWorkerOutputV2(QueryPlanner.PhysicalMember member, byte[] bytes) {
+        final WorkerOutputContentContract.Decoded decoded;
         try {
-            document = mapper.readTree(content);
-        } catch (IOException exception) {
-            throw new QueryExecutionService.ReaderContractViolationException("DORIS_OUTPUT_JSON_INVALID");
+            decoded = WorkerOutputContentContract.decode(bytes);
+        } catch (WorkerOutputContentContract.WorkerOutputContentException exception) {
+            throw readerViolation(exception.code());
         }
-        if (document == null || !document.isObject()
-                || !document.has("rows") || !document.get("rows").isArray()) {
-            throw readerViolation("DORIS_OUTPUT_ROWS_REQUIRED");
+        if (member.rowCount() == null || member.rowCount() != decoded.rowCount()) {
+            throw readerViolation("WORKER_OUTPUT_ROW_COUNT_MISMATCH");
         }
+        return List.copyOf(decoded.rows());
+    }
 
-        List<Map<String, Object>> rows = mapper.convertValue(
-                document.get("rows"), new TypeReference<List<Map<String, Object>>>() { });
+    /**
+     * v1 历史输出只有在恰好符合 {"rows":[object...]} 时才可查询；
+     * 不透明内容明确失败，不能被当作空结果，也不会套用 v2 的 order_id 契约。
+     */
+    private List<Map<String, Object>> decodeLegacyRows(QueryPlanner.PhysicalMember member, String content) {
+        final List<Map<String, Object>> rows;
+        try {
+            JsonNode document = mapper.readTree(content);
+            if (document == null || !document.isObject()
+                    || !document.has("rows") || !document.get("rows").isArray()) {
+                throw readerViolation(WorkerOutputContentContract.V1_CONTENT_NOT_QUERYABLE);
+            }
+            rows = mapper.convertValue(
+                    document.get("rows"), new TypeReference<List<Map<String, Object>>>() { });
+        } catch (IOException | IllegalArgumentException exception) {
+            throw readerViolation(WorkerOutputContentContract.V1_CONTENT_NOT_QUERYABLE);
+        }
         if (rows.stream().anyMatch(Objects::isNull)) {
-            throw readerViolation("DORIS_OUTPUT_ROW_NULL");
+            throw readerViolation(WorkerOutputContentContract.V1_CONTENT_NOT_QUERYABLE);
         }
         if (member.rowCount() != null && member.rowCount() != rows.size()) {
             throw readerViolation("DORIS_ROW_COUNT_MISMATCH");

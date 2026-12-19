@@ -61,7 +61,7 @@ class DorisWorkerOutputWriterAdapterConcurrencyTest {
     @Test
     void concurrentSameContentKeepsOneRegistrationAndMayInsertDorisTwice() throws Exception {
         String taskId = taskId("same");
-        String content = "同文";
+        String content = "{\"rows\":[{\"order_id\":\"同文\"}]}";
         GatedDorisWriter doris = new GatedDorisWriter();
         DorisWorkerOutputWriterAdapter adapter = adapter(doris);
 
@@ -80,8 +80,8 @@ class DorisWorkerOutputWriterAdapterConcurrencyTest {
     @Test
     void concurrentDifferentContentKeepsOnlyTheWinningRegistration() throws Exception {
         String taskId = taskId("diff");
-        String left = "甲";
-        String right = "乙";
+        String left = "{\"rows\":[{\"order_id\":\"甲\"}]}";
+        String right = "{\"rows\":[{\"order_id\":\"乙\"}]}";
         GatedDorisWriter doris = new GatedDorisWriter();
         DorisWorkerOutputWriterAdapter adapter = adapter(doris);
 
@@ -198,7 +198,7 @@ class DorisWorkerOutputWriterAdapterConcurrencyTest {
                         + FENCING_TOKEN + "/" + CLAIM_GENERATION);
         assertThat(member.path("contentDigest").asText()).isEqualTo(contentDigest);
         assertThat(member.path("byteSize").asLong()).isEqualTo(contentBytes.length);
-        assertThat(member.has("rowCount")).isFalse();
+        assertThat(member.path("rowCount").asLong(-1)).isEqualTo(1);
         assertThat(attemptDirectory.resolve("output.json")).doesNotExist();
         assertThat(attemptDirectory.resolve("objects")).doesNotExist();
         try (var entries = Files.list(attemptDirectory)) {

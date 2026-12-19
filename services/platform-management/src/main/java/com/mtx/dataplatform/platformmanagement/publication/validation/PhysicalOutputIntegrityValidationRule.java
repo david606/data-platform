@@ -46,6 +46,19 @@ public final class PhysicalOutputIntegrityValidationRule implements ValidationRu
 
     @Override
     public ValidationRuleResult evaluate(ValidationRuleContext context) {
+        return evaluateMembers(context, RULE_ID, RULE_VERSION, verifier::verify);
+    }
+
+    /**
+     * v1 与 v2 共用的成员遍历与结果裁决；v2 仅替换验证入口，不复制裁决逻辑。
+     */
+    static ValidationRuleResult evaluateMembers(
+            ValidationRuleContext context,
+            String ruleId,
+            String ruleVersion,
+            java.util.function.Function<PhysicalOutputVerifier.VerificationRequest,
+                    PhysicalOutputVerifier.VerificationResult> verify
+    ) {
         Objects.requireNonNull(context, "context");
         String taskId = requiredAttribute(context, "taskId");
         String attemptId = requiredAttribute(context, "attemptId");
@@ -74,7 +87,7 @@ public final class PhysicalOutputIntegrityValidationRule implements ValidationRu
                     member.storageProfileId()
             );
             PhysicalOutputVerifier.VerificationResult result = Objects.requireNonNull(
-                    verifier.verify(new PhysicalOutputVerifier.VerificationRequest(
+                    verify.apply(new PhysicalOutputVerifier.VerificationRequest(
                             taskId, attemptId, fencingToken, claimGeneration,
                             context.manifestId(), context.manifestDigest(), outputMember
                     )),
@@ -102,7 +115,7 @@ public final class PhysicalOutputIntegrityValidationRule implements ValidationRu
 
         String outcome = failed > 0 ? "FAILED" : indeterminate ? "INDETERMINATE" : "PASSED";
         return new ValidationRuleResult(
-                ruleId(), ruleVersion(), outcome,
+                ruleId, ruleVersion, outcome,
                 firstDiagnostic, firstDiagnosticRef,
                 (long) context.manifestMembers().size(), failed
         );

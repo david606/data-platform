@@ -4,6 +4,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
+import com.mtx.dataplatform.contracts.poc.PocReadModel;
+
 import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Files;
@@ -63,6 +65,15 @@ public final class LocalFilePhysicalOutputVerifier implements PhysicalOutputVeri
 
     @Override
     public VerificationResult verify(VerificationRequest request) {
+        return verify(request, false);
+    }
+
+    @Override
+    public VerificationResult verifyWorkerOutputV2(VerificationRequest request) {
+        return verify(request, true);
+    }
+
+    private VerificationResult verify(VerificationRequest request, boolean workerOutputV2) {
         Objects.requireNonNull(request, "request must not be null");
         OutputManifest.Member member = request.member();
         final ParsedLocation location;
@@ -120,12 +131,18 @@ public final class LocalFilePhysicalOutputVerifier implements PhysicalOutputVeri
                 );
             }
 
-            String schemaDigest = sha256Hex("worker-runtime-simulation-output/v1".getBytes(StandardCharsets.UTF_8));
+            String schemaDigest = workerOutputV2
+                    ? PocReadModel.workerOutputSchemaDigestV2()
+                    : sha256Hex("worker-runtime-simulation-output/v1".getBytes(StandardCharsets.UTF_8));
             if (!schemaDigest.equalsIgnoreCase(member.schemaDigest())) {
                 return VerificationResult.mismatch(
                         "SCHEMA_DIGEST_UNSUPPORTED_OR_MISMATCH", objectVersion,
                         schemaDigest, contentDigest, null, byteSize
                 );
+            }
+            if (workerOutputV2) {
+                return WorkerOutputV2Verification.verifyContent(
+                        member, content, objectVersion, schemaDigest, contentDigest, byteSize);
             }
             if (member.rowCount() != null) {
                 return VerificationResult.indeterminate("ROW_COUNT_NOT_AVAILABLE_FOR_OPAQUE_LOCAL_FILE");

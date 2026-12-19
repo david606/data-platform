@@ -12,7 +12,8 @@ import org.springframework.context.annotation.Configuration;
  *
  * <p>重复启动时，完全相同的定义保持幂等；只允许 DRAFT 前进到 PUBLISHED。
  * 已废弃或退役的版本不会被启动初始化器擅自复活。
- * v1 与 v2 按精确版本分别登记，v1 已存在时仍继续登记 v2，不得覆盖已发布版本。</p>
+ * v1、v2 与 v3 按精确版本分别登记，较早版本已存在时仍继续登记后续版本，不得覆盖已发布版本；
+ * v3 绑定 Worker Output v2 内容契约。</p>
  */
 @Configuration
 @ConditionalOnProperty(prefix = "platform.poc.bootstrap", name = "enabled", havingValue = "true")
@@ -23,6 +24,7 @@ public class PocQueryDefinitionBootstrapConfiguration {
         return arguments -> {
             registerAndPublish(registry, PocReadModel.queryDefinition());
             registerAndPublish(registry, PocReadModel.queryDefinitionV2());
+            registerAndPublish(registry, PocReadModel.queryDefinitionV3());
         };
     }
 

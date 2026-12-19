@@ -59,9 +59,8 @@ class ClaimAwareDorisAdapterSuccessIntegrationTest {
     private static final String ATTEMPT_ID = DorisIntegrationTestIdentity.attempt("attempt-adp-claim-ok");
     private static final long FENCING_TOKEN = 91;
     private static final long CLAIM_GENERATION = 1;
-    private static final String CONTENT = "adapter-claim-success-v1";
+    private static final String CONTENT = "{\"rows\":[{\"order_id\":\"adapter-claim-success-v1\"}]}";
     private static final String RUNNER_ID = "runner-doris-claim-ok";
-    private static final String SCHEMA_SOURCE = "worker-runtime-simulation-output/v1";
     private static final String LOCATOR =
             "doris://data_platform_poc/poc_events/" + TASK_ID + "/" + ATTEMPT_ID + "/91/1";
     private static final String MANIFEST_REF =
@@ -240,7 +239,8 @@ class ClaimAwareDorisAdapterSuccessIntegrationTest {
         assertThat(member.get("contentDigest").asText()).isEqualTo(contentDigest);
         assertThat(member.get("byteSize").asLong()).isEqualTo(byteSize);
         assertThat(member.get("schemaDigest").asText()).isEqualTo(
-                LocalWorkerOutputWriter.sha256Hex(SCHEMA_SOURCE.getBytes(StandardCharsets.UTF_8)));
+                com.mtx.dataplatform.contracts.poc.PocReadModel.workerOutputSchemaDigestV2());
+        assertThat(member.get("rowCount").asLong()).isEqualTo(1);
         assertThat(member.get("physicalObjectVersion").asText()).isEqualTo("sha256:" + contentDigest);
         assertThat(member.get("storageEngine").asText()).isEqualTo("DORIS");
         assertThat(member.get("storageProfileId").asText()).isEqualTo("doris-poc-events-v1");

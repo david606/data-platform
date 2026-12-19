@@ -39,7 +39,7 @@ public class ValidationRunExecutionController {
         var result = coordinator.execute(new ValidationRunExecutionCoordinator.ExecuteValidationRunCommand(
                 writeIntentId,
                 PocValidationRuleSetConfiguration.RULE_SET_ID,
-                PocValidationRuleSetConfiguration.RULE_SET_VERSION,
+                ruleSetVersion(request.ruleSetVersion()),
                 DEFAULT_LEASE_DURATION,
                 request.actorId(),
                 request.correlationId()
@@ -50,6 +50,18 @@ public class ValidationRunExecutionController {
                 result.completed().result(),
                 result.completed().intentState()
         );
+    }
+
+    /** 仅允许服务端固定登记的 POC 规则集版本；缺省保持 /1，调用方不能指定任意版本。 */
+    private static String ruleSetVersion(String requested) {
+        if (requested == null) {
+            return PocValidationRuleSetConfiguration.RULE_SET_VERSION;
+        }
+        return switch (requested) {
+            case PocValidationRuleSetConfiguration.RULE_SET_VERSION,
+                 PocValidationRuleSetConfiguration.RULE_SET_VERSION_V2 -> requested;
+            default -> throw new IllegalArgumentException("ruleSetVersion must be one of 1, 2");
+        };
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
@@ -75,7 +87,11 @@ public class ValidationRunExecutionController {
         return ResponseEntity.status(status).body(new ApiError(code, exception.getMessage()));
     }
 
-    public record ExecuteValidationRequest(String actorId, String correlationId) { }
+    public record ExecuteValidationRequest(String actorId, String correlationId, String ruleSetVersion) {
+        public ExecuteValidationRequest(String actorId, String correlationId) {
+            this(actorId, correlationId, null);
+        }
+    }
     public record ValidationRunExecutionResponse(
             String validationRunId, String writeIntentId, String result,
             String intentState

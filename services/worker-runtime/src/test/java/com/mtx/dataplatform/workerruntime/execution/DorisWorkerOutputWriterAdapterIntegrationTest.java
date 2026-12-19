@@ -61,8 +61,8 @@ class DorisWorkerOutputWriterAdapterIntegrationTest {
     private static final String ATTEMPT_ID = "attempt-adp-1";
     private static final long FENCING_TOKEN = 41;
     private static final long CLAIM_GENERATION = 1;
-    private static final String CONTENT = "adapter-confirm-v1";
-    private static final String REJECTED_CONTENT = "adapter-confirm-rejected";
+    private static final String CONTENT = "{\"rows\":[{\"order_id\":\"adapter-confirm-v1\"}]}";
+    private static final String REJECTED_CONTENT = "{\"rows\":[{\"order_id\":\"adapter-confirm-rejected\"}]}";
     private static final String LOCATOR =
             "doris://data_platform_poc/poc_events/dorisadpconfirm0001/attempt-adp-1/41/1";
 
@@ -285,7 +285,9 @@ class DorisWorkerOutputWriterAdapterIntegrationTest {
         assertThat(member.path("contentDigest").asText()).isEqualTo(contentDigest);
         assertThat(member.path("byteSize").asLong())
                 .isEqualTo(CONTENT.getBytes(StandardCharsets.UTF_8).length);
-        assertThat(member.has("rowCount")).isFalse();
+        assertThat(member.path("rowCount").asLong(-1)).isEqualTo(1);
+        assertThat(member.path("schemaDigest").asText())
+                .isEqualTo(com.mtx.dataplatform.contracts.poc.PocReadModel.workerOutputSchemaDigestV2());
     }
 
     private static String jdbcUrl(DataSource dataSource) {

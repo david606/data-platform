@@ -49,17 +49,30 @@ public final class RoutingPhysicalOutputVerifier implements PhysicalOutputVerifi
 
     @Override
     public VerificationResult verify(VerificationRequest request) {
+        return route(request, false);
+    }
+
+    @Override
+    public VerificationResult verifyWorkerOutputV2(VerificationRequest request) {
+        return route(request, true);
+    }
+
+    private VerificationResult route(VerificationRequest request, boolean workerOutputV2) {
         Objects.requireNonNull(request, "request must not be null");
         String scheme = scheme(request.member().physicalLocator());
         if ("localobject".equals(scheme)) {
-            return localFileVerifier.verify(request);
+            return workerOutputV2
+                    ? localFileVerifier.verifyWorkerOutputV2(request)
+                    : localFileVerifier.verify(request);
         }
         if ("doris".equals(scheme)) {
             DorisPhysicalOutputVerifier dorisVerifier = dorisVerifier();
             if (dorisVerifier == null) {
                 return VerificationResult.indeterminate("DORIS_DATASOURCE_UNAVAILABLE");
             }
-            return dorisVerifier.verify(request);
+            return workerOutputV2
+                    ? dorisVerifier.verifyWorkerOutputV2(request)
+                    : dorisVerifier.verify(request);
         }
         return VerificationResult.mismatch("PHYSICAL_LOCATOR_INVALID", null, null, null, null, null);
     }

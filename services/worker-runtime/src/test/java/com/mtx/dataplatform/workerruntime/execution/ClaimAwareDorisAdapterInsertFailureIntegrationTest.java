@@ -70,8 +70,8 @@ class ClaimAwareDorisAdapterInsertFailureIntegrationTest {
     private static final String ATTEMPT_ID = DorisIntegrationTestIdentity.attempt("attempt-adp-claim-fail");
     private static final long FENCING_TOKEN = 92;
     private static final long CLAIM_GENERATION = 1;
-    private static final String CONTENT = "adapter-claim-insert-fail-v1";
-    private static final String CONFLICTING_CONTENT = "adapter-claim-insert-conflict-v1";
+    private static final String CONTENT = "{\"rows\":[{\"order_id\":\"adapter-claim-insert-fail-v1\"}]}";
+    private static final String CONFLICTING_CONTENT = "{\"rows\":[{\"order_id\":\"adapter-claim-insert-conflict-v1\"}]}";
     private static final String RUNNER_ID = "runner-doris-claim-fail";
     private static final SimulatedInsertException INSERT_FAILURE = new SimulatedInsertException();
     private static final AtomicReference<InsertRefusal> GATE = new AtomicReference<>();

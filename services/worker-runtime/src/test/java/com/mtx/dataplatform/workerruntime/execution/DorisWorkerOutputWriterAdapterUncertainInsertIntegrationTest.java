@@ -61,7 +61,7 @@ class DorisWorkerOutputWriterAdapterUncertainInsertIntegrationTest {
     private static final String ATTEMPT_ID = DorisIntegrationTestIdentity.attempt("attempt-adp-uncertain");
     private static final long FENCING_TOKEN = 61;
     private static final long CLAIM_GENERATION = 1;
-    private static final String CONTENT = "adapter-uncertain-write-v1";
+    private static final String CONTENT = "{\"rows\":[{\"order_id\":\"adapter-uncertain-write-v1\"}]}";
     private static final String LOCATOR =
             "doris://data_platform_poc/poc_events/" + TASK_ID + "/" + ATTEMPT_ID + "/61/1";
     private static final String MANIFEST_REF =

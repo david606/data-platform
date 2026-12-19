@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mtx.dataplatform.contracts.DatasetReadContractIdentity;
 import com.mtx.dataplatform.contracts.QueryDefinition;
 import com.mtx.dataplatform.contracts.QueryDefinitionDigestCalculator;
+import com.mtx.dataplatform.contracts.poc.PocReadModel;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryCancellationContext;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryExecutionDeadline;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryExecutionService;
@@ -83,7 +84,91 @@ class DorisPhysicalReaderTest {
         assertThatThrownBy(() -> reader(fixture.dataSource()).read(plan(member(rawOutput, LOCATOR)),
                 QueryExecutionDeadline.start(Duration.ofSeconds(5)), new QueryCancellationContext()))
                 .isInstanceOf(QueryExecutionService.ReaderContractViolationException.class)
-                .hasMessage("DORIS_OUTPUT_JSON_INVALID");
+                .hasMessage("WORKER_OUTPUT_V1_CONTENT_NOT_QUERYABLE");
+    }
+
+    @Test
+    void v1RowsWithoutAnArrayAreAlsoNotQueryableInsteadOfEmpty() throws Exception {
+        for (String content : List.of("{}", "[]", "{\"rows\":{}}", "{\"rows\":[1]}", "{\"rows\":[null]}")) {
+            JdbcFixture fixture = fixture(content, true, false);
+            assertThatThrownBy(() -> reader(fixture.dataSource()).read(plan(member(content, LOCATOR)),
+                    QueryExecutionDeadline.start(Duration.ofSeconds(5)), new QueryCancellationContext()))
+                    .as(content)
+                    .isInstanceOf(QueryExecutionService.ReaderContractViolationException.class)
+                    .hasMessage("WORKER_OUTPUT_V1_CONTENT_NOT_QUERYABLE");
+        }
+    }
+
+    @Test
+    void readsWorkerOutputV2ThroughTheSharedContractIncludingEmptyRowsAndUnknownFields() throws Exception {
+        String content = "{\"rows\":[{\"order_id\":\"A-1\",\"extra\":1}],\"note\":\"x\"}";
+        JdbcFixture fixture = fixture(content, true, false);
+        PhysicalReadResult result = reader(fixture.dataSource()).read(
+                plan(memberV2(content, 1L)),
+                QueryExecutionDeadline.start(Duration.ofSeconds(5)), new QueryCancellationContext());
+        assertThat(result.rows()).containsExactly(Map.of("field.order-id", "A-1"));
+
+        String empty = "{\"rows\":[]}";
+        JdbcFixture emptyFixture = fixture(empty, true, false);
+        PhysicalReadResult emptyResult = reader(emptyFixture.dataSource()).read(
+                plan(memberV2(empty, 0L)),
+                QueryExecutionDeadline.start(Duration.ofSeconds(5)), new QueryCancellationContext());
+        assertThat(emptyResult.totalRows()).isZero();
+    }
+
+    @Test
+    void rejectsWorkerOutputV2ContentViolationsWithStableSharedCodes() throws Exception {
+        Map<String, String> cases = new java.util.LinkedHashMap<>();
+        cases.put("not json", "WORKER_OUTPUT_JSON_INVALID");
+        cases.put("[]", "WORKER_OUTPUT_ROOT_INVALID");
+        cases.put("{}", "WORKER_OUTPUT_ROWS_REQUIRED");
+        cases.put("{\"rows\":[1]}", "WORKER_OUTPUT_ROW_INVALID");
+        cases.put("{\"rows\":[{}]}", "WORKER_OUTPUT_ORDER_ID_MISSING");
+        cases.put("{\"rows\":[{\"order_id\":null}]}", "WORKER_OUTPUT_ORDER_ID_NULL");
+        cases.put("{\"rows\":[{\"order_id\":1}]}", "WORKER_OUTPUT_ORDER_ID_TYPE_INVALID");
+        cases.put("{\"rows\":[{\"order_id\":\" \"}]}", "WORKER_OUTPUT_ORDER_ID_BLANK");
+        for (var entry : cases.entrySet()) {
+            JdbcFixture fixture = fixture(entry.getKey(), true, false);
+            assertThatThrownBy(() -> reader(fixture.dataSource()).read(
+                    plan(memberV2(entry.getKey(), 1L)),
+                    QueryExecutionDeadline.start(Duration.ofSeconds(5)), new QueryCancellationContext()))
+                    .as(entry.getKey())
+                    .isInstanceOf(QueryExecutionService.ReaderContractViolationException.class)
+                    .hasMessage(entry.getValue());
+        }
+    }
+
+    @Test
+    void rejectsWorkerOutputV2RowCountDriftAndMissingRowCount() throws Exception {
+        String content = "{\"rows\":[{\"order_id\":\"A-1\"}]}";
+        for (Long declared : new Long[] {2L, null}) {
+            JdbcFixture fixture = fixture(content, true, false);
+            assertThatThrownBy(() -> reader(fixture.dataSource()).read(
+                    plan(memberV2(content, declared)),
+                    QueryExecutionDeadline.start(Duration.ofSeconds(5)), new QueryCancellationContext()))
+                    .isInstanceOf(QueryExecutionService.ReaderContractViolationException.class)
+                    .hasMessage("WORKER_OUTPUT_ROW_COUNT_MISMATCH");
+        }
+    }
+
+    @Test
+    void workerOutputV2StillChecksIntegrityBeforeContentAndRejectsUnknownSchemaDigests() throws Exception {
+        String content = "{\"rows\":[{\"order_id\":\"A-1\"}]}";
+        JdbcFixture fixture = fixture(content, true, false);
+        assertThatThrownBy(() -> reader(fixture.dataSource()).read(
+                plan(memberV2(content, 1L, "0".repeat(64))),
+                QueryExecutionDeadline.start(Duration.ofSeconds(5)), new QueryCancellationContext()))
+                .hasMessage("DORIS_PHYSICAL_OBJECT_VERSION_MISMATCH");
+
+        QueryPlanner.PhysicalMember unknownSchema = new QueryPlanner.PhysicalMember(
+                "output.json", "OBJECT", LOCATOR, "sha256:" + sha256(content), "e".repeat(64),
+                sha256(content), 1L, (long) content.getBytes(StandardCharsets.UTF_8).length,
+                "DORIS", "doris-poc-events-v1");
+        JdbcFixture second = fixture(content, true, false);
+        assertThatThrownBy(() -> reader(second.dataSource()).read(
+                plan(unknownSchema),
+                QueryExecutionDeadline.start(Duration.ofSeconds(5)), new QueryCancellationContext()))
+                .hasMessage("DORIS_SCHEMA_DIGEST_MISMATCH");
     }
 
     @Test
@@ -141,6 +226,18 @@ class DorisPhysicalReaderTest {
         String schemaDigest = sha256("worker-runtime-simulation-output/v1");
         return new QueryPlanner.PhysicalMember("output.json", "OBJECT", locator,
                 "sha256:" + digest, schemaDigest, digest, null,
+                (long) content.getBytes(StandardCharsets.UTF_8).length,
+                "DORIS", "doris-poc-events-v1");
+    }
+
+    private static QueryPlanner.PhysicalMember memberV2(String content, Long rowCount) throws Exception {
+        return memberV2(content, rowCount, sha256(content));
+    }
+
+    private static QueryPlanner.PhysicalMember memberV2(String content, Long rowCount, String digest)
+            throws Exception {
+        return new QueryPlanner.PhysicalMember("worker-output.json", "OBJECT", LOCATOR,
+                "sha256:" + digest, PocReadModel.workerOutputSchemaDigestV2(), digest, rowCount,
                 (long) content.getBytes(StandardCharsets.UTF_8).length,
                 "DORIS", "doris-poc-events-v1");
     }

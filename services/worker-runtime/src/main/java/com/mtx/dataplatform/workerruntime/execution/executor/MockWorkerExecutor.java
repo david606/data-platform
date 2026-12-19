@@ -1,6 +1,7 @@
 package com.mtx.dataplatform.workerruntime.execution.executor;
 
 
+import com.mtx.dataplatform.contracts.poc.WorkerOutputContentContract;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -38,6 +39,15 @@ public class MockWorkerExecutor implements WorkerExecutor {
         this.outputContent = outputContent == null || outputContent.isBlank()
                 ? DEFAULT_OUTPUT_CONTENT
                 : outputContent;
+        if (this.mode == Mode.SUCCEEDED) {
+            // 成功输出必须符合 Worker Output v2 共享内容契约；非法配置在 Executor 边界失败，不进入 Writer。
+            try {
+                WorkerOutputContentContract.decode(this.outputContent);
+            } catch (WorkerOutputContentContract.WorkerOutputContentException exception) {
+                throw new IllegalArgumentException(
+                        "INVALID_MOCK_EXECUTOR_OUTPUT_CONTENT: " + exception.code(), exception);
+            }
+        }
         this.failureCategory = failureCategory;
         this.safeErrorCode = safeErrorCode;
     }

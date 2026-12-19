@@ -26,6 +26,21 @@ public interface PhysicalOutputVerifier {
     VerificationResult verify(VerificationRequest request);
 
     /**
+     * 按 Worker Output v2 内容契约验证单个成员（PHYSICAL_OUTPUT_INTEGRITY/2 使用）。
+     *
+     * <p>实现必须先完成 {@link #verify} 同等的完整性校验（对象版本、Content Digest、Byte Size），
+     * 并要求 Schema Digest 等于 worker-output-v2 的摘要；随后读取物理内容，通过共享的
+     * {@code WorkerOutputContentContract} 校验严格 UTF-8、JSON rows 与 order_id，并要求 Manifest rowCount
+     * 等于 rows 数组长度。确定性内容错误返回 MISMATCH；存储暂时不可读返回 INDETERMINATE。</p>
+     *
+     * <p>默认实现不支持 v2，并以 MISMATCH 关闭失败，避免未实现的验证器放行 v2 Manifest。</p>
+     */
+    default VerificationResult verifyWorkerOutputV2(VerificationRequest request) {
+        return VerificationResult.mismatch(
+                "WORKER_OUTPUT_V2_VERIFICATION_UNSUPPORTED", null, null, null, null, null);
+    }
+
+    /**
      * 一次物理对象验证的完整绑定上下文。
      * manifestDigest 是 Manifest 原始正文 bytes 的 SHA-256，不是重新序列化后的摘要。
      */

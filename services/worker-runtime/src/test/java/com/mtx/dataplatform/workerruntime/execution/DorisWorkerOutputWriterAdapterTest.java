@@ -2,6 +2,8 @@ package com.mtx.dataplatform.workerruntime.execution;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mtx.dataplatform.contracts.poc.PocReadModel;
+import com.mtx.dataplatform.contracts.poc.WorkerOutputContentContract;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisWorkerOutputWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.WorkerOutputRegistrationRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -45,9 +47,9 @@ class DorisWorkerOutputWriterAdapterTest {
     private static final String ATTEMPT_ID = "attempt-1";
     private static final long FENCING_TOKEN = 7;
     private static final long CLAIM_GENERATION = 1;
-    private static final String CONTENT = "generation-one";
+    private static final String CONTENT = "{\"rows\":[{\"order_id\":\"generation-one\"}]}";
     private static final String RESULT_DIGEST =
-            "e1d04d95e2738b128dabdb619ffa912a31aedfe89a4343fb0b680825349729cc";
+            "70dc4dce27b67377cc0687fad96a060dbd1f7ea14e2667a937307961b9bc0b42";
     private static final String DORIS_MANIFEST =
             "{\"manifestId\":\"616e2fbfe0b48c79592aa0209a2a5df7\",\"manifestVersion\":\"2\","
                     + "\"taskId\":\"task-1\",\"attemptId\":\"attempt-1\",\"fencingToken\":7,\"claimGeneration\":1,"
@@ -55,10 +57,10 @@ class DorisWorkerOutputWriterAdapterTest {
                     + "\"objectKind\":\"OBJECT\",\"storageEngine\":\"DORIS\","
                     + "\"storageProfileId\":\"doris-poc-events-v1\","
                     + "\"physicalLocator\":\"doris://data_platform_poc/poc_events/task-1/attempt-1/7/1\","
-                    + "\"physicalObjectVersion\":\"sha256:e5575b3e5b0c9f802c74b4b7b37c4def9519c042680f13afdaf8e03fc884258c\","
-                    + "\"schemaDigest\":\"c261af7c254ded9eb63ec2e2d22562c39d2b0463257463665bde693d73d57cb0\","
-                    + "\"contentDigest\":\"e5575b3e5b0c9f802c74b4b7b37c4def9519c042680f13afdaf8e03fc884258c\","
-                    + "\"byteSize\":14}]}";
+                    + "\"physicalObjectVersion\":\"sha256:533722599257aadac370a1a47a17a60cba8f9613a544662bcdcd8190400acb34\","
+                    + "\"schemaDigest\":\"fbedd0a546d42914c3aba5c046c2b4e24c33a7e04d1b9df5a8f486df45dc991c\","
+                    + "\"contentDigest\":\"533722599257aadac370a1a47a17a60cba8f9613a544662bcdcd8190400acb34\","
+                    + "\"rowCount\":1,\"byteSize\":40}]}";
 
     @TempDir
     Path tempDir;
@@ -123,7 +125,8 @@ class DorisWorkerOutputWriterAdapterTest {
         assertThat(member.path("storageProfileId").asText()).isEqualTo("doris-poc-events-v1");
         assertThat(member.path("physicalLocator").asText())
                 .isEqualTo("doris://data_platform_poc/poc_events/task-1/attempt-1/7/1");
-        assertThat(member.has("rowCount")).isFalse();
+        assertThat(member.path("rowCount").asLong(-1)).isEqualTo(1);
+        assertThat(member.path("schemaDigest").asText()).isEqualTo(PocReadModel.workerOutputSchemaDigestV2());
         assertThat(manifestExistedBeforeInsert).isFalse();
         assertOnlyManifestFile();
         assertThat(readPhases).containsExactly("absent", CONTENT);
@@ -412,14 +415,14 @@ class DorisWorkerOutputWriterAdapterTest {
         persist(CONTENT);
         byte[] manifestBytes = Files.readAllBytes(manifestFile());
 
-        assertThatThrownBy(() -> persist("generation-two"))
+        assertThatThrownBy(() -> persist("{\"rows\":[{\"order_id\":\"generation-two\"}]}"))
                 .isInstanceOf(LocalWorkerOutputWriter.OutputConflictException.class);
         assertThat(Files.readAllBytes(manifestFile())).isEqualTo(manifestBytes);
         assertThat(readPhases).containsExactly("absent", CONTENT, CONTENT);
         verify(dorisWriter, times(1)).write(anyString(), anyString(), anyLong(), anyLong(), eq(CONTENT));
-        verify(dorisWriter, never()).write(anyString(), anyString(), anyLong(), anyLong(), eq("generation-two"));
+        verify(dorisWriter, never()).write(anyString(), anyString(), anyLong(), anyLong(), eq("{\"rows\":[{\"order_id\":\"generation-two\"}]}"));
         verify(registrationRepository, never())
-                .register(anyString(), anyString(), anyLong(), anyLong(), eq("generation-two"));
+                .register(anyString(), anyString(), anyLong(), anyLong(), eq("{\"rows\":[{\"order_id\":\"generation-two\"}]}"));
         assertOnlyManifestFile();
     }
 
@@ -443,6 +446,33 @@ class DorisWorkerOutputWriterAdapterTest {
                     throw new AssertionError("unexpected Doris read #" + call);
                 });
         return reads;
+    }
+
+    @Test
+    void contractViolationsCauseNoDorisReadRegistrationInsertOrManifest() throws Exception {
+        for (String invalid : new String[]{
+                "mock-executor-output", "[]", "{\"rows\":null}", "{\"rows\":[null]}",
+                "{\"rows\":[{\"order_id\":\"\"}]}", "{\"rows\":[{\"order_id\":7}]}",
+                "{\"rows\":[{\"x\":1}]}", "\uFEFF{\"rows\":[]}", "{\"rows\":[\"\uD800\"]}"
+        }) {
+            assertThatThrownBy(() -> persist(invalid))
+                    .isInstanceOf(WorkerOutputContentContract.WorkerOutputContentException.class);
+        }
+        assertThatThrownBy(() -> persist("")).isInstanceOf(IllegalArgumentException.class);
+
+        org.mockito.Mockito.verifyNoInteractions(dorisWriter, registrationRepository);
+        assertThat(attemptDirectory()).doesNotExist();
+        assertThat(readPhases).isEmpty();
+    }
+
+    @Test
+    void emptyRowsAreAcceptedWithZeroRowCountInTheManifest() throws Exception {
+        persist("{\"rows\":[]}");
+
+        JsonNode member = mapper.readTree(Files.readAllBytes(manifestFile())).path("members").get(0);
+        assertThat(member.path("rowCount").asLong(-1)).isZero();
+        assertThat(member.path("schemaDigest").asText()).isEqualTo(PocReadModel.workerOutputSchemaDigestV2());
+        assertThat(member.path("byteSize").asLong()).isEqualTo("{\"rows\":[]}".length());
     }
 
     private void failInsert(RuntimeException failure) {

@@ -13,15 +13,17 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class MockWorkerExecutorTest {
 
+    private static final String VALID_OUTPUT = "{\"rows\":[{\"order_id\":\"ORDER-1\"}]}";
+
     @Test
     void returnsConfiguredSuccessWithoutPersistingOrPublishingAnything() {
         MockWorkerExecutor executor = new MockWorkerExecutor(
-                "SUCCEEDED", "mock-output", "MOCK_FAILURE", "MOCK_FAILED");
+                "SUCCEEDED", VALID_OUTPUT, "MOCK_FAILURE", "MOCK_FAILED");
 
         WorkerExecutionResult result = executor.execute(context());
 
         assertThat(executor.taskType()).isEqualTo("PIPELINE_EXECUTION");
-        assertThat(result).isEqualTo(WorkerExecutionResult.succeeded("mock-output"));
+        assertThat(result).isEqualTo(WorkerExecutionResult.succeeded(VALID_OUTPUT));
     }
 
     @Test
@@ -55,9 +57,31 @@ class MockWorkerExecutorTest {
     }
 
     @Test
+    void rejectsSuccessOutputThatViolatesTheWorkerOutputContract() {
+        for (String invalid : new String[]{
+                "mock-executor-output", "[]", "{\"rows\":{}}", "{\"rows\":[{\"order_id\":\"\"}]}",
+                "{\"rows\":[{\"order_id\":null}]}", "{\"rows\":[{}]}"
+        }) {
+            assertThatThrownBy(() -> new MockWorkerExecutor(
+                    "SUCCEEDED", invalid, "MOCK_FAILURE", "MOCK_FAILED"))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageStartingWith("INVALID_MOCK_EXECUTOR_OUTPUT_CONTENT: WORKER_OUTPUT_");
+        }
+    }
+
+    @Test
+    void doesNotValidateOutputContentWhenConfiguredToFail() {
+        MockWorkerExecutor executor = new MockWorkerExecutor(
+                "FAILED", "mock-executor-output", "MOCK_FAILURE", "MOCK_FAILED");
+
+        assertThat(executor.execute(context()))
+                .isEqualTo(WorkerExecutionResult.failed("MOCK_FAILURE", "MOCK_FAILED"));
+    }
+
+    @Test
     void rejectsSnapshotForAnotherTaskType() {
         MockWorkerExecutor executor = new MockWorkerExecutor(
-                "SUCCEEDED", "mock-output", "MOCK_FAILURE", "MOCK_FAILED");
+                "SUCCEEDED", VALID_OUTPUT, "MOCK_FAILURE", "MOCK_FAILED");
         ExecutionSnapshot wrongType = new ExecutionSnapshot(1, "event-1",
                 Instant.parse("2026-12-10T00:00:00Z"), "task-1", "attempt-1", 1,
                 "OTHER_TASK", "pipeline-1", "v1", List.of(), List.of());
@@ -70,7 +94,7 @@ class MockWorkerExecutorTest {
     @Test
     void rejectsMissingExecutionSnapshot() {
         MockWorkerExecutor executor = new MockWorkerExecutor(
-                "SUCCEEDED", "mock-output", "MOCK_FAILURE", "MOCK_FAILED");
+                "SUCCEEDED", VALID_OUTPUT, "MOCK_FAILURE", "MOCK_FAILED");
 
         assertThatThrownBy(() -> executor.execute(null))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -85,6 +109,8 @@ class MockWorkerExecutorTest {
         JsonNode document = new ObjectMapper().readTree(result.outputContent());
 
         assertThat(result.outputContent()).isEqualTo(MockWorkerExecutor.DEFAULT_OUTPUT_CONTENT);
+        assertThat(com.mtx.dataplatform.contracts.poc.WorkerOutputContentContract.decode(result.outputContent())
+                .rowCount()).isEqualTo(1);
         assertThat(document.path("rows").isArray()).isTrue();
         assertThat(document.path("rows")).hasSize(1);
         assertThat(document.path("rows").get(0).path("order_id").asText())

@@ -3,6 +3,7 @@ package com.mtx.dataplatform.workerruntime.execution;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mtx.dataplatform.contracts.poc.OdsOrderPocRow;
+import com.mtx.dataplatform.contracts.poc.WorkerOutputContentContract;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisOdsOrderWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisWorkerOutputWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.WorkerOutputRegistrationRepository;
@@ -17,7 +18,8 @@ import java.util.Objects;
 /**
  * Claim-aware Doris 输出适配器。
  *
- * <p>旧 worker-output 仍写入 poc_events；ODS_ORDER_POC_V1 则写入独立的 ods_order_poc。
+ * <p>worker-output 仍写入 poc_events，并在登记和 INSERT 之前通过 Worker Output v2 共享内容契约；
+ * ODS_ORDER_POC_V1 则写入独立的 ods_order_poc。
  * 两条路径共用 Claim 身份、MySQL 不可变内容登记、写后读取确认和 Manifest v2，
  * 但各自使用独立的物理 Schema、Locator 与内容摘要口径。</p>
  *
@@ -85,12 +87,14 @@ public class DorisWorkerOutputWriterAdapter implements WorkerOutputWriter {
             }
             return persistOdsOrder(taskId, attemptId, fencingToken, claimGeneration, outputContent, odsOrder);
         }
-        return persistLegacyOutput(taskId, attemptId, fencingToken, claimGeneration, outputContent, outputBytes);
+        return persistLegacyOutput(taskId, attemptId, fencingToken, claimGeneration, outputContent);
     }
 
     private WorkerOutputWriter.OutputArtifact persistLegacyOutput(
             String taskId, String attemptId, long fencingToken, long claimGeneration,
-            String outputContent, byte[] outputBytes) {
+            String outputContent) {
+        // Worker Output v2：登记、Doris INSERT 和 Manifest 之前先通过共享契约；失败时没有任何副作用。
+        WorkerOutputContentContract.Decoded content = WorkerOutputContentContract.decode(outputContent);
         DorisWorkerOutputWriter.OutputRead existing = dorisWriter.readOutputContent(
                 taskId, attemptId, fencingToken, claimGeneration);
         if (existing.present() && !outputContent.equals(existing.outputContent())) {
@@ -103,17 +107,16 @@ public class DorisWorkerOutputWriterAdapter implements WorkerOutputWriter {
             insertAndConfirmLegacy(taskId, attemptId, fencingToken, claimGeneration, outputContent);
         }
 
-        String contentDigest = LocalWorkerOutputWriter.sha256Hex(outputBytes);
         String resultDigest = LocalWorkerOutputWriter.workerResultDigest(
-                taskId, attemptId, fencingToken, claimGeneration, contentDigest);
+                taskId, attemptId, fencingToken, claimGeneration, content.contentDigest());
         Path attemptDirectory = manifestWriter.attemptDirectory(
                 taskId, attemptId, fencingToken, claimGeneration);
         manifestWriter.ensureDirectory(attemptDirectory);
         try {
-            LocalWorkerManifestWriter.WrittenManifest manifest = manifestWriter.writeManifest(
+            LocalWorkerManifestWriter.WrittenManifest manifest = manifestWriter.writeWorkerOutputV2Manifest(
                     attemptDirectory, taskId, attemptId, fencingToken, claimGeneration,
                     legacyPhysicalLocator(taskId, attemptId, fencingToken, claimGeneration),
-                    contentDigest, outputBytes.length, STORAGE_ENGINE, LEGACY_STORAGE_PROFILE_ID);
+                    content, STORAGE_ENGINE, LEGACY_STORAGE_PROFILE_ID);
             return new WorkerOutputWriter.OutputArtifact(
                     manifest.manifestRef(), resultDigest, manifest.manifestDigest());
         } catch (IOException exception) {

@@ -1,6 +1,7 @@
 package com.mtx.dataplatform.workerruntime.execution;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mtx.dataplatform.contracts.poc.WorkerOutputContentContract;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -24,13 +25,14 @@ import java.util.Objects;
  * 3. Manifest 摘要针对最终写入的原始 JSON bytes 计算；Worker Result Digest 独立描述执行结果。
  * 4. 目录树拒绝符号链接和根目录逃逸；本组件不访问数据库、不发布 Dataset。
  * 5. 当前只生成一个 OBJECT 类型的模拟输出成员，后续真实 Executor 可复用相同写入边界。
+ * 6. 内容必须符合 Worker Output v2 共享契约（严格 UTF-8、JSON rows、非空白 order_id），
+ *    校验先于任何文件写入；Manifest 记录 v2 schemaDigest、rowCount、byteSize 和 contentDigest。
  * </pre>
  */
 @Component
 public class LocalWorkerOutputWriter implements WorkerOutputWriter {
 
     private static final String SAFE_SEGMENT = "[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}";
-    private static final int MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
     private static final String OUTPUT_FILE = "output.json";
 
     private final Path rootDirectory;
@@ -100,12 +102,12 @@ public class LocalWorkerOutputWriter implements WorkerOutputWriter {
             throw new IllegalArgumentException("outputContent must not be null for SUCCEEDED execution");
         }
 
-        byte[] outputBytes = outputContent.getBytes(StandardCharsets.UTF_8);
-        if (outputBytes.length == 0 || outputBytes.length > MAX_OUTPUT_BYTES) {
-            throw new IllegalArgumentException("outputContent size must be between 1 byte and 10 MiB");
-        }
+        // Worker Output v2：任何目录、对象或 Manifest 写入之前先完成共享契约校验；
+        // 违反契约时抛出 WorkerOutputContentException，且没有任何持久化副作用。
+        byte[] outputBytes = WorkerOutputContentContract.utf8Bytes(outputContent);
+        WorkerOutputContentContract.Decoded content = WorkerOutputContentContract.decode(outputBytes);
 
-        String contentDigest = sha256Hex(outputBytes);
+        String contentDigest = content.contentDigest();
         String namespace = taskId + "/" + attemptId + "/" + fencingToken
                 + (claimGeneration == null ? "" : "/" + claimGeneration);
         String physicalLocator = "localobject://" + namespace + "/objects/" + OUTPUT_FILE;
@@ -121,10 +123,9 @@ public class LocalWorkerOutputWriter implements WorkerOutputWriter {
 
         try {
             manifestWriter.writeImmutable(outputFile, outputBytes);
-            LocalWorkerManifestWriter.WrittenManifest manifest = manifestWriter.writeManifest(
+            LocalWorkerManifestWriter.WrittenManifest manifest = manifestWriter.writeWorkerOutputV2Manifest(
                     attemptDirectory, taskId, attemptId, fencingToken, claimGeneration,
-                    physicalLocator, contentDigest, outputBytes.length,
-                    "LOCAL_FILE", "local-worker-output-v1"
+                    physicalLocator, content, "LOCAL_FILE", "local-worker-output-v1"
             );
             return new OutputArtifact(manifest.manifestRef(), resultDigest, manifest.manifestDigest());
         } catch (IOException exception) {

@@ -111,7 +111,7 @@ class ClaimAwareExecutionResultServiceIntegrationTest {
     @Test
     void commitsResultOutboxAndReportedStateTogetherAndSupportsExactRetry() {
         Fixture fixture = createRunningWork("claim-result-success");
-        var request = new ExecutionResultRequest(7, "SUCCEEDED", "{\"rows\":[1,2]}",
+        var request = new ExecutionResultRequest(7, "SUCCEEDED", "{\"rows\":[{\"order_id\":\"A-1\"},{\"order_id\":\"A-2\"}]}",
                 null, null, "correlation-1", "cause-1");
 
         var first = results.submit(fixture.claim(), request);
@@ -145,7 +145,7 @@ class ClaimAwareExecutionResultServiceIntegrationTest {
                 """, Integer.class, fixture.taskId())).isEqualTo(1);
 
         assertThatThrownBy(() -> results.submit(fixture.claim(),
-                new ExecutionResultRequest(7, "SUCCEEDED", "{\"rows\":[9]}",
+                new ExecutionResultRequest(7, "SUCCEEDED", "{\"rows\":[{\"order_id\":\"A-9\"}]}",
                         null, null, "correlation-1", "cause-1")))
                 .isInstanceOf(ExecutionResultService.ExecutionConflictException.class)
                 .hasMessage("EXECUTION_RESULT_CONFLICT");
@@ -157,7 +157,7 @@ class ClaimAwareExecutionResultServiceIntegrationTest {
     @Test
     void leavesOnlyAnIsolatedArtifactWhenClaimExpiresDuringPhysicalWrite() throws Exception {
         Fixture fixture = createRunningWork("claim-expire-write");
-        String output = "{\"written-before-fence-check\":true}";
+        String output = "{\"rows\":[{\"order_id\":\"written-before-fence-check\"}]}";
         writerProbe.expireClaimAfterNextWrite(fixture.taskId());
 
         assertThatThrownBy(() -> results.submit(fixture.claim(),
@@ -240,7 +240,7 @@ class ClaimAwareExecutionResultServiceIntegrationTest {
     @Test
     void leavesOnlyAnIsolatedOutputOrphanWhenOutboxInsertFailsAfterOutputWrite() throws Exception {
         Fixture fixture = createRunningWork("claim-result-output-orphan");
-        String output = "{\"orphan-safe\":true}";
+        String output = "{\"rows\":[{\"order_id\":\"orphan-safe\"}]}";
         jdbc.execute("""
                 ALTER TABLE worker_event_outbox
                 ADD CONSTRAINT chk_test_worker_output_orphan_guard

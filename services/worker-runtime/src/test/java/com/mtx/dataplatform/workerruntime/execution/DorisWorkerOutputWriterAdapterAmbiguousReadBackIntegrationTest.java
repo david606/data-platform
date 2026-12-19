@@ -60,7 +60,7 @@ class DorisWorkerOutputWriterAdapterAmbiguousReadBackIntegrationTest {
     private static final ClaimIdentity IDENTITY = new ClaimIdentity(
             DorisIntegrationTestIdentity.task("dorisadpambiguous0001"),
             DorisIntegrationTestIdentity.attempt("attempt-adp-ambiguous"), 81, 1,
-            "adapter-ambiguous-readback-v1");
+            "{\"rows\":[{\"order_id\":\"adapter-ambiguous-readback-v1\"}]}");
 
     static {
         if ("true".equals(System.getenv("DORIS_IT_ENABLED"))) {

@@ -3,6 +3,8 @@ package com.mtx.dataplatform.dataservice.queryexecution.reader;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.mtx.dataplatform.contracts.poc.PocReadModel;
+import com.mtx.dataplatform.contracts.poc.WorkerOutputContentContract;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryCancellationContext;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryExecutionDeadline;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryExecutionService;
@@ -87,31 +89,49 @@ public final class LocalFilePhysicalReader implements RoutedPhysicalReader {
         for (QueryPlanner.PhysicalMember member : plan.members()) {
             ensureActive(deadline, cancellationContext);
             byte[] bytes = readVerifiedObject(member);
-            try {
-                JsonNode document = mapper.readTree(bytes);
-                if (document == null || !document.isObject()) {
-                    throw new IllegalArgumentException("LOCAL_FILE_OUTPUT_JSON_INVALID");
-                }
-                // Output contracts may add scalar metadata (for example output_type).
-                // Parse rows independently so unrelated top-level fields are not coerced into row lists.
-                JsonNode rowsNode = document.get("rows");
-                if (rowsNode == null || !rowsNode.isArray()) {
-                    throw new IllegalArgumentException("LOCAL_FILE_OUTPUT_ROWS_REQUIRED");
-                }
-                for (JsonNode row : rowsNode) {
-                    if (!row.isObject()) {
-                        throw new IllegalArgumentException("LOCAL_FILE_OUTPUT_ROW_INVALID");
-                    }
-                }
-                List<Map<String, Object>> rows = mapper.convertValue(
-                        rowsNode, new TypeReference<List<Map<String, Object>>>() { });
-                rowsByLocator.put(member.physicalLocator(), rows);
-            } catch (IOException exception) {
-                throw new IllegalArgumentException("LOCAL_FILE_OUTPUT_JSON_INVALID", exception);
-            }
+            rowsByLocator.put(member.physicalLocator(), decodeRows(member, bytes));
         }
         ensureActive(deadline, cancellationContext);
         return new MockPhysicalReader(rowsByLocator).read(plan, deadline, cancellationContext);
+    }
+
+    private List<Map<String, Object>> decodeRows(QueryPlanner.PhysicalMember member, byte[] bytes) {
+        // 按 Schema Digest 分派：v2 使用共享严格内容契约；其余保持 v1 历史输出的读取语义。
+        if (member.schemaDigest() != null
+                && member.schemaDigest().equalsIgnoreCase(PocReadModel.workerOutputSchemaDigestV2())) {
+            final WorkerOutputContentContract.Decoded decoded;
+            try {
+                decoded = WorkerOutputContentContract.decode(bytes);
+            } catch (WorkerOutputContentContract.WorkerOutputContentException exception) {
+                throw new QueryExecutionService.ReaderContractViolationException(exception.code());
+            }
+            if (member.rowCount() == null || member.rowCount() != decoded.rowCount()) {
+                throw new QueryExecutionService.ReaderContractViolationException(
+                        "WORKER_OUTPUT_ROW_COUNT_MISMATCH");
+            }
+            return List.copyOf(decoded.rows());
+        }
+        // v1 历史输出只有恰好符合 {"rows":[object...]} 才可查询；不透明内容明确失败，不返回空结果。
+        try {
+            JsonNode document = mapper.readTree(bytes);
+            JsonNode rowsNode = document == null || !document.isObject() ? null : document.get("rows");
+            if (rowsNode == null || !rowsNode.isArray()) {
+                throw notQueryable();
+            }
+            for (JsonNode row : rowsNode) {
+                if (!row.isObject()) {
+                    throw notQueryable();
+                }
+            }
+            return mapper.convertValue(rowsNode, new TypeReference<List<Map<String, Object>>>() { });
+        } catch (IOException | IllegalArgumentException exception) {
+            throw notQueryable();
+        }
+    }
+
+    private static QueryExecutionService.ReaderContractViolationException notQueryable() {
+        return new QueryExecutionService.ReaderContractViolationException(
+                WorkerOutputContentContract.V1_CONTENT_NOT_QUERYABLE);
     }
 
     private byte[] readVerifiedObject(QueryPlanner.PhysicalMember member) {

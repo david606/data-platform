@@ -1,6 +1,8 @@
 package com.mtx.dataplatform.platformmanagement.publication.manifest;
 
 import com.mtx.dataplatform.contracts.poc.OdsOrderPocRow;
+import com.mtx.dataplatform.contracts.poc.PocReadModel;
+import com.mtx.dataplatform.contracts.poc.WorkerOutputContentContract;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -54,6 +56,15 @@ public final class DorisPhysicalOutputVerifier implements PhysicalOutputVerifier
 
     @Override
     public VerificationResult verify(VerificationRequest request) {
+        return verify(request, false);
+    }
+
+    @Override
+    public VerificationResult verifyWorkerOutputV2(VerificationRequest request) {
+        return verify(request, true);
+    }
+
+    private VerificationResult verify(VerificationRequest request, boolean workerOutputV2) {
         Objects.requireNonNull(request, "request must not be null");
         final DorisPhysicalLocators.ParsedLocator location;
         try {
@@ -69,13 +80,18 @@ public final class DorisPhysicalOutputVerifier implements PhysicalOutputVerifier
         }
 
         if (DorisPhysicalLocators.ODS_ORDER_TABLE.equals(location.table())) {
+            if (workerOutputV2) {
+                // Worker Output v2 规则只适用于 poc_events 的 worker-output；ODS 链路使用自己的规则集。
+                return VerificationResult.mismatch(
+                        "WORKER_OUTPUT_V2_LOCATOR_UNSUPPORTED", null, null, null, null, null);
+            }
             return verifyOdsOrder(request, location);
         }
-        return verifyLegacyOutput(request, location);
+        return verifyLegacyOutput(request, location, workerOutputV2);
     }
 
     private VerificationResult verifyLegacyOutput(
-            VerificationRequest request, DorisPhysicalLocators.ParsedLocator location) {
+            VerificationRequest request, DorisPhysicalLocators.ParsedLocator location, boolean workerOutputV2) {
         final List<String> rows;
         try {
             rows = jdbcTemplate.query(
@@ -90,7 +106,16 @@ public final class DorisPhysicalOutputVerifier implements PhysicalOutputVerifier
             return VerificationResult.indeterminate("DORIS_RESULT_AMBIGUOUS");
         }
 
-        byte[] content = rows.getFirst().getBytes(StandardCharsets.UTF_8);
+        final byte[] content;
+        if (workerOutputV2) {
+            try {
+                content = WorkerOutputContentContract.utf8Bytes(rows.getFirst());
+            } catch (WorkerOutputContentContract.WorkerOutputContentException exception) {
+                return VerificationResult.mismatch(exception.code(), null, null, null, null, null);
+            }
+        } else {
+            content = rows.getFirst().getBytes(StandardCharsets.UTF_8);
+        }
         String digest = sha256Hex(content);
         String objectVersion = "sha256:" + digest;
         long byteSize = content.length;
@@ -105,11 +130,16 @@ public final class DorisPhysicalOutputVerifier implements PhysicalOutputVerifier
         if (member.byteSize() != null && member.byteSize() != byteSize) {
             return VerificationResult.mismatch("BYTE_SIZE_MISMATCH", objectVersion, null, digest, null, byteSize);
         }
-        String schemaDigest = sha256Hex(
-                LEGACY_SCHEMA_FINGERPRINT_SOURCE.getBytes(StandardCharsets.UTF_8));
+        String schemaDigest = workerOutputV2
+                ? PocReadModel.workerOutputSchemaDigestV2()
+                : sha256Hex(LEGACY_SCHEMA_FINGERPRINT_SOURCE.getBytes(StandardCharsets.UTF_8));
         if (!schemaDigest.equalsIgnoreCase(member.schemaDigest())) {
             return VerificationResult.mismatch(
                     "SCHEMA_DIGEST_UNSUPPORTED_OR_MISMATCH", objectVersion, schemaDigest, digest, null, byteSize);
+        }
+        if (workerOutputV2) {
+            return WorkerOutputV2Verification.verifyContent(
+                    member, content, objectVersion, schemaDigest, digest, byteSize);
         }
         if (member.rowCount() != null) {
             return VerificationResult.indeterminate("ROW_COUNT_NOT_AVAILABLE_FOR_DORIS_ROW");

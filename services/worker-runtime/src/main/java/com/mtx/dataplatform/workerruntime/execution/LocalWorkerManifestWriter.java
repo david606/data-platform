@@ -3,6 +3,8 @@ package com.mtx.dataplatform.workerruntime.execution;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mtx.dataplatform.contracts.poc.OdsOrderPocRow;
+import com.mtx.dataplatform.contracts.poc.PocReadModel;
+import com.mtx.dataplatform.contracts.poc.WorkerOutputContentContract;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -59,6 +61,29 @@ final class LocalWorkerManifestWriter {
                 attemptDirectory, taskId, attemptId, fencingToken, claimGeneration,
                 physicalLocator, contentDigest, byteSize, storageEngine, storageProfileId,
                 "output.json", "worker-output", LEGACY_SCHEMA_DIGEST, null);
+    }
+
+    /**
+     * Worker Output v2 Manifest：携带 v2 Schema Digest，并以 rowCount 记录 rows 数组长度。
+     * 调用方必须已通过 {@link WorkerOutputContentContract} 校验，并传入其计算的 byteSize、contentDigest 和 rowCount。
+     * v1 的 {@link #writeManifest(Path, String, String, long, Long, String, String, long, String, String)}
+     * 保持不变，仅用于历史不透明输出的兼容。
+     */
+    WrittenManifest writeWorkerOutputV2Manifest(
+            Path attemptDirectory,
+            String taskId,
+            String attemptId,
+            long fencingToken,
+            Long claimGeneration,
+            String physicalLocator,
+            WorkerOutputContentContract.Decoded content,
+            String storageEngine,
+            String storageProfileId
+    ) throws IOException {
+        return writeManifest(
+                attemptDirectory, taskId, attemptId, fencingToken, claimGeneration,
+                physicalLocator, content.contentDigest(), content.byteSize(), storageEngine, storageProfileId,
+                "output.json", "worker-output", PocReadModel.workerOutputSchemaDigestV2(), content.rowCount());
     }
 
     /**
