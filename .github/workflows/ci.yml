@@ -267,6 +267,44 @@ jobs:
           PLATFORM_MANIFEST_REGISTRATION_ENABLED: "true"
           PLATFORM_POC_BOOTSTRAP_ENABLED: "true"
         run: docker compose up -d --build
+      - name: Verify Identity Flyway migration on MySQL
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # 等待 Identity HTTP 健康检查通过，确保验证的是服务启动时实际执行的 Flyway 迁移。
+          ready=false
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8082/actuator/health >/dev/null; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ready" != true ]; then
+            echo "Identity did not become healthy"
+            docker compose logs identity --no-color || true
+            exit 1
+          fi
+
+          migration_version="$(docker compose exec -T mysql mysql --protocol=socket -uroot \
+            --password="$MYSQL_ROOT_PASSWORD" --batch --skip-column-names -D identity_db \
+            -e "SELECT version FROM flyway_schema_history WHERE success = 1 ORDER BY installed_rank DESC LIMIT 1")"
+          if [ "$migration_version" != "1" ]; then
+            echo "Expected Identity Flyway schema version 1; got: ${migration_version:-<missing>}"
+            docker compose logs identity --no-color || true
+            exit 1
+          fi
+
+          table_count="$(docker compose exec -T mysql mysql --protocol=socket -uroot \
+            --password="$MYSQL_ROOT_PASSWORD" --batch --skip-column-names -D identity_db \
+            -e "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ('identity_user','identity_role','identity_permission','identity_user_role','identity_role_permission')")"
+          if [ "$table_count" != "5" ]; then
+            echo "Expected all 5 Identity principal tables; found: $table_count"
+            exit 1
+          fi
+          echo "Identity Flyway migration verified on MySQL: schema v1 and all 5 principal tables exist"
+
       - name: Verify POC Dataset Read Contract bootstrap
         shell: bash
         run: |
