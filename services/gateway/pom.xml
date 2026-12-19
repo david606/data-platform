@@ -27,6 +27,23 @@
             <groupId>com.alibaba.cloud</groupId>
             <artifactId>spring-cloud-starter-alibaba-nacos-discovery</artifactId>
         </dependency>
+        <!--
+            WebMVC 版 Gateway：与现有 spring-boot-starter-webmvc 栈一致，避免引入 WebFlux 形成双栈。
+            版本由 platform-bom 的 spring-cloud-dependencies 统一管理，不在此处固定。
+        -->
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-starter-gateway-server-webmvc</artifactId>
+        </dependency>
+        <!--
+            显式声明 LoadBalancer：Gateway WebMVC 的 lb:// 路由依赖 LoadBalancerClient
+            这一类型的存在（LoadBalancerHandlerConfiguration 上的 @ConditionalOnClass）。
+            虽然 nacos-discovery 会传递引入，但显式声明可避免将来依赖调整时路由静默失效。
+        -->
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-starter-loadbalancer</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-webmvc</artifactId>

@@ -9,12 +9,91 @@ spring:
         namespace: ${NACOS_NAMESPACE:}
         username: ${NACOS_USERNAME:}
         password: ${NACOS_PASSWORD:}
+    gateway:
+      server:
+        webmvc:
+          # 业务 API 入口采用显式白名单：只登记下列路由，未登记路径不会被转发。
+          # 不使用 /api/** 之类的全局通配规则；每条路由同时限定 HTTP 方法与精确路径形态。
+          # /internal/** 与 /actuator/** 不在此表中，因此不会经由 Gateway 转发到下游。
+          #
+          # 路径归属说明（与下游实际 @RequestMapping 对齐）：
+          #   /internal/ingestion/**            → ingestion
+          #   /internal/datasets/*/queries/**   → data-service
+          #   /internal/datasets/*/read-resolution|resolved-read-context → data-service
+          #   /internal/datasets/*/read-contract|published-version       → platform-management
+          routes:
+            # ---------------- Ingestion 接入 ----------------
+            # 外部 POST /api/ingestion/events/{ORDER|PAYMENT|REFUND}
+            #   → 内部 POST /internal/ingestion/events/{eventType}
+            # 事件类型逐条枚举而非使用路径变量：新增事件族必须显式增加路由，
+            # 避免任意 /api/ingestion/events/* 都能穿透到 Ingestion。
+            - id: ingestion-order-intake
+              uri: lb://ingestion
+              predicates:
+                - Path=/api/ingestion/events/ORDER
+                - Method=POST
+              filters:
+                - RewritePath=/api/ingestion/events/ORDER, /internal/ingestion/events/ORDER
+            - id: ingestion-payment-intake
+              uri: lb://ingestion
+              predicates:
+                - Path=/api/ingestion/events/PAYMENT
+                - Method=POST
+              filters:
+                - RewritePath=/api/ingestion/events/PAYMENT, /internal/ingestion/events/PAYMENT
+            - id: ingestion-refund-intake
+              uri: lb://ingestion
+              predicates:
+                - Path=/api/ingestion/events/REFUND
+                - Method=POST
+              filters:
+                - RewritePath=/api/ingestion/events/REFUND, /internal/ingestion/events/REFUND
+
+            # ---------------- Data Service：受控查询 ----------------
+            - id: dataset-query-execute
+              uri: lb://data-service
+              predicates:
+                - Path=/api/datasets/*/queries/*/versions/*/execute
+                - Method=POST
+              filters:
+                - 'RewritePath=/api/datasets/(?<datasetId>[^/]+)/queries/(?<queryId>[^/]+)/versions/(?<queryVersion>[^/]+)/execute, /internal/datasets/$\{datasetId}/queries/$\{queryId}/versions/$\{queryVersion}/execute'
+            - id: dataset-read-resolution
+              uri: lb://data-service
+              predicates:
+                - Path=/api/datasets/*/read-resolution
+                - Method=GET
+              filters:
+                - 'RewritePath=/api/datasets/(?<datasetId>[^/]+)/read-resolution, /internal/datasets/$\{datasetId}/read-resolution'
+            - id: dataset-resolved-read-context
+              uri: lb://data-service
+              predicates:
+                - Path=/api/datasets/*/resolved-read-context
+                - Method=GET
+              filters:
+                - 'RewritePath=/api/datasets/(?<datasetId>[^/]+)/resolved-read-context, /internal/datasets/$\{datasetId}/resolved-read-context'
+
+            # ---------------- Platform Management：发布指针与契约 ----------------
+            - id: dataset-published-version
+              uri: lb://platform-management
+              predicates:
+                - Path=/api/datasets/*/published-version
+                - Method=GET
+              filters:
+                - 'RewritePath=/api/datasets/(?<datasetId>[^/]+)/published-version, /internal/datasets/$\{datasetId}/published-version'
+            - id: dataset-read-contract
+              uri: lb://platform-management
+              predicates:
+                - Path=/api/datasets/*/read-contract
+                - Method=GET
+              filters:
+                - 'RewritePath=/api/datasets/(?<datasetId>[^/]+)/read-contract, /internal/datasets/$\{datasetId}/read-contract'
 server:
   port: ${SERVER_PORT:8081}
 management:
   endpoints:
     web:
       exposure:
+        # 仅暴露存活/就绪与版本信息；env、beans、configprops 等管理端点保持关闭。
         include: health,info
   endpoint:
     health:

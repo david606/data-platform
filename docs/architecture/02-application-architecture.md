@@ -123,6 +123,31 @@
 | Worker | Task Control | REST | 领取、续租、心跳、取消和查询。这些控制操作不提交执行结果，也不修改任务全局状态 |
 | Worker | Task Control | Kafka 事件 | 报告一次尝试的执行结果。只有 Task Control 可以据此决定全局状态 |
 | Worker | Pipeline | REST（按需） | 读取指定版本处理定义；可由任务消息携带版本引用 |
+
+### 4.2 Gateway 业务入口路由（已实现，S1）
+
+Gateway 以**显式白名单**方式暴露业务 API，未登记路径一律由 Gateway 就地返回 404。
+下游 `/internal/**` 与 `/actuator/**` 不经由 Gateway 转发；业务方不应直连下游服务端口。
+
+| 外部路径（Gateway） | 方法 | 重写为 | 目标服务 |
+|---|---|---|---|
+| `/api/ingestion/events/ORDER` | POST | `/internal/ingestion/events/ORDER` | ingestion |
+| `/api/ingestion/events/PAYMENT` | POST | `/internal/ingestion/events/PAYMENT` | ingestion |
+| `/api/ingestion/events/REFUND` | POST | `/internal/ingestion/events/REFUND` | ingestion |
+| `/api/datasets/{datasetId}/queries/{queryId}/versions/{queryVersion}/execute` | POST | `/internal/datasets/...` | data-service |
+| `/api/datasets/{datasetId}/read-resolution` | GET | `/internal/datasets/...` | data-service |
+| `/api/datasets/{datasetId}/resolved-read-context` | GET | `/internal/datasets/...` | data-service |
+| `/api/datasets/{datasetId}/published-version` | GET | `/internal/datasets/...` | platform-management |
+| `/api/datasets/{datasetId}/read-contract` | GET | `/internal/datasets/...` | platform-management |
+
+约束与边界：
+
+1. 不使用 `/api/**` 之类的全路径通配转发；事件类型逐条枚举，新增事件族必须显式增加路由。
+2. 每条路由同时限定 HTTP 方法与精确路径形态，方法不匹配同样返回 404。
+3. Actuator 仅保留 `health`、`info`；`env`、`beans`、`configprops` 等不对业务入口开放。
+4. **认证尚未实现（S1 范围外，S2 承担）**。当前 Gateway 不得暴露到公网或不可信业务网络，仅允许受控开发网络使用。
+5. 下游不可用时返回受控 `500 UPSTREAM_UNAVAILABLE`，不回传下游异常文本。
+
 | Worker | Resource | REST（按需） | 获取经授权的连接配置/凭证引用 |
 | Worker | Doris | 数据库协议/受控写入组件 | 写入 ODS/DWD 等目标数据层 |
 | Data Service | Doris | 数据库协议 | 执行授权查询 |
