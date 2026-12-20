@@ -1,45 +1,42 @@
 #!/usr/bin/env bash
+#
+# Compatibility wrapper.
+#
+# The secret generation logic moved to scripts/dev/secrets-gen.sh in F1-02B1 so
+# that there is exactly one implementation. This entry point is kept because
+# existing docs and habits reference it, and it must not become a second,
+# independently-behaving source of truth.
+#
+# Behaviour change worth knowing: this used to regenerate every secret on every
+# run, which silently invalidated an existing MySQL data volume. It is now
+# idempotent and only fills in what is missing. Use --force to rotate.
+#
+# Usage:
+#   ./deploy/compose/create-local-secrets.sh [--force] [--confirm-fresh-env]
+#
 set -euo pipefail
 
-# 本地 Compose 凭据只用于开发环境；目录权限限制宿主机访问范围。
-secret_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/secrets"
-umask 077
-mkdir -p "$secret_dir"
-chmod 700 "$secret_dir"
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+repo_root="$(cd "$script_dir/../.." && pwd)"
+target="$repo_root/scripts/dev/secrets-gen.sh"
 
-write_secret() {
-  local name="$1" value="$2"
-  printf '%s' "$value" > "$secret_dir/$name"
-  chmod 600 "$secret_dir/$name"
-}
+if [ ! -f "$target" ]; then
+    echo "ERROR: $target not found; cannot generate local secrets" >&2
+    exit 1
+fi
 
-write_secret mysql_root_password "$(openssl rand -hex 24)"
-write_secret ingestion_db_password "$(openssl rand -hex 24)"
-write_secret task_control_db_password "$(openssl rand -hex 24)"
-write_secret worker_runtime_db_password "$(openssl rand -hex 24)"
-write_secret platform_management_db_password "$(openssl rand -hex 24)"
-write_secret data_service_db_password "$(openssl rand -hex 24)"
-write_secret nacos_username "local_nacos"
-write_secret nacos_password "$(openssl rand -hex 24)"
-# Nacos 2.5.1 官方 Docker 启动脚本要求通过环境变量提供 JWT 与节点身份密钥。
-# Compose env_file 从本地受限文件注入，避免把密钥写入版本库或公开配置文件。
-nacos_token="$(openssl rand -base64 48 | tr -d '\n')"
-nacos_identity_value="$(openssl rand -hex 24)"
-write_secret nacos-server.env "$(printf 'NACOS_AUTH_TOKEN=%s\nNACOS_AUTH_IDENTITY_KEY=%s\nNACOS_AUTH_IDENTITY_VALUE=%s\n' "$nacos_token" "nacosServerIdentity" "$nacos_identity_value")"
-
-# 文件型 Compose Secret 在本地以只读 bind mount 实现，不能可靠应用
-# Compose 声明的 uid/gid/mode；应用镜像以 UID 10001 运行，因此应用凭据文件
-# 需要对容器内可读。宿主机 secrets 目录保持 0700，限制其他宿主机用户访问。
-for name in \
-  ingestion_db_password \
-  task_control_db_password \
-  worker_runtime_db_password \
-  platform_management_db_password \
-  data_service_db_password \
-  nacos_username \
-  nacos_password \
-  nacos-server.env; do
-  chmod 444 "$secret_dir/$name"
+# Pass through only the arguments this wrapper understands, so a typo cannot be
+# forwarded into a destructive --force path by accident.
+for arg in "$@"; do
+    case "$arg" in
+        --force|--quiet|--confirm-fresh-env) ;;
+        -h|--help) ;;
+        *)
+            echo "ERROR: unsupported argument: $arg" >&2
+            echo "Usage: $0 [--force] [--confirm-fresh-env] [--quiet]" >&2
+            exit 2
+            ;;
+    esac
 done
 
-echo "Local Compose secret files created; host secret directory remains private."
+exec bash "$target" "$@"

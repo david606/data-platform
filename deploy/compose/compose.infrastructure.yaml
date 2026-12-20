@@ -26,7 +26,10 @@ services:
     healthcheck:
       test:
         - CMD-SHELL
-        - 'MYSQL_PWD="$(cat /run/secrets/mysql_root_password)" mysqladmin ping -h 127.0.0.1 -uroot'
+        # 根密码以环境变量注入（init 脚本同样从环境读取），因此健康检查也读环境。
+        # 原先读取 /run/secrets/mysql_root_password，但该服务并未声明 secrets 挂载，
+        # 容器内不存在此文件，导致健康检查以空密码连接而失败。
+        - 'MYSQL_PWD="$$MYSQL_ROOT_PASSWORD" mysqladmin ping -h 127.0.0.1 -uroot'
       interval: 10s
       timeout: 5s
       retries: 12
@@ -120,11 +123,55 @@ services:
     networks:
       - platform
 
+  # Nacos is infrastructure, not one of the nine application services.
+  #
+  # The host services resolve it through NACOS_SERVER_ADDR (127.0.0.1:8848), so
+  # it has to be startable from this infrastructure entry point. It previously
+  # existed only in compose.yaml (the application file), which meant the
+  # documented local flow pointed host services at a registry that nothing
+  # started.
+  nacos:
+    image: nacos/nacos-server:v2.5.1
+    restart: unless-stopped
+    environment:
+      MODE: standalone
+      NACOS_AUTH_ENABLE: ${NACOS_AUTH_ENABLE:-false}
+    ports:
+      - "127.0.0.1:8848:8848"
+      # Nacos 2.x/3.x 客户端（nacos-client）的命名与配置服务强制走 gRPC，
+      # 端口为 serverAddr + 1000。宿主进程通过 127.0.0.1:8848 连接时，
+      # 客户端会尝试 127.0.0.1:9848；该端口未发布时注册会抛
+      # NacosException: Client not connected，并被 failFast 升级为启动失败。
+      - "127.0.0.1:9848:9848"
+    env_file:
+      # Nacos 2.5.1 reads the JWT and node-identity keys from environment
+      # variables. The file lives in the local secret directory, never in Git.
+      - ./secrets/nacos-server.env
+    volumes:
+      - data-platform-nacos-data:/home/nacos/data
+    # Standalone Nacos may take over a minute to become ready. Do not treat a
+    # started process as a ready registry.
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - curl -fsS http://127.0.0.1:8848/nacos/v1/console/health/readiness >/dev/null
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    networks:
+      - platform
+
 volumes:
   data-platform-mysql-data:
     name: data-platform-mysql-data
   data-platform-kafka-data:
     name: data-platform-kafka-data
+  # Reuses the volume name the application compose file would have produced
+  # (project `data-platform` + volume `nacos-data`), so a Nacos data directory
+  # created by an earlier container-based run is adopted instead of orphaned.
+  data-platform-nacos-data:
+    name: data-platform_nacos-data
 
 networks:
   platform:

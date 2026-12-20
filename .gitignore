@@ -40,6 +40,9 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+# Developer Edition single local config entry (repo root). The real file holds
+# secrets and must never be committed; only the template is tracked.
+!.env.local.example
 deploy/environments/.env.local
 deploy/environments/.env.dev
 deploy/environments/.env.test
