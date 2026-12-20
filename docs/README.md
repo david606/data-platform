@@ -91,6 +91,7 @@ Proposed 表示待评审批准，不代表已经冻结或实现。ADR 状态变�
 
 ### 工程开发权威文档
 
+- [业务扩展开发指南](development/business-extension-guide.md)：新增业务数据源、数据类型、Executor、Writer/Reader、Dataset Contract、Query Definition 的标准扩展路径、发布查询流程、已知限制与本地构建测试方法。示例全部对应当前代码实现（以支付观察 POC 为模板）。
 - [工程结构与 Maven 模块设计 V1.0](development/01-engineering-structure.md)：Monorepo 目录、共享模块、九个应用模块、依赖规则、测试与构建约定。
 - [工程骨架初始化记录 V1.0](development/02-engineering-skeleton.md)：初始 Maven 模块、九个应用启动入口、技术基线，以及构建、进程健康检查、Compose 运行和 CI 验收结果。
 

@@ -26,13 +26,16 @@ import java.util.concurrent.TimeUnit;
  */
 @Component
 public class OutboxPublisher {
-    private static final String SUCCEEDED_TOPIC = "dp.task.execution-succeeded.v1";
-    private static final String FAILED_TOPIC = "dp.task.execution-failed.v1";
+    /** 默认结果 Topic；与平台事件契约一致。 */
+    static final String DEFAULT_SUCCEEDED_TOPIC = "dp.task.execution-succeeded.v1";
+    static final String DEFAULT_FAILED_TOPIC = "dp.task.execution-failed.v1";
     private static final String CONTENT_TYPE = "application/json";
 
     private final OutboxStore store;
     private final KafkaTemplate<String, byte[]> kafka;
     private final ObjectMapper objectMapper;
+    private final String succeededTopic;
+    private final String failedTopic;
     private final boolean enabled;
     private final Duration leaseDuration;
     private final Duration sendTimeout;
@@ -41,11 +44,18 @@ public class OutboxPublisher {
     /**
      * <pre>
      * 构造 Outbox 发布器
-     * 用途：注入本地 Outbox 仓库、Kafka Producer 和轮询/租约参数。
+     * 用途：注入本地 Outbox 仓库、Kafka Producer、结果 Topic 和轮询/租约参数。
      * </pre>
+     *
+     * <p>结果 Topic 可配置：默认值与正式契约一致，隔离部署（独立 Topic/消费组）可覆盖，
+     * 避免测试或灰度实例把结果投递给正式 Task Control 消费组。</p>
      */
     public OutboxPublisher(OutboxStore store, KafkaTemplate<String, byte[]> kafka,
             ObjectMapper objectMapper,
+            @Value("${worker-runtime.outbox.publisher.succeeded-topic:" + DEFAULT_SUCCEEDED_TOPIC + "}")
+            String succeededTopic,
+            @Value("${worker-runtime.outbox.publisher.failed-topic:" + DEFAULT_FAILED_TOPIC + "}")
+            String failedTopic,
             @Value("${worker-runtime.outbox.publisher.enabled:true}") boolean enabled,
             @Value("${worker-runtime.outbox.publisher.lease-duration:30s}") Duration leaseDuration,
             @Value("${worker-runtime.outbox.publisher.send-timeout:10s}") Duration sendTimeout,
@@ -53,6 +63,11 @@ public class OutboxPublisher {
         this.store = store;
         this.kafka = kafka;
         this.objectMapper = objectMapper;
+        if (succeededTopic == null || succeededTopic.isBlank() || failedTopic == null || failedTopic.isBlank()) {
+            throw new IllegalArgumentException("worker result topics must not be blank");
+        }
+        this.succeededTopic = succeededTopic;
+        this.failedTopic = failedTopic;
         this.enabled = enabled;
         this.leaseDuration = leaseDuration;
         this.sendTimeout = sendTimeout;
@@ -74,8 +89,8 @@ public class OutboxPublisher {
             if (claim == null) return;
             try {
                 String topic = switch (claim.eventType()) {
-                    case "task.execution.succeeded" -> SUCCEEDED_TOPIC;
-                    case "task.execution.failed" -> FAILED_TOPIC;
+                    case "task.execution.succeeded" -> succeededTopic;
+                    case "task.execution.failed" -> failedTopic;
                     default -> throw new IllegalArgumentException("UNSUPPORTED_OUTBOX_EVENT_TYPE");
                 };
                 byte[] value = claim.eventPayload().getBytes(StandardCharsets.UTF_8);

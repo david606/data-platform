@@ -88,7 +88,8 @@ public class IngestionRecordAcceptedService {
         String payloadSha256 = text(payload, "payloadSha256");
         String rawPayloadRef = text(payload, "rawPayloadRef");
         if (!isUuid(recordId) || !payloadSha256.matches("[0-9a-f]{64}")
-                || !sourceId.matches("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
+                // sourceId 口径与配置侧共用同一常量：配置 key 与事件正文必须用同一规则，否则永远匹配不上。
+                || !IngestionSourceRoutes.SOURCE_ID_PATTERN.matcher(sourceId).matches()
                 || !sourceInstanceId.matches("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
                 || !sourceEventId.matches("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
                 || !rawPayloadRef.equals("ingestion-record/" + recordId + "/raw-payload")) {

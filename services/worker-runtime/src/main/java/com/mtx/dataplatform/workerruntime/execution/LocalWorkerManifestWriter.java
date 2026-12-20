@@ -106,6 +106,33 @@ final class LocalWorkerManifestWriter {
                 OdsOrderPocRow.schemaDigest(), 1L);
     }
 
+    /**
+     * 任意「Claim 行输出类型」的 Manifest 写入入口。
+     *
+     * <p>与 {@link #writeOdsOrderManifest} 语义完全相同，区别只是全部物理身份由调用方按
+     * {@code ClaimOutputSchema} 提供。新增输出类型复用本方法，无需在平台内新增写 Manifest 的分支。</p>
+     */
+    WrittenManifest writeClaimRowManifest(
+            Path attemptDirectory,
+            String taskId,
+            String attemptId,
+            long fencingToken,
+            long claimGeneration,
+            String physicalLocator,
+            String contentDigest,
+            long byteSize,
+            String storageEngine,
+            String storageProfileId,
+            String objectKey,
+            String logicalObjectId,
+            String schemaDigest
+    ) throws IOException {
+        return writeManifest(
+                attemptDirectory, taskId, attemptId, fencingToken, claimGeneration,
+                physicalLocator, contentDigest, byteSize, storageEngine, storageProfileId,
+                objectKey, logicalObjectId, schemaDigest, 1L);
+    }
+
     private WrittenManifest writeManifest(
             Path attemptDirectory,
             String taskId,

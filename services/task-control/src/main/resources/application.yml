@@ -56,8 +56,39 @@ task-control:
     connect-timeout: ${TASK_CONTROL_PIPELINE_CONNECT_TIMEOUT:2s}
     read-timeout: ${TASK_CONTROL_PIPELINE_READ_TIMEOUT:5s}
 
+  ingestion:
+    # 外部来源路由：sourceId（X-Source-Id 请求头）精确匹配 → 已发布 Pipeline 版本 + taskType。
+    #
+    # 这是新增外部来源的正式配置位置。调用方不能通过事件正文指定 pipeline/taskType。
+    #
+    # 使用说明：
+    #   1. key 必须是 sourceId 原文，大小写敏感，不做前缀/通配匹配。
+    #   2. 含 "." 或 ":" 的 sourceId 必须用方括号转义，例如 "[e2e.payment]"。不转义会静默出错：
+    #      含 "." 的整条路由被丢弃、含 ":" 的 key 被改写成 "e2epayment"。
+    #      转义写错时服务会在启动期失败（INGESTION_SOURCE_ROUTE_KEY_MISBOUND），不会带病运行。
+    #   3. 含 "."、":"、"-" 的 sourceId 不要用环境变量表达（relaxed binding 会把它们当分隔符）。
+    #   4. 环境变量覆盖仍可用，形如 TASKCONTROL_INGESTION_ROUTES_<SOURCE>_PIPELINEID（仅限简单 key）。
+    #   5. 非法值（pipelineId 非 UUID、版本非 vN、taskType/sourceId 非法）会让服务启动失败。
+    #   6. taskType 必须与 Worker Runtime 中已注册 Executor 的 taskType 精确相等；
+    #      首期可用 PIPELINE_EXECUTION（订单投影）或 PAYMENT_OBSERVATION（支付观察）。
+    #
+    # 示例（取消注释并替换为真实已发布 Pipeline 的 UUID 与版本）：
+    # routes:
+    #   meituan-waimai:
+    #     pipeline-id: 00000000-0000-0000-0000-000000000000
+    #     pipeline-version: v1
+    #     task-type: PIPELINE_EXECUTION
+    #   "[e2e.payment]":                      # 含 "." 的 sourceId 必须加方括号
+    #     pipeline-id: 00000000-0000-0000-0000-000000000000
+    #     pipeline-version: v1
+    #     task-type: PAYMENT_OBSERVATION
+    routes: {}
+
   kafka:
     consumer-instance-id: ${TASK_CONTROL_CONSUMER_INSTANCE_ID:${HOSTNAME:task-control}}
+    # 执行请求 Topic：写入 Outbox 与投递使用同一属性，避免目标漂移。
+    # 默认值与正式契约一致；隔离部署可覆盖为独立 Topic，避免共享正式消费组。
+    execution-requested-topic: ${TASK_CONTROL_EXECUTION_REQUESTED_TOPIC:dp.task.execution-requested.v1}
     result-listener:
       # 默认值是正式执行结果 Topic/Group；集成测试通过 test profile 覆盖为隔离资源。
       succeeded-topic: ${TASK_CONTROL_RESULT_SUCCEEDED_TOPIC:dp.task.execution-succeeded.v1}

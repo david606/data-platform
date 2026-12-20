@@ -1,17 +1,29 @@
 package com.mtx.dataplatform.workerruntime.doris;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mtx.dataplatform.workerruntime.execution.ClaimOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisOdsOrderWriter;
+import com.mtx.dataplatform.workerruntime.execution.output.DorisOdsPaymentWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisWorkerOutputWriter;
+import com.mtx.dataplatform.workerruntime.execution.output.OdsOrderOutputTypeWriter;
+import com.mtx.dataplatform.workerruntime.execution.output.OdsPaymentOutputTypeWriter;
+import com.mtx.dataplatform.workerruntime.execution.output.WorkerOutputTypeRegistry;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 import javax.sql.DataSource;
+import java.util.List;
 
 /**
- * 只在 Doris 已启用时注册物理 Writer。
- * 所有 Writer 共用既有 dorisDataSource，不创建第二套连接池。
+ * 只在 Doris 已启用时注册物理写入端口与已支持的输出类型 Writer。
+ *
+ * <p>所有 Writer 共用既有 {@code dorisDataSource}，不创建第二套连接池。</p>
+ *
+ * <p>新增输出类型的标准做法：在本包（或业务扩展包）新增一个 {@link ClaimOutputTypeWriter} 实现
+ * 并注册为 Bean。{@code WorkerOutputTypeRegistry} 会自动收集，无需修改本类以外的任何平台代码。
+ * 若新类型需要新的物理写入端口，在这里补充对应 Bean 即可，仍然不需要改适配器。</p>
  */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "platform.doris", name = "enabled", havingValue = "true")
@@ -29,5 +41,51 @@ public class DorisWorkerOutputConfiguration {
             @Qualifier("dorisDataSource") DataSource dorisDataSource
     ) {
         return new DorisOdsOrderWriter(dorisDataSource);
+    }
+
+    @Bean
+    public DorisOdsPaymentWriter dorisOdsPaymentWriter(
+            @Qualifier("dorisDataSource") DataSource dorisDataSource
+    ) {
+        return new DorisOdsPaymentWriter(dorisDataSource);
+    }
+
+    /**
+     * ODS Order POC V1 输出类型。
+     *
+     * <p>SQL、列顺序与摘要口径由 {@link DorisOdsOrderWriter} 与
+     * {@code OdsOrderPocRow.SCHEMA} 固定，本 Bean 只负责把该类型接入通用注册表。</p>
+     */
+    @Bean
+    public ClaimOutputTypeWriter odsOrderOutputTypeWriter(
+            DorisOdsOrderWriter dorisOdsOrderWriter
+    ) {
+        // 解析使用本类型自己的默认 ObjectMapper：输出正文格式由 contracts 固定，
+        // 不依赖宿主应用可能被改写的全局 Jackson 配置。
+        return new OdsOrderOutputTypeWriter(dorisOdsOrderWriter, new ObjectMapper());
+    }
+
+    /**
+     * ODS 支付观察 POC 输出类型。
+     *
+     * <p>与 ODS Order 完全隔离：独立输出类型、独立物理表、独立 Storage Profile。
+     * 新增业务输出类型的标准做法与此相同——新增实现 + 在此注册 Bean，不需要修改适配器。</p>
+     */
+    @Bean
+    public ClaimOutputTypeWriter odsPaymentOutputTypeWriter(
+            DorisOdsPaymentWriter dorisOdsPaymentWriter
+    ) {
+        return new OdsPaymentOutputTypeWriter(dorisOdsPaymentWriter, new ObjectMapper());
+    }
+
+    /**
+     * 输出类型注册表：收集本容器内全部 {@link ClaimOutputTypeWriter} Bean。
+     *
+     * <p>注册为显式 Bean 而非组件扫描，确保「启用 Doris 才有 Writer」的装配边界一致，
+     * 也让只导入本配置的上下文测试得到与生产相同的分派行为。</p>
+     */
+    @Bean
+    public WorkerOutputTypeRegistry workerOutputTypeRegistry(List<ClaimOutputTypeWriter> writers) {
+        return new WorkerOutputTypeRegistry(writers);
     }
 }

@@ -225,7 +225,8 @@ class OutboxPublisherTest {
     }
 
     private static OutboxPublisher publisher(OutboxStore store, KafkaTemplate<String, byte[]> kafka) {
-        return new OutboxPublisher(store, kafka, new ObjectMapper(), true,
+        return new OutboxPublisher(store, kafka, new ObjectMapper(),
+                OutboxPublisher.DEFAULT_SUCCEEDED_TOPIC, OutboxPublisher.DEFAULT_FAILED_TOPIC, true,
                 Duration.ofSeconds(30), Duration.ofSeconds(5), 20);
     }
 

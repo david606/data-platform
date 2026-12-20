@@ -1,9 +1,9 @@
 package com.mtx.dataplatform.workerruntime.execution;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.mtx.dataplatform.workerruntime.execution.output.DorisOdsOrderWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisWorkerOutputWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.WorkerOutputRegistrationRepository;
+import com.mtx.dataplatform.workerruntime.execution.output.WorkerOutputTypeRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -25,7 +25,7 @@ import java.util.Objects;
 
 /**
  * 只为 ClaimAware 选择输出 Writer。
- * Doris 显式启用时，限定名称指向兼容旧输出并支持 ODS Order POC V1 的 Doris Adapter。
+ * Doris 显式启用时，限定名称指向「旧版兼容输出 + 已注册输出类型」的通用 Doris Adapter。
  */
 @Configuration(proxyBeanMethods = false)
 public class ClaimAwareWorkerOutputWriterConfiguration {
@@ -43,14 +43,14 @@ public class ClaimAwareWorkerOutputWriterConfiguration {
     @ConditionalOnProperty(prefix = "platform.doris", name = "enabled", havingValue = "true")
     public WorkerOutputWriter claimAwareDorisWorkerOutputWriter(
             DorisWorkerOutputWriter dorisWriter,
-            DorisOdsOrderWriter odsOrderWriter,
+            WorkerOutputTypeRegistry outputTypeRegistry,
             WorkerOutputRegistrationRepository registrationRepository,
             ObjectMapper mapper,
             @Value("${worker-runtime.output.root:/var/lib/data-platform/worker-output}") String outputRoot
     ) {
         return new DorisWorkerOutputWriterAdapter(
                 dorisWriter,
-                odsOrderWriter,
+                outputTypeRegistry,
                 registrationRepository,
                 new LocalWorkerManifestWriter(realOutputRoot(outputRoot), mapper),
                 mapper);

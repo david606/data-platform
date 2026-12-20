@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mtx.dataplatform.contracts.PlatformEventEnvelope;
 import com.mtx.dataplatform.contracts.TaskExecutionRequestedPayload;
 import com.mtx.dataplatform.contracts.TaskExecutionResultPayload;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -22,16 +23,31 @@ import java.util.UUID;
  */
 @Service
 public class TaskExecutionService {
-    private static final String EXECUTION_REQUEST_TOPIC = "dp.task.execution-requested.v1";
+    /**
+     * 执行请求 Topic。
+     *
+     * <p>默认值与生产契约一致；通过 {@code task-control.kafka.execution-requested-topic}
+     * 覆盖，使隔离部署（独立 Topic）不必共享正式消费组。发布器与写入方使用同一属性，
+     * 因此 Outbox 记录与实际投递目标不会漂移。</p>
+     */
+    static final String DEFAULT_EXECUTION_REQUEST_TOPIC = "dp.task.execution-requested.v1";
+
     private final JdbcTemplate jdbcTemplate;
     private final TransactionTemplate transactionTemplate;
     private final ObjectMapper objectMapper;
+    private final String executionRequestTopic;
 
     public TaskExecutionService(JdbcTemplate jdbcTemplate, TransactionTemplate transactionTemplate,
-                                ObjectMapper objectMapper) {
+                                ObjectMapper objectMapper,
+                                @Value("${task-control.kafka.execution-requested-topic:"
+                                        + DEFAULT_EXECUTION_REQUEST_TOPIC + "}") String executionRequestTopic) {
         this.jdbcTemplate = jdbcTemplate;
         this.transactionTemplate = transactionTemplate;
         this.objectMapper = objectMapper;
+        if (executionRequestTopic == null || executionRequestTopic.isBlank()) {
+            throw new IllegalArgumentException("task-control.kafka.execution-requested-topic must not be blank");
+        }
+        this.executionRequestTopic = executionRequestTopic;
     }
 
     public TaskAssignment createTask(TaskCreationCommand command) {
@@ -114,7 +130,7 @@ public class TaskExecutionService {
                     delivery_status, attempt_count, next_attempt_at, created_at, updated_at)
                 VALUES (?, 'task.execution.requested', ?, ?, ?, ?, ?, ?, ?, 'PENDING',
                     0, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
-                """, eventId, EXECUTION_REQUEST_TOPIC, taskId, attemptId, fencingToken,
+                """, eventId, executionRequestTopic, taskId, attemptId, fencingToken,
                 correlationId, taskId, eventPayload);
     }
 

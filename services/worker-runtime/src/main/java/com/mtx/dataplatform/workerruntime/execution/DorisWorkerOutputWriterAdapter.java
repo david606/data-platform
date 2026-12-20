@@ -1,12 +1,10 @@
 package com.mtx.dataplatform.workerruntime.execution;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.mtx.dataplatform.contracts.poc.OdsOrderPocRow;
-import com.mtx.dataplatform.contracts.poc.WorkerOutputContentContract;
-import com.mtx.dataplatform.workerruntime.execution.output.DorisOdsOrderWriter;
+import com.mtx.dataplatform.contracts.CanonicalRow;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisWorkerOutputWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.WorkerOutputRegistrationRepository;
+import com.mtx.dataplatform.workerruntime.execution.output.WorkerOutputTypeRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -18,13 +16,22 @@ import java.util.Objects;
 /**
  * Claim-aware Doris 输出适配器。
  *
- * <p>worker-output 仍写入 poc_events，并在登记和 INSERT 之前通过 Worker Output v2 共享内容契约；
- * ODS_ORDER_POC_V1 则写入独立的 ods_order_poc。
- * 两条路径共用 Claim 身份、MySQL 不可变内容登记、写后读取确认和 Manifest v2，
- * 但各自使用独立的物理 Schema、Locator 与内容摘要口径。</p>
+ * <p>本类只保留两条真正不同的链路，具体业务输出类型不再出现在分派代码中：</p>
+ * <ol>
+ *   <li><b>无类型标识的旧版输出</b>：写入 {@code poc_events}，走 Worker Output v2 共享内容契约。
+ *       这是历史兼容路径，行为与改造前完全一致。</li>
+ *   <li><b>声明了 {@code output_type} 的输出</b>：按 {@link WorkerOutputTypeRegistry} 查表分派到
+ *       对应 {@link ClaimOutputTypeWriter}，由其负责解析、读写与物理定位。新增业务类型只需注册新
+ *       Writer，不需要修改本类。</li>
+ * </ol>
  *
- * <p>MySQL 登记事务必须先于 Doris INSERT 独立提交。Doris 通信异常后仍执行读取确认；
- * 只有确认到恰好一条且内容完全一致的物理记录，才允许写 Manifest。</p>
+ * <p>两条路径共用同一套不可变约束：Claim 身份、MySQL 不可变内容登记、写后读取确认和 Manifest v2。
+ * MySQL 登记事务必须先于物理 INSERT 独立提交；物理通信异常后仍执行读取确认，只有确认到
+ * 恰好一条且内容完全一致的记录，才允许写 Manifest。</p>
+ *
+ * <p>易误解行为：{@code output_type} 存在但未注册时抛 {@link
+ * WorkerOutputTypeRegistry.UnsupportedOutputTypeException}，不会静默退回旧版兼容路径——
+ * 否则一个写错类型名的业务输出会被当成不透明 JSON 存进 {@code poc_events}，看起来成功但读不出来。</p>
  */
 public class DorisWorkerOutputWriterAdapter implements WorkerOutputWriter {
 
@@ -33,35 +40,62 @@ public class DorisWorkerOutputWriterAdapter implements WorkerOutputWriter {
     private static final String STORAGE_ENGINE = "DORIS";
     private static final String LEGACY_STORAGE_PROFILE_ID = "doris-poc-events-v1";
     private static final String LEGACY_LOCATOR_PREFIX = "doris://data_platform_poc/poc_events/";
-    private static final String ODS_LOCATOR_PREFIX = "doris://data_platform_poc/ods_order_poc/";
 
     private final DorisWorkerOutputWriter dorisWriter;
-    private final DorisOdsOrderWriter odsOrderWriter;
+    private final WorkerOutputTypeRegistry outputTypeRegistry;
     private final WorkerOutputRegistrationRepository registrationRepository;
     private final LocalWorkerManifestWriter manifestWriter;
     private final ObjectMapper mapper;
 
-    /** 兼容既有 poc_events 单测与调用点。 */
     public DorisWorkerOutputWriterAdapter(
             DorisWorkerOutputWriter dorisWriter,
-            WorkerOutputRegistrationRepository registrationRepository,
-            LocalWorkerManifestWriter manifestWriter
-    ) {
-        this(dorisWriter, null, registrationRepository, manifestWriter, new ObjectMapper());
-    }
-
-    public DorisWorkerOutputWriterAdapter(
-            DorisWorkerOutputWriter dorisWriter,
-            DorisOdsOrderWriter odsOrderWriter,
+            WorkerOutputTypeRegistry outputTypeRegistry,
             WorkerOutputRegistrationRepository registrationRepository,
             LocalWorkerManifestWriter manifestWriter,
             ObjectMapper mapper
     ) {
         this.dorisWriter = Objects.requireNonNull(dorisWriter, "dorisWriter");
-        this.odsOrderWriter = odsOrderWriter;
+        this.outputTypeRegistry = Objects.requireNonNull(outputTypeRegistry, "outputTypeRegistry");
         this.registrationRepository = Objects.requireNonNull(registrationRepository, "registrationRepository");
         this.manifestWriter = Objects.requireNonNull(manifestWriter, "manifestWriter");
         this.mapper = Objects.requireNonNull(mapper, "mapper");
+    }
+
+    /**
+     * 兼容既有调用点：只支持旧版不透明输出，不注册任何业务输出类型。
+     *
+     * <p>生产装配请使用带 {@link WorkerOutputTypeRegistry} 的构造器；本构造器仅用于
+     * 只验证 {@code poc_events} 兼容路径的历史测试与工具。</p>
+     */
+    public DorisWorkerOutputWriterAdapter(
+            DorisWorkerOutputWriter dorisWriter,
+            WorkerOutputRegistrationRepository registrationRepository,
+            LocalWorkerManifestWriter manifestWriter
+    ) {
+        this(dorisWriter,
+                new WorkerOutputTypeRegistry(java.util.List.of()),
+                registrationRepository, manifestWriter, new ObjectMapper());
+    }
+
+    /**
+     * 兼容既有调用点：只额外注册 ODS Order 输出类型。
+     *
+     * <p>等价于用 {@code OdsOrderPocRow.SCHEMA} 构造一个只含 ODS Order 的注册表。
+     * 生产装配使用 {@link WorkerOutputTypeRegistry} 构造器，以便同时支持多个输出类型。</p>
+     */
+    public DorisWorkerOutputWriterAdapter(
+            DorisWorkerOutputWriter dorisWriter,
+            com.mtx.dataplatform.workerruntime.execution.output.DorisOdsOrderWriter odsOrderWriter,
+            WorkerOutputRegistrationRepository registrationRepository,
+            LocalWorkerManifestWriter manifestWriter,
+            ObjectMapper mapper
+    ) {
+        this(dorisWriter,
+                new WorkerOutputTypeRegistry(odsOrderWriter == null
+                        ? java.util.List.of()
+                        : java.util.List.of(new com.mtx.dataplatform.workerruntime.execution.output
+                                .OdsOrderOutputTypeWriter(odsOrderWriter, mapper))),
+                registrationRepository, manifestWriter, mapper);
     }
 
     @Override
@@ -80,21 +114,24 @@ public class DorisWorkerOutputWriterAdapter implements WorkerOutputWriter {
             throw new IllegalArgumentException("outputContent size must be between 1 byte and 10 MiB");
         }
 
-        OdsOrderPocRow odsOrder = parseOdsOrder(taskId, attemptId, fencingToken, claimGeneration, outputContent);
-        if (odsOrder != null) {
-            if (odsOrderWriter == null) {
-                throw new IllegalStateException("DORIS_ODS_ORDER_WRITER_NOT_CONFIGURED");
-            }
-            return persistOdsOrder(taskId, attemptId, fencingToken, claimGeneration, outputContent, odsOrder);
+        String outputType = ClaimOutputTypeWriter.outputTypeOf(mapper, outputContent);
+        if (outputType == null) {
+            // 无版本标识的既有 POC 输出继续走兼容路径。
+            return persistLegacyOutput(taskId, attemptId, fencingToken, claimGeneration, outputContent);
         }
-        return persistLegacyOutput(taskId, attemptId, fencingToken, claimGeneration, outputContent);
+        ClaimOutputTypeWriter writer = outputTypeRegistry.resolve(outputType);
+        ClaimOutputTypeWriter.ClaimIdentity identity = new ClaimOutputTypeWriter.ClaimIdentity(
+                taskId, attemptId, fencingToken, claimGeneration);
+        CanonicalRow row = writer.parse(outputContent, identity);
+        return persistTypedOutput(writer, identity, outputContent, row);
     }
 
     private WorkerOutputWriter.OutputArtifact persistLegacyOutput(
             String taskId, String attemptId, long fencingToken, long claimGeneration,
             String outputContent) {
         // Worker Output v2：登记、Doris INSERT 和 Manifest 之前先通过共享契约；失败时没有任何副作用。
-        WorkerOutputContentContract.Decoded content = WorkerOutputContentContract.decode(outputContent);
+        com.mtx.dataplatform.contracts.poc.WorkerOutputContentContract.Decoded content =
+                com.mtx.dataplatform.contracts.poc.WorkerOutputContentContract.decode(outputContent);
         DorisWorkerOutputWriter.OutputRead existing = dorisWriter.readOutputContent(
                 taskId, attemptId, fencingToken, claimGeneration);
         if (existing.present() && !outputContent.equals(existing.outputContent())) {
@@ -125,41 +162,37 @@ public class DorisWorkerOutputWriterAdapter implements WorkerOutputWriter {
         }
     }
 
-    private WorkerOutputWriter.OutputArtifact persistOdsOrder(
-            String taskId, String attemptId, long fencingToken, long claimGeneration,
-            String outputContent, OdsOrderPocRow row) {
-        DorisOdsOrderWriter.ReadResult existing = odsOrderWriter.read(
-                taskId, attemptId, fencingToken, claimGeneration);
+    private WorkerOutputWriter.OutputArtifact persistTypedOutput(
+            ClaimOutputTypeWriter writer,
+            ClaimOutputTypeWriter.ClaimIdentity identity,
+            String outputContent,
+            CanonicalRow row
+    ) {
+        ClaimOutputTypeWriter.ReadResult existing = writer.read(identity);
         if (existing.present() && !row.equals(existing.row())) {
             throw new LocalWorkerOutputWriter.OutputConflictException(
-                    "Doris ODS Order row already exists with different content");
+                    "Doris " + writer.schema().outputType() + " row already exists with different content");
         }
 
-        // 登记的是完整 Worker 输出契约字节；物理摘要则针对规范化 ODS 行计算。
-        registrationRepository.register(taskId, attemptId, fencingToken, claimGeneration, outputContent);
+        // 登记的是完整 Worker 输出契约字节；物理摘要则针对规范化业务行计算。
+        registrationRepository.register(
+                identity.taskId(), identity.attemptId(),
+                identity.fencingToken(), identity.claimGeneration(), outputContent);
         if (!existing.present()) {
-            insertAndConfirmOdsOrder(row);
+            insertAndConfirmTyped(writer, identity, row);
         }
 
-        byte[] canonicalRow = row.canonicalBytes();
-        String contentDigest = row.contentDigest();
-        // Result Digest 继续绑定 Executor 输出契约字节；Manifest Content Digest 绑定 Doris 物理行。
+        // Result Digest 继续绑定 Executor 输出契约字节；Manifest Content Digest 绑定物理业务行。
         String outputDigest = LocalWorkerOutputWriter.sha256Hex(outputContent.getBytes(StandardCharsets.UTF_8));
         String resultDigest = LocalWorkerOutputWriter.workerResultDigest(
-                taskId, attemptId, fencingToken, claimGeneration, outputDigest);
-        Path attemptDirectory = manifestWriter.attemptDirectory(
-                taskId, attemptId, fencingToken, claimGeneration);
-        manifestWriter.ensureDirectory(attemptDirectory);
+                identity.taskId(), identity.attemptId(),
+                identity.fencingToken(), identity.claimGeneration(), outputDigest);
         try {
-            LocalWorkerManifestWriter.WrittenManifest manifest = manifestWriter.writeOdsOrderManifest(
-                    attemptDirectory, taskId, attemptId, fencingToken, claimGeneration,
-                    odsOrderPhysicalLocator(taskId, attemptId, fencingToken, claimGeneration),
-                    contentDigest, canonicalRow.length);
-            return new WorkerOutputWriter.OutputArtifact(
-                    manifest.manifestRef(), resultDigest, manifest.manifestDigest());
+            return writer.writeManifest(
+                    manifestWriter, identity, row, writer.physicalLocator(identity), resultDigest);
         } catch (IOException exception) {
             throw new LocalWorkerOutputWriter.OutputStorageException(
-                    "Cannot persist immutable ODS Order Manifest", exception);
+                    "Cannot persist immutable " + writer.schema().outputType() + " Manifest", exception);
         }
     }
 
@@ -192,21 +225,21 @@ public class DorisWorkerOutputWriterAdapter implements WorkerOutputWriter {
         throw conflict;
     }
 
-    private void insertAndConfirmOdsOrder(OdsOrderPocRow row) {
+    private void insertAndConfirmTyped(
+            ClaimOutputTypeWriter writer,
+            ClaimOutputTypeWriter.ClaimIdentity identity,
+            CanonicalRow row
+    ) {
         RuntimeException insertFailure = null;
         try {
-            odsOrderWriter.write(row);
+            writer.insert(row);
         } catch (RuntimeException exception) {
             insertFailure = exception;
         }
 
-        final DorisOdsOrderWriter.ReadResult confirmed;
+        final ClaimOutputTypeWriter.ReadResult confirmed;
         try {
-            confirmed = odsOrderWriter.read(
-                    row.taskId(), row.attemptId(), row.fencingToken(), row.claimGeneration());
-        } catch (DorisOdsOrderWriter.AmbiguousOdsOrderException ambiguous) {
-            if (insertFailure != null) ambiguous.addSuppressed(insertFailure);
-            throw ambiguous;
+            confirmed = writer.read(identity);
         } catch (RuntimeException readFailure) {
             if (insertFailure != null) {
                 insertFailure.addSuppressed(readFailure);
@@ -216,19 +249,21 @@ public class DorisWorkerOutputWriterAdapter implements WorkerOutputWriter {
         }
         if (confirmed.present() && row.equals(confirmed.row())) {
             if (insertFailure != null) {
-                log.warn("Doris ODS INSERT reported failure but read-back confirmed the row: taskId={}, attemptId={}",
-                        row.taskId(), row.attemptId(), insertFailure);
+                log.warn("Doris {} INSERT reported failure but read-back confirmed the row: taskId={}, attemptId={}",
+                        writer.schema().outputType(), identity.taskId(), identity.attemptId(), insertFailure);
             }
             return;
         }
         if (!confirmed.present()) {
             if (insertFailure != null) throw insertFailure;
             throw new LocalWorkerOutputWriter.OutputStorageException(
-                    "Doris ODS INSERT returned but the physical row was not confirmed");
+                    "Doris " + writer.schema().outputType()
+                            + " INSERT returned but the physical row was not confirmed");
         }
         LocalWorkerOutputWriter.OutputConflictException conflict =
                 new LocalWorkerOutputWriter.OutputConflictException(
-                        "Doris ODS physical read-back differs from this Claim output");
+                        "Doris " + writer.schema().outputType()
+                                + " physical read-back differs from this Claim output");
         if (insertFailure != null) conflict.addSuppressed(insertFailure);
         throw conflict;
     }
@@ -248,60 +283,8 @@ public class DorisWorkerOutputWriterAdapter implements WorkerOutputWriter {
         }
     }
 
-    private OdsOrderPocRow parseOdsOrder(
-            String taskId, String attemptId, long fencingToken, long claimGeneration, String outputContent) {
-        final JsonNode root;
-        try {
-            root = mapper.readTree(outputContent);
-        } catch (IOException exception) {
-            return null;
-        }
-        if (root == null || !root.isObject() || !root.has("output_type")) {
-            return null; // 无版本标识的既有 POC 输出继续走兼容路径。
-        }
-        if (!OdsOrderPocRow.OUTPUT_TYPE.equals(text(root, "output_type"))) {
-            throw new IllegalArgumentException("UNSUPPORTED_WORKER_OUTPUT_TYPE");
-        }
-        if (root.size() != 2) {
-            throw new IllegalArgumentException("ODS_ORDER_OUTPUT_SCHEMA_INVALID");
-        }
-        JsonNode rows = root.get("rows");
-        if (rows == null || !rows.isArray() || rows.size() != 1 || !rows.get(0).isObject()) {
-            throw new IllegalArgumentException("ODS_ORDER_OUTPUT_MUST_CONTAIN_EXACTLY_ONE_ROW");
-        }
-        JsonNode row = rows.get(0);
-        if (row.size() != 5) {
-            throw new IllegalArgumentException("ODS_ORDER_OUTPUT_ROW_SCHEMA_INVALID");
-        }
-        return new OdsOrderPocRow(
-                taskId, attemptId, fencingToken, claimGeneration,
-                requiredText(row, "order_id"),
-                requiredText(row, "input_ref"),
-                requiredText(row, "input_version"),
-                requiredText(row, "input_content_type"),
-                requiredText(row, "raw_payload_sha256"));
-    }
-
-    private static String text(JsonNode object, String field) {
-        JsonNode value = object.get(field);
-        return value != null && value.isTextual() ? value.textValue() : null;
-    }
-
-    private static String requiredText(JsonNode object, String field) {
-        String value = text(object, field);
-        if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException("ODS_ORDER_" + field.toUpperCase() + "_REQUIRED");
-        }
-        return value;
-    }
-
     private static String legacyPhysicalLocator(
             String taskId, String attemptId, long fencingToken, long claimGeneration) {
         return LEGACY_LOCATOR_PREFIX + taskId + "/" + attemptId + "/" + fencingToken + "/" + claimGeneration;
-    }
-
-    private static String odsOrderPhysicalLocator(
-            String taskId, String attemptId, long fencingToken, long claimGeneration) {
-        return ODS_LOCATOR_PREFIX + taskId + "/" + attemptId + "/" + fencingToken + "/" + claimGeneration;
     }
 }

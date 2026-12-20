@@ -20,9 +20,20 @@ class WorkerExecutorRegistryTest {
         WorkerExecutorRegistry registry = new WorkerExecutorRegistry(List.of(executor));
 
         assertThat(registry.resolve("PIPELINE_EXECUTION")).isSameAs(executor);
+        assertThat(registry.taskTypes()).containsExactly("PIPELINE_EXECUTION");
         assertThatThrownBy(() -> registry.resolve("UNKNOWN_TASK"))
                 .isInstanceOf(WorkerExecutorRegistry.UnsupportedTaskTypeException.class)
                 .hasMessage("WORKER_EXECUTOR_NOT_FOUND:UNKNOWN_TASK");
+    }
+
+    @Test
+    void exposesBeanOwnerForEachTaskTypeSoConflictsAreDiagnosable() {
+        WorkerExecutor executor = new StubExecutor("PAYMENT_OBSERVATION");
+        WorkerExecutorRegistry registry = new WorkerExecutorRegistry(
+                new java.util.LinkedHashMap<>(java.util.Map.of("paymentObservationExecutor", executor)));
+
+        assertThat(registry.ownerOf("PAYMENT_OBSERVATION")).isEqualTo("paymentObservationExecutor");
+        assertThat(registry.ownerOf("UNKNOWN_TASK")).isNull();
     }
 
     @Test
@@ -31,7 +42,9 @@ class WorkerExecutorRegistryTest {
                 new StubExecutor("PIPELINE_EXECUTION"),
                 new StubExecutor("PIPELINE_EXECUTION"))))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessage("DUPLICATE_WORKER_EXECUTOR_TASK_TYPE:PIPELINE_EXECUTION");
+                // 保留既有前缀，同时补充归属与修复指引，避免只看到错误码无法定位配置。
+                .hasMessageStartingWith("DUPLICATE_WORKER_EXECUTOR_TASK_TYPE:PIPELINE_EXECUTION")
+                .hasMessageContaining("worker-runtime.executor.mock.enabled");
     }
 
     @Test

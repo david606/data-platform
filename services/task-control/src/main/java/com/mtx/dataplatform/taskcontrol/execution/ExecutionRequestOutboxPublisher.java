@@ -19,18 +19,36 @@ import java.util.concurrent.TimeUnit;
 @Component
 public class ExecutionRequestOutboxPublisher {
     private static final String EXECUTION_REQUEST_EVENT_TYPE = "task.execution.requested";
-    private static final String EXECUTION_REQUEST_TOPIC = "dp.task.execution-requested.v1";
 
     private final ExecutionRequestOutboxStore store;
     private final KafkaTemplate<String, byte[]> kafka;
     private final EventPayloadSchemaRegistry schemaRegistry;
+    private final String executionRequestTopic;
     private final boolean enabled;
     private final Duration leaseDuration;
     private final Duration sendTimeout;
     private final int batchSize;
 
+    /**
+     * 兼容既有测试与工具装配：使用默认执行请求 Topic。
+     *
+     * <p>刻意改为静态工厂而不是第二个构造器：Spring 在存在多个构造器且未标注
+     * {@code @Autowired} 时会尝试默认构造器并失败。静态工厂既保持调用点可读，
+     * 又让容器只看到一个注入构造器。</p>
+     */
+    public static ExecutionRequestOutboxPublisher withDefaultTopic(
+            ExecutionRequestOutboxStore store, KafkaTemplate<String, byte[]> kafka,
+            EventPayloadSchemaRegistry schemaRegistry, boolean enabled,
+            Duration leaseDuration, Duration sendTimeout, int batchSize) {
+        return new ExecutionRequestOutboxPublisher(store, kafka, schemaRegistry,
+                TaskExecutionService.DEFAULT_EXECUTION_REQUEST_TOPIC,
+                enabled, leaseDuration, sendTimeout, batchSize);
+    }
+
     public ExecutionRequestOutboxPublisher(ExecutionRequestOutboxStore store, KafkaTemplate<String, byte[]> kafka,
             EventPayloadSchemaRegistry schemaRegistry,
+            @Value("${task-control.kafka.execution-requested-topic:"
+                    + TaskExecutionService.DEFAULT_EXECUTION_REQUEST_TOPIC + "}") String executionRequestTopic,
             @Value("${task-control.outbox.publisher.enabled:true}") boolean enabled,
             @Value("${task-control.outbox.publisher.lease-duration:30s}") Duration leaseDuration,
             @Value("${task-control.outbox.publisher.send-timeout:10s}") Duration sendTimeout,
@@ -38,6 +56,10 @@ public class ExecutionRequestOutboxPublisher {
         this.store = store;
         this.kafka = kafka;
         this.schemaRegistry = schemaRegistry;
+        if (executionRequestTopic == null || executionRequestTopic.isBlank()) {
+            throw new IllegalArgumentException("task-control.kafka.execution-requested-topic must not be blank");
+        }
+        this.executionRequestTopic = executionRequestTopic;
         this.enabled = enabled;
         this.leaseDuration = leaseDuration;
         this.sendTimeout = sendTimeout;
@@ -55,7 +77,7 @@ public class ExecutionRequestOutboxPublisher {
                 EventPayloadSchemaRegistry.ValidatedEvent event = schemaRegistry.validate(claim.eventPayload());
                 String payloadTaskId = event.payload().path("taskId").asText();
                 if (!EXECUTION_REQUEST_EVENT_TYPE.equals(event.eventType())
-                        || !EXECUTION_REQUEST_TOPIC.equals(claim.topic())
+                        || !executionRequestTopic.equals(claim.topic())
                         || !claim.eventId().equals(event.eventId())
                         || !claim.correlationId().equals(event.correlationId())
                         || !claim.kafkaKey().equals(payloadTaskId)

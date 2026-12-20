@@ -1,6 +1,7 @@
 package com.mtx.dataplatform.platformmanagement.publication.manifest;
 
 import com.mtx.dataplatform.contracts.poc.OdsOrderPocRow;
+import com.mtx.dataplatform.contracts.poc.OdsPaymentPocRow;
 import com.mtx.dataplatform.contracts.poc.PocReadModel;
 import com.mtx.dataplatform.contracts.poc.WorkerOutputContentContract;
 import org.springframework.dao.DataAccessException;
@@ -42,6 +43,19 @@ public final class DorisPhysicalOutputVerifier implements PhysicalOutputVerifier
             """;
 
     static final String ODS_DESCRIBE_SQL = "DESC data_platform_poc.ods_order_poc";
+
+    static final String PAYMENT_SELECT_SQL = """
+            SELECT task_id, attempt_id, fencing_token, claim_generation,
+                   order_id, pay_type, amount, currency,
+                   input_ref, input_version, input_content_type, raw_payload_sha256
+            FROM data_platform_poc.ods_payment_poc
+            WHERE task_id = ?
+              AND attempt_id = ?
+              AND fencing_token = ?
+              AND claim_generation = ?
+            """;
+
+    static final String PAYMENT_DESCRIBE_SQL = "DESC data_platform_poc.ods_payment_poc";
 
     private static final String LEGACY_SCHEMA_FINGERPRINT_SOURCE = "worker-runtime-simulation-output/v1";
     private final JdbcTemplate jdbcTemplate;
@@ -86,6 +100,13 @@ public final class DorisPhysicalOutputVerifier implements PhysicalOutputVerifier
                         "WORKER_OUTPUT_V2_LOCATOR_UNSUPPORTED", null, null, null, null, null);
             }
             return verifyOdsOrder(request, location);
+        }
+        if (DorisPhysicalLocators.ODS_PAYMENT_TABLE.equals(location.table())) {
+            if (workerOutputV2) {
+                return VerificationResult.mismatch(
+                        "WORKER_OUTPUT_V2_LOCATOR_UNSUPPORTED", null, null, null, null, null);
+            }
+            return verifyOdsPayment(request, location);
         }
         return verifyLegacyOutput(request, location, workerOutputV2);
     }
@@ -232,6 +253,101 @@ public final class DorisPhysicalOutputVerifier implements PhysicalOutputVerifier
                 new ColumnSchema("raw_payload_sha256", "CHAR(64)", false, false));
     }
 
+    /**
+     * 核验 ODS 支付观察物理行。
+     *
+     * <p>规则与 {@link #verifyOdsOrder} 完全一致：先校验 Manifest 证据完整性，再核对物理表结构，
+     * 最后要求恰好一行且规范化摘要、字节数、行数全部匹配。差异只在表、列集合和契约类型，
+     * 因此复用同一段裁决逻辑，避免两条 ODS 链路出现不同口径。</p>
+     */
+    private VerificationResult verifyOdsPayment(
+            VerificationRequest request, DorisPhysicalLocators.ParsedLocator location) {
+        OutputManifest.Member member = request.member();
+        if (!OdsPaymentPocRow.TABLE.equals(member.objectKey())
+                || !OdsPaymentPocRow.LOGICAL_OBJECT_ID.equals(member.logicalObjectId())
+                || member.objectKind() != OutputManifest.ObjectKind.OBJECT
+                || !"DORIS".equals(member.storageEngine())
+                || !OdsPaymentPocRow.STORAGE_PROFILE_ID.equals(member.storageProfileId())
+                || member.physicalObjectVersion() == null || member.schemaDigest() == null
+                || member.contentDigest() == null || member.rowCount() == null || member.byteSize() == null) {
+            return VerificationResult.mismatch(
+                    "DORIS_ODS_PAYMENT_MANIFEST_EVIDENCE_INVALID", null, null, null, null, null);
+        }
+
+        final List<ColumnSchema> actualSchema;
+        final List<OdsPaymentPocRow> rows;
+        try {
+            actualSchema = jdbcTemplate.query(PAYMENT_DESCRIBE_SQL, (rs, rowNum) -> new ColumnSchema(
+                    rs.getString("Field"),
+                    normalizeType(rs.getString("Type")),
+                    normalizeBoolean(rs.getString("Null")),
+                    normalizeBoolean(rs.getString("Key"))));
+            rows = jdbcTemplate.query(
+                    PAYMENT_SELECT_SQL, paymentRowMapper(),
+                    location.taskId(), location.attemptId(), location.fencingToken(), location.claimGeneration());
+        } catch (DataAccessException exception) {
+            return VerificationResult.indeterminate("DORIS_ODS_PAYMENT_QUERY_FAILED");
+        }
+
+        if (!expectedPaymentSchema().equals(actualSchema)) {
+            return VerificationResult.mismatch(
+                    "DORIS_ODS_PAYMENT_SCHEMA_MISMATCH", null, schemaDigest(actualSchema), null, null, null);
+        }
+        if (rows.isEmpty()) return VerificationResult.notFound("DORIS_ODS_PAYMENT_NOT_FOUND");
+        if (rows.size() != 1) {
+            return VerificationResult.indeterminate("DORIS_ODS_PAYMENT_RESULT_AMBIGUOUS");
+        }
+
+        OdsPaymentPocRow row = rows.getFirst();
+        byte[] canonicalBytes = row.canonicalBytes();
+        String digest = row.contentDigest();
+        String objectVersion = "sha256:" + digest;
+        long byteSize = canonicalBytes.length;
+        if (!member.physicalObjectVersion().equals(objectVersion)) {
+            return VerificationResult.mismatch(
+                    "PHYSICAL_OBJECT_VERSION_MISMATCH", objectVersion, OdsPaymentPocRow.schemaDigest(),
+                    digest, 1L, byteSize);
+        }
+        if (member.contentDigest() == null || !member.contentDigest().equalsIgnoreCase(digest)) {
+            return VerificationResult.mismatch(
+                    "CONTENT_DIGEST_MISMATCH", objectVersion, OdsPaymentPocRow.schemaDigest(),
+                    digest, 1L, byteSize);
+        }
+        if (!OdsPaymentPocRow.schemaDigest().equalsIgnoreCase(member.schemaDigest())) {
+            return VerificationResult.mismatch(
+                    "SCHEMA_DIGEST_MISMATCH", objectVersion, OdsPaymentPocRow.schemaDigest(),
+                    digest, 1L, byteSize);
+        }
+        if (member.rowCount() != null && member.rowCount() != 1L) {
+            return VerificationResult.mismatch(
+                    "ROW_COUNT_MISMATCH", objectVersion, OdsPaymentPocRow.schemaDigest(),
+                    digest, 1L, byteSize);
+        }
+        if (member.byteSize() != null && member.byteSize() != byteSize) {
+            return VerificationResult.mismatch(
+                    "BYTE_SIZE_MISMATCH", objectVersion, OdsPaymentPocRow.schemaDigest(),
+                    digest, 1L, byteSize);
+        }
+        return VerificationResult.verified(
+                objectVersion, OdsPaymentPocRow.schemaDigest(), digest, 1L, byteSize);
+    }
+
+    private static List<ColumnSchema> expectedPaymentSchema() {
+        return List.of(
+                new ColumnSchema("task_id", "VARCHAR(128)", false, true),
+                new ColumnSchema("attempt_id", "VARCHAR(128)", false, true),
+                new ColumnSchema("fencing_token", "BIGINT", false, true),
+                new ColumnSchema("claim_generation", "BIGINT", false, true),
+                new ColumnSchema("order_id", "VARCHAR(128)", false, false),
+                new ColumnSchema("pay_type", "VARCHAR(32)", false, false),
+                new ColumnSchema("amount", "DECIMAL(18,2)", false, false),
+                new ColumnSchema("currency", "CHAR(3)", false, false),
+                new ColumnSchema("input_ref", "VARCHAR(512)", false, false),
+                new ColumnSchema("input_version", "VARCHAR(256)", false, false),
+                new ColumnSchema("input_content_type", "VARCHAR(128)", false, false),
+                new ColumnSchema("raw_payload_sha256", "CHAR(64)", false, false));
+    }
+
     private static String normalizeType(String type) {
         return type == null ? "" : type.replaceAll("\\s+", "").toUpperCase(Locale.ROOT);
     }
@@ -257,6 +373,22 @@ public final class DorisPhysicalOutputVerifier implements PhysicalOutputVerifier
                 rs.getLong("fencing_token"),
                 rs.getLong("claim_generation"),
                 rs.getString("order_id"),
+                rs.getString("input_ref"),
+                rs.getString("input_version"),
+                rs.getString("input_content_type"),
+                rs.getString("raw_payload_sha256"));
+    }
+
+    private static RowMapper<OdsPaymentPocRow> paymentRowMapper() {
+        return (rs, rowNum) -> new OdsPaymentPocRow(
+                rs.getString("task_id"),
+                rs.getString("attempt_id"),
+                rs.getLong("fencing_token"),
+                rs.getLong("claim_generation"),
+                rs.getString("order_id"),
+                rs.getString("pay_type"),
+                rs.getString("amount"),
+                rs.getString("currency"),
                 rs.getString("input_ref"),
                 rs.getString("input_version"),
                 rs.getString("input_content_type"),

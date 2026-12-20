@@ -1,0 +1,4 @@
+com.mtx.dataplatform.contracts.poc.WorkerOutputPocDatasetDefinition
+com.mtx.dataplatform.contracts.poc.OdsOrderPocDatasetDefinition
+com.mtx.dataplatform.contracts.poc.OdsOrderV2PocDatasetDefinition
+com.mtx.dataplatform.contracts.poc.OdsPaymentPocDatasetDefinition

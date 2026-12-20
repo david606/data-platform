@@ -79,6 +79,9 @@ worker-runtime:
   outbox:
     publisher:
       enabled: ${WORKER_OUTBOX_PUBLISHER_ENABLED:true}
+      # 结果 Topic 默认与平台事件契约一致；隔离部署可覆盖，避免把结果投递给正式消费组。
+      succeeded-topic: ${WORKER_OUTBOX_SUCCEEDED_TOPIC:dp.task.execution-succeeded.v1}
+      failed-topic: ${WORKER_OUTBOX_FAILED_TOPIC:dp.task.execution-failed.v1}
       poll-delay: ${WORKER_OUTBOX_POLL_DELAY:1000}
       lease-duration: ${WORKER_OUTBOX_LEASE_DURATION:30s}
       send-timeout: ${WORKER_OUTBOX_SEND_TIMEOUT:10s}

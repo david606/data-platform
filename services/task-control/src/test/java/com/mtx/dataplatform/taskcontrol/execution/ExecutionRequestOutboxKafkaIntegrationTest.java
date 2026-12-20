@@ -86,7 +86,7 @@ class ExecutionRequestOutboxKafkaIntegrationTest {
             }
             assertThat(consumer.assignment()).isNotEmpty();
 
-            var publisher = new ExecutionRequestOutboxPublisher(outboxStore, kafkaTemplate, schemaRegistry, true,
+            var publisher = ExecutionRequestOutboxPublisher.withDefaultTopic(outboxStore, kafkaTemplate, schemaRegistry, true,
                     Duration.ofSeconds(30), Duration.ofSeconds(10), 1);
             publisher.publishPending();
 
@@ -167,7 +167,7 @@ class ExecutionRequestOutboxKafkaIntegrationTest {
                 return lostAcknowledgement;
             });
 
-            var firstPublisher = new ExecutionRequestOutboxPublisher(outboxStore, acknowledgementLostKafka, schemaRegistry, true,
+            var firstPublisher = ExecutionRequestOutboxPublisher.withDefaultTopic(outboxStore, acknowledgementLostKafka, schemaRegistry, true,
                     Duration.ofSeconds(30), Duration.ofSeconds(10), 1);
             firstPublisher.publishPending();
 
@@ -190,7 +190,7 @@ class ExecutionRequestOutboxKafkaIntegrationTest {
                     WHERE event_id = ?
                     """, assignment.eventId());
 
-            var retryPublisher = new ExecutionRequestOutboxPublisher(outboxStore, kafkaTemplate, schemaRegistry, true,
+            var retryPublisher = ExecutionRequestOutboxPublisher.withDefaultTopic(outboxStore, kafkaTemplate, schemaRegistry, true,
                     Duration.ofSeconds(30), Duration.ofSeconds(10), 1);
             retryPublisher.publishPending();
 
@@ -232,7 +232,7 @@ class ExecutionRequestOutboxKafkaIntegrationTest {
 
         @SuppressWarnings("unchecked")
         KafkaTemplate<String, byte[]> kafkaMock = mock(KafkaTemplate.class);
-        var publisher = new ExecutionRequestOutboxPublisher(outboxStore, kafkaMock, schemaRegistry, true,
+        var publisher = ExecutionRequestOutboxPublisher.withDefaultTopic(outboxStore, kafkaMock, schemaRegistry, true,
                 Duration.ofSeconds(30), Duration.ofSeconds(10), 1);
         publisher.publishPending();
 
@@ -262,7 +262,7 @@ class ExecutionRequestOutboxKafkaIntegrationTest {
 
         @SuppressWarnings("unchecked")
         KafkaTemplate<String, byte[]> kafkaMock = mock(KafkaTemplate.class);
-        var publisher = new ExecutionRequestOutboxPublisher(outboxStore, kafkaMock, schemaRegistry, true,
+        var publisher = ExecutionRequestOutboxPublisher.withDefaultTopic(outboxStore, kafkaMock, schemaRegistry, true,
                 Duration.ofSeconds(30), Duration.ofSeconds(10), 1);
         publisher.publishPending();
 

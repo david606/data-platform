@@ -13,9 +13,10 @@ final class DorisPhysicalLocators {
     static final String DATABASE = "data_platform_poc";
     static final String LEGACY_TABLE = "poc_events";
     static final String ODS_ORDER_TABLE = "ods_order_poc";
+    static final String ODS_PAYMENT_TABLE = "ods_payment_poc";
 
     private static final String SCHEME = "doris";
-    private static final Set<String> ALLOWED_TABLES = Set.of(LEGACY_TABLE, ODS_ORDER_TABLE);
+    private static final Set<String> ALLOWED_TABLES = Set.of(LEGACY_TABLE, ODS_ORDER_TABLE, ODS_PAYMENT_TABLE);
     private static final Pattern SAFE_SEGMENT = Pattern.compile("[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}");
     private static final Pattern POSITIVE_INTEGER = Pattern.compile("[1-9][0-9]{0,18}");
 
