@@ -40,9 +40,10 @@ public class IngestionSourceRoutes {
      *
      * <p>配置 key 与事件正文 {@code payload.sourceId} 必须同时满足本规则，否则两侧永远无法匹配。
      * 该常量被启动期校验（{@link IngestionSourceRouteValidator}）与运行期事件校验共同引用，
-     * 避免「启动能过、运行被拒」或反之。</p>
+     * 避免「启动能过、运行被拒」或反之。规则本体定义在 {@link IngestionSourceRouteContract}，
+     * 此处保留为公开别名，避免改动既有调用方与公开 API。</p>
      */
-    public static final Pattern SOURCE_ID_PATTERN = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}");
+    public static final Pattern SOURCE_ID_PATTERN = IngestionSourceRouteContract.SOURCE_ID;
 
     private Map<String, Route> routes = new LinkedHashMap<>();
 

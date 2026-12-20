@@ -174,9 +174,10 @@ public class IngestionRecordAcceptedService {
     }
 
     private static void requireRoute(IngestionSourceRoutes.Route route) {
-        if (route.pipelineId() == null || !isUuid(route.pipelineId())
-                || route.pipelineVersion() == null || !route.pipelineVersion().matches("v[1-9][0-9]{0,18}")
-                || route.taskType() == null || !route.taskType().matches("[A-Za-z0-9._:-]{1,64}")) {
+        // 与启动期校验共用同一份契约：任一侧漂移都会让「启动能过、运行被拒」重现。
+        if (!IngestionSourceRouteContract.isPipelineId(route.pipelineId())
+                || !IngestionSourceRouteContract.isPipelineVersion(route.pipelineVersion())
+                || !IngestionSourceRouteContract.isTaskType(route.taskType())) {
             throw new IllegalStateException("INGESTION_SOURCE_ROUTE_INVALID");
         }
     }

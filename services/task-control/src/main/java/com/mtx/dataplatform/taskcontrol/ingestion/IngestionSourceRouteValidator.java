@@ -11,11 +11,11 @@ import org.springframework.core.env.PropertySource;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
 import java.util.regex.Pattern;
 
 /**
@@ -50,8 +50,8 @@ public class IngestionSourceRouteValidator implements InitializingBean {
 
     private static final Logger log = LoggerFactory.getLogger(IngestionSourceRouteValidator.class);
 
-    private static final Pattern PIPELINE_VERSION = Pattern.compile("v[1-9][0-9]{0,18}");
-    private static final Pattern TASK_TYPE = Pattern.compile("[A-Za-z0-9._:-]{1,64}");
+    private static final Pattern PIPELINE_VERSION = IngestionSourceRouteContract.PIPELINE_VERSION;
+    private static final Pattern TASK_TYPE = IngestionSourceRouteContract.TASK_TYPE;
 
     /** 路由在配置源中的完整前缀；用于还原「原始 key」。 */
     private static final String ROUTES_PREFIX = "task-control.ingestion.routes";
@@ -77,7 +77,15 @@ public class IngestionSourceRouteValidator implements InitializingBean {
     @Override
     public void afterPropertiesSet() {
         Map<String, IngestionSourceRoutes.Route> configured = routes.getRoutes();
-        if (configured.isEmpty()) {
+        // Compose 用 ${VAR:-} 声明可选路由，因此「宿主机未提供取值」在容器内表现为三个空字符串，
+        // 会被绑定成一条字段全空的真实路由。这类占位路由语义上等于「未配置」，先剔除再做格式校验，
+        // 否则任何未启用该可选路由的部署都无法启动。字段只配了一半的情况不会被剔除。
+        Map<String, IngestionSourceRoutes.Route> effective = withoutUnconfiguredPlaceholders(configured);
+        if (effective.size() != configured.size()) {
+            log.info("忽略未配置取值的占位路由（字段全空）：{}", placeholderSourceIds(configured, effective));
+        }
+
+        if (effective.isEmpty()) {
             log.warn("task-control.ingestion.routes 未配置任何来源路由：本服务不会把 Ingestion 事件转为任务。"
                     + "如需接收外部事件，请在配置中登记 sourceId → pipeline/taskType。");
             // 仍要检查「配了但被静默丢弃」的情况：此时绑定结果为空，但配置源里确实有 key。
@@ -86,7 +94,7 @@ public class IngestionSourceRouteValidator implements InitializingBean {
         }
 
         List<String> problems = new ArrayList<>();
-        for (Map.Entry<String, IngestionSourceRoutes.Route> entry : configured.entrySet()) {
+        for (Map.Entry<String, IngestionSourceRoutes.Route> entry : effective.entrySet()) {
             String sourceId = entry.getKey();
             IngestionSourceRoutes.Route route = entry.getValue();
             if (sourceId == null || sourceId.isBlank()) {
@@ -101,12 +109,28 @@ public class IngestionSourceRouteValidator implements InitializingBean {
         if (!problems.isEmpty()) {
             throw new IllegalStateException(
                     "INGESTION_SOURCE_ROUTE_INVALID: " + String.join("; ", problems)
-                            + " — 期望 pipelineId 为 UUID、pipelineVersion 形如 v1、taskType 匹配 "
+                            + " — 期望 pipelineId 为 " + IngestionSourceRouteContract.PIPELINE_ID_DESCRIPTION
+                            + "、pipelineVersion 形如 v1、taskType 匹配 "
                             + TASK_TYPE.pattern() + "、sourceId 匹配 "
-                            + IngestionSourceRoutes.SOURCE_ID_PATTERN.pattern());
+                            + IngestionSourceRouteContract.SOURCE_ID.pattern());
         }
         rejectSilentlyDroppedKeys(configured);
-        log.info("Ingestion source routes configured: {}", configured.keySet());
+        log.info("Ingestion source routes configured: {}", effective.keySet());
+    }
+
+    /** 返回剔除「字段全空」占位路由后的副本，保持配置顺序。 */
+    private static Map<String, IngestionSourceRoutes.Route> withoutUnconfiguredPlaceholders(
+            Map<String, IngestionSourceRoutes.Route> configured) {
+        Map<String, IngestionSourceRoutes.Route> effective = new LinkedHashMap<>(configured);
+        effective.entrySet().removeIf(entry -> IngestionSourceRouteContract.isUnconfiguredPlaceholder(entry.getValue()));
+        return effective;
+    }
+
+    private static Set<String> placeholderSourceIds(Map<String, IngestionSourceRoutes.Route> configured,
+                                                    Map<String, IngestionSourceRoutes.Route> effective) {
+        Set<String> placeholders = new LinkedHashSet<>(configured.keySet());
+        placeholders.removeAll(effective.keySet());
+        return placeholders;
     }
 
     /**
@@ -188,29 +212,21 @@ public class IngestionSourceRouteValidator implements InitializingBean {
 
     /** 返回问题描述；合法返回 {@code null}。运行期也复用同一判断口径。 */
     static String validate(String sourceId, IngestionSourceRoutes.Route route) {
-        if (sourceId == null || !IngestionSourceRoutes.SOURCE_ID_PATTERN.matcher(sourceId).matches()) {
-            return "sourceId must match " + IngestionSourceRoutes.SOURCE_ID_PATTERN.pattern();
+        if (!IngestionSourceRouteContract.isSourceId(sourceId)) {
+            return "sourceId must match " + IngestionSourceRouteContract.SOURCE_ID.pattern();
         }
         if (route == null) {
             return "route must not be null";
         }
-        if (route.pipelineId() == null || !isUuid(route.pipelineId())) {
+        if (!IngestionSourceRouteContract.isPipelineId(route.pipelineId())) {
             return "pipelineId must be a canonical UUID";
         }
-        if (route.pipelineVersion() == null || !PIPELINE_VERSION.matcher(route.pipelineVersion()).matches()) {
+        if (!IngestionSourceRouteContract.isPipelineVersion(route.pipelineVersion())) {
             return "pipelineVersion must match " + PIPELINE_VERSION.pattern();
         }
-        if (route.taskType() == null || !TASK_TYPE.matcher(route.taskType()).matches()) {
+        if (!IngestionSourceRouteContract.isTaskType(route.taskType())) {
             return "taskType must match " + TASK_TYPE.pattern();
         }
         return null;
-    }
-
-    private static boolean isUuid(String value) {
-        try {
-            return UUID.fromString(value).toString().equalsIgnoreCase(value);
-        } catch (IllegalArgumentException exception) {
-            return false;
-        }
     }
 }
