@@ -1,0 +1,14 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="ALL-services" type="CompoundRunConfigurationType" factoryName="Compound">
+    <toRun name="1-identity" type="SpringBootApplicationConfigurationType" />
+    <toRun name="2-platform-management" type="SpringBootApplicationConfigurationType" />
+    <toRun name="3-ingestion" type="SpringBootApplicationConfigurationType" />
+    <toRun name="4-pipeline" type="SpringBootApplicationConfigurationType" />
+    <toRun name="5-scheduler" type="SpringBootApplicationConfigurationType" />
+    <toRun name="6-task-control" type="SpringBootApplicationConfigurationType" />
+    <toRun name="7-worker-runtime" type="SpringBootApplicationConfigurationType" />
+    <toRun name="8-data-service" type="SpringBootApplicationConfigurationType" />
+    <toRun name="9-gateway" type="SpringBootApplicationConfigurationType" />
+    <method v="2" />
+  </configuration>
+</component>

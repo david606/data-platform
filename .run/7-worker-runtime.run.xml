@@ -1,0 +1,33 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="7-worker-runtime" type="SpringBootApplicationConfigurationType" factoryName="Spring Boot">
+    <option name="ACTIVE_PROFILES" value="local" />
+    <option name="ALTERNATIVE_JRE_PATH" value="temurin-21" />
+    <option name="ALTERNATIVE_JRE_PATH_ENABLED" value="true" />
+    <envs>
+      <env name="SERVER_PORT" value="8088" />
+      <env name="NACOS_DISCOVERY_ENABLED" value="true" />
+      <env name="NACOS_SERVER_ADDR" value="127.0.0.1:8848" />
+      <env name="KAFKA_BOOTSTRAP_SERVERS" value="127.0.0.1:19092" />
+      <env name="WORKER_OUTPUT_ROOT" value="$USER_HOME$/.data-platform/worker-output" />
+      <env name="WORKER_RUNTIME_INGESTION_BASE_URL" value="http://127.0.0.1:8084" />
+      <env name="WORKER_RUNTIME_RUNNER_ENABLED" value="false" />
+      <env name="WORKER_RUNTIME_MOCK_EXECUTOR_ENABLED" value="false" />
+    </envs>
+    <module name="worker-runtime-service" />
+    <option name="SPRING_BOOT_MAIN_CLASS" value="com.mtx.dataplatform.workerruntime.Application" />
+    <option name="WORKING_DIRECTORY" value="file://$PROJECT_DIR$" />
+    <extension name="net.ashald.envfile">
+      <option name="IS_ENABLED" value="false" />
+      <option name="IS_SUBST" value="false" />
+      <option name="IS_PATH_MACRO_SUPPORTED" value="false" />
+      <option name="IS_IGNORE_MISSING_FILES" value="false" />
+      <option name="IS_ENABLE_EXPERIMENTAL_INTEGRATIONS" value="false" />
+      <ENTRIES>
+        <ENTRY IS_ENABLED="true" PARSER="runconfig" IS_EXECUTABLE="false" />
+      </ENTRIES>
+    </extension>
+    <method v="2">
+      <option name="Make" enabled="true" />
+    </method>
+  </configuration>
+</component>
