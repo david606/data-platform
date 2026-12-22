@@ -54,3 +54,4 @@ data/worker-output/
 
 # Local Compose secret files (generated locally; never commit)
 deploy/compose/secrets/
+/deploy/dev/verify-nine-services.sh
