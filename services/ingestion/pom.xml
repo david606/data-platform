@@ -19,6 +19,8 @@
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-kafka</artifactId></dependency>
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-test</artifactId><scope>test</scope></dependency>
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-webmvc-test</artifactId><scope>test</scope></dependency>
+    <!-- 仅测试范围：下游执行契约测试需调用真实的 OrderWorkerExecutor，验证适配器映射结果能被既有 Executor 消费（P2-BUGFIX-01）。用 classes classifier：主产物是 Spring Boot fat jar，不能作为普通依赖引用。 -->
+    <dependency><groupId>com.mtx.dataplatform</groupId><artifactId>worker-runtime-service</artifactId><version>${project.version}</version><classifier>classes</classifier><scope>test</scope></dependency>
   </dependencies>
   <build><plugins><plugin><groupId>org.springframework.boot</groupId><artifactId>spring-boot-maven-plugin</artifactId></plugin></plugins></build>
 </project>

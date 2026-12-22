@@ -4,6 +4,24 @@ spring:
     url: ${INGESTION_TEST_DB_URL:jdbc:mysql://127.0.0.1:3306/ingestion_test_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8}
     username: ${INGESTION_TEST_DB_USERNAME:ingestion_app}
     password: ${INGESTION_DB_PASSWORD}
+  flyway:
+    # 只扫描本服务的迁移文件，避免与测试 classpath 上其他模块的同版本号脚本冲突。
+    #
+    # 背景：下游执行契约测试（P2-BUGFIX-01）把 worker-runtime 作为 test scope 依赖引入，
+    # 以便调用真实的 OrderWorkerExecutor。worker-runtime 自带 V1..V6 迁移，默认
+    # classpath:db/migration 递归扫描会同时发现它和本服务的 V1..V3，报
+    # "Found more than one migration with version 1"，使本服务所有 @SpringBootTest 失败。
+    #
+    # 这里用 filesystem 前缀精确指向本模块源码目录，不依赖 classpath 上有什么。
+    # 仅作用于 test profile：生产配置（application.yml）不含 flyway.locations，
+    # 仍使用默认 classpath:db/migration，打包与部署行为不变。
+    locations: filesystem:src/main/resources/db/migration
+    skip-default-locations: true
+    # 失败关闭（P2-BUGFIX-03）：filesystem 路径由 JVM 工作目录解析，工作目录不对时
+    # Flyway 默认只打印 "Skipping filesystem location ... (not found)" 并继续，
+    # 导致迁移未执行而测试仍"通过"——验证的是陈旧 schema 或空库，属静默假通过。
+    # 显式开启后，路径不存在会直接让启动失败，避免把配置错误伪装成测试成功。
+    fail-on-missing-locations: true
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:127.0.0.1:19092}
   cloud:

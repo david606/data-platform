@@ -18,9 +18,39 @@ import java.util.TreeMap;
  * {@code application/json} 且要求根是 JSON object。适配器在<b>外部</b>完成 form → JSON
  * 转换后再调用现有服务，因此不需要修改任何 {@code event/} 下的既有类，也不触碰既有契约。</p>
  *
+ * <p><b>根层必须携带下游 Executor 读取的业务键（关键契约）</b>：下游
+ * {@code OrderWorkerExecutor} 读的是<b>根层</b> {@code document.get("order_id")}，
+ * 而不是嵌套结构里的同名值。因此本类在根层直接输出业务键：</p>
+ * <ul>
+ *   <li>订单族（441 / 440 / 855 / 969）：根层 {@code order_id}；</li>
+ *   <li>退款族（205）：根层 {@code refund_id}。</li>
+ * </ul>
+ * <p>业务键只从来源报文的同名原始字段读取，<b>不从无关字段推导、不伪造</b>；缺失即明确拒绝，
+ * 不生成无效业务事件。</p>
+ *
+ * <p><b>三层结构的分工（易误解，必须区分）</b>：</p>
+ * <table border="1">
+ *   <caption>各层内容与取值形态</caption>
+ *   <tr><th>层</th><th>内容</th><th>取值形态</th></tr>
+ *   <tr>
+ *     <td>根层业务键</td><td>{@code order_id} / {@code refund_id}</td>
+ *     <td>form 解码一次后的文本（与 {@code fields} 中同名值一致）</td>
+ *   </tr>
+ *   <tr>
+ *     <td>{@code fields}</td><td>除 {@code sig} 外的全部来源字段，原始字段名不重命名</td>
+ *     <td><b>按字段白名单解码后</b>的文本：白名单字段是二次解码的结果，其余字段是 form 解码一次的结果</td>
+ *   </tr>
+ *   <tr>
+ *     <td>{@code structured}</td><td>白名单字段的 JSON 解析结果</td>
+ *     <td>已解析的 JSON 节点（对象 / 数组）</td>
+ *   </tr>
+ * </table>
+ *
  * <p><b>映射原则（不得越界）</b>：</p>
  * <ul>
- *   <li>原始字段名与原始值<b>原样保留</b>在 {@code fields} 中，不重命名、不覆盖、不补默认值；</li>
+ *   <li>不重命名、不覆盖、不补默认值。{@code fields} 保留原始字段名，值是解码后的文本；
+ *       原始字节证据由 {@code ingestion_source_raw_callback.raw_body} 承担，
+ *       这里<b>不是</b>「原始未解码字节」的第二份副本；</li>
  *   <li>只对已验证需要二次解码的字段做解码，其余字段保持 form 解码一次的结果；</li>
  *   <li>{@code reconciliationExtras} 单独处理：它在 {@code poiReceiveDetail} 内层仍是
  *       JSON 字符串，必须再解析一次；空串不得当作 JSON；</li>
@@ -33,6 +63,12 @@ public final class MeituanEventMapper {
     /** 平台内部 JSON 的结构版本，便于后续演进时区分。 */
     static final int MAPPING_VERSION = 1;
 
+    /** 订单族的业务键字段名。下游 {@code OrderWorkerExecutor} 从根层按此名读取。 */
+    static final String ORDER_BUSINESS_KEY_FIELD = "order_id";
+
+    /** 退款族的业务键字段名。 */
+    static final String REFUND_BUSINESS_KEY_FIELD = "refund_id";
+
     /** 内层仍需再次 JSON 解析的字段（位于 poiReceiveDetail 内）。 */
     static final String RECONCILIATION_EXTRAS = "reconciliationExtras";
 
@@ -44,6 +80,9 @@ public final class MeituanEventMapper {
 
     /**
      * 生成平台内部 JSON object。
+     *
+     * <p>业务键在根层输出：订单族为 {@code order_id}，退款族为 {@code refund_id}。
+     * 缺失时抛 {@link MeituanProtocolException}，由调用方明确拒绝，<b>不生成</b>无业务键的事件。</p>
      *
      * @param type         回调类型
      * @param form         已解码 form
@@ -61,6 +100,10 @@ public final class MeituanEventMapper {
         root.put("occurredAt", occurredAt.toString());
         // 只记录验签结论，不记录 sig 值本身。
         root.put("signatureStatus", signatureOutcome.name());
+
+        // 根层业务键：下游 Executor 读的是根层，不是嵌套结构里的同名值。
+        // businessKey() 在缺失时抛异常，因此不会产出无业务键的事件。
+        root.put(businessKeyField(type), businessKey(type, form));
 
         ObjectNode fields = root.putObject("fields");
         // TreeMap 保证同一输入产生字节稳定的输出，从而让 payload_sha256 与幂等判定可复现。
@@ -156,10 +199,25 @@ public final class MeituanEventMapper {
         return businessKey + ":" + discriminator + ":" + timestamp;
     }
 
-    /** 业务自然键：订单类为 {@code order_id}，退款类为 {@code refund_id}。 */
+    /**
+     * 业务键字段名：订单族为 {@code order_id}，退款族为 {@code refund_id}。
+     *
+     * <p>根层字段名与 {@link #businessKey} 的取值来源共用本方法，避免「字段名」与
+     * 「取哪个字段」两处定义漂移。</p>
+     */
+    static String businessKeyField(MeituanNotifyType type) {
+        return type.source() == MeituanNotifyType.MeituanSource.REFUND
+                ? REFUND_BUSINESS_KEY_FIELD : ORDER_BUSINESS_KEY_FIELD;
+    }
+
+    /**
+     * 业务自然键：订单类取 {@code order_id}，退款类取 {@code refund_id}。
+     *
+     * <p>只读取来源报文中的同名原始字段，<b>不从无关字段推导、不伪造</b>。缺失或空白即拒绝，
+     * 保证不会产出「有事件但无业务键」的无效记录。</p>
+     */
     static String businessKey(MeituanNotifyType type, MeituanFormDecoder.DecodedForm form) {
-        String key = type.source() == MeituanNotifyType.MeituanSource.REFUND
-                ? form.text("refund_id") : form.text("order_id");
+        String key = form.text(businessKeyField(type));
         if (key == null || key.isBlank()) {
             throw new MeituanProtocolException("MEITUAN_BUSINESS_KEY_MISSING");
         }
@@ -174,8 +232,7 @@ public final class MeituanEventMapper {
      * {@code REJECTED}，不得据此产生任何业务事实。</p>
      */
     static String bestEffortBusinessKey(MeituanNotifyType type, MeituanFormDecoder.DecodedForm form) {
-        String key = type.source() == MeituanNotifyType.MeituanSource.REFUND
-                ? form.text("refund_id") : form.text("order_id");
+        String key = form.text(businessKeyField(type));
         return key == null || key.isBlank() ? null : key.trim();
     }
 

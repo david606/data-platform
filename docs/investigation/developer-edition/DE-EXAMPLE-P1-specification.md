@@ -4,6 +4,7 @@
 > **主题归属**：在 MTX Data Platform Developer Edition 现有骨架上，把美团外卖业务 Example 的 E1–E6 冻结为可执行、可验收的规格。
 > **权威性**：规格记录。所有结论绑定下方 HEAD 与实测代码行号。计划状态 **Approved（规格冻结）/ 待实施**。三个阻断决策已于 `DE-EXAMPLE-P1-DECISION` 关闭，结论见 §3.5；未批准前不构成实施授权。
 > **决策回写**：本文件已于 DE-EXAMPLE-P1-DECISION 轮次回写 B1（真正的 NULL）、B2（Executor 不直接操作数据库）、B3（合成验签 + `UNVERIFIED`）。受影响章节：§3.5（新增）、§5.4、§8.3、§8.4、§13.2、§15.1、§19。
+> **P2 实测回写（P2-BUGFIX-01）**：P2 实施与审核发现三处规格与代码事实不一致，已按实测证据修订本文件：①§5.5 与 §7.1.4 的 `reason` 解码次数由「1 次」纠正为「2 次」；②§5.3 与新增 §5.3.1 明确「映射结果根层必须含业务键」，并记录该缺陷曾导致下游 `ORDER_ID_INVALID`；③新增 §5.3.2（个人信息未脱敏入库的边界）与 §5.3.3（退款族当前无可执行 taskType，不得配置路由）。以上均为证据驱动的纠正，不改变 E1–E6 的范围与阶段顺序。
 > **上位文档**：[DE-EXAMPLE-01 规划](DE-EXAMPLE-01-plan.md)（本文件细化并纠正其 §6.4 方案命名）、[业务扩展开发指南](../../development/business-extension-guide.md)（权威）、[美团外卖首期接入契约与实施边界](../../integration/meituan-waimai-ingestion.md)（权威）、[美团外卖回调报文核验](../../integration/meituan-waimai-payload-analysis.md)（证据）。
 > **维护责任**：工程负责人。更新触发条件：HEAD 变化、平台扩展点变化、样本集或官方协议变化、任一阶段完成并回写真实状态。
 > **准入说明**：长期价值为「E1–E6 逐阶段可执行契约 + 真实代码映射 + 证据分级 + 验收标准」。`DE-EXAMPLE-01-plan.md` 只到「计划」粒度，且其中 `WAREHOUSE_TRANSFORM` 命名已被本轮决策替换为 `DATA_TRANSFORM`，需要一份可执行的冻结版本。未改 `docs/README.md`（调查/规格记录默认不进入日常上下文）。
@@ -342,7 +343,7 @@ POST form
        失败 → 留存 status=SIGNATURE_REJECTED，返回非 ok，不产生 Ingestion
   → ⑤ 通知类型识别 → 选 sourceId + BusinessEventType
   → ⑥ 嵌套字段选择性二次解码（§5.5）
-  → ⑦ 映射为平台内部 JSON object（含 order_id 等必要字段）
+  → ⑦ 映射为平台内部 JSON object（**根层必须含业务键**：订单族 `order_id`，退款族 `refund_id`）
   → ⑧ 调用 IngestionEventService.ingest(...)（现有事务 + Outbox）
        成功 → 留存 status=INGESTED + ingestionId
   → ⑨ 返回 {"data":"ok"}
@@ -360,6 +361,56 @@ POST form
 | Ingestion 提交失败 | 非 ok（让美团重试） | 否（事务回滚） |
 | 重复回调（同幂等键同摘要） | `{"data":"ok"}` | 否（返回 `duplicate=true` 的既有记录） |
 | 重复回调（同幂等键不同摘要） | 非 ok（`IngestionConflictException` → 409） | 否 |
+
+### 5.3.1 映射结果的根层业务键契约（P2-BUGFIX-01 回写）
+
+**为什么必须写清**：下游 `OrderWorkerExecutor`（`services/worker-runtime/.../executor/OrderWorkerExecutor.java` L79-84）读取的是**根层** `document.get("order_id")`，不是嵌套结构里的同名值。若适配器只把 `order_id` 放进 `fields`，Ingestion 与 Outbox 会正常成功，但 Task 进入 Executor 后必然以 `ORDER_ID_INVALID` 失败——P2 首轮实现即踩此缺陷，且当时的单元测试只断言到 Ingestion/Outbox，未能发现。
+
+**契约要求**：
+
+| 业务族 | 根层必须含 | 取值来源 | 缺失处理 |
+|---|---|---|---|
+| 订单族（441 / 440 / 855 / 969） | `order_id` | 报文同名原始字段 | 明确拒绝，不生成事件 |
+| 退款族（205 part/agree） | `refund_id` | 报文同名原始字段 | 明确拒绝，不生成事件 |
+
+**约束**：
+
+- 业务键**只从来源报文同名字段读取**，不得从无关字段推导，不得伪造（例如不得用 `order_id` 冒充支付交易号）。
+- 缺失或空白即拒绝，稳定错误码 `MEITUAN_BUSINESS_KEY_MISSING`。
+- `fields` 与 `structured` 结构保留：`fields` 承载「原始字段名 → 解码后文本」，`structured` 承载白名单字段的 JSON 解析结果。三层职责不得混用。
+
+**测试要求**：必须有测试把真实样本经 `MeituanFormDecoder → MeituanEventMapper → OrderWorkerExecutor` 串联验证，且调用**真实** Executor，不得仅用 Mapper 单元测试替代。对应实现见 `MeituanOrderExecutorContractTest`。
+
+### 5.3.2 个人信息的入库边界（P2 实测，未脱敏）
+
+**当前事实**：适配器**不对个人信息做脱敏**。`recipient_phone`、`recipient_name`、`wm_poi_phone`、`wm_poi_address` 等字段以原文写入：
+
+- `ingestion_record.raw_payload`（转换后的平台 JSON）；
+- `ingestion_source_raw_callback.raw_body`（原始 form 字节，唯一权威证据）；
+- `ingestion_source_raw_callback.form_params_json`（仅 `sig` 置空）。
+
+**已满足**：接入契约 §5 第 10 条要求「不写入普通业务日志」——适配器日志只记录 `rawCallbackId` / `notifyType` / 错误码，不打印任何个人信息或报文正文。
+
+**未满足**：P1 与接入契约均未要求「入库脱敏」，当前实现也未做。仓库内 12 份样本本身已脱敏，因此该边界在 Example 范围内不构成数据泄露，但**接入真实生产流量前必须单独决策**：脱敏在留存层做还是查询层做、原始证据是否允许保留明文、留存期与访问控制如何设定。
+
+**不得**据此声称「个人信息治理已完成」。
+
+### 5.3.3 退款族当前没有可执行 taskType（P2 实测）
+
+退款族映射结果的根层业务键是 `refund_id`。但现有两个 Executor 的输入契约都按 `order_id` 校验：
+
+| Executor | taskType | 读取的业务键 |
+|---|---|---|
+| `OrderWorkerExecutor` | `PIPELINE_EXECUTION` | `order_id` |
+| `PaymentObservationExecutor` | `PAYMENT_OBSERVATION` | `order_id` |
+
+仓库内**没有** `REFUND_OBSERVATION` 或任何退款专用 Executor（P1 §6.1 已将其列为 E2/P3 待新增）。
+
+**因此**：
+
+- 退款事件可以正常接入 Ingestion 并进入 Outbox（P2 已验证）；
+- 但**不得**在 `task-control.ingestion.routes` 中把 `meituan-waimai-refund` 配置成可执行路由——无论指向哪个现有 taskType 都会在 Executor 阶段失败；
+- 在退款 Executor 就绪前，退款族的路由配置必须留空，并在配置注释中说明原因。
 
 ### 5.4 官方协议与签名验证流程
 
@@ -414,7 +465,8 @@ POST form
 
 | 字段 | 出现样本 | decode#1 后形态 | decode#2 后 | 需要解码次数 |
 |---|---|---|---|---|
-| `wm_poi_name`、`recipient_name`、`caution`、`wm_poi_address`、`reason` | 订单 / 退款 | **已是可读中文**（如 `示例门店`） | 再解会破坏 | **1 次（即 parse_qsl 已足够）** |
+| `wm_poi_name`、`recipient_name`、`caution`、`wm_poi_address` | 订单 | **已是可读中文**（如 `示例门店`） | 再解会破坏 | **1 次（即 parse_qsl 已足够）** |
+| `reason` | 2 份退款 | `%E5%B0%91...`（**仍是百分号编码**） | `少送错送` 可读中文 | **2 次**（P2 实测纠正，见下） |
 | `poiReceiveDetail` | 4 份订单 | `%7B%22actOrder...` | `{"actOrder...}` 合法 JSON | **2 次** |
 | `wmAppOrderFoods` | 4 份订单 | `%5B%7B%22food_name%22...` | `[{"food_name":"🍆招牌茄子包...` 合法 JSON | **2 次** |
 | `activity` | 4 份订单 | `%5B%7B%22poiCharge%22...` | `[{"poiCharge":3.2,...` 合法 JSON | **2 次** |
@@ -426,10 +478,17 @@ POST form
 **实现要求**：
 
 1. **不得对全部字段统一解两次**。`wm_poi_name` 等标量字段解两次会破坏中文（`示例门店` → 乱码）。
-2. 必须按**字段名白名单**决定是否二次解码：`poiReceiveDetail`、`wmAppOrderFoods`、`activity`、`food`、`order_tag_list`、`incmp_modules`、`fetch_pictures`、`delivery_pictures`。
+2. 必须按**字段名白名单**决定是否二次解码。白名单分两组：
+   - **二次解码后是 JSON**：`poiReceiveDetail`、`wmAppOrderFoods`、`activity`、`food`、`order_tag_list`、`incmp_modules`、`fetch_pictures`、`delivery_pictures`；
+   - **二次解码后仍是纯文本**：`reason`。
 3. `reconciliationExtras` 必须在内层再 `json.loads` 一次。
 4. `pictures` 等字段可能为空字符串，解析器必须区分「空 → 空数组」与「非法 → 报错」，**不得**把空值当 0 或默认值。
 5. 解析失败不得让原始报文丢失（先留存，再解析）。
+6. **两次解码必须用两种不同规则**（P2 实测补充，易踩点）：第一次是标准 form 解码，`+` 表示空格；第二次**只能解百分号，不能把 `+` 当空格**。样本 `wmAppOrderFoods` 的 `tagName` 原始字节为 `%2B`，第一次解码后成为字面量 `+`；若第二次仍按 form 规则处理，`"🥇招牌+🥇破包"` 会被静默改成 `"🥇招牌 🥇破包"`，属数据损坏。
+
+> **`reason` 纠正说明（P2 实测，`VERIFIED_SAMPLE`）**：本表最初把 `reason` 与 `wm_poi_name` 一并归入「只解一次」。P2 实现时对两份退款样本逐字节复核，`reason` 的原始值为
+> `%25E5%25B0%2591%25E9%2580%2581%25E9%2594%2599%25E9%2580%2581`，`parse_qsl` 解一次后仍是 `%E5%B0%91...`，必须再解一次才得到 `少送错送`。
+> 因此 `reason` 属于「二次解码后仍是纯文本」的特例。该纠正已由 `MeituanFormDecoderTest#refundReasonRequiresTwoDecodes` 锁定。
 
 **空值实测（与签名「空值也参与拼接」直接相关）**：
 
@@ -791,7 +850,7 @@ WHERE dataset_id = 'dataset.example.meituan-order' AND contract_id = '...'
 | `ctime` | `1796538930` | `1796538930` | — |
 | `timestamp` | `1796538931` | `1796538930` | — |
 | `food` | 3 个商品，含 `refund_price`（元）、`origin_food_price`（元） | 同 | 嵌套 JSON |
-| `reason` | `少送错送` | 同 | **中文，只解一次** |
+| `reason` | `少送错送` | 同 | **中文，需解两次**（见 §5.5 纠正说明） |
 | `pictures` | 空串 | 空串 | **不是 JSON** |
 | `incmp_code` | `-1` | `-1` | 205 参数表无此字段 |
 | `incmp_modules` | `[12]` | `[12]` | 205 参数表无此字段 |
@@ -1778,6 +1837,7 @@ P5 E5 查询 + 403 + 审计      P4 E3+E4 标准模型 + DATA_TRANSFORM
 7. `pictures` 空串被正确处理（非 JSON、非 0）。
 8. 接单必接报文缺失时，代码返回明确「未支持」，**不静默成功**。
 9. 报告中真实密钥验签标 `UNVERIFIED`，且包含 §3.5.3 规定的固定表述（逐字）。
+10. **根层业务键契约（P2-BUGFIX-01 补充）**：订单族映射结果根层含 `order_id`，退款族根层含 `refund_id`；必须有测试把真实样本经 `MeituanFormDecoder → MeituanEventMapper → OrderWorkerExecutor` 串联，并调用**真实** Executor 断言 `SUCCEEDED`。仅用 Mapper 单元测试**不构成**该条验收。
 
 ### P3（E2）
 
