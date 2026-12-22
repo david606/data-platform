@@ -2,9 +2,11 @@ package com.mtx.dataplatform.workerruntime.doris;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mtx.dataplatform.workerruntime.execution.ClaimOutputTypeWriter;
+import com.mtx.dataplatform.workerruntime.execution.output.DorisMeituanOrderWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisOdsOrderWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisOdsPaymentWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisWorkerOutputWriter;
+import com.mtx.dataplatform.workerruntime.execution.output.OdsMeituanOrderOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.OdsOrderOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.OdsPaymentOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.WorkerOutputTypeRegistry;
@@ -50,6 +52,13 @@ public class DorisWorkerOutputConfiguration {
         return new DorisOdsPaymentWriter(dorisDataSource);
     }
 
+    @Bean
+    public DorisMeituanOrderWriter dorisMeituanOrderWriter(
+            @Qualifier("dorisDataSource") DataSource dorisDataSource
+    ) {
+        return new DorisMeituanOrderWriter(dorisDataSource);
+    }
+
     /**
      * ODS Order POC V1 输出类型。
      *
@@ -76,6 +85,20 @@ public class DorisWorkerOutputConfiguration {
             DorisOdsPaymentWriter dorisOdsPaymentWriter
     ) {
         return new OdsPaymentOutputTypeWriter(dorisOdsPaymentWriter, new ObjectMapper());
+    }
+
+    /**
+     * 美团订单 ODS 示例输出类型（Developer Edition example）。
+     *
+     * <p>与两个 POC 输出类型完全隔离：独立输出类型、独立物理表、独立 Storage Profile。
+     * 这是仓库内第一个声明可空列的输出类型；可空声明来自
+     * {@code OdsMeituanOrderRow.NULLABLE_COLUMNS}，因此适配器会走可空解析入口。</p>
+     */
+    @Bean
+    public ClaimOutputTypeWriter odsMeituanOrderOutputTypeWriter(
+            DorisMeituanOrderWriter dorisMeituanOrderWriter
+    ) {
+        return new OdsMeituanOrderOutputTypeWriter(dorisMeituanOrderWriter, new ObjectMapper());
     }
 
     /**

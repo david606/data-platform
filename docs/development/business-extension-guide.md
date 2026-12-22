@@ -58,14 +58,16 @@ Data Service        解析 Pointer + 契约 → 规划 → Reader 读取 → 过
 | 7 | 实现输出类型 Writer | `services/worker-runtime/.../output/OdsXxxOutputTypeWriter.java` | 否 |
 | 8 | 注册 Writer Bean | `services/worker-runtime/.../doris/DorisWorkerOutputConfiguration.java` | 是（加一个 `@Bean`） |
 | 9 | 实现物理 Reader | `services/data-service/.../reader/DorisXxxPhysicalReader.java` | 否 |
-| 10 | 配置 Storage Profile | `deploy/compose/compose.doris-poc.override.yaml` | 否（配置） |
+| 10 | 配置 Storage Profile | `deploy/compose/compose.doris-poc.override.yaml` + `services/data-service/src/main/resources/application-dev.yml` | 否（配置） |
 | 11 | Platform Management 物理核验 | `services/platform-management/.../manifest/DorisPhysicalOutputVerifier.java` + `DorisPhysicalLocators.java` | **是（见 §9 重要说明）** |
-| 12 | Doris 物理表 DDL | `deploy/compose/doris/ods_xxx_poc.sql` | 否 |
+| 12 | Doris 物理表 DDL | `deploy/compose/doris/ods_xxx.sql` + `deploy/dev/doris-poc-schema.sql`（两处同名表必须一致） | 否 |
 | 13 | Ingestion 路由配置 | `services/task-control/src/main/resources/application.yml` 或环境变量 | 否（配置） |
 
 > **为什么第 8 步和第 11 步要改平台代码？**
 > 第 8 步只是「注册一个 Bean」，不涉及分派逻辑——分派由 `WorkerOutputTypeRegistry` 自动完成。
 > 第 11 步是目前唯一真正需要改平台逻辑的地方，原因见 §9「已知限制」。这是本轮交付后仍然存在的技术债，已如实记录，不做美化。
+>
+> **若输出类型含可选字段**，还需按 §3.6 声明真正的 NULL：覆盖 `nullableColumns()`、DDL 与 Schema 同步标 `NULL`、Reader 避免 `Map.copyOf` / `getLong`。这属于同一份实现的组成部分，不是额外第 14 项。
 
 ---
 
@@ -193,6 +195,37 @@ public final class OdsPaymentPocDatasetDefinition implements BusinessDatasetDefi
 - 声明中的 datasetId 与契约/查询携带的 datasetId 不一致
 - 契约不是 DRAFT，或 Digest 与内容不符
 - Query 未绑定本数据集声明的契约，或超出契约字段能力
+
+### 3.6 可选字段：声明真正的 NULL（不适用于既有输出类型）
+
+当来源报文确实可能<b>不提供</b>某个业务字段时，**不要**填 `"0"`、`""` 或 `"UNAVAILABLE"` 之类的哨兵值。
+哨兵会与真实值混淆，且无法在查询侧区分「未提供」与「提供了 0」。正确做法是声明真正的 NULL。
+
+**声明方式（三处必须一致，否则 `DESC` 核验或摘要核验会失败关闭）**：
+
+| 位置 | 要求 |
+|---|---|
+| `ClaimOutputSchema` | 该列 `Column.nullable = true`，描述符写 `NULL` |
+| Doris DDL | 该列声明 `NULL` |
+| `ClaimOutputTypeWriter` | 覆盖 `nullableColumns()`，返回该列名集合 |
+
+实现类还必须使用可空规范化编码 `ClaimRowCanonicalizer.canonicalBytesNullable(...)`，
+解析使用 `ClaimOutputContentParser.parseSingleRowWithNullables(...)`（或直接复用 Writer 的
+`nullableColumns()` 传参）。可空列用 {@code -1} 长度前缀编码 NULL，与非空输出类型的编码互不影响。
+
+**语义边界（必须区分三者）**：
+
+- 字段缺失 → 仍然报错。缺失是上游漏字段，不是合法的空值；
+- JSON `null` / 空串 → NULL。空串只在可空列上被接受，并被收敛为 NULL；
+- 可空声明**不得**扩大到 Claim 四元组、输入证据列或订单必备事实。
+
+**可空列对 Reader 的影响（易踩）**：`Map.copyOf` 遇到 `null` 值会抛 NPE。含可空列的输出类型，
+其 Reader 必须改用 `Collections.unmodifiableMap(new LinkedHashMap<>(values))`，并用
+`getObject(column, Long.class)` 而不是 `getLong` 读取可空数值列（后者会把 NULL 静默读成 0）。
+
+**示例**：`OdsMeituanOrderRow` / `OdsMeituanOrderOutputTypeWriter` / `DorisMeituanOrderPhysicalReader`
+是本仓库唯一实现该能力的链路，可作为模板。既有 `ODS_ORDER_POC_V1` 与
+`ODS_PAYMENT_OBSERVATION_POC_V1` 均未声明可空列，行为与改造前完全一致。
 
 ---
 
@@ -489,7 +522,8 @@ TASKCONTROL_INGESTION_ROUTES_POS_TASKTYPE=PIPELINE_EXECUTION
 
 | 限制 | 影响 | 现状 |
 |---|---|---|
-| **Platform Management 物理核验按表硬编码** | 新增 ODS 表需要修改 `DorisPhysicalOutputVerifier`（加一个 `verifyXxx` 分支）和 `DorisPhysicalLocators`（加白名单表名） | **本轮未抽象**。这是唯一仍需改平台逻辑的扩展点。抽象方案（按 `ClaimOutputSchema` 驱动的通用核验）需要同步改造验证端 SPI，风险高于本轮范围，故留作后续 |
+| **Platform Management 物理核验按表硬编码** | 新增 ODS 表需要修改 `DorisPhysicalOutputVerifier`（加一个 `verifyXxx` 分支）和 `DorisPhysicalLocators`（加白名单表名） | **未抽象**。这是唯一仍需改平台逻辑的扩展点。截至 `ods_meituan_order` 已有三处按表复制（order / payment / meituan-order），重复成本已实际出现。抽象方案（按 `ClaimOutputSchema` 驱动的通用核验）需要同步改造验证端 SPI，风险高于单次示例范围，故仍留作后续 |
+| **可空列需要平台层三处协同** | 声明 NULL 需要同时改 `ClaimOutputSchema`、DDL 与 Writer 的 `nullableColumns()`；Reader 还必须避免 `Map.copyOf` 与 `getLong` | 已有可用模板（§3.6），但没有编译期强制「三处一致」，只能靠 `DESC` 核验与测试兜住 |
 | Worker 结果 Topic 与执行请求 Topic 曾硬编码 | 无法做完全隔离的部署 | 本轮已改为可配置（`worker-runtime.outbox.publisher.succeeded-topic`、`task-control.kafka.execution-requested-topic`），默认值保持不变 |
 | 非 Doris 集成测试需要真实 MySQL + Kafka | 干净机器上 `./mvnw verify` 会失败 | 既有状况，未在本轮改变；运行方法见 §11 |
 | `OdsPublicationOrchestrator` 硬编码 ODS v1 datasetId | 发布脚本只能发布 ODS v1 | 新数据集需按 §4 手工调用内部接口 |

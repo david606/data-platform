@@ -44,6 +44,41 @@ public final class ClaimRowCanonicalizer {
         return output.toByteArray();
     }
 
+    /**
+     * 允许真正 NULL 的规范化字节编码。
+     *
+     * <p>与 {@link #canonicalBytes(List)} 的唯一差异是 NULL 的编码方式：NULL 写长度前缀
+     * {@code -1} 且不写任何字节，非 NULL 值仍写「非负长度 + UTF-8 字节」。长度前缀本身是
+     * 非负整数，因此 {@code -1} 不可能与任何真实值的长度冲突，两种编码在同一字段序列上
+     * 可区分且可复现。</p>
+     *
+     * <p><b>为什么新增方法而不是放宽既有方法</b>：{@link #canonicalBytes(List)} 的编码口径
+     * 已经绑定到已发布数据集的 Content Digest。改变它会立刻让已发布数据读不出来。
+     * 因此可空输出类型走本方法，既有输出类型一字不改。</p>
+     *
+     * <p>禁止把空字符串当作 NULL 传入：空串是「存在且为空」，NULL 是「不存在」，
+     * 两者在业务上不同，编码也不同（空串写 {@code 0} 长度前缀）。</p>
+     */
+    public static byte[] canonicalBytesNullable(List<String> values) {
+        Objects.requireNonNull(values, "values");
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        for (String value : values) {
+            if (value == null) {
+                output.writeBytes(ByteBuffer.allocate(Integer.BYTES).putInt(-1).array());
+                continue;
+            }
+            byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+            output.writeBytes(ByteBuffer.allocate(Integer.BYTES).putInt(bytes.length).array());
+            output.writeBytes(bytes);
+        }
+        return output.toByteArray();
+    }
+
+    /** 可空编码的 SHA-256，小写十六进制。 */
+    public static String contentDigestNullable(List<String> values) {
+        return sha256Hex(canonicalBytesNullable(values));
+    }
+
     /** 规范化字节的 SHA-256，小写十六进制。 */
     public static String contentDigest(List<String> values) {
         return sha256Hex(canonicalBytes(values));

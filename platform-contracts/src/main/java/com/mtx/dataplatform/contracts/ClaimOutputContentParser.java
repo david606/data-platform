@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * 解析 {@code {"output_type": "...", "rows": [ {...} ]}} 形式的单行输出正文。
@@ -47,12 +48,51 @@ public final class ClaimOutputContentParser {
             List<String> businessColumns,
             String errorCodePrefix
     ) {
+        return parseSingleRowWithNullables(
+                mapper, outputContent, outputType, businessColumns, Set.of(), errorCodePrefix);
+    }
+
+    /**
+     * 解析单行业务输出，允许声明为可空的列取真正 NULL。
+     *
+     * <p><b>为什么必须新增入口而不是放宽 {@link #parseSingleRow}</b>：既有入口的严格性
+     * （每列存在 + 文本 + 非空白）已被已发布数据集依赖。放宽它会让「空串」与「缺失」
+     * 静默变成 NULL，改变已发布数据的读取语义。</p>
+     *
+     * <p>可空列的取值规则（易误解，必须区分三者）：</p>
+     * <ul>
+     *   <li>JSON {@code null} → NULL；</li>
+     *   <li>JSON {@code ""} 或纯空白文本 → NULL；</li>
+     *   <li>字段完全缺失 → 仍按「缺失」拒绝，不静默当 NULL。</li>
+     * </ul>
+     * <p>因此「字段没写」与「字段写了 null」不会被混为一谈，避免上游漏字段被当成合法空值。</p>
+     *
+     * @param nullableColumns 允许为 NULL 的业务列名；集合外的列仍要求存在、文本、非空白
+     */
+    public static Map<String, String> parseSingleRowWithNullables(
+            ObjectMapper mapper,
+            String outputContent,
+            String outputType,
+            List<String> businessColumns,
+            Set<String> nullableColumns,
+            String errorCodePrefix
+    ) {
         Objects.requireNonNull(mapper, "mapper");
         Objects.requireNonNull(outputType, "outputType");
         Objects.requireNonNull(businessColumns, "businessColumns");
+        Objects.requireNonNull(nullableColumns, "nullableColumns");
         Objects.requireNonNull(errorCodePrefix, "errorCodePrefix");
         if (businessColumns.isEmpty()) {
             throw new IllegalArgumentException(errorCodePrefix + "_OUTPUT_COLUMNS_REQUIRED");
+        }
+        // 可空声明只能指向本类型的业务列，否则是声明错误而不是数据错误。
+        List<String> unknownNullable = nullableColumns.stream()
+                .filter(column -> !businessColumns.contains(column))
+                .sorted()
+                .toList();
+        if (!unknownNullable.isEmpty()) {
+            throw new IllegalArgumentException(errorCodePrefix
+                    + "_NULLABLE_COLUMN_NOT_DECLARED:" + String.join(",", unknownNullable));
         }
 
         final JsonNode root;
@@ -85,11 +125,34 @@ public final class ClaimOutputContentParser {
         List<String> missing = new ArrayList<>();
         for (String column : businessColumns) {
             JsonNode value = row.get(column);
-            if (value == null || !value.isTextual() || value.textValue().isBlank()) {
+            // 字段缺失与显式 null 是两件事：缺失仍然拒绝。
+            if (value == null) {
                 missing.add(column);
                 continue;
             }
-            values.put(column, value.textValue());
+            boolean nullable = nullableColumns.contains(column);
+            if (value.isNull()) {
+                if (!nullable) {
+                    missing.add(column);
+                    continue;
+                }
+                values.put(column, null);
+                continue;
+            }
+            if (!value.isTextual()) {
+                missing.add(column);
+                continue;
+            }
+            String text = value.textValue();
+            if (text.isBlank()) {
+                if (!nullable) {
+                    missing.add(column);
+                    continue;
+                }
+                values.put(column, null);
+                continue;
+            }
+            values.put(column, text);
         }
         if (!missing.isEmpty()) {
             throw new IllegalArgumentException(errorCodePrefix + "_OUTPUT_ROW_FIELD_REQUIRED:" + String.join(",", missing));

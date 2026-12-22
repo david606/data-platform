@@ -36,6 +36,24 @@ public interface ClaimOutputTypeWriter {
     ClaimOutputSchema schema();
 
     /**
+     * 声明本输出类型中允许为真正 NULL 的业务列。
+     *
+     * <p>默认返回空集，因此既有输出类型的行为完全不变：它们仍走严格入口，每个业务列必须
+     * 存在、是文本且非空白。</p>
+     *
+     * <p>只有确实需要表达「来源未提供该字段」的输出类型才覆盖本方法，并且必须同时满足：</p>
+     * <ol>
+     *   <li>{@link ClaimOutputSchema.Column#nullable()} 为 {@code true}；</li>
+     *   <li>Doris 物理列声明为 {@code NULL}；</li>
+     *   <li>实现类使用可空规范化编码（{@code ClaimRowCanonicalizer.canonicalBytesNullable}）。</li>
+     * </ol>
+     * <p>三者不一致会导致 {@code DESC} 核验或摘要核验失败，属于必须修正的实现错误。</p>
+     */
+    default java.util.Set<String> nullableColumns() {
+        return java.util.Set.of();
+    }
+
+    /**
      * 解析 Executor 输出正文。
      *
      * @param outputContent Executor 产出的完整 JSON 正文

@@ -25,3 +25,7 @@ platform:
         storage-profile-id: doris-ods-order-poc-v1
       - storage-engine: DORIS
         storage-profile-id: doris-ods-payment-poc-v1
+      # 美团订单 ODS 示例（Developer Edition）：独立 Profile，必须恰好对应一个 Reader
+      # （DorisMeituanOrderPhysicalReader），否则 Data Service 启动失败。
+      - storage-engine: DORIS
+        storage-profile-id: doris-example-meituan-order-v1

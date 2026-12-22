@@ -39,7 +39,9 @@ services:
       # SPRING_APPLICATION_JSON replaces the indexed list as a whole; retain LOCAL_FILE and all Doris profiles.
       # doris-ods-payment-poc-v1 must have exactly one matching RoutedPhysicalReader
       # (DorisOdsPaymentPhysicalReader), otherwise Data Service fails closed at startup.
-      SPRING_APPLICATION_JSON: '{"platform":{"data-service":{"storage-profiles":[{"storage-engine":"LOCAL_FILE","storage-profile-id":"local-worker-output-v1"},{"storage-engine":"DORIS","storage-profile-id":"doris-poc-events-v1"},{"storage-engine":"DORIS","storage-profile-id":"doris-ods-order-poc-v1"},{"storage-engine":"DORIS","storage-profile-id":"doris-ods-payment-poc-v1"}]}}}'
+      # doris-example-meituan-order-v1 must have exactly one matching RoutedPhysicalReader
+      # (DorisMeituanOrderPhysicalReader), for the same fail-closed reason.
+      SPRING_APPLICATION_JSON: '{"platform":{"data-service":{"storage-profiles":[{"storage-engine":"LOCAL_FILE","storage-profile-id":"local-worker-output-v1"},{"storage-engine":"DORIS","storage-profile-id":"doris-poc-events-v1"},{"storage-engine":"DORIS","storage-profile-id":"doris-ods-order-poc-v1"},{"storage-engine":"DORIS","storage-profile-id":"doris-ods-payment-poc-v1"},{"storage-engine":"DORIS","storage-profile-id":"doris-example-meituan-order-v1"}]}}}'
     secrets:
       - source: platform_doris_datasource_password
         target: platform.doris.datasource.password

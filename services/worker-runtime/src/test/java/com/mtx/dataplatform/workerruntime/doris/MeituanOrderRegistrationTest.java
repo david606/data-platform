@@ -1,0 +1,89 @@
+package com.mtx.dataplatform.workerruntime.doris;
+
+import com.mtx.dataplatform.contracts.example.OdsMeituanOrderRow;
+import com.mtx.dataplatform.workerruntime.execution.ClaimOutputTypeWriter;
+import com.mtx.dataplatform.workerruntime.execution.executor.MeituanOrderExecutor;
+import com.mtx.dataplatform.workerruntime.execution.executor.OrderWorkerExecutor;
+import com.mtx.dataplatform.workerruntime.execution.executor.PaymentObservationExecutor;
+import com.mtx.dataplatform.workerruntime.execution.executor.WorkerExecutorRegistry;
+import com.mtx.dataplatform.workerruntime.execution.output.WorkerOutputTypeRegistry;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * 验证美团订单输出类型与 Executor 在真实装配下的注册结果。
+ *
+ * <p>不连接 Doris：只启动配置类并检查注册表内容，因此不会创建连接池或访问数据库。</p>
+ *
+ * <p>覆盖两条「失败关闭」契约：</p>
+ * <ol>
+ *   <li>每个 Storage Profile 只能由一个输出类型拥有（否则 Reader 无法区分物理表）；</li>
+ *   <li>每个 taskType 只能由一个 Executor 拥有（否则分派不确定）。</li>
+ * </ol>
+ */
+class MeituanOrderRegistrationTest {
+
+    private final ApplicationContextRunner runner = new ApplicationContextRunner()
+            .withUserConfiguration(DorisDataSourceConfiguration.class, DorisWorkerOutputConfiguration.class)
+            .withPropertyValues(
+                    "spring.datasource.url=jdbc:mysql://127.0.0.1:3306/worker_runtime_marker",
+                    "spring.datasource.username=worker_runtime_app",
+                    "spring.datasource.password=metadata-secret",
+                    "spring.datasource.hikari.initialization-fail-timeout=-1",
+                    "platform.doris.enabled=true",
+                    "platform.doris.datasource.url=jdbc:mysql://doris.invalid:9030/data_platform_poc",
+                    "platform.doris.datasource.username=root",
+                    "platform.doris.datasource.password=");
+
+    @Test
+    void registersMeituanOrderOutputTypeAlongsideExistingPocTypes() {
+        runner.run(context -> {
+            assertThat(context).hasNotFailed();
+            WorkerOutputTypeRegistry registry = context.getBean(WorkerOutputTypeRegistry.class);
+
+            assertThat(registry.outputTypes()).contains(
+                    "ODS_ORDER_POC_V1",
+                    "ODS_PAYMENT_OBSERVATION_POC_V1",
+                    OdsMeituanOrderRow.OUTPUT_TYPE);
+
+            ClaimOutputTypeWriter meituan = registry.resolve(OdsMeituanOrderRow.OUTPUT_TYPE);
+            // 可空声明必须经注册表可读，否则适配器会退回严格入口。
+            assertThat(meituan.nullableColumns()).isEqualTo(OdsMeituanOrderRow.NULLABLE_COLUMNS);
+            assertThat(meituan.schema().storageProfileId()).isEqualTo("doris-example-meituan-order-v1");
+            assertThat(meituan.schema().table()).isEqualTo("ods_meituan_order");
+
+            // 两条 POC 输出类型不得被改动：它们仍声明零可空列。
+            assertThat(registry.resolve("ODS_ORDER_POC_V1").nullableColumns()).isEmpty();
+            assertThat(registry.resolve("ODS_PAYMENT_OBSERVATION_POC_V1").nullableColumns()).isEmpty();
+
+            context.close();
+        });
+    }
+
+    @Test
+    void meituanOrderExecutorOwnsItsOwnTaskType() {
+        WorkerExecutorRegistry registry = new WorkerExecutorRegistry(List.of(
+                new OrderWorkerExecutor(new com.fasterxml.jackson.databind.ObjectMapper()),
+                new PaymentObservationExecutor(new com.fasterxml.jackson.databind.ObjectMapper()),
+                new MeituanOrderExecutor(new com.fasterxml.jackson.databind.ObjectMapper())));
+
+        assertThat(registry.taskTypes()).containsExactlyInAnyOrder(
+                "PIPELINE_EXECUTION", "PAYMENT_OBSERVATION", MeituanOrderExecutor.TASK_TYPE);
+        assertThat(registry.resolve(MeituanOrderExecutor.TASK_TYPE))
+                .isInstanceOf(MeituanOrderExecutor.class);
+    }
+
+    @Test
+    void rejectsTwoExecutorsDeclaringTheMeituanTaskType() {
+        assertThat(org.assertj.core.api.Assertions.catchThrowable(() ->
+                new WorkerExecutorRegistry(List.of(
+                        new MeituanOrderExecutor(new com.fasterxml.jackson.databind.ObjectMapper()),
+                        new MeituanOrderExecutor(new com.fasterxml.jackson.databind.ObjectMapper())))))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("DUPLICATE_WORKER_EXECUTOR_TASK_TYPE:" + MeituanOrderExecutor.TASK_TYPE);
+    }
+}

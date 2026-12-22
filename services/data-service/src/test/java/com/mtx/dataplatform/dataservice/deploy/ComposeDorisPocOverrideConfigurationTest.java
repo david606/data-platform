@@ -16,7 +16,7 @@ class ComposeDorisPocOverrideConfigurationTest {
     private static final Path OVERRIDE = locateOverrideFile();
 
     @Test
-    void dataServiceShouldExposeFourStorageProfilesAndReasonableDorisTimeout() throws Exception {
+    void dataServiceShouldExposeFiveStorageProfilesAndReasonableDorisTimeout() throws Exception {
         String content = Files.readString(OVERRIDE);
 
         assertThat(content).contains("PLATFORM_DORIS_DATASOURCE_CONNECTION_TIMEOUT: \"5000ms\"");
@@ -26,13 +26,14 @@ class ComposeDorisPocOverrideConfigurationTest {
         JsonNode profiles = new ObjectMapper().readTree(jsonMatcher.group(1))
                 .path("platform").path("data-service").path("storage-profiles");
         assertThat(profiles.isArray()).isTrue();
-        assertThat(profiles).hasSize(4);
+        assertThat(profiles).hasSize(5);
         assertThat(profiles.findValuesAsText("storage-profile-id"))
                 .containsExactly(
                         "local-worker-output-v1",
                         "doris-poc-events-v1",
                         "doris-ods-order-poc-v1",
-                        "doris-ods-payment-poc-v1");
+                        "doris-ods-payment-poc-v1",
+                        "doris-example-meituan-order-v1");
     }
 
     @Test
@@ -49,6 +50,7 @@ class ComposeDorisPocOverrideConfigurationTest {
         assertThat(content).doesNotContain("192.168.0.198");
         assertThat(content).doesNotContain("doris-ods-order-poc-v1");
         assertThat(content).doesNotContain("doris-ods-payment-poc-v1");
+        assertThat(content).doesNotContain("doris-example-meituan-order-v1");
     }
 
     private static Path locateOverrideFile() {
