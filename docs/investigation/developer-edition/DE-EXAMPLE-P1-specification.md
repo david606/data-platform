@@ -2,7 +2,8 @@
 
 > **文档类型**：只读调查 + 实施规格（记录 / 派生材料）。不是 ADR，不冻结架构决策，不覆盖 `docs/architecture/`、`docs/development/`、`docs/integration/` 中的权威文档。
 > **主题归属**：在 MTX Data Platform Developer Edition 现有骨架上，把美团外卖业务 Example 的 E1–E6 冻结为可执行、可验收的规格。
-> **权威性**：规格记录。所有结论绑定下方 HEAD 与实测代码行号。计划状态 **Proposed / 待审核**，未批准前不构成实施授权。
+> **权威性**：规格记录。所有结论绑定下方 HEAD 与实测代码行号。计划状态 **Approved（规格冻结）/ 待实施**。三个阻断决策已于 `DE-EXAMPLE-P1-DECISION` 关闭，结论见 §3.5；未批准前不构成实施授权。
+> **决策回写**：本文件已于 DE-EXAMPLE-P1-DECISION 轮次回写 B1（真正的 NULL）、B2（Executor 不直接操作数据库）、B3（合成验签 + `UNVERIFIED`）。受影响章节：§3.5（新增）、§5.4、§8.3、§8.4、§13.2、§15.1、§19。
 > **上位文档**：[DE-EXAMPLE-01 规划](DE-EXAMPLE-01-plan.md)（本文件细化并纠正其 §6.4 方案命名）、[业务扩展开发指南](../../development/business-extension-guide.md)（权威）、[美团外卖首期接入契约与实施边界](../../integration/meituan-waimai-ingestion.md)（权威）、[美团外卖回调报文核验](../../integration/meituan-waimai-payload-analysis.md)（证据）。
 > **维护责任**：工程负责人。更新触发条件：HEAD 变化、平台扩展点变化、样本集或官方协议变化、任一阶段完成并回写真实状态。
 > **准入说明**：长期价值为「E1–E6 逐阶段可执行契约 + 真实代码映射 + 证据分级 + 验收标准」。`DE-EXAMPLE-01-plan.md` 只到「计划」粒度，且其中 `WAREHOUSE_TRANSFORM` 命名已被本轮决策替换为 `DATA_TRANSFORM`，需要一份可执行的冻结版本。未改 `docs/README.md`（调查/规格记录默认不进入日常上下文）。
@@ -125,6 +126,106 @@ Adapter 位于 **现有 `services/ingestion`** 内部，**不新增第十个应�
 E5 必须覆盖：API Key 身份认证；Dataset 级授权；未认证 401；已认证无权限 403；有权限可查询；查询审计。
 
 调用方身份必须由服务端验证 API Key 后确定，**不得信任客户端自行提交的 `X-Caller-Id`**。不建设完整 IAM。
+
+### 3.5 三个阻断决策（DE-EXAMPLE-P1-DECISION 正式结论）
+
+本节是本轮决策回写的**权威落点**。§13.2、§8.4、§5.4 与 §15.1 中标注为「待决策」的内容，以本节结论为准；与本节冲突的旧表述均已按本节改写。
+
+#### 3.5.1 B1：NULL 语义 —— 采用真正的 NULL 支持（已决策）
+
+**正式决策：**
+
+| 项 | 结论 |
+|---|---|
+| NULL 支持 | **采用真正的 NULL**，不采用哨兵字符串 |
+| 可空范围 | **只允许 Schema 明确声明可空的字段**传入 NULL |
+| 哨兵字符串 | **禁止**作为 NULL 的替代 |
+| 现有非空约束 | **不得全局取消**；既有 `parseSingleRow` 与 `canonicalBytes` 行为完全不变 |
+
+**实现口径**：新增独立入口，**不放宽**既有入口。
+
+- 解析：新增 `ClaimOutputContentParser.parseSingleRowWithNullables(...)`，接收「可空列集合」；仅对集合内列接受 `null` 或 `""` 并映射为 `null`；集合外列仍要求「存在 + 文本 + 非空白」。既有 `parseSingleRow` 一字不改。
+- 规范化：新增 `ClaimRowCanonicalizer.canonicalBytesNullable(...)`，用**长度前缀 `-1`** 编码 NULL，与既有「非负长度 + UTF-8 字节」编码区分。既有 `canonicalBytes` 一字不改，已发布摘要零影响。
+- Writer：`ClaimOutputTypeWriter` 新增 default 方法 `nullableColumns()`，默认返回空集；仅声明可空的输出类型覆盖它。`DorisWorkerOutputWriterAdapter` 按「是否声明可空列」选择解析入口。
+- 数据库列定义：可空业务列在 Doris DDL 与 `ClaimOutputSchema.Column.nullable` 中同步声明为 `NULL`；Claim 四元组 KEY 列与输入证据列保持 `NOT NULL`。
+- Reader：`PhysicalReadResult` 已允许字段值为 null（其 Javadoc 明确「字段值允许为 null，以表达存储层的 NULL 值」），但 `DorisOdsOrderPhysicalReader` L224 与 `DorisOdsPaymentPhysicalReader` L241 使用 `Map.copyOf(values)`，**遇到 null 会抛 NPE**。可空列的输出类型必须改用 `Collections.unmodifiableMap(new LinkedHashMap<>(values))`。
+- 查询模型：`FieldDefinition.nullable=true` 表示该字段可能返回 null；`QueryDefinitionContractValidator` 不校验 nullable，**无需改动**。查询响应中 NULL 序列化为 JSON `null`，不得转为 `""` 或 `"NULL"`。
+
+**完整兼容要求（六处必须同步）**：
+
+1. **解析**：新增可空入口，既有入口不变（`platform-contracts`）。
+2. **规范化**：新增 `-1` 长度前缀编码，既有编码不变（`platform-contracts`）。
+3. **Writer**：`nullableColumns()` 默认空集，按声明分派（`worker-runtime`）。
+4. **数据库列定义**：Doris DDL 与 `ClaimOutputSchema` 的 `nullable` 必须一致，否则 `DESC` 核验失败。
+5. **Reader**：可空列必须避免 `Map.copyOf`，否则 NULL 触发 NPE（`data-service`）。
+6. **查询模型**：`FieldDefinition.nullable` 声明与返回 `null` 语义一致，不做隐式转换。
+
+**禁止事项**：不得把 `""` 当 NULL 落库；不得在 API 返回哨兵值；不得为了支持 NULL 而放宽 `parseSingleRow`（会影响已发布数据集）；不得把可空声明扩大到 Claim 四元组。
+
+#### 3.5.2 B2：`DATA_TRANSFORM` 数据访问职责 —— Executor 不直接操作数据库（已决策）
+
+**正式决策（职责分层）：**
+
+| 组件 | 职责 | 禁止 |
+|---|---|---|
+| `DataTransformExecutor` | 任务入口、参数校验、执行编排、生命周期衔接 | **不直接操作数据库**；不持有 DataSource / Connection；不拼 SQL |
+| `DataTransformEngine` | 定义转换执行抽象（`execute(Definition, Command) → EngineResult`） | 不绑定具体引擎 |
+| `DorisTransformEngine` | Doris 专属转换实现 | 不承担 Task / Claim / 发布职责 |
+| 数据访问组件（`DorisTransformDataAccess`） | 封装 SQL、连接、事务、读写细节 | 不接受调用方传入 SQL 片段或表名 |
+| `DataTransformRegistry` | `transformId → Definition` 白名单 | 未知 id 明确失败 |
+
+**现有 SPI 规范核验结论（关键）**：现有规范**已经支持**这种职责隔离，不需要扩大 Executor 权限。依据：
+
+- `docs/architecture/09-worker-executor-spi-implementation.md` §2：「`WorkerExecutor` 声明精确的 `taskType`，并接收只读的 `ExecutionSnapshot`」；§4：「Executor 只收到不可变 Registration Snapshot，不接收 Claim Token、Claim Generation、Runner ID 或 Repository」。
+- `docs/architecture/10-worker-runner-orchestrator-implementation.md` §3「事务与副作用边界」明确：「**Executor 不接触 Claim Token、Claim Generation、Runner ID、数据库、Repository、输出目录或发布指针**」。
+- `docs/development/business-extension-guide.md` §5.1：「✅ 只做「输入校验 + 生成输出正文」；❌ 不接触 Claim 凭证、数据库、输出 Writer、发布控制」。
+
+**因此：`DataTransformExecutor` 不注入 `dorisDataSource`，改为注入 `DataTransformEngine`。** 数据库访问下沉到 `DorisTransformEngine` 内部持有的数据访问组件。这样：
+
+- 不触碰任何现有 SPI 条文，**无需修订 09 / 10 的权威约束**；
+- 与 `business-extension-guide.md` §5.1 的「Executor 不接触数据库」一致；
+- `WorkerExecutionContext` 不需要传递 DataSource 或连接，快照不可变性保持；
+- 为 Flink / Spark 保留扩展位：新增 `FlinkTransformEngine` / `SparkTransformEngine` 实现同一 `DataTransformEngine` 接口，Executor 与 Registry 均不改。
+
+**最小必要规范修订（唯一一处，且是补充而非放宽）**：在 `business-extension-guide.md` §5.1 增加一段「组合式 Executor 的允许形态」，说明：
+
+- Executor 可以注入**无状态、无 Claim 凭证、无发布权限**的领域服务或引擎抽象；
+- 数据库、连接、事务、SQL 细节必须封装在该引擎/数据访问组件内部；
+- Executor 仍不得持有 `DataSource`、`Connection`、Repository、Claim 凭证或发布指针。
+
+这属于**澄清既有边界的允许形态**，不是放宽权限。**不修改** `09-worker-executor-spi-implementation.md` 与 `10-worker-runner-orchestrator-implementation.md` 的约束条文。
+
+**七项必须明确的机制**（详见 §8）：
+
+| # | 机制 | 结论 |
+|---|---|---|
+| 1 | 多输入 Dataset | 现有 `inputRefs` 是 `List<ImmutableReference>`，契约支持多输入；但 `IngestionRawPayloadResolver` L71 只接受 1 个。本阶段用「**单条转换命令报文**携带 `inputTaskIds` 列表」表达多输入，不改解析器 |
+| 2 | 输入版本固定 | 命令载荷显式列出 `inputTaskIds`，SQL 用 `WHERE task_id IN (...)` 参数化绑定；`input_task_ids_digest` 记录证据 |
+| 3 | 多行处理 | Executor 处理任意行数；输出仍严格 1 行运行记录（`ClaimOutputContentParser` 单行约束不变） |
+| 4 | 多输出 Dataset | **不支持**；每次转换写 1 张目标表 + 1 条运行记录。多表写入拆成多个 `transformId` |
+| 5 | Task / Attempt / Fencing / Lease / Heartbeat | **完全复用**，零改动 |
+| 6 | 幂等、重试、失败恢复 | Claim 级复用；转换级靠 `INSERT OVERWRITE` + 输入固定保证可重算；**至少一次语义，不宣称 exactly-once** |
+| 7 | Manifest / Validation / Publication / Pointer | **完全复用**，但仅针对运行记录（1 成员） |
+
+#### 3.5.3 B3：真实签名验证 —— 接受合成测试 + `UNVERIFIED` 标注（已决策）
+
+**正式决策：**
+
+| 项 | 结论 |
+|---|---|
+| 合法真实测试密钥 | **当前没有**，接受该事实 |
+| 合成密钥 | **允许**用于实现逻辑测试 |
+| 合成测试证据等级 | **只能是 `SYNTHETIC_TEST`** |
+| 真实平台验签 | **继续标记 `UNVERIFIED`** |
+| 是否可宣称真实美团验签通过 | **不得宣称** |
+| 是否阻塞其他 Example 阶段 | **不阻塞** |
+| 必须在何处体现 | **E1 验收报告**必须显式标注 |
+
+**E1 验收报告必须包含的固定表述**（P2 交付时逐字使用）：
+
+> 本轮验签验证使用合成密钥，证据等级 `SYNTHETIC_TEST`。真实美团平台签名验证为 `UNVERIFIED`，原因是当前没有合法真实测试密钥，且仓库内 12 份样本的 `sig` 均为 `REDACTED`。本结论不代表真实美团回调可被成功验签。
+
+**禁止事项**：不得把合成密钥测试写成「验签通过」；不得用「实现自洽」暗示「与平台一致」；不得在 E1 验收报告中省略该标注；不得把该 `UNVERIFIED` 视为 P2 失败（它是证据缺口，不是实现缺陷）。
 
 ---
 
@@ -288,7 +389,22 @@ POST form
 | 合成测试密钥下的实现自测 | `SYNTHETIC_TEST` | 只能证明「实现自洽」，**不能**证明与美团一致 |
 | 真实 `consumer_secret` | `NOT_AVAILABLE` | 仓库内无，且不得索取或落盘 |
 
-**验收降级边界**：若 P2 结束仍无合法真实测试密钥，E1 验收必须写成「合成密钥验签通过 + 真实密钥验签 `UNVERIFIED`」，且必须在文档中显式标注。**不得**把合成测试等同于真实平台签名验证。
+**B3 正式决策（见 §3.5.3）**：接受当前没有合法真实测试密钥的事实。
+
+| 项 | 决策 |
+|---|---|
+| 合成密钥 | **允许**用于实现逻辑测试 |
+| 合成测试证据等级 | **只能是 `SYNTHETIC_TEST`** |
+| 真实平台验签 | **继续标记 `UNVERIFIED`** |
+| 是否可宣称真实美团验签通过 | **不得宣称** |
+| 是否阻塞其他 Example 阶段 | **不阻塞** |
+| 必须体现位置 | **E1 验收报告** |
+
+**E1 验收报告必须逐字包含**：
+
+> 本轮验签验证使用合成密钥，证据等级 `SYNTHETIC_TEST`。真实美团平台签名验证为 `UNVERIFIED`，原因是当前没有合法真实测试密钥，且仓库内 12 份样本的 `sig` 均为 `REDACTED`。本结论不代表真实美团回调可被成功验签。
+
+**不得**把合成测试等同于真实平台签名验证；**不得**因该 `UNVERIFIED` 判定 P2 失败（它是证据缺口，不是实现缺陷）。
 
 ### 5.5 参数校验、异常处理与嵌套字段解码（本轮实测纠正）
 
@@ -844,16 +960,22 @@ part（发起） → agree（同意） → [reject（驳回） | cancelRefund（
 Ingestion（JSON 转换命令：transformId + dt + inputTaskIds + ...）
   → Task（taskType=DATA_TRANSFORM，inputRefs=[转换命令报文]）
   → Worker Claim / Lease / Heartbeat / Fencing（完全复用）
-  → DataTransformExecutor
+  → DataTransformExecutor（参数校验 + 编排 + 生命周期衔接；不持有 DataSource）
        ① 解析命令
-       ② transformId → 固定白名单 SQL（代码内注册，不接受调用方传入 SQL）
-       ③ 用 worker-runtime 的 dorisDataSource 执行 INSERT OVERWRITE
-       ④ 采集受影响行数 + 目标表行数（对账）
+       ② transformId → DataTransformRegistry 解析 Definition（未知 id 明确失败）
+       ③ engine 字段 → 选 DataTransformEngine 实现（当前仅 DORIS）
+       ④ 调 engine.execute(definition, command)
+            → DorisTransformEngine
+                → DorisTransformDataAccess（封装连接 / 事务 / 读写）
+                → 执行 Definition 内固定 SQL 的 INSERT OVERWRITE（参数化绑定 inputTaskIds）
+                → 采集受影响行数 + 目标表行数（对账）
        ⑤ 输出 1 行运行记录 {"output_type":"DATA_TRANSFORM_RUN_V1","rows":[{...}]}
   → ClaimOutputTypeWriter（新增）→ Doris transform_run_record 表
   → Manifest / Validation / Publication / Pointer（完全复用，1 成员）
   → Data Service 可查询「转换运行记录」数据集
 ```
+
+**职责分层要点**：Executor 只做「入口 + 校验 + 编排」，数据库细节全部在 `DorisTransformDataAccess` 内。因此**无需**让 Executor 持有 `dorisDataSource`，也**无需**修订现有 SPI 约束（见 §3.5.2 与 §8.4）。
 
 **能力边界（必须如实写入文档）**：
 
@@ -885,12 +1007,13 @@ Ingestion（JSON 转换命令：transformId + dt + inputTaskIds + ...）
 
 | 文件 | 职责 |
 |---|---|
-| `worker-runtime/.../executor/transform/DataTransformExecutor.java` | `taskType=DATA_TRANSFORM`；解析命令 → 选转换定义 → 执行 → 产出运行记录 |
+| `worker-runtime/.../executor/transform/DataTransformExecutor.java` | `taskType=DATA_TRANSFORM`；参数校验 + 编排 + 生命周期衔接；**不注入 DataSource** |
 | `worker-runtime/.../executor/transform/DataTransformCommand.java` | 命令模型（`transformId`、`dt`、`inputTaskIds`、`engine`） |
-| `worker-runtime/.../executor/transform/DataTransformDefinition.java` | 单个转换定义（`transformId`、`engine`、固定 SQL、目标表、依赖） |
+| `worker-runtime/.../executor/transform/DataTransformDefinition.java` | 单个转换定义（`transformId`、`engine`、目标表、依赖、SQL 标识） |
 | `worker-runtime/.../executor/transform/DataTransformRegistry.java` | `transformId → Definition` 白名单；重复即启动失败；未知 id 明确失败 |
-| `worker-runtime/.../executor/transform/DataTransformEngine.java` | 引擎接口（`execute(Definition, Command) → EngineResult`） |
-| `worker-runtime/.../executor/transform/DorisTransformEngine.java` | Doris 实现（`INSERT OVERWRITE` + 行数采集） |
+| `worker-runtime/.../executor/transform/DataTransformEngine.java` | 引擎抽象接口（`execute(Definition, Command) → EngineResult`） |
+| `worker-runtime/.../executor/transform/DorisTransformEngine.java` | Doris 实现；内部持有 `DorisTransformDataAccess` |
+| `worker-runtime/.../executor/transform/DorisTransformDataAccess.java` | 封装 SQL、连接、事务、读写；SQL 由 `DataTransformDefinition` 固定，不接受调用方传入 |
 | `worker-runtime/.../executor/transform/TransformRunRecordRow.java`（或放 contracts） | 运行记录物理行契约 + `ClaimOutputSchema` |
 | `worker-runtime/.../output/DorisTransformRunRecordWriter.java` | 物理写入端口 |
 | `worker-runtime/.../output/DataTransformRunRecordOutputTypeWriter.java` | 输出类型 Writer |
@@ -900,7 +1023,7 @@ Ingestion（JSON 转换命令：transformId + dt + inputTaskIds + ...）
 | `deploy/compose/doris/dwd_meituan_*.sql` 等 | 7 张分层表 DDL |
 | `deploy/compose/doris/transform_run_record.sql` | 运行记录表 DDL |
 | `deploy/dev/doris-poc-schema.sql` | 同步上述 DDL |
-| `worker-runtime/.../doris/DataTransformConfiguration.java` | 装配 `DataTransformRegistry` / `Engine` / `Executor`，注入 `dorisDataSource` |
+| `worker-runtime/.../doris/DataTransformConfiguration.java` | 装配 Registry / Engine / DataAccess / Executor；**DataSource 注入到 DataAccess，不注入 Executor** |
 
 #### 必须修改的现有核心（最小集）
 
@@ -912,20 +1035,29 @@ Ingestion（JSON 转换命令：transformId + dt + inputTaskIds + ...）
 | T4 | `services/data-service/src/main/resources/application-dev.yml` | `storage-profiles` 增加 1 条 | 配置 |
 | T5 | `services/task-control/src/main/resources/application.yml` | `routes` 增加 1 条（如 `meituan-warehouse`） | 配置 |
 
-#### 一处需要显式批准的职责边界扩展（不是代码改动，是约定变更）
+#### 职责分层（B2 已决策：Executor 不直接操作数据库）
 
-`docs/architecture/09-worker-executor-spi-implementation.md` §2 与 `business-extension-guide.md` §5.1 都写明：
+**决策见 §3.5.2。** 现有 SPI 规范**已经支持**该隔离，无需扩大 Executor 权限。
 
-> Executor「只做输入校验 + 生成输出正文」「❌ 不接触 Claim 凭证、数据库、输出 Writer、发布控制」。
+| 组件 | 职责 | 禁止 |
+|---|---|---|
+| `DataTransformExecutor` | 任务入口、参数校验、执行编排、生命周期衔接 | **不持有 DataSource / Connection**；不拼 SQL；不接触 Claim 凭证 |
+| `DataTransformEngine` | 转换执行抽象 | 不绑定具体引擎 |
+| `DorisTransformEngine` | Doris 转换实现，内部持有数据访问组件 | 不承担 Task / Claim / 发布职责 |
+| `DorisTransformDataAccess` | 封装 SQL、连接、事务、读写细节 | 不接受调用方传入 SQL 片段或表名 |
+| `DataTransformRegistry` | `transformId → Definition` 白名单 | 未知 id 明确失败 |
 
-`DATA_TRANSFORM` 的 Executor **必须访问数据库**（执行转换 SQL）。这是对该约定的**有意突破**，必须在 P4 前的设计评审中显式批准，并写入 `business-extension-guide.md`：
+**规范依据（实测）**：
 
-- 允许 `DATA_TRANSFORM` 类 Executor 持有**只读/受控**的 `dorisDataSource`；
-- 只允许执行 `DataTransformRegistry` 白名单内的固定 SQL；
-- 不接受调用方传入任何 SQL 片段、表名或连接参数；
-- 仍不得接触 Claim Token / Claim Generation / Runner ID / 输出 Writer / 发布控制。
+- `docs/architecture/09-worker-executor-spi-implementation.md` §2 / §4：Executor 只接收只读 `ExecutionSnapshot`，不接收 Repository。
+- `docs/architecture/10-worker-runner-orchestrator-implementation.md` §3：**「Executor 不接触 Claim Token、Claim Generation、Runner ID、数据库、Repository、输出目录或发布指针。」**
+- `docs/development/business-extension-guide.md` §5.1：「❌ 不接触 Claim 凭证、数据库、输出 Writer、发布控制。」
 
-**不接受**在 `WorkerExecutionContext` 中传递 DataSource 或连接（会破坏快照不可变性）。
+**因此不需要修订 09 / 10 的约束条文**。唯一需要的是在 `business-extension-guide.md` §5.1 补一段「组合式 Executor 的允许形态」（Executor 可注入无状态、无 Claim 凭证、无发布权限的领域服务/引擎抽象；数据库细节封装在其内部）。这是**澄清允许形态**，不是放宽权限。
+
+**未来扩展位**：新增 `FlinkTransformEngine` / `SparkTransformEngine` 实现同一 `DataTransformEngine` 接口；Executor 与 Registry 均不改。
+
+**不接受**在 `WorkerExecutionContext` 中传递 DataSource 或连接（会破坏快照不可变性），也**不接受**把数据库访问放进 Executor。
 
 ### 8.5 输入版本固定（问题 9 的具体答案）
 
@@ -1432,29 +1564,28 @@ P5 E5 查询 + 403 + 审计      P4 E3+E4 标准模型 + DATA_TRANSFORM
 
 `refund_id`、`order_id`、`refund_status`、`raw_notify_type`、`result_code`(NULL)、`refund_amount_yuan`(NULL)、`original_payment_transaction_id`(**NULL**)、`refund_payment_link_absence_reason`、`refund_created_at`
 
-### 13.2 NULL 列的落地阻塞（关键发现，必须决策）
+### 13.2 NULL 列的落地要求（B1 已决策：采用真正的 NULL）
 
-**实测结论**：`ClaimOutputContentParser` L88-92 要求每个业务列「存在 + 文本 + 非空白」，`ClaimRowCanonicalizer` L38-40 拒绝 null。**当前链路无法写入或读取真正的 NULL。**
+**实测结论**：`ClaimOutputContentParser` L88-92 要求每个业务列「存在 + 文本 + 非空白」，`ClaimRowCanonicalizer` L38-40 拒绝 null。**既有入口无法写入或读取真正的 NULL。**
 
 但 §7.1 的支付观察 / 退款模型**必须有** `payment_transaction_id IS NULL` 与 `original_payment_transaction_id IS NULL`。
 
-**两个可选路径**：
+**决策（见 §3.5.1）**：采用**真正的 NULL**，通过**新增独立入口**实现，不放宽既有入口。
 
-| 路径 | 做法 | 改动 | 风险 |
-|---|---|---|---|
-| **A（推荐）** | 新增独立解析入口 `ClaimOutputContentParser.parseSingleRowWithNullables(...)`：允许声明可空列，`null` 或 `""` 映射为物理 NULL；`ClaimRowCanonicalizer` 增加 `canonicalBytesNullable`，用固定标记（如长度前缀 `-1`）编码 NULL | **新增**方法，不改既有方法；Doris 列声明 `NULL`；Reader/Verifier 的 `expectedSchema` 声明 `nullable=true` | 需同时改 M1/M2 的列清单；新增编码规则必须写进文档并加测试 |
-| B | 用哨兵字符串（如 `"UNAVAILABLE"`）落库，API 原样返回 | 零 | **违反任务要求**「必须允许 NULL」；API 暴露哨兵字符串；语义污染 |
+| 层 | 具体要求 | 是否改既有行为 |
+|---|---|---|
+| 解析 | 新增 `ClaimOutputContentParser.parseSingleRowWithNullables(mapper, content, outputType, businessColumns, nullableColumns, errorCodePrefix)`；仅 `nullableColumns` 内接受 `null` / `""` → `null` | 否（新增方法） |
+| 规范化 | 新增 `ClaimRowCanonicalizer.canonicalBytesNullable(values)`；NULL 用长度前缀 `-1` 编码 | 否（新增方法） |
+| Writer | `ClaimOutputTypeWriter` 新增 `default Set<String> nullableColumns() { return Set.of(); }`；适配器据此选解析入口 | 是（新增 default 方法，默认行为不变） |
+| Doris DDL | 可空业务列声明 `NULL`；Claim 四元组与输入证据列保持 `NOT NULL` | 是（仅新表） |
+| `ClaimOutputSchema` | 可空列 `Column.nullable = true`，且描述符写 `NULL`；必须与 DDL 逐列一致 | 是（仅新 Schema） |
+| Verifier | `expectedSchema()` 中可空列 `nullable=true`，否则 `DESC` 核验失败 | 是（仅新表分支） |
+| Reader | 可空列**必须避免 `Map.copyOf`**（L224 / L241 遇 null 抛 NPE），改用 `Collections.unmodifiableMap(new LinkedHashMap<>(values))` | 是（新 Reader 或既有 Reader 的可空列分支） |
+| 查询模型 | `FieldDefinition.nullable=true`；NULL 序列化为 JSON `null`，不转 `""` / `"NULL"` | 否（`QueryDefinitionContractValidator` 不校验 nullable） |
 
-**决策建议**：采用 **A**。理由是任务明确要求 `payment_transaction_id` 必须允许 NULL；B 会把哨兵值泄漏到对外 API。
+**禁止**：用 `""` 或哨兵字符串（如 `"UNAVAILABLE"`）代替 NULL；放宽 `parseSingleRow`；把可空声明扩大到 Claim 四元组或输入证据列；全局取消现有非空约束。
 
-**A 的边界（诚实说明）**：
-
-- 该类的 Javadoc L24-27 明确「若未来需要多行或可选字段，应新增独立解析入口，而不是放宽本类」。路径 A 正是该指引；
-- **不修改** `parseSingleRow` 的任何行为，已发布数据集零影响；
-- `ClaimRowCanonicalizer.canonicalBytes` 也**不修改**，只新增可空版本；
-- 需要新增单元测试覆盖「NULL 与空串区分」「NULL 与缺失区分」。
-
-> 若审核者不接受路径 A，则 E3 的 NULL 要求必须降级为「哨兵字符串 + 文档标注」，并在验收标准中改写。**这是 P4 开工前必须确认的第一个决策点。**
+**必须的测试**（P4 交付）：① NULL 与空串区分；② NULL 与字段缺失区分；③ 可空列为 NULL 时 `canonicalBytesNullable` 与 `contentDigest` 稳定可复现；④ Reader 返回 null 值不抛 NPE；⑤ 非可空列传 `null` 仍被拒绝。
 
 ### 13.3 金额单位纪律（写进 DWD SQL 与文档）
 
@@ -1580,13 +1711,23 @@ P5 E5 查询 + 403 + 审计      P4 E3+E4 标准模型 + DATA_TRANSFORM
 
 ## 15. 未解决问题与风险
 
-### 15.1 阻断级（P4 开工前必须决策）
+### 15.1 原阻断项 —— 已全部决策关闭
 
-| ID | 问题 | 影响 | 需要的决策 |
-|---|---|---|---|
-| **B1** | **NULL 列落地方式**（§13.2） | 支付观察 / 退款的 `payment_transaction_id` 与 `original_payment_transaction_id` 必须 NULL，但现有解析器拒绝空值 | 批准路径 A（新增可空解析入口）或接受路径 B（哨兵 + 文档降级） |
-| **B2** | **Executor 访问数据库的职责边界**（§8.4 末） | `DATA_TRANSFORM` 必须执行 SQL，与 `business-extension-guide.md` §5.1 冲突 | 显式批准扩展，并回写权威文档 |
-| **B3** | **真实密钥验签**（§5.4） | E1 可能对真实回调全部验签失败 | 接受「合成验证 + 真实 `UNVERIFIED`」，或提供测试密钥 |
+三个阻断项已在 `DE-EXAMPLE-P1-DECISION` 中决策，**不再阻塞后续阶段**。结论详见 §3.5。
+
+| ID | 原问题 | 决策 | 落地位置 | 状态 |
+|---|---|---|---|---|
+| **B1** | NULL 列无法落地（解析器拒绝空值 vs 任务要求必须 NULL） | 采用真正的 NULL；只允许 Schema 声明可空的字段传入 NULL；禁止哨兵字符串；不放宽既有非空约束 | §3.5.1、§13.2 | **已关闭** |
+| **B2** | `DATA_TRANSFORM` 的 Executor 与「不接触数据库」约定冲突 | Executor 不直接操作数据库；职责下沉到 `DataTransformEngine` + `DorisTransformDataAccess`；现有 SPI 规范已支持，无需扩大 Executor 权限 | §3.5.2、§8.3、§8.4 | **已关闭** |
+| **B3** | 无合法真实测试密钥，验签真实性未知 | 接受现状；合成密钥测试只标 `SYNTHETIC_TEST`；真实验签继续标 `UNVERIFIED`；不阻塞其他阶段 | §3.5.3、§5.4 | **已关闭** |
+
+**剩余待办（不阻断开工，但必须执行）**：
+
+| 项 | 说明 | 归属阶段 |
+|---|---|---|
+| `business-extension-guide.md` §5.1 补「组合式 Executor 的允许形态」 | B2 要求的唯一文档补充，澄清而非放宽 | P4 前 |
+| E1 验收报告固定标注 `UNVERIFIED` | B3 要求的强制表述 | P2 |
+| 可空列的六处同步落地 + 5 项测试 | B1 要求的完整兼容 | P4 |
 
 ### 15.2 高风险
 
@@ -1636,7 +1777,7 @@ P5 E5 查询 + 403 + 审计      P4 E3+E4 标准模型 + DATA_TRANSFORM
 6. 嵌套字段二次解码按白名单生效；标量字段中文**未损坏**（断言 `wm_poi_name == "示例门店"`）。
 7. `pictures` 空串被正确处理（非 JSON、非 0）。
 8. 接单必接报文缺失时，代码返回明确「未支持」，**不静默成功**。
-9. 报告中真实密钥验签标 `UNVERIFIED`。
+9. 报告中真实密钥验签标 `UNVERIFIED`，且包含 §3.5.3 规定的固定表述（逐字）。
 
 ### P3（E2）
 
@@ -1658,7 +1799,9 @@ P5 E5 查询 + 403 + 审计      P4 E3+E4 标准模型 + DATA_TRANSFORM
 7. 运行记录数据集发布成功且可查询。
 8. **输入版本固定可证**：同一命令重跑两次，`input_task_ids_digest` 相同且目标表行数相同。
 9. 文档明确「转换结果表不进 Dataset 查询面」。
-10. NULL 列策略按 B1 决策落地并有测试。
+10. **B1 落地验收**：可空列声明与 Doris `DESC` 的 `Null` 列一致；`payment_transaction_id` / `original_payment_transaction_id` 落库为 SQL `NULL`（`IS NULL` 可命中），**不是** `""` 或哨兵值；查询响应返回 JSON `null`；§13.2 规定的 5 项测试全部通过。
+11. **B2 落地验收**：`DataTransformExecutor` 的构造器**不含** `DataSource` / `Connection` / Repository 参数；数据库访问只出现在 `DorisTransformDataEngine` / `DorisTransformDataAccess` 内；`DataTransformEngine` 接口不依赖 Doris 类型；`business-extension-guide.md` §5.1 已补「组合式 Executor 的允许形态」。
+12. **`DATA_TRANSFORM` 命名一致性**：代码、配置、文档、运行记录 `task_type` 均为 `DATA_TRANSFORM`，仓库内 `WAREHOUSE_TRANSFORM` 零命中（除历史记录中明确标注为「旧名」的引用）。
 
 ### P5（E5）
 
@@ -1690,8 +1833,8 @@ P5 E5 查询 + 403 + 审计      P4 E3+E4 标准模型 + DATA_TRANSFORM
 
 理由：
 
-1. P5 只需一个已发布数据集，P3 完成即可独立验收，不被 P4 的两个决策（B1 / B2）阻塞。
-2. P4 是唯一需要架构决策的阶段，推后可为决策留时间，同时不空等。
+1. P5 只需一个已发布数据集，P3 完成即可独立验收，不依赖 P4 的转换能力。
+2. B1 / B2 已决策关闭（§3.5），P4 不再需要等待架构决策；仍建议排在 P5 之后，因为 P4 是改动量最大、核心改动最多的阶段，先让 E5 交付一个完整的外部查询闭环更利于尽早暴露问题。
 3. P6 必须最后，因为文档要映射已实现内容；提前写会变成「设计文档冒充实现记录」。
 
 若审核者更看重数仓分层完整性，可用 **P1 → P2 → P3 → P4 → P5 → P6**；两种顺序的 E1 / E2 交付物完全相同。
@@ -1752,20 +1895,25 @@ P5 E5 查询 + 403 + 审计      P4 E3+E4 标准模型 + DATA_TRANSFORM
 ## 19. 结论
 
 1. **E1–E6 全部有明确的实施与验收方案**（§5–§10、§16）。
-2. **`DATA_TRANSFORM` 与现有 `taskType` / 执行链路已完成兼容性分析**（§3.3、§8.1–§8.4）：命名合法、注册机制兼容、三个既有 taskType 不受影响；但方案 A **不是零核心改动**，需要新增执行器 + 输出类型 + M1/M2/M3/M4 + 一处职责边界扩展。
+2. **`DATA_TRANSFORM` 与现有 `taskType` / 执行链路已完成兼容性分析**（§3.3、§8.1–§8.4）：命名合法、注册机制兼容、三个既有 taskType 不受影响；方案 A **不是零核心改动**，需要新增执行器 + 引擎 + 数据访问组件 + 输出类型 + M1/M2/M3/M4。
 3. **E5 覆盖认证、授权、401、403、成功与审计**（§9），且明确记录当前只有 401、无 403、无审计表。
 4. **所有业务证据已按五态分类**（§14），并给出缺口补齐方式与降级验收边界。
-5. **仍有 3 个阻断后续实施的问题**：B1（NULL 列落地）、B2（Executor 访问数据库的边界批准）、B3（真实密钥验签）。这三项必须在 P4 / P2 开工前由审核者决策。
+5. **三个阻断决策已全部关闭**（§3.5）：
+   - **B1**：采用**真正的 NULL**；只允许 Schema 明确声明可空的字段传入 NULL；禁止哨兵字符串；不放宽既有非空约束。六处兼容要求见 §13.2。
+   - **B2**：`DataTransformExecutor` **不直接操作数据库**；职责下沉到 `DataTransformEngine` + `DorisTransformDataAccess`。现有 SPI 规范（`09` §2/§4、`10` §3、扩展指南 §5.1）**已支持**该隔离，**无需扩大 Executor 权限**，仅需在扩展指南补一段「组合式 Executor 的允许形态」。
+   - **B3**：接受无真实测试密钥；合成密钥测试只标 `SYNTHETIC_TEST`；真实平台验签继续标 `UNVERIFIED`；不宣称真实验签通过；不阻塞其他阶段，但必须体现在 E1 验收报告。
 6. **本轮严格保持只读边界**（§18）。
 
 **关键纠正（相对 `DE-EXAMPLE-01-plan.md`）**：
 
 | 计划表述 | 本规格实测结论 |
 |---|---|
-| 方案 A「零核心改动」 | **不成立**。需 M1/M2/M3/M4 + Executor 职责边界扩展 |
+| 方案 A「零核心改动」 | **不成立**。需 M1/M2/M3/M4 + 引擎/数据访问分层 |
 | 「嵌套字段需二次解码」（普遍表述） | **过度概括**。标量字段解两次会破坏中文；必须按字段名白名单 |
 | 「注册 Writer Bean = 改平台代码」 | 属**装配扩展**，与 M1/M2 的逻辑分支修改应区分 |
-| E3「标准模型 + 映射规则 + 转换 SQL」 | 新增阻塞：**NULL 列当前链路无法落地**（B1） |
+| E3「标准模型 + 映射规则 + 转换 SQL」 | NULL 落地已决策为「新增可空入口」（§13.2） |
 | E5「可选审计表」 | 本规格将其列为**必做**（任务要求「查询审计记录」），并明确 fail-closed |
+| `WAREHOUSE_TRANSFORM` | 统一为 **`DATA_TRANSFORM`**（§3.3） |
+| Executor 直接访问数据库 | **已否决**。改为 Engine + DataAccess 分层（§3.5.2） |
 
-**停止点：规格已形成，等待审核。不自动开始 P2，不提交、不推送。**
+**停止点：规格与决策回写已完成，等待审核。不自动开始 P2，不提交、不推送。**

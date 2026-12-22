@@ -1,6 +1,7 @@
 # DE-EXAMPLE-01：美团外卖端到端业务开发 Example 规划
 
 > **文档类型**：只读调查 / 实施计划记录（非权威，默认不加载）。不构成 ADR，不冻结架构决策，不覆盖 `docs/architecture/` 与 `docs/development/` 中的权威设计。
+> **状态：部分内容已被取代。** 本计划中的 `WAREHOUSE_TRANSFORM` 命名、Executor 直接访问数据库的描述、以及「零核心改动」表述已被 [DE-EXAMPLE-P1 规格](DE-EXAMPLE-P1-specification.md)（§3.3、§3.5、§8）取代。当前权威落点为该规格文件；本文件保留为规划过程记录。
 > **主题归属**：在 MTX Data Platform Developer Edition 现有架构骨架上，规划一个可运行、可学习、可复制的美团外卖业务开发 Example（原 DE-BIZ-01 调整为 DE-EXAMPLE-01）。
 > **权威性**：记录 / 计划。结论仅对本轮核验基准与只读窗口有效。计划状态为 **Proposed / 待审核**，未获批准前不得视为已冻结实施范围。
 > **维护责任**：工程负责人。更新触发条件：任一阶段完成并回写真实状态，或 HEAD / 平台扩展点 / 证据集发生变化。
@@ -330,7 +331,7 @@ XXL-JOB / DolphinScheduler 调度平台、Flink / Spark、Redis、完整 IAM 与
 
 | 方案 | 做法 | 平台改动 | 优点 | 缺点 |
 |---|---|---|---|---|
-| **A（推荐）** | 新增 Executor `WAREHOUSE_TRANSFORM`：输入一条「转换命令」Ingestion 报文（JSON，含 `transformId` + `dt`），Executor 按 `transformId` 映射到**固定白名单 SQL**，执行 Doris `INSERT OVERWRITE`；Claim 输出是**一行运行记录**（transformId / dt / 影响行数 / 状态） | 新增 1 Executor + 1 输出类型（运行记录表）+ 1 张运行记录表 | 零核心改动；复用 Task / Fencing / 幂等 / 发布；运行可审计、可重放 | DWS 数据本身不进入 Dataset 查询面（仅运行记录可发布） |
+| **A（推荐）** | 新增 Executor `DATA_TRANSFORM`（原计划名 `WAREHOUSE_TRANSFORM`，已废弃）：输入一条「转换命令」Ingestion 报文（JSON，含 `transformId` + `dt`），Executor 按 `transformId` 映射到**固定白名单 SQL**，执行 Doris `INSERT OVERWRITE`；Claim 输出是**一行运行记录**（transformId / dt / 影响行数 / 状态） | 新增 1 Executor + 1 输出类型（运行记录表）+ 1 张运行记录表 | 零分派逻辑改动；复用 Task / Fencing / 幂等 / 发布；运行可审计、可重放 | DWS 数据本身不进入 Dataset 查询面（仅运行记录可发布） |
 | B | 新增「多行输出类型」：扩展 parser / manifest / verifier / reader 支持 `rows.size() > 1` | **平台核心 4 处改动** | DWS/ADS 可直接发布查询 | 触碰 §5.3 全部四处硬约束，风险最高，与「不重新设计平台」冲突 |
 | C | 每个聚合行 = 一个 Claim = 一个 Task（N 任务展开） | 0 | 完全复用现有单行路径 | N 个 Task 打同一聚合结果；规模一变大就不可用；语义别扭 |
 
@@ -549,7 +550,7 @@ XXL-JOB / DolphinScheduler 调度平台、Flink / Spark、Redis、完整 IAM 与
 | 类型 | 路径 | 说明 |
 |---|---|---|
 | 新增 | `deploy/compose/doris/dwd_meituan_order_detail.sql` 等 7 张表 DDL | DWD×3、DIM×2、DWS×1、ADS×1 |
-| 新增 | `services/worker-runtime/.../executor/WarehouseTransformExecutor.java` | `taskType=WAREHOUSE_TRANSFORM`；`transformId` → 固定 SQL 白名单 |
+| 新增 | `services/worker-runtime/.../executor/transform/DataTransformExecutor.java` | `taskType=DATA_TRANSFORM`（原计划名 `WAREHOUSE_TRANSFORM` 已废弃）；`transformId` → 固定 SQL 白名单；Executor 不直接操作数据库，职责下沉到 Engine + DataAccess |
 | 新增 | `.../output/WarehouseRunRecordRow.java` + `DorisWarehouseRunRecordWriter.java` + `OdsWarehouseRunRecordOutputTypeWriter.java` | 运行记录作为 Claim 输出 |
 | 新增 | `platform-contracts/.../example/WarehouseRunRecordReadModel.java` + `DatasetDefinition` | 运行记录数据集（可发布、可查询） |
 | 新增 | `deploy/compose/doris/warehouse_run_record.sql` | 运行记录表 |

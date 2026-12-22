@@ -255,6 +255,21 @@ public class MyExecutor implements WorkerExecutor {
 - 输入校验失败返回 `WorkerExecutionResult.failed(category, safeErrorCode)`，不要抛异常（异常会被当成系统故障）。
 - 只有「编程错误」（如 taskType 不匹配、context 为 null）才抛 `IllegalArgumentException`。
 
+#### 5.1.1 组合式 Executor 的允许形态
+
+当一次任务需要「执行外部计算」（例如数据集之间的转换）时，Executor 可以注入**领域服务或引擎抽象**，但不得自己承担数据访问细节。判定标准：
+
+| 允许 | 禁止 |
+|---|---|
+| 注入无状态、无 Claim 凭证、无发布权限的领域服务（如 `DataTransformEngine`） | 注入 `DataSource`、`Connection`、`JdbcTemplate` |
+| 注入按受控白名单解析的注册表（如 `DataTransformRegistry`） | 注入 Repository、Claim Token、Claim Generation、Runner ID |
+| 由领域服务内部持有数据访问组件并封装 SQL / 连接 / 事务 | 在 Executor 内拼接 SQL、打开连接、管理事务 |
+| 由 Executor 做参数校验、执行编排、生命周期衔接 | 由 Executor 直接写物理表或推进发布状态 |
+
+**依据**：[Worker Executor SPI 最小实施说明](../architecture/09-worker-executor-spi-implementation.md) §2/§4 与 [Worker Runner 编排实现说明](../architecture/10-worker-runner-orchestrator-implementation.md) §3 已明确「Executor 不接触数据库、Repository、Claim 凭证」。本节只澄清「注入领域服务」属于允许形态，**不放宽**上述约束，也不需要修订 09 / 10。
+
+**示例（`DATA_TRANSFORM`）**：`DataTransformExecutor` 只注入 `DataTransformRegistry` 与 `DataTransformEngine`；`DorisTransformEngine` 内部持有 `DorisTransformDataAccess` 完成 SQL、连接、事务与读写。新增 Flink / Spark 时只增加新的 `DataTransformEngine` 实现，Executor 与 Registry 均不改。
+
 ### 5.2 taskType 必须唯一——这里有一个必须知道的陷阱
 
 平台内置两个 Executor **共用** `PIPELINE_EXECUTION`：
