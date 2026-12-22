@@ -1,0 +1,239 @@
+package com.mtx.dataplatform.ingestion.source.meituan;
+
+import java.util.Locale;
+
+/**
+ * 美团回调类型识别与「来源 → 平台事件族 / sourceId」的选择。
+ *
+ * <p><b>为什么必须按回调路径区分</b>：官方把每类推送配置成<b>不同的回调 URL</b>
+ * （「代运营订单确认完成取消回调URL」/「代运营订单配送回调URL」/「出餐考核消息推送URL」/
+ * 「订单出餐完成回调URL」），路径本身就是权威的类型标识。仅靠字段推断会与
+ * {@code 441} 和 {@code 172} 这类字段名相似但语义不同的报文混淆。</p>
+ *
+ * <p><b>sourceId 与 taskType 的关系（平台硬约束）</b>：Task Control 只按 {@code sourceId}
+ * 精确路由到一个 {@code taskType}，{@code business_event_type} 入库但不参与路由。
+ * 因此订单类回调与退款类回调必须使用<b>不同 sourceId</b>，否则退款事件会走到订单 Executor。
+ * 本类不修改任何路由语义，只负责选出正确的 sourceId。</p>
+ *
+ * <p><b>支付观察为何没有独立 sourceId</b>：官方没有独立支付回调（{@code NOT_AVAILABLE}），
+ * 支付观察信息只能来自订单报文（{@code poiReceiveDetail.onlinePayment} 等）。
+ * 一条订单回调若同时产出 ORDER 与 PAYMENT 两条 Ingestion 记录，会破坏「一次回调 = 一条
+ * 原始证据」的幂等语义，因此本阶段只产出 ORDER 记录，支付观察字段随订单报文一起保留，
+ * 由后续 ODS 阶段消费。该限制必须在验收报告中如实说明。</p>
+ */
+public enum MeituanNotifyType {
+
+    /** 非接单订单状态 441。 */
+    ORDER_STATUS("441", "order-status", MeituanSource.ORDER),
+    /** 非接单配送状态 440。 */
+    DELIVERY_STATUS("440", "delivery-status", MeituanSource.ORDER),
+    /** 出餐考核 855。 */
+    MEAL_ASSESSMENT("855", "meal-assessment", MeituanSource.ORDER),
+    /** 出餐完成 969。 */
+    MEAL_DONE("969", "meal-done", MeituanSource.ORDER),
+    /** 部分退款（代运营入口，字段接近 205）。 */
+    REFUND("205", "refund", MeituanSource.REFUND);
+
+    private final String officialCode;
+    private final String pathSegment;
+    private final MeituanSource source;
+
+    MeituanNotifyType(String officialCode, String pathSegment, MeituanSource source) {
+        this.officialCode = officialCode;
+        this.pathSegment = pathSegment;
+        this.source = source;
+    }
+
+    /** 官方文档编号，用于原始证据表与日志。 */
+    public String officialCode() {
+        return officialCode;
+    }
+
+    /** 回调 URL 的路径段。 */
+    public String pathSegment() {
+        return pathSegment;
+    }
+
+    public MeituanSource source() {
+        return source;
+    }
+
+    /** 路径段 → 回调类型。未知路径明确失败，不做模糊匹配。 */
+    public static MeituanNotifyType fromPathSegment(String segment) {
+        if (segment == null || segment.isBlank()) {
+            throw new MeituanProtocolException("MEITUAN_CALLBACK_PATH_UNSUPPORTED");
+        }
+        String normalized = segment.trim().toLowerCase(Locale.ROOT);
+        for (MeituanNotifyType type : values()) {
+            if (type.pathSegment.equals(normalized)) {
+                return type;
+            }
+        }
+        throw new MeituanProtocolException("MEITUAN_CALLBACK_PATH_UNSUPPORTED");
+    }
+
+    /**
+     * 按回调类型校验必要字段，并识别「字段形态属于另一套协议」的情况。
+     *
+     * <p>典型场景：接单必接的 {@code 172}（已支付订单）使用蛇形字段
+     * （{@code pay_type}、{@code original_price}、{@code detail}），与非接单 {@code 441}
+     * （{@code payType}、{@code originalPrice}、{@code wmAppOrderFoods}）不同。
+     * 仓库没有 172 的真实样本，因此本适配器<b>不实现</b> 172，而是明确报「变体未支持」，
+     * 绝不静默成功。</p>
+     */
+    public void requireFields(MeituanFormDecoder.DecodedForm form) {
+        switch (this) {
+            case ORDER_STATUS -> {
+                rejectAcceptedOrderVariant(form);
+                requirePresent(form, "order_id");
+                requirePresent(form, "app_id");
+                requirePresent(form, "app_poi_code");
+                requirePresent(form, "status");
+                requirePresent(form, "payType");
+                requirePresent(form, "total");
+                requirePresent(form, "originalPrice");
+                requirePresent(form, "shippingFee");
+                requirePresent(form, "ctime");
+                requirePresent(form, "timestamp");
+                requireInteger(form, "status");
+                requireInteger(form, "payType");
+                requireDecimal(form, "total");
+                requireDecimal(form, "originalPrice");
+                requireDecimal(form, "shippingFee");
+                requireEpochSecond(form, "ctime");
+                requireEpochSecond(form, "timestamp");
+            }
+            case DELIVERY_STATUS -> {
+                requirePresent(form, "order_id");
+                requirePresent(form, "app_id");
+                requirePresent(form, "app_poi_code");
+                requirePresent(form, "logistics_status");
+                requirePresent(form, "timestamp");
+                requireInteger(form, "logistics_status");
+                requireEpochSecond(form, "timestamp");
+            }
+            case MEAL_ASSESSMENT -> {
+                requirePresent(form, "order_id");
+                requirePresent(form, "app_id");
+                requirePresent(form, "app_poi_code");
+                requirePresent(form, "food_done_status");
+                requirePresent(form, "on_time_status");
+                requirePresent(form, "timestamp");
+                requireInteger(form, "food_done_status");
+                requireInteger(form, "on_time_status");
+                requireEpochSecond(form, "timestamp");
+            }
+            case MEAL_DONE -> {
+                requirePresent(form, "order_id");
+                requirePresent(form, "app_id");
+                requirePresent(form, "app_poi_code");
+                requirePresent(form, "timestamp");
+                requireEpochSecond(form, "timestamp");
+            }
+            case REFUND -> {
+                requirePresent(form, "order_id");
+                requirePresent(form, "refund_id");
+                requirePresent(form, "app_id");
+                requirePresent(form, "app_poi_code");
+                requirePresent(form, "notify_type");
+                requirePresent(form, "res_type");
+                requirePresent(form, "ctime");
+                requirePresent(form, "timestamp");
+                requireInteger(form, "res_type");
+                requireEpochSecond(form, "ctime");
+                requireEpochSecond(form, "timestamp");
+                requireRefundNotifyType(form);
+                // money 官方写明可能为空串；空串必须保留为空，不能当成 0。
+                String money = form.text("money");
+                if (money != null && !money.isBlank()) {
+                    requireDecimal(form, "money");
+                }
+            }
+        }
+    }
+
+    /**
+     * 识别并拒绝接单必接 {@code 172} 的字段形态。
+     *
+     * <p>判定依据是官方字段名差异，不是猜测：441 用 {@code payType}/{@code poiReceiveDetail}，
+     * 172 用 {@code pay_type}/{@code poi_receive_detail}。两者同时出现说明配置把接单回调
+     * 打到了非接单地址，必须显式失败。</p>
+     */
+    private static void rejectAcceptedOrderVariant(MeituanFormDecoder.DecodedForm form) {
+        if (form.contains("pay_type") || form.contains("poi_receive_detail") || form.contains("original_price")) {
+            throw new MeituanProtocolException("MEITUAN_CALLBACK_VARIANT_UNSUPPORTED");
+        }
+    }
+
+    private static void requireRefundNotifyType(MeituanFormDecoder.DecodedForm form) {
+        String notifyType = form.text("notify_type");
+        if (notifyType == null || notifyType.isBlank()) {
+            throw new MeituanProtocolException("MEITUAN_FIELD_MISSING:notify_type");
+        }
+        // 官方 205 定义 part / agree / reject / cancelRefund。样本只有 part 与 agree，
+        // 但其余两个是官方枚举值，识别它们不会造成「把未见过的结构当成已验证协议」。
+        switch (notifyType.trim()) {
+            case "part", "agree", "reject", "cancelRefund" -> {
+            }
+            default -> throw new MeituanProtocolException("MEITUAN_FIELD_TYPE_MISMATCH:notify_type");
+        }
+    }
+
+    private static void requirePresent(MeituanFormDecoder.DecodedForm form, String name) {
+        if (!form.contains(name)) {
+            throw new MeituanProtocolException("MEITUAN_FIELD_MISSING:" + name);
+        }
+    }
+
+    private static void requireInteger(MeituanFormDecoder.DecodedForm form, String name) {
+        String value = form.text(name);
+        if (value == null || !value.trim().matches("-?[0-9]{1,18}")) {
+            throw new MeituanProtocolException("MEITUAN_FIELD_TYPE_MISMATCH:" + name);
+        }
+    }
+
+    private static void requireDecimal(MeituanFormDecoder.DecodedForm form, String name) {
+        String value = form.text(name);
+        if (value == null || !value.trim().matches("-?[0-9]{1,16}(\\.[0-9]{1,6})?")) {
+            throw new MeituanProtocolException("MEITUAN_FIELD_TYPE_MISMATCH:" + name);
+        }
+    }
+
+    private static void requireEpochSecond(MeituanFormDecoder.DecodedForm form, String name) {
+        String value = form.text(name);
+        if (value == null || !value.trim().matches("[0-9]{1,12}")) {
+            throw new MeituanProtocolException("MEITUAN_FIELD_TYPE_MISMATCH:" + name);
+        }
+    }
+
+    /** 平台来源族：决定 sourceId 与 business_event_type。 */
+    public enum MeituanSource {
+
+        /**
+         * 订单族：441 / 440 / 855 / 969。
+         *
+         * <p>配送与出餐属于订单履约附属事实。平台 {@code BusinessEventType} 只有
+         * ORDER / PAYMENT / REFUND 三种（且有数据库 CHECK 约束），本阶段不扩展该枚举，
+         * 因此统一以 {@code ORDER} 事件族接入，回调类型由 payload 的 {@code notifyType} 区分。</p>
+         */
+        ORDER("meituan-waimai-order", "ORDER"),
+        /** 退款族：205 part/agree。 */
+        REFUND("meituan-waimai-refund", "REFUND");
+
+        private final String sourceId;
+        private final String businessEventType;
+
+        MeituanSource(String sourceId, String businessEventType) {
+            this.sourceId = sourceId;
+            this.businessEventType = businessEventType;
+        }
+
+        public String sourceId() {
+            return sourceId;
+        }
+
+        public String businessEventType() {
+            return businessEventType;
+        }
+    }
+}
