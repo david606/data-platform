@@ -10,6 +10,7 @@
 | `.env.local.example` / `.env.dev.example` | 是 | 全量模板，章节结构一致 |
 | `.env.local` / `.env.dev` | 否（gitignore） | 个人副本，从对应 `*.example` 复制并填写密钥 |
 | `.env.active` | 否（gitignore） | 符号链接，指向当前使用的 `.env.local` 或 `.env.dev` |
+| `../scripts/select-environment.sh` | 是 | 把 `.env.active` 切到 local 或 dev |
 
 `deploy/compose/.env` 仅用于 Docker Compose 插值，与 IDEA 的 EnvFile **分开维护**。
 
