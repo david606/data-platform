@@ -42,15 +42,13 @@ Thumbs.db
 !.env.example
 deploy/environments/.env.local
 deploy/environments/.env.dev
+deploy/environments/.env.active
 deploy/environments/.env.test
 deploy/environments/.env.prod
 !deploy/environments/.env.local.example
 !deploy/environments/.env.dev.example
 !deploy/environments/.env.test.example
 !deploy/environments/.env.prod.example
-# IDEA run-configuration env template: tracked, contains no real values.
-!.run/.env.local.example
-
 # Local Worker Runtime output (normally mounted as a Docker named volume)
 data/worker-output/
 

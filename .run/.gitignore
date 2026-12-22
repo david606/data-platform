@@ -1,8 +1,2 @@
-# Local, per-developer secrets for IDEA Run Configurations.
-# Patterns here are relative to the .run/ directory.
-# Copy .env.local.example to .env.local, fill in the real values,
-# and never commit that file.
-.env.local
-
-# Local scratch space for per-developer run configurations and env files.
+# Local scratch space for per-developer run configurations.
 local/

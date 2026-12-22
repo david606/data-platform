@@ -32,8 +32,13 @@ services:
     environment:
       MODE: standalone
       NACOS_AUTH_ENABLE: ${NACOS_AUTH_ENABLE:-false}
+      # Docker Desktop 上 PREFER_HOST_MODE=ip 时 InetUtils 可能 NPE，导致容器反复重启、8848 不可用。
+      PREFER_HOST_MODE: hostname
     ports:
       - "127.0.0.1:8848:8848"
+      # 宿主机 IDEA 启动的应用通过 gRPC 注册；仅映射 8848 会导致 Client status:STARTING。
+      - "127.0.0.1:9848:9848"
+      - "127.0.0.1:9849:9849"
     env_file:
       # Nacos 2.5.1 官方镜像通过环境变量读取 JWT 与节点身份密钥；文件仅保存在本机 Secret 目录。
       - ./secrets/nacos-server.env

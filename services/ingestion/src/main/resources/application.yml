@@ -9,6 +9,11 @@ spring:
     name: ingestion
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:127.0.0.1:19092}
+    # 网络瞬断时避免毫秒级重连风暴，详见 task-control 同名配置的说明。
+    properties:
+      reconnect.backoff.ms: ${KAFKA_RECONNECT_BACKOFF_MS:1000}
+      reconnect.backoff.max.ms: ${KAFKA_RECONNECT_BACKOFF_MAX_MS:10000}
+      retry.backoff.ms: ${KAFKA_RETRY_BACKOFF_MS:1000}
     producer:
       acks: all
       key-serializer: org.apache.kafka.common.serialization.StringSerializer

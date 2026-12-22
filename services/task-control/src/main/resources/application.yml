@@ -9,6 +9,14 @@ spring:
     name: task-control
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:127.0.0.1:19092}
+    # 作用于本服务创建的 consumer / producer / admin 全部客户端。
+    # 默认值（reconnect 50ms→1s、retry 100ms）在网络瞬断时会造成毫秒级重连风暴，
+    # 每个 listener 线程各自打印完整堆栈。这里放慢到秒级，使短暂抖动只产生少量日志，
+    # 同时不影响正常故障恢复速度。
+    properties:
+      reconnect.backoff.ms: ${KAFKA_RECONNECT_BACKOFF_MS:1000}
+      reconnect.backoff.max.ms: ${KAFKA_RECONNECT_BACKOFF_MAX_MS:10000}
+      retry.backoff.ms: ${KAFKA_RETRY_BACKOFF_MS:1000}
     consumer:
       enable-auto-commit: false
       auto-offset-reset: earliest

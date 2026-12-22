@@ -1,9 +1,11 @@
-# dev 不包含 local 的 Doris 地址。启用后缺少 URL 或用户名时失败，不会退回 Alienware。
+# dev 环境：共享 dev 基础设施（192.168.1.50 的 MySQL / Nacos / Doris，192.168.1.51 的 Kafka）。
+# Doris 地址默认为 dev 集群；dev Doris 当前只接受空密码，因此密码默认留空。
+# 缺少 URL 或用户名时启用 Doris 会失败，不会退回到其他环境的地址。
 platform:
   doris:
-    enabled: ${DORIS_ENABLED:false}
+    enabled: ${DORIS_ENABLED:true}
     datasource:
-      url: ${DORIS_JDBC_URL:}
-      username: ${DORIS_USERNAME:}
+      url: ${DORIS_JDBC_URL:jdbc:mysql://192.168.1.50:9030/data_platform_poc}
+      username: ${DORIS_USERNAME:root}
       password: ${DORIS_PASSWORD:}
       connection-timeout: ${DORIS_CONNECTION_TIMEOUT:5000}

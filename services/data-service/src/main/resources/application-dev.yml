@@ -1,0 +1,27 @@
+# dev 环境：共享 dev 基础设施（192.168.1.50 的 MySQL / Nacos / Doris，192.168.1.51 的 Kafka）。
+#
+# 与 local 的区别：dev 的 Doris 与本地文件读取必须同时开启，且 storage-profiles 要显式声明
+# 全部四条路由。PhysicalReaderRegistry 做双向强校验——声明了没有对应 Reader Bean 会启动失败，
+# Reader 存在但未声明也会启动失败，因此这里不能只声明 LOCAL_FILE。
+platform:
+  doris:
+    # dev Doris 当前只接受空密码；带非空密码会被拒绝（ERROR 1045）。
+    enabled: ${DORIS_ENABLED:true}
+    datasource:
+      url: ${DORIS_JDBC_URL:jdbc:mysql://192.168.1.50:9030/data_platform_poc}
+      username: ${DORIS_USERNAME:root}
+      password: ${DORIS_PASSWORD:}
+      connection-timeout: ${DORIS_CONNECTION_TIMEOUT:5000}
+  data-service:
+    # 本地文件读取与 Doris 读取在 dev 同时可用，便于端到端联调。
+    local-file-reader-enabled: ${PLATFORM_DATA_SERVICE_LOCAL_FILE_READER_ENABLED:true}
+    local-file-root: ${PLATFORM_DATA_SERVICE_LOCAL_FILE_ROOT:${user.home}/.data-platform/dev}
+    storage-profiles:
+      - storage-engine: LOCAL_FILE
+        storage-profile-id: local-worker-output-v1
+      - storage-engine: DORIS
+        storage-profile-id: doris-poc-events-v1
+      - storage-engine: DORIS
+        storage-profile-id: doris-ods-order-poc-v1
+      - storage-engine: DORIS
+        storage-profile-id: doris-ods-payment-poc-v1

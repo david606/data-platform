@@ -2,6 +2,8 @@ spring:
   datasource:
     url: ${PIPELINE_DB_URL:jdbc:mysql://127.0.0.1:3306/pipeline_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8}
     username: ${PIPELINE_DB_USERNAME:pipeline_app}
+    # 与其余五个服务一致：显式声明 PIPELINE_DB_PASSWORD，供 IDEA / Compose 环境变量注入。
+    password: ${PIPELINE_DB_PASSWORD}
     hikari:
       connection-timeout: 1000
   flyway:

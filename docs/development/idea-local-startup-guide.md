@@ -2,35 +2,26 @@
 
 > **文档类型**：派生说明（派生自各服务 `application*.yml`、`pom.xml`、`deploy/compose/` 与启动类代码）
 > **主题归属**：开发环境本地启动
-> **状态**：Round 1 已生成九个 IDEA Run Configuration 与一个 Compound 配置（`.run/`），并完成 XML 校验、配置核对与敏感值扫描。**九服务未实际启动**，配置生成不等于启动成功。
-> **核查基线**：分支 `feature/data-service-doris-reader`，HEAD `2aa516ec0e8f06a0f0f938838d53dcce16b48ce2`。
+> **状态**：`.run/` 九服务 + Compound 已就绪；环境变量统一在 `deploy/environments/`（`select-environment.sh` 切换 local/dev）。
 > **维护责任**：工程负责人。**更新触发条件**：任一服务的 `server.port`、必需环境变量、Profile 文件、启动类或 Flyway 依赖发生变化，或 `.run/` 配置调整。
 > **权威依据**：端口、Profile、环境变量一律以各服务 `src/main/resources/application*.yml` 为准；本文只做汇总，不重新定义契约。业务扩展流程见[业务扩展开发指南](business-extension-guide.md)；工程结构见[工程结构与 Maven 模块设计](01-engineering-structure.md)。
 
 ---
 
-## 0. 核查结论摘要（先读这一节）
+## 0. 快速开始（先读这一节）
 
-> **Round 1 已落地**：九个 Run Configuration 与 `ALL-services` Compound 已生成在 `.run/`（见第 6 节）。这些配置**只包含非敏感环境变量**，密码与 Token 需按 6.4 由本机注入。九服务**尚未实际启动验证**。
+1. 按第 3 节启动本机 **MySQL + Kafka + Nacos**（Nacos 需映射 **8848 与 9848**，见 `compose.yaml`）。
+2. 准备环境文件并选择目标：
 
-在 IDEA 中直接点击九个启动类的 `main` 运行，**只有 3 个能一次启动成功**：`identity`、`scheduler`、`gateway`（gateway 能启动，但 `/api/**` 因缺令牌返回 503）。其余六个需要显式提供环境变量，其中 `worker-runtime` 与 `pipeline` 各有一处默认值本身不可用的硬阻塞。
+   ```bash
+   cp deploy/environments/.env.local.example deploy/environments/.env.local
+   # 从 deploy/compose/secrets/ 填入密码与 IDENTITY_GATEWAY_TOKEN
+   ./deploy/scripts/select-environment.sh local
+   ```
 
-使用 `.run/` 中的配置后，六个“必配”密码变量仍需由本机注入（6.4），但两个硬阻塞已被配置覆盖：
+3. IDEA 安装 **EnvFile** 插件，运行 `.run/1-identity` … `9-gateway`（EnvFile 指向 `deploy/environments/.env.active`）。
 
-- `worker-runtime` 的 `WORKER_OUTPUT_ROOT` → `$USER_HOME$/.data-platform/worker-output`（已写入配置）。
-- `data-service` 的读取根目录 → `$USER_HOME$/.data-platform/data-service`（已写入配置）。
-- `pipeline` 的 `PIPELINE_DB_PASSWORD` 属于密钥，**不能**写入共享配置，必须走 6.4 的本机注入。
-
-| 阻塞级别 | 问题 | 影响服务 |
-|---|---|---|
-| **P0 硬阻塞** | `worker-runtime` 的 `LocalWorkerOutputWriter` 是无条件 `@Component`，构造期对 `/var/lib/data-platform/worker-output` 执行 `Files.createDirectories`。macOS 上 `/var/lib` 属 `root:wheel`，普通用户无写权限 → `IllegalStateException: Cannot initialize Worker output root` → **启动失败**。必须覆盖 `WORKER_OUTPUT_ROOT`。 | worker-runtime |
-| **P0 硬阻塞** | `pipeline` 的 `application.yml` 中 `spring.datasource.password: ${PIPELINE_DB_PASSWORD}` **没有默认值**，且 `deploy/compose/.env` 中**也没有** `PIPELINE_DB_PASSWORD`（该变量只存在于 `secrets/pipeline_db_password` 文件）。占位符无法解析 → **启动失败**。 | pipeline |
-| **P1 必配** | 4 个服务的数据源密码占位符无默认值：`PLATFORM_MANAGEMENT_DB_PASSWORD`、`INGESTION_DB_PASSWORD`、`TASK_CONTROL_DB_PASSWORD`、`WORKER_RUNTIME_DB_PASSWORD`、`DATA_SERVICE_DB_PASSWORD`。缺任一项即启动失败。 | platform-management、ingestion、task-control、worker-runtime、data-service |
-| **P1 必配** | `gateway` 的 `GATEWAY_IDENTITY_VERIFY_URL` 默认值是 `http://identity:8082/...`，`task-control` 的 `TASK_CONTROL_PIPELINE_BASE_URL` 默认值是 `http://pipeline:8085`。这两个主机名**只在 Docker 网络内可解析**，宿主机上必须改为 `127.0.0.1`。 | gateway、task-control |
-| **P2 端口冲突** | 核查时 `127.0.0.1:8081–8089` **全部被正在运行的 Docker 容器占用**（九服务 Compose 环境）。IDEA 启动前必须先停掉容器，否则 `Port 8081 was already in use`。 | 全部 |
-| **P2 静默陷阱** | `data-service` 在 `local` Profile 下把 `storage-profiles` 覆盖为仅含 `LOCAL_FILE`。此时若再开 `PLATFORM_DORIS_ENABLED=true`，三个 Doris Reader 会因「已注册但未声明」而让启动失败。 | data-service |
-
-**另一处已存在的配置缺口（不是本地启动问题，但会导致 Compose 失败）**：`deploy/compose/.env` 缺少 `PIPELINE_DB_PASSWORD`，因此 `docker compose -f compose.infrastructure.yaml -f compose.yaml ...` 在变量插值阶段即报 `required variable PIPELINE_DB_PASSWORD is missing a value`。本轮未修复。
+常见阻塞：基础设施未就绪、`.env.active` 未创建、8081–8089 被 Compose 应用容器占用、`data-service` 在 `local` profile 下误开 Doris。详情见第 10 节。
 
 ---
 
@@ -121,10 +112,11 @@ docker compose \
   -f deploy/compose/compose.infrastructure.yaml \
   --env-file deploy/compose/.env up -d mysql kafka kafka-topic-init
 
-# 2) 仅 Nacos（compose.yaml 里其它服务不指定就不会启动）
+# 2) 仅 Nacos（须与 infrastructure 合并解析，否则应用服务 depends_on mysql 会导致 compose 校验失败）
 docker compose \
+  -f deploy/compose/compose.infrastructure.yaml \
   -f deploy/compose/compose.yaml \
-  --env-file deploy/compose/.env up -d nacos
+  --env-file deploy/compose/.env up -d --no-deps nacos
 ```
 
 > `compose.yaml` 的 `x-app-defaults` 引用了九个应用服务，但 `up -d nacos` 只启动 `nacos` 及其依赖。MySQL/Kafka 已由第 1 步提供，不要在第二步重复加 `mysql kafka`（两个文件的卷名不同）。
@@ -144,8 +136,12 @@ done
 docker compose -f deploy/compose/compose.infrastructure.yaml exec kafka \
   /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list
 
-# Nacos：期望 OK / http=200
+# Nacos：期望 OK / http=200；IDEA 在宿主机注册还需 gRPC 9848（compose 已映射）
 curl -s http://127.0.0.1:8848/nacos/v1/console/health/readiness -w " http=%{http_code}\n"
+nc -z 127.0.0.1 9848 && echo "nacos grpc 9848 OK" || echo "nacos grpc 9848 FAIL"
+
+# IDEA 环境：local 或 dev（详见 deploy/environments/README.md）
+./deploy/scripts/select-environment.sh local
 ```
 
 > 核查时实测：MySQL `3306` OPEN、Kafka `19092` OPEN、Nacos `8848` OPEN 且返回 `OK`；`192.168.0.198:9030` **不可达**（Doris 未启动）。六个应用账号用对应 secret 文件均能连通，说明已有数据卷中的账号密码与 `secrets/` 一致。
@@ -176,7 +172,7 @@ Flyway 由**六个**服务启用（同时具备 `spring-boot-starter-flyway` + `
 
 **没有任何服务在配置文件中声明 `spring.profiles.active` 或 `spring.profiles.default`**，因此不指定 Profile 时运行的是 Spring 的 `default` 组。端口全部通过 `${SERVER_PORT:80xx}` 表达，默认值即上表。
 
-`application-dev.yml` / `-prod.yml` / `-test.yml` 在 `platform-management` 与 `worker-runtime` 下各存在一份，但内容相同：只声明 `platform.doris`（且 `enabled` 默认 `false`、URL/用户名默认空）。这三个 Profile 不是本地启动所需。
+`application-dev.yml` 目前存在于 `platform-management`、`worker-runtime` 与 `data-service`。前两者默认启用共享 dev Doris；`data-service` 同时声明 LOCAL_FILE 与三条 Doris storage profile。`application-prod.yml` / `-test.yml` 仍只覆盖 Doris 开关，本地 `local` 启动不依赖这些 Profile。
 
 ### 4.2 各服务依赖与默认关闭项
 
@@ -303,9 +299,9 @@ lsof -nP -iTCP:8081-8089 -sTCP:LISTEN
 | `.run/8-data-service.run.xml` | data-service | 8089 |
 | `.run/9-gateway.run.xml` | gateway | 8081 |
 | `.run/ALL-services.run.xml` | 九服务 Compound | — |
-| `.run/.env.local.example` | 本机密钥模板（**无真实值**，可提交） | — |
-| `.run/.gitignore` | 本目录相对忽略规则 | — |
-| `.run/README.md` | 一次性配置说明 | — |
+| `.run/README.md` | Run Configuration 说明 | — |
+| `deploy/environments/.env.*.example` | local/dev 全量环境模板（可提交） | 见 [`deploy/environments/README.md`](../../deploy/environments/README.md) |
+| `deploy/environments/.env.active` | 符号链接 → `.env.local` 或 `.env.dev`（gitignore） | `./deploy/scripts/select-environment.sh` |
 
 文件名前缀 `1-` … `9-` 与第 5 节启动顺序一致，IDEA 按名称排序时即按推荐顺序显示。
 
@@ -321,142 +317,49 @@ lsof -nP -iTCP:8081-8089 -sTCP:LISTEN
 | `WORKING_DIRECTORY` | `$PROJECT_DIR$`（仓库根，不是模块目录） |
 | `SPRING_BOOT_MAIN_CLASS` | 与各服务 `Application.java` 的实际包名一致（已逐一比对源码路径） |
 | `module` | Maven artifactId（不是目录名） |
-| `NACOS_SERVER_ADDR` | `127.0.0.1:8848` |
-| `NACOS_DISCOVERY_ENABLED` | `true` |
+| 内联 `env` | 仅各服务 `SERVER_PORT`（local/dev 端口一致） |
+| EnvFile | `deploy/environments/.env.active`（由 `select-environment.sh` 指向 local 或 dev） |
 
 `Working Directory` 用仓库根而非 `$MODULE_WORKING_DIR$`：工程内所有相对路径（如 `deploy/compose/secrets/`）都以仓库根为基准。
 
-### 6.3 逐服务差异（仅列出与共同约定不同之处）
+Nacos / Kafka / MySQL / Profile / 本机目录 / 服务间 URL 等均在 `deploy/environments/.env.local` 或 `.env.dev` 中维护（模板见 `*.example`），**不要**再写进共享 `.run/*.run.xml`，否则无法一键切换环境。
 
-| 服务 | module | Active Profiles | 额外环境变量 |
-|---|---|---|---|
-| identity | `identity-service` | 无 | — |
-| platform-management | `platform-management-service` | `local` | `TASK_CONTROL_BASE_URL=http://127.0.0.1:8087`<br>`PLATFORM_MANIFEST_ROOT=$USER_HOME$/.data-platform/manifests`<br>`PLATFORM_MANIFEST_REGISTRATION_ENABLED=false`<br>`PLATFORM_POC_BOOTSTRAP_ENABLED=false` |
-| ingestion | `ingestion-service` | 无 | `KAFKA_BOOTSTRAP_SERVERS=127.0.0.1:19092` |
-| pipeline | `pipeline-service` | 无 | — |
-| scheduler | `scheduler-service` | 无 | — |
-| task-control | `task-control-service` | 无 | `KAFKA_BOOTSTRAP_SERVERS=127.0.0.1:19092`<br>`TASK_CONTROL_PIPELINE_BASE_URL=http://127.0.0.1:8085` |
-| worker-runtime | `worker-runtime-service` | `local` | `KAFKA_BOOTSTRAP_SERVERS=127.0.0.1:19092`<br>`WORKER_OUTPUT_ROOT=$USER_HOME$/.data-platform/worker-output`<br>`WORKER_RUNTIME_INGESTION_BASE_URL=http://127.0.0.1:8084`<br>`WORKER_RUNTIME_RUNNER_ENABLED=false`<br>`WORKER_RUNTIME_MOCK_EXECUTOR_ENABLED=false` |
-| data-service | `data-service` | `local` | `PLATFORM_MANAGEMENT_BASE_URL=http://127.0.0.1:8083`<br>`PLATFORM_DATA_SERVICE_LOCAL_FILE_ROOT=$USER_HOME$/.data-platform/data-service`<br>`PLATFORM_POC_BOOTSTRAP_ENABLED=false` |
-| gateway | `gateway-service` | 无 | `GATEWAY_IDENTITY_VERIFY_URL=http://127.0.0.1:8082/internal/auth/verify` |
+### 6.3 逐服务差异
 
-`Active Profiles` 只对 `platform-management`、`worker-runtime`、`data-service` 填 `local`，因为只有这三个服务存在 `application-local.yml`。其余六个服务没有 local Profile，填了也没有对应文件。
-
-> **注意**：`data-service` 的 module 是 `data-service`，**不是** `data-service-service`。这一点与其他八个的命名规律不同。
-
-### 6.4 密钥注入（决策 A）
-
-**`.run/*.run.xml` 中不包含任何密码或 Token。** 九个配置只写非敏感变量。
-
-以下七个变量必须在启动前由本机提供，否则对应服务因占位符无默认值而**启动失败**：
-
-| 变量 | 权威来源 | 影响服务 |
+| 服务 | module | 备注 |
 |---|---|---|
-| `PLATFORM_MANAGEMENT_DB_PASSWORD` | `deploy/compose/secrets/platform_management_db_password` | platform-management |
-| `INGESTION_DB_PASSWORD` | `deploy/compose/secrets/ingestion_db_password` | ingestion |
-| `PIPELINE_DB_PASSWORD` | `deploy/compose/secrets/pipeline_db_password` | pipeline（**变量名见下方警告**） |
-| `TASK_CONTROL_DB_PASSWORD` | `deploy/compose/secrets/task_control_db_password` | task-control |
-| `WORKER_RUNTIME_DB_PASSWORD` | `deploy/compose/secrets/worker_runtime_db_password` | worker-runtime |
-| `DATA_SERVICE_DB_PASSWORD` | `deploy/compose/secrets/data_service_db_password` | data-service |
-| `IDENTITY_GATEWAY_TOKEN` | `deploy/compose/secrets/identity_gateway_token` | gateway + identity（必须同值） |
+| identity | `identity-service` | — |
+| platform-management | `platform-management-service` | `SPRING_PROFILES_ACTIVE=local` 在 env 文件 |
+| ingestion | `ingestion-service` | — |
+| pipeline | `pipeline-service` | — |
+| scheduler | `scheduler-service` | — |
+| task-control | `task-control-service` | — |
+| worker-runtime | `worker-runtime-service` | `application-local.yml` |
+| data-service | `data-service` | module **不是** `data-service-service` |
+| gateway | `gateway-service` | — |
 
-**推荐方案：登录 shell 环境（无插件依赖）**
+### 6.4 环境与密钥
 
-> **Round 2 修正（重要）**：`pipeline` 的变量名不是 `PIPELINE_DB_PASSWORD`。`services/pipeline/src/main/resources/application.yml` 的 `spring.datasource` 块**只有 `url`、`username`、`hikari`，根本没有 `password` 键**，因此该服务实际使用 Spring Boot 的标准属性 `spring.datasource.password`，对应的环境变量是 **`SPRING_DATASOURCE_PASSWORD`**。`PIPELINE_DB_PASSWORD` 只出现在 `src/test/resources/application-test.yml`，仅对测试生效。
->
-> 已用 Spring `StandardEnvironment` 实测确认：
-> ```
-> env PIPELINE_DB_PASSWORD        -> spring.datasource.password = null
-> env SPRING_DATASOURCE_PASSWORD  -> spring.datasource.password = DUMMY
-> ```
-> Compose 之所以不需要这个变量，是因为它用 Docker secret 直接把 `spring.datasource.password` 以 configtree 形式挂载进容器，绕过了环境变量。**从 IDEA 启动 pipeline 时必须用 `SPRING_DATASOURCE_PASSWORD`。**
+**`.run/*.run.xml` 不含密码**；Nacos、Kafka、MySQL URL、Profile、本机目录、服务间地址与密钥均在 `deploy/environments/.env.local` 或 `.env.dev`（结构与注释见 `*.example`）。
 
-每位开发人员做一次，把变量从 `secrets/` 文件读入登录 shell：
+| 密钥变量 | 权威来源 |
+|---|---|
+| 六个 `*_DB_PASSWORD` 与 `PIPELINE_DB_PASSWORD` | `deploy/compose/secrets/*_db_password` |
+| `IDENTITY_GATEWAY_TOKEN` | `deploy/compose/secrets/identity_gateway_token` |
 
-```sh
-# 追加到 ~/.zshrc（或 ~/.bash_profile）
-DP_SECRETS="/Users/waynegao/Workspace/projects/learn/data-platform/deploy/compose/secrets"
-export PLATFORM_MANAGEMENT_DB_PASSWORD="$(cat "$DP_SECRETS/platform_management_db_password")"
-export INGESTION_DB_PASSWORD="$(cat "$DP_SECRETS/ingestion_db_password")"
-export SPRING_DATASOURCE_PASSWORD="$(cat "$DP_SECRETS/pipeline_db_password")"   # 仅 pipeline 用
-export TASK_CONTROL_DB_PASSWORD="$(cat "$DP_SECRETS/task_control_db_password")"
-export WORKER_RUNTIME_DB_PASSWORD="$(cat "$DP_SECRETS/worker_runtime_db_password")"
-export DATA_SERVICE_DB_PASSWORD="$(cat "$DP_SECRETS/data_service_db_password")"
-export IDENTITY_GATEWAY_TOKEN="$(cat "$DP_SECRETS/identity_gateway_token")"
+```bash
+cp deploy/environments/.env.local.example deploy/environments/.env.local
+# 填密钥后：
+./deploy/scripts/select-environment.sh local   # 或 dev
 ```
 
-> 全局导出 `SPRING_DATASOURCE_PASSWORD` 会影响**所有**服务（它们都会读到这个标准属性）。本工程其余五个服务在自己的 `application.yml` 中显式声明了 `spring.datasource.password: ${XXX_DB_PASSWORD}`，占位符优先级更高，因此不会被误覆盖；但若将来新增服务未显式声明，会静默继承这个值。更稳妥的做法是把该变量只放进 pipeline 的 Run Configuration（见 6.4.1）。
+需 **EnvFile** 插件；切换环境后重启已运行服务。勿在共享 `.run/*.run.xml` 写密钥。详见 [`deploy/environments/README.md`](../../deploy/environments/README.md)。
 
-然后**从终端启动 IDEA**（`/Applications/IntelliJ IDEA.app/Contents/MacOS/idea .`）使其继承环境；已运行的 IDEA 需重启。IDEA 会为 Run Configuration 继承登录 shell 的环境变量。
+### 6.5 本机目录与网络（在 env 文件中配置）
 
-`secrets/` 目录已被根 `.gitignore` 的 `deploy/compose/secrets/` 规则忽略，因此这些值不会进入版本库。
-
-**可选方案：EnvFile 插件**
-
-若偏好文件式管理，可自行安装第三方插件 *EnvFile*，在目标配置的 `EnvFile` 字段指向 `.run/.env.local`。模板为 `.run/.env.local.example`（已提交，无真实值）。
-
-- 该插件**不是本仓库的声明依赖**，仓库不引入、不要求安装。
-- `.run/.env.local` 已被 `.run/.gitignore` 忽略。
-- 未安装插件时配置仍可正常运行，只是需要走上面的 shell 方案。
-
-**不推荐：逐个配置手工填写**
-
-在 IDEA 的 `Environment variables` 中直接输入真实值。`.run/*.run.xml` 是共享文件，一旦填写就会进入版本库。若确有需要，请改用 `.run/local/`（已忽略）下的私有副本。
-
-### 6.4.1 pipeline 的密码变量（Round 2 补充）
-
-`.run/4-pipeline.run.xml` 只含非敏感变量，因此密码需另行注入。由于 pipeline 的主配置**没有** `spring.datasource.password` 键，唯一生效的方式是提供标准属性：
-
-| 方式 | 做法 | 影响范围 |
-|---|---|---|
-| A（推荐） | 在 `.run/4-pipeline.run.xml` 的 `envs` 中加 `<env name="SPRING_DATASOURCE_PASSWORD" value="..."/>` | 仅 pipeline，但值会进版本库 → **禁止** |
-| B（推荐） | 复制为私有配置放到 `.run/local/`（已忽略），在其中设置 `SPRING_DATASOURCE_PASSWORD` | 仅本机、仅 pipeline |
-| C | 登录 shell 导出 `SPRING_DATASOURCE_PASSWORD` | 全局；其余五服务因显式占位符优先级更高而不受影响 |
-
-无论哪种方式，都**不要**把值写进共享的 `.run/4-pipeline.run.xml`。
-
-### 6.5 三个本地输出目录（决策 B）
-
-**不修改任何服务的应用默认配置。** 默认值 `/var/lib/data-platform/...` 在 macOS 上不可写（`/var/lib` 属 `root:wheel`），因此由 Run Configuration 覆盖：
-
-| 服务 | 环境变量 | 值 | 绑定来源 |
-|---|---|---|---|
-| Worker Runtime | `WORKER_OUTPUT_ROOT` | `$USER_HOME$/.data-platform/worker-output` | `application.yml` 显式占位符 `${WORKER_OUTPUT_ROOT:/var/lib/...}` |
-| Data Service | `PLATFORM_DATA_SERVICE_LOCAL_FILE_ROOT` | `$USER_HOME$/.data-platform/data-service` | `application-local.yml` 中 `local-file-root` 是**字面量、无占位符**，靠 Spring relaxed binding 覆盖 |
-| Platform Management | `PLATFORM_MANIFEST_ROOT` | `$USER_HOME$/.data-platform/manifests` | `application.yml` 显式占位符 `${PLATFORM_MANIFEST_ROOT:/var/lib/...}` |
-
-> **`PLATFORM_DATA_SERVICE_LOCAL_FILE_ROOT` 的绑定关系已实测确认**，不是推测。`application-local.yml` 写的是 `local-file-root: /var/lib/data-platform/worker-output`（纯字面量），但 Spring 的 `SystemEnvironmentPropertySource` 会把 `PLATFORM_DATA_SERVICE_LOCAL_FILE_ROOT` 映射为 `platform.data-service.local-file-root` 并**优先于** YAML。已用 Spring 7.1.0 的 `StandardEnvironment` 做最小验证：
->
-> ```
-> resolve(platform.data-service.local-file-root) = /home/u/.data-platform/data-service
-> ```
-
-三个目录在服务启动时由 `Files.createDirectories` 自动创建，无需手工 `mkdir`。
-
-**三者是相互独立的目录**，语义不同：
-
-- Worker 往 `worker-output` 写输出与 Manifest；
-- Data Service 从 `data-service` 读物理输出（仅 `local` Profile 的 `LOCAL_FILE` reader）；
-- Platform Management 从 `manifests` 读 Manifest（仅在 `PLATFORM_MANIFEST_REGISTRATION_ENABLED=true` 时装配）。
-
-只有做真实端到端联调时，才需要把 Worker 输出目录与 Data Service 读取目录、PM 的 Manifest 根目录**指向同一位置**。本轮按决策保持三者独立，因此端到端联调前需临时统一（见 9.1）。
-
-### 6.6 网络地址（决策 C）
-
-宿主机启动时，两个默认指向 Docker 服务名的地址必须改为本机：
-
-| 变量 | 默认值（Docker 内） | Run Configuration 值 | 依据 |
-|---|---|---|---|
-| `GATEWAY_IDENTITY_VERIFY_URL` | `http://identity:8082/internal/auth/verify` | `http://127.0.0.1:8082/internal/auth/verify` | identity 端口 `8082`，路径取自 `CallerAuthentication.INTERNAL_VERIFY_PATH` |
-| `TASK_CONTROL_PIPELINE_BASE_URL` | `http://pipeline:8085` | `http://127.0.0.1:8085` | pipeline 端口 `8085` |
-
-另有三个服务间地址的默认值**已经是** `127.0.0.1`，无需覆盖，但仍显式写出以避免歧义：
-
-- `TASK_CONTROL_BASE_URL`（PM → Task Control）：`http://127.0.0.1:8087`
-- `PLATFORM_MANAGEMENT_BASE_URL`（DS → PM）：`http://127.0.0.1:8083`
-- `WORKER_RUNTIME_INGESTION_BASE_URL`（Worker → Ingestion）：`http://127.0.0.1:8084`
-
-`KAFKA_BOOTSTRAP_SERVERS` 必须是 `127.0.0.1:19092`（EXTERNAL listener），**不能用 `9092`**——那是容器内 listener。
+- **输出目录**：`WORKER_OUTPUT_ROOT`、`PLATFORM_MANIFEST_ROOT`、`PLATFORM_DATA_SERVICE_LOCAL_FILE_ROOT` 在 `.env.local.example` 中默认三分目录；端到端联调时可临时改为同一路径（见 9.1）。
+- **服务间 URL**：`GATEWAY_IDENTITY_VERIFY_URL`、`TASK_CONTROL_PIPELINE_BASE_URL` 等须在宿主机使用 `127.0.0.1`，已写入模板。
+- **Kafka**：local 必须为 `127.0.0.1:19092`（EXTERNAL listener），不是容器内 `9092`。
 
 ### 6.7 Doris（决策 D）
 
@@ -492,28 +395,13 @@ platform:
 - 基础设施（MySQL / Kafka / Nacos）**不在** Compound 内，必须先按第 3 节单独启动。
 - 若需要严格顺序，请按编号逐个启动，或使用外部编排。
 
-### 6.9 JDK 21 的注册（必要前置）
+### 6.9 JDK 21
 
-九个配置都写了 `ALTERNATIVE_JRE_PATH=21`。**本机 IDEA 当前只注册了 `17` 和 `temurin-25`，没有名为 `21` 的 SDK**，因此首次运行会报找不到 JDK。
+九个配置使用 `ALTERNATIVE_JRE_PATH=temurin-21`。若 IDEA 未注册该 SDK：`File → Project Structure → SDKs` 添加 Temurin 21，名称与配置一致。建议 Project SDK / Language level 与 `maven.compiler.release=21` 对齐。
 
-一次性处理：`File → Project Structure → SDKs → +  → Add JDK`，选择
+### 6.10 Git 与密钥
 
-```
-/Users/waynegao/.sdkman/candidates/java/21.0.13.1+2-tem
-```
-
-并把 SDK 名称设为 **`21`**（与配置中的值逐字一致）。之后建议同时把 `Project SDK` 从当前的 `temurin-25` 改为 `21`，使 IDE 与工程基线（`maven.compiler.release=21`）一致。
-
-### 6.10 落盘与 Git 影响
-
-`.run/` 未被根 `.gitignore` 忽略，因此共享配置会被 Git 跟踪。为避免把个人密钥带进版本库，已做两层防护：
-
-1. **根 `.gitignore`** 增加例外 `!.run/.env.local.example`，使模板可提交（否则会被既有的 `.env.*` 规则误伤）。
-2. **`.run/.gitignore`** 使用相对本目录的规则忽略：
-   - `.env.local`（个人密钥文件）
-   - `local/`（个人私有配置目录）
-
-已用 `git check-ignore` 逐项验证（结果见第 12 节）。
+`.run/*.run.xml` 纳入版本库，**不得**写入密钥。个人环境文件 `.env.local`、`.env.dev`、`.env.active` 由根 `.gitignore` 排除；模板 `deploy/environments/*.example` 可提交。
 
 ---
 
@@ -531,7 +419,8 @@ platform:
 | 8087 | task-control | 全接口 | `${SERVER_PORT:8087}` |
 | 8088 | worker-runtime | 全接口 | `${SERVER_PORT:8088}` |
 | 8089 | data-service | 全接口 | `${SERVER_PORT:8089}` |
-| 8848 | Nacos | `127.0.0.1` | `compose.yaml` |
+| 8848 | Nacos HTTP | `127.0.0.1` | `compose.yaml` |
+| 9848 / 9849 | Nacos gRPC（IDEA 注册必需） | `127.0.0.1` | `compose.yaml` |
 | 9030 | Doris FE（MySQL 协议） | `127.0.0.1`（本机 Compose）或 `192.168.0.198` | `compose.doris-poc.yaml` |
 | 19092 | Kafka EXTERNAL listener | `127.0.0.1` | `compose.infrastructure.yaml` |
 | 8030 / 8040 | Doris FE HTTP / BE | `127.0.0.1` | `compose.doris-poc.yaml` |
@@ -757,7 +646,8 @@ curl -s "http://127.0.0.1:8089/internal/datasets/dataset.poc.orders/resolved-rea
 | `RUNNER_TARGET_ATTEMPT_REQUIRES_TASK` | 只设了 `target-attempt-id` | 同时设 `target-task-id` |
 | Gateway 对所有 `/api/**` 返回 503 | `gateway.auth.gateway-token` 为空 → 不发起认证调用 | 设 `IDENTITY_GATEWAY_TOKEN`，并与 identity 同值 |
 | Gateway 返回 401 但 key 看起来正确 | identity 的 `api-keys` 为空，或哈希不匹配 | 按 `.env.example` 用 SHA-256 重新生成；确认 `enabled: true` 且未过期 |
-| Nacos 注册失败 / 启动卡住 | `NACOS_SERVER_ADDR` 不可达 | 确认 8848 可连；或 `NACOS_DISCOVERY_ENABLED=false` 离线启动 |
+| Nacos `Client not connected, STARTING` | HTTP 8848 通但 gRPC **9848** 未映射 | `compose.yaml` 发布 `127.0.0.1:9848-9849`；勿用 dev 的 `nacos/nacos` 连无鉴权本机 Nacos |
+| Nacos 注册失败 / 启动卡住 | `NACOS_SERVER_ADDR` 不可达 | 确认 8848/9848；或 `NACOS_DISCOVERY_ENABLED=false` 离线启动 |
 | `lb://` 路由打到容器而非本地进程 | Nacos 中同名服务同时存在容器实例与宿主实例 | 停容器，或使用独立 `NACOS_NAMESPACE` |
 | Kafka 消费不到消息 | 用了 `9092`（容器内 listener） | 宿主机必须用 `127.0.0.1:19092` |
 | Kafka `UNKNOWN_TOPIC_OR_PARTITION` | `KAFKA_AUTO_CREATE_TOPICS_ENABLE=false`，Topic 未建 | 启动 `kafka-topic-init` 一次性任务 |
@@ -768,326 +658,113 @@ curl -s "http://127.0.0.1:8089/internal/datasets/dataset.poc.orders/resolved-rea
 
 ---
 
-## 11. 未解决的环境依赖
+## 11. 已知限制
 
-以下事项**本轮无法解决**，需要决策或额外准备：
-
-1. **`/var/lib/data-platform/worker-output` 在 macOS 上不可写**。这是 Unix 目录权限，不是工程缺陷，但意味着 worker-runtime、data-service（local）、PM（manifest-registration）三个服务的默认路径**在本机全部不可用**，必须用环境变量覆盖。是否要把默认值改成 `${user.home}` 下路径，属于配置变更，需单独评审。
-2. **`deploy/compose/.env` 缺 `PIPELINE_DB_PASSWORD`**。Compose 全量启动当前直接失败。补齐前，`docs/development/business-extension-guide.md` §11.5 的“一键启动”命令不可用。
-3. **`pipeline` 的 `application.yml` 缺 `password` 默认值**，与其他五个服务的写法不一致（其他五个都是 `${XXX_DB_PASSWORD}` 无默认值，但 pipeline 连 `username` 有默认而 `password` 没有，且测试配置 `application-test.yml` 里用的变量名是 `PIPELINE_DB_PASSWORD`）。是否统一，需评审。
-4. **Doris 不可达**：`192.168.0.198:9030` 与 `127.0.0.1:9030` 均未监听。所有 Doris 相关 Reader/Writer/IT 无法本地验证。
-5. **IDEA Project SDK 为 25，与基线 21 不一致**。影响本地运行与 CI 的一致性。
-6. **`identity.api-keys` 无可用明文**。`secrets/identity_api_keys.yaml` 只存哈希，无法反推 secret，因此 `/api/**` 全链路在本地需要重新生成一组凭证。
-7. **`IDENTITY_GATEWAY_TOKEN` 的注入方式未定**：写进 `.run.xml` 会提交明文，不写则需 IDE 插件或登录 shell 环境。需要你选择。
+- **Doris**：本机未起 Doris 时，保持 `.env.local` 中 `DORIS_ENABLED=false`；`data-service` 的 `local` profile 勿与 Doris 混开。
+- **API Key**：`identity_api_keys.yaml` 仅存哈希；Gateway `/api/**` 联调需按 `deploy/compose/.env.example` 生成 `local-dev-key` 凭证。
+- **Compose 与 IDEA 分工**：IDEA 跑九服务时勿让应用容器占用 `8081–8089`；基础设施容器可保留。
 
 ---
 
-## 12. 本轮实际检查的文件
+## 12. 历史核查记录
 
-### 构建与工程
-- `pom.xml`、`services/*/pom.xml`（九个）、`platform-observability-starter/pom.xml`
-- `.mvn/wrapper/maven-wrapper.properties`、`mvnw`（执行 `-v`）
-- `.idea/misc.xml`、`.idea/compiler.xml`、`.idea/workspace.xml`（只读 RunManager 段）
-- `.gitignore`
-
-### 各服务配置与启动类
-- `services/{gateway,identity,scheduler}/src/main/resources/application.yml`
-- `services/{platform-management,worker-runtime}/src/main/resources/application{,-dev,-local,-prod,-test}.yml`
-- `services/{ingestion,pipeline,task-control}/src/main/resources/application.yml`
-- `services/data-service/src/main/resources/application{,-local}.yml`
-- `services/*/src/test/resources/application-test.yml`（六个）
-- `services/*/src/main/java/com/mtx/dataplatform/*/Application.java`（九个）
-- 关键条件装配类：`WorkerExecutionPollingLoop`、`LocalWorkerOutputWriter`、`LocalFilePhysicalReader`、`LocalFileOutputManifestStore`、`LocalFilePhysicalOutputVerifier`、`PhysicalReaderRegistry`、`DorisDataSourceConfiguration`（DS/PM/Worker 各一）、`DorisProperties`、`ApiKeyCredentialRepository(Initializer)`、`CallerAuthenticationClient`、`CallerAuthenticationFilter`、`IngestionSourceRouteValidator`、`QueryDefinitionBootstrapConfiguration`、`DatasetReadContractBootstrapConfiguration`
-- 全部 Controller 的 `@RequestMapping` / `@(Get|Post|Put)Mapping`
-
-### 部署与文档
-- `deploy/compose/compose.yaml`、`compose.infrastructure.yaml`、`compose.doris-poc.yaml`、`compose.doris-poc.override.yaml`、`compose.local.override.yaml`、`compose.worker-target.override.yaml`
-- `deploy/compose/.env`、`.env.example`、`deploy/environments/.env.local(.example)`
-- `deploy/compose/mysql/init/01-create-databases.sh`、`deploy/compose/mysql/upgrade/*.sh`（四个）
-- `deploy/compose/secrets/*`（只检查文件存在性与字节数，`identity_api_keys.yaml` 的 `secret-hash` 已脱敏）
-- `deploy/poc/README.md`
-- `README.md`、`AGENTS.md`、`docs/README.md`、`docs/development/02-engineering-skeleton.md`、`docs/development/business-extension-guide.md`（§11）、`docs/investigation/round-01/U03-platform-management-mysql-local-verification.md`
-- `.github/workflows/ci.yml`（只 grep 环境变量用法）
-- `platform-contracts` 中 `PocReadModel` / `OdsOrderPocReadModel` / `OdsOrderV2PocReadModel` / `OdsPaymentPocReadModel` / `OdsOrderPocRow` / `OdsPaymentPocRow` / `CallerAuthentication`
-
-### 只读运行态探测（未启动/停止任何服务）
-- `lsof -nP -iTCP -sTCP:LISTEN`（确认 8081–8089 被 Docker 占用）
-- `nc -z` 探测 3306 / 19092 / 8848 / 9030 / `192.168.0.198:9030`
-- `curl` Nacos readiness 与 service list；`curl` 8081/8089 `/actuator/health`（均 200）
-- `mysql` 只读查询：`information_schema` 库表计数、`query_definition_version`、`dataset_published_pointer`；六个应用账号 `SELECT 1` 连通性
-- `git rev-parse` / `git status --porcelain -uall`（干净）/ `git check-ignore`
+Round 1/2 的逐文件验收表、端口占用快照、`SPRING_DATASOURCE_PASSWORD` 与 `.run/.env.local` 说明**已过时**，不再维护。当前请以本文 §0、§3、§6、[deploy/environments/README.md](../../deploy/environments/README.md) 与 [.run/README.md](../../.run/README.md) 为准。
 
 ---
 
-## 13. Round 1 落地记录与验收
+## 15. dev 环境运行（IDEA 连共享 dev 基础设施）
 
-### 13.1 本轮新增与修改的文件
+> **状态**：已落地并实测。九服务在 dev 基础设施上全部启动成功，全链路冒烟通过。
+> **适用**：希望九个服务仍在本机 IDEA 运行，但 MySQL / Nacos / Kafka / Doris 使用共享 dev 集群，而不是本机 Docker。
 
-| 文件 | 类型 | 说明 |
+### 15.1 dev 端点
+
+| 组件 | 地址 | 认证 |
 |---|---|---|
-| `.run/1-identity.run.xml` … `.run/9-gateway.run.xml` | 新增（9） | 九个单服务 Spring Boot 配置 |
-| `.run/ALL-services.run.xml` | 新增 | 九服务 Compound 配置 |
-| `.run/.gitignore` | 新增 | 本目录相对忽略规则 |
-| `.run/.env.local.example` | 新增 | 本机密钥模板，无真实值 |
-| `.run/README.md` | 新增 | 一次性配置说明 |
-| `.gitignore` | 修改 | 新增 `!.run/.env.local.example` 例外（+2 行） |
-| `docs/development/idea-local-startup-guide.md` | 修改 | 第 0、6、9.1、13 节改为落地后的实际内容 |
-| `docs/README.md` | 修改 | 上一轮已登记本文档索引（本轮未再改） |
+| MySQL | `192.168.1.50:3306` | 各服务独立账号，密码来自 `deploy/compose/secrets/*_db_password` |
+| Nacos | `192.168.1.50:8848`（gRPC `9848/9849`） | `nacos` / `nacos`，鉴权已开启 |
+| Kafka | `192.168.1.51:9092`（PLAINTEXT） | 无认证 |
+| Doris FE | `192.168.1.50:9030` | `root` / **空密码** |
 
-**未改动**：任何 `services/**` 源码与 `application*.yml`、`deploy/**`（Compose、secrets、脚本）、数据库。
+> **Doris 密码必须留空**。dev Doris 未开启密码校验，但只接受空密码：`-p1111`、任意字符串都会返回 `ERROR 1045`。填了非空值会让三个服务连 Doris 失败。
 
-### 13.2 验收结果
+### 15.2 一次性初始化
 
-| 验收项 | 方法 | 结果 |
-|---|---|---|
-| XML 格式 | 逐个 `xml.etree.ElementTree.parse` 十个 `.run.xml` | **PASS**，10/10 解析成功 |
-| 模块名 | 比对 `configuration/module/@name` 与 `pom.xml` artifactId | **PASS**，9/9 一致 |
-| 启动类 | 比对 `SPRING_BOOT_MAIN_CLASS` 与源码文件路径 | **PASS**，9/9 文件存在且包名一致 |
-| 端口 | 比对 `SERVER_PORT` 与 `application.yml` 默认值 | **PASS**，9/9 一致（8081–8089） |
-| Profile | 比对 `ACTIVE_PROFILES` 与该服务是否存在 `application-local.yml` | **PASS**，仅 PM/Worker/DS 为 `local` |
-| JDK | 检查 `ALTERNATIVE_JRE_PATH=21` 且 `ENABLED=true` | **PASS**，9/9 |
-| Working Directory | 检查 `WORKING_DIRECTORY=$PROJECT_DIR$` | **PASS**，9/9 |
-| 敏感值扫描 | 用 16 个真实密钥值（6 个 DB 密码 + `.env` 6 项 + gateway token + 2 个 API Key 哈希）逐字扫描 `.run/` 与本文档 | **PASS**，0 命中 |
-| 敏感变量赋字面值 | 正则扫描 `name="*(PASSWORD\|TOKEN\|SECRET\|API_KEY)*"` 且值非空 | **PASS**，`.run/` 中不存在此类变量 |
-| `.gitignore` 规则 | 对 14 条路径逐个 `git check-ignore` | **PASS**，见 13.3 |
+```bash
+# 1) dev MySQL：建 6 个业务库 + 6 个 test 库 + 9 个独立账号（幂等，只增不删）
+MYSQL_ROOT_PASSWORD=1111 ./deploy/dev/provision-mysql.sh
 
-### 13.3 `.gitignore` 验证矩阵
+# 2) dev Doris：建 data_platform_poc 与三张 POC 表（幂等）
+./deploy/dev/provision-doris.sh
 
-| 路径 | 期望 | 实测 |
-|---|---|---|
-| `.run/1-identity.run.xml` … `.run/9-gateway.run.xml` | 可跟踪 | TRACKABLE |
-| `.run/ALL-services.run.xml` | 可跟踪 | TRACKABLE |
-| `.run/.gitignore` | 可跟踪 | TRACKABLE |
-| `.run/README.md` | 可跟踪 | TRACKABLE |
-| `.run/.env.local.example` | 可跟踪 | TRACKABLE（靠根 `.gitignore` 的 `!` 例外） |
-| `.run/.env.local` | 忽略 | IGNORED |
-| `.run/local/**` | 忽略 | IGNORED |
-
-> 注意：根 `.gitignore` 的 `.env.*` 规则会连带忽略 `.run/.env.local.example`，必须靠新增的 `!.run/.env.local.example` 例外才能提交。该例外已验证生效。
-
-### 13.4 尚未验证的事项
-
-以下均为**未执行**，不得视为通过：
-
-1. **九服务未实际启动**。本轮不启动服务，因此“配置可启动”只是静态推断，不是运行结果。
-2. **IDEA 未加载过这些配置**。XML 结构按 IDEA 的 `ProjectRunConfigurationManager` 格式编写并通过 XML 校验，但未在 IDEA 中实际导入运行。
-3. **`ALTERNATIVE_JRE_PATH=21` 尚未可用**。本机 IDEA 只注册了 `17` 与 `temurin-25`，需先按 6.9 注册名为 `21` 的 SDK，否则首次运行报找不到 JDK。
-4. **`$USER_HOME$` 宏未被 IDEA 解析验证**。该宏是 IDEA 支持的路径变量，但本轮未在运行期确认其展开结果。
-5. **环境变量注入链路未端到端验证**。登录 shell → IDEA 继承 → 子进程可见，这条链路未实测。
-6. **`.run/.env.local.example` 未被 Git 实际暂存**。仅用 `git check-ignore` 与 `git add -n` 验证了可跟踪性，未执行 `git add`。
-7. **端到端业务链路未验证**（依赖服务启动，本轮不做）。
-8. **Doris 相关能力未验证**（本轮按决策 D 不启用）。
-
----
-
-## 14. Round 2 环境预检结果
-
-> 本轮只做环境检查、目录准备与文档同步。**未启动任何应用服务，未停止/重启/删除任何容器，未连接或修改数据库，未提交。**
-> 基线：`feature/data-service-doris-reader` @ `2aa516ec0e8f06a0f0f938838d53dcce16b48ce2`。
-
-### 14.1 R2-01 JDK 21：安装 PASS，IDEA 注册 **FAIL**
-
-| 检查项 | 预期 | 实测 | 结论 |
-|---|---|---|---|
-| JDK 安装路径 | `~/.sdkman/candidates/java/21.0.13.1+2-tem` | 存在 | **PASS** |
-| Java 版本 | `21.0.13.1` | `openjdk 21.0.13.1` / `Temurin-21.0.13.1+2` | **PASS** |
-| Shell 实际使用 | 21 | `java -version` = 21.0.13.1（SDKMAN `current` 指向 21） | **PASS** |
-| IDEA 注册名为 `21` 的 SDK | 存在 | **不存在** | **FAIL** |
-| IDEA 已注册的 SDK | — | `17`、`temurin-25`、`temurin-25 (2)` | — |
-| Project SDK | `21` | `temurin-25`（`languageLevel=JDK_25`） | **不符** |
-| Run Configuration JDK 引用 | `21` | 九个配置均为 `ALTERNATIVE_JRE_PATH=21` | 配置正确，但**目标 SDK 缺失** |
-
-**结论**：JDK 21 已安装且 shell 默认使用，但 IDEA **没有注册名为 `21` 的 SDK**。九配置引用 `21` 会解析失败。
-
-**需用户在 IDEA 界面执行（本轮未擅自修改 IDE 全局配置）**：
-
-1. `File → Project Structure → SDKs → +  → Add JDK…`
-2. 选择 `/Users/waynegao/.sdkman/candidates/java/21.0.13.1+2-tem`
-3. 把 SDK 名称改为 **`21`**（必须逐字一致，配置用的是这个名字）
-4. 建议同时把 `Project` 页的 `SDK` 从 `temurin-25` 改为 `21`，`Language level` 改为 `21`
-
-### 14.2 R2-02 Run Configuration 导入：XML 层 PASS，**IDEA 导入待用户确认**
-
-| 检查项 | 结果 |
-|---|---|
-| `.run/` 文件数量 | 9 个 SpringBoot + 1 个 Compound + `.gitignore` + `.env.local.example` + `README.md` |
-| XML 可解析 | **PASS**，10/10 |
-| `type` 正确 | **PASS**（9 个 `SpringBootApplicationConfigurationType`，1 个 `CompoundRunConfigurationType`） |
-| module 与 `pom.xml` artifactId 一致 | **PASS**，9/9（含 `data-service` 未被误写为 `data-service-service`） |
-| 启动类与源码一致 | **PASS**，9/9 |
-| Working Directory | **PASS**，9/9 = `$PROJECT_DIR$` |
-| JDK 引用 | 9/9 = `21`（但 SDK 未注册，见 14.1） |
-| Profile | **PASS**：仅 PM / Worker / DS 为 `local`，其余留空 |
-| 端口 | **PASS**：8081–8089 与各 `application.yml` 默认值一致 |
-| Compound 成员数 | **PASS**，9 个，名称与九个单服务配置逐一对应 |
-
-**IDEA 是否已实际加载：待用户在 IDEA 界面确认。** 证据如下，均为间接证据，不能等同于导入验证：
-
-- IDEA 进程在运行（PID 19922，启动于 8:28 AM）。
-- `.idea/workspace.xml` 的 `RunManager` 段仍只有旧的 9 条 `Application` / `Application (1..8)` 自动生成配置，**没有** `1-identity` … `9-gateway` 或 `ALL-services`。
-- `workspace.xml` mtime 为 `10:42`，早于 `.run/` 文件的 `10:46`。
-- IDEA 日志目录中搜索不到这些配置名。
-
-推断：IDEA 是在 `.run/` 生成**之前**启动的，尚未扫描到新配置。需要 `File → Reload All from Disk` 或重启 IDEA，之后确认配置下拉框出现这 10 项。
-
-> **明确标记**：XML 格式检查 ≠ IDEA 导入验证。本项状态为 **待用户在 IDEA 界面确认**。
-
-### 14.3 R2-03 IDEA 宏展开：静态推断 PASS，**运行时展开待验证**
-
-| 宏 | 静态解析值 | 依据 |
-|---|---|---|
-| `$PROJECT_DIR$` | `/Users/waynegao/Workspace/projects/learn/data-platform` | 仓库根（含根 `pom.xml`） |
-| `$USER_HOME$` | `/Users/waynegao` | `$HOME` |
-
-三个输出目录的静态展开结果：
-
-```
-$USER_HOME$/.data-platform/worker-output  ->  /Users/waynegao/.data-platform/worker-output
-$USER_HOME$/.data-platform/data-service   ->  /Users/waynegao/.data-platform/data-service
-$USER_HOME$/.data-platform/manifests      ->  /Users/waynegao/.data-platform/manifests
+# 3) 生成个人 dev 环境文件（已被 .gitignore 排除）
+cp deploy/environments/.env.dev.example deploy/environments/.env.dev
+chmod 600 deploy/environments/.env.dev
+# 然后填入：NACOS_PASSWORD、6 个 *_DB_PASSWORD、IDENTITY_GATEWAY_TOKEN
+# 值分别来自 deploy/compose/secrets/ 下的同名文件
 ```
 
-两个宏都是 IDEA 内置的路径变量，静态解析结果如上。但**宏在运行期的实际展开未验证**（需启动服务或查看运行日志）。
+两个脚本都只执行 `CREATE ... IF NOT EXISTS`，不 DROP 任何库、表、账号或数据。表结构由各服务启动时的 Flyway 创建，不在脚本里。
 
-**用户手动验证步骤**（不启动服务）：
+### 15.3 关键配置项（容易踩的四个）
 
-1. IDEA 中打开 `Run → Edit Configurations…`，选中 `7-worker-runtime`。
-2. 展开 `Environment variables`，观察 `WORKER_OUTPUT_ROOT` 是否显示为展开后的绝对路径；或在 `Working directory` 字段右侧确认显示的是仓库根绝对路径。
-3. 或启动任一配置后，在运行窗口首行查看 IDEA 打印的 `Working directory` 与命令行。
+`deploy/environments/.env.dev` 里有四项**必须显式设置**，它们的默认值在宿主机上不可用：
 
-**明确标记**：宏运行时展开 **待验证**，未修改任何共享配置。
-
-### 14.4 R2-04 环境变量与密钥注入：Shell 层 **全部未设置**
-
-**七个必填变量在变量名、绑定位置、文件存在性上的核实结果**（不显示任何值）：
-
-| 变量 | 绑定位置（源码核实） | Shell 是否设置 | `secrets/` 文件 |
-|---|---|---|---|
-| `PLATFORM_MANAGEMENT_DB_PASSWORD` | `platform-management/application.yml:5` | **UNSET** | 存在，非空（27 B） |
-| `INGESTION_DB_PASSWORD` | `ingestion/application.yml:5` | **UNSET** | 存在，非空（64 B） |
-| `SPRING_DATASOURCE_PASSWORD` | pipeline **主配置无 password 键**，用标准属性 | **UNSET** | `pipeline_db_password` 存在，非空（23 B） |
-| `TASK_CONTROL_DB_PASSWORD` | `task-control/application.yml:5` | **UNSET** | 存在，非空（64 B） |
-| `WORKER_RUNTIME_DB_PASSWORD` | `worker-runtime/application.yml:5` | **UNSET** | 存在，非空（64 B） |
-| `DATA_SERVICE_DB_PASSWORD` | `data-service/application.yml:5` | **UNSET** | 存在，非空（64 B） |
-| `IDENTITY_GATEWAY_TOKEN` | `gateway/application.yml:99` **和** `identity/application.yml:19`（必须同值） | **UNSET** | 存在，非空（48 B） |
-
-补充检查：
-
-- `~/.zshrc`、`~/.zprofile`、`~/.bash_profile` 中**均没有**这七个变量的 `export`。
-- `~/.zshenv`、`~/.profile` 不存在。
-- 七个 `secrets/` 源文件全部存在且非空，因此值本身可用，只是**尚未导出到环境**。
-
-**Shell 检查 vs IDEA 子进程实测的区分**：
-
-- 已确认的是 **Shell 层**：当前登录 shell 中七个变量全部 UNSET，且 rc 文件未配置。
-- **未确认**的是 **IDEA 子进程继承**：IDEA 于 8:28 启动，早于任何配置改动，其进程环境未知。本轮不启动服务，无法观测 Java 子进程的实际环境。
-
-**明确标记**：IDEA 子进程继承 **待验证**。
-
-**后续手动验证方案**（不启动服务）：
-
-1. 在 `~/.zshrc` 中按 6.4 导出七个变量（注意 pipeline 用 `SPRING_DATASOURCE_PASSWORD`）。
-2. **完全退出 IDEA**，从终端执行 `/Applications/IntelliJ IDEA.app/Contents/MacOS/idea .` 重新启动。
-3. 在 IDEA 内置 Terminal 执行 `env | grep -E 'DB_PASSWORD|GATEWAY_TOKEN' | cut -d= -f1`，应列出七个变量名（`cut` 保证不打印值）。
-4. 若要确认 Java 子进程，可启动任意一个服务后在运行窗口检查，或用 `ps eww -p <pid>` 查看进程环境（**本轮不执行**）。
-
-### 14.5 R2-05 本地目录：已创建，可写
-
-| 目录 | 检查前 | 当前 | 属主 | 权限 | 可写 |
-|---|---|---|---|---|---|
-| `~/.data-platform` | 不存在 | 已创建 | `waynegao:staff` | `drwxr-xr-x` | 是 |
-| `~/.data-platform/worker-output` | 不存在 | 已创建 | `waynegao:staff` | `drwxr-xr-x` | **是** |
-| `~/.data-platform/data-service` | 不存在 | 已创建 | `waynegao:staff` | `drwxr-xr-x` | **是** |
-| `~/.data-platform/manifests` | 不存在 | 已创建 | `waynegao:staff` | `drwxr-xr-x` | **是** |
-
-- 当前用户：`waynegao`。
-- 父目录 `~` 可写，因此 `~/.data-platform` 创建成功。
-- 三个目录创建后均为空，**未清理、未覆盖、未删除任何已有数据**（创建前均不存在）。
-- 未在沙箱内创建（沙箱禁止写 `$HOME`），已在授权下于沙箱外执行 `mkdir -p`。
-
-> 注：`/var/lib/data-platform/...`（应用默认值）在 macOS 上仍不可写，这是设计上要覆盖的原因，本轮未改动应用默认配置。
-
-### 14.6 R2-06 端口与 Docker 占用：**全部被本项目容器占用**
-
-| 端口 | 占用进程 | PID | 归属 | 容器 | 状态 |
-|---|---|---|---|---|---|
-| 8081 | `com.docker.backend` | 1803 | Docker | `data-platform-gateway-1` | Up 3 hours |
-| 8082 | `com.docker.backend` | 1803 | Docker | `data-platform-identity-1` | Up 3 hours |
-| 8083 | `com.docker.backend` | 1803 | Docker | `data-platform-platform-management-1` | Up 3 hours |
-| 8084 | `com.docker.backend` | 1803 | Docker | `data-platform-ingestion-1` | Up 3 hours |
-| 8085 | `com.docker.backend` | 1803 | Docker | `data-platform-pipeline-1` | Up 3 hours |
-| 8086 | `com.docker.backend` | 1803 | Docker | `data-platform-scheduler-1` | Up 3 hours |
-| 8087 | `com.docker.backend` | 1803 | Docker | `data-platform-task-control-1` | Up 3 hours |
-| 8088 | `com.docker.backend` | 1803 | Docker | `data-platform-worker-runtime-1` | Up 3 hours |
-| 8089 | `com.docker.backend` | 1803 | Docker | `data-platform-data-service-1` | Up 3 hours |
-| 19092 | `com.docker.backend` | 1803 | Docker | `data-platform-kafka-1` | Up 3 hours (healthy) |
-| 8848 | `com.docker.backend` | 1803 | Docker | `data-platform-nacos-1` | Up 3 hours (healthy) |
-
-端口映射全部为 `127.0.0.1:<port>-><port>/tcp`（仅回环）。另有 `3306`（MySQL，healthy）未在本次检查范围但同样被占用。
-
-**Compose project 识别**：
-
-- project 名：`data-platform`（全部 12 个容器同一 project）。
-- `com.docker.compose.project.working_dir` = `<repo>/deploy/compose`。
-- config files（gateway / nacos 一致）：
-  ```
-  compose.infrastructure.yaml
-  compose.yaml
-  compose.doris-poc.override.yaml
-  compose.local.override.yaml
-  compose.worker-target.override.yaml
-  ```
-
-**判断**：
-
-1. **全部属于当前 `data-platform` 项目**，不是其他项目。
-2. 启动参数包含 `compose.worker-target.override.yaml`——该文件头标注 `Do not commit`，并钉住了具体的 Task/Attempt（`1e15f9e8…` / `dd09a536…`），且 `WORKER_RUNTIME_RUNNER_ENABLED=false`。这是**之前某次 POC 联调留下的会话**，Runner 已关闭、不会自动领取任务，但容器仍在运行。
-3. 因此这九个容器**可能仍被上次 POC 任务或后续验证复用**，不宜视为可随意停止的残留。
-
-**建议（等待明确授权后才可执行，本轮未执行任何停止操作）**：
-
-- 若 Round 3 要在 IDEA 中启动九服务，必须先释放 8081–8089，否则必然 `Port already in use`。
-- 最小影响方案：只停九个**应用**容器，保留 `mysql` / `kafka` / `nacos` 继续为 IDEA 提供服务：
-  ```sh
-  docker compose \
-    -f deploy/compose/compose.infrastructure.yaml \
-    -f deploy/compose/compose.yaml \
-    -f deploy/compose/compose.doris-poc.override.yaml \
-    -f deploy/compose/compose.local.override.yaml \
-    -f deploy/compose/compose.worker-target.override.yaml \
-    stop gateway identity platform-management ingestion pipeline scheduler task-control worker-runtime data-service
-  ```
-  （`stop` 而非 `down`，保留容器与卷，可随时 `start` 恢复。）
-- 停之前建议先确认没有正在进行的 POC 任务：`docker logs --tail 50 data-platform-worker-runtime-1`。
-- **需要你明确授权**后才能执行。
-
-### 14.7 本轮文档变更
-
-| 文件 | 变更 |
+| 变量 | 为什么必须设 |
 |---|---|
-| `docs/development/idea-local-startup-guide.md` | 6.4 节修正 `PIPELINE_DB_PASSWORD` → `SPRING_DATASOURCE_PASSWORD` 并加实测证据；新增 6.4.1 节（pipeline 密码注入三种方式）；新增第 14 节（本节，Round 2 全部结果） |
+| `GATEWAY_IDENTITY_VERIFY_URL=http://127.0.0.1:8082/internal/auth/verify` | 默认是 `http://identity:8082/...`（Docker 服务名），本机不可解析。不设则 Gateway 对所有 `/api/**` 返回 `503 AUTHENTICATION_UNAVAILABLE` |
+| `SPRING_CONFIG_ADDITIONAL_LOCATION=optional:file:./deploy/compose/secrets/identity_api_keys.yaml` | Compose 用 configtree 挂载 API Key 表，IDEA 启动没有这项。不设则 `identity.api-keys` 为空，任何 `X-Api-Key` 都返回 `401` |
+| `TASK_CONTROL_PIPELINE_BASE_URL=http://127.0.0.1:8085` | 默认 `http://pipeline:8085` 不可解析 |
+| `WORKER_RUNTIME_INGESTION_BASE_URL=http://127.0.0.1:8084` | 与上同理 |
 
-未改动：`.run/**`、`services/**`、`deploy/**`、数据库、`.gitignore`。
+另外 `SPRING_PROFILES_ACTIVE=dev` 对三个服务生效（`platform-management`、`worker-runtime`、`data-service` 有 `application-dev.yml`），其余六个没有该文件，行为不变。
 
-### 14.8 Round 2 未解决问题
+### 15.4 data-service 的 storage-profiles（dev 专属）
 
-1. **IDEA 未注册名为 `21` 的 SDK**（阻塞 Round 3）。需用户按 14.1 操作。
-2. **IDEA 未加载 `.run/` 配置**（阻塞 Round 3）。需 `Reload All from Disk` 或重启 IDEA。
-3. **七个密钥变量未导出到 shell**（阻塞六个 DB 服务 + gateway 鉴权）。需按 6.4 配置。
-4. **pipeline 密码变量名与 Round 1 文档不一致**，已在本轮修正；`.run/4-pipeline.run.xml` 本身无需改动（它不含密码）。
-5. **8081–8089 被本项目九个容器占用**（阻塞 Round 3）。需授权后停止应用容器。
-6. **IDEA 宏运行时展开、IDEA 子进程环境继承均未实测**。
+`PhysicalReaderRegistry` 做**双向强校验**：声明的 Profile 没有对应 Reader Bean 会启动失败，Reader 存在但未声明也会启动失败。因此 `application-dev.yml` 必须显式声明全部四条：
 
-### 14.9 进入 Round 3 的前置条件
+```
+LOCAL_FILE / local-worker-output-v1
+DORIS      / doris-poc-events-v1
+DORIS      / doris-ods-order-poc-v1
+DORIS      / doris-ods-payment-poc-v1
+```
 
-逐服务启动前，以下五项必须全部满足：
+`local` profile 只声明 `LOCAL_FILE`，不能直接复用；这也是 dev 单独建 profile 文件的原因。
 
-| # | 前置条件 | 当前状态 |
-|---|---|---|
-| 1 | IDEA 注册名为 `21` 的 SDK，且 Project SDK 为 21 | ❌ 待用户操作 |
-| 2 | IDEA 已加载 `.run/` 十个配置 | ❌ 待用户操作 |
-| 3 | 七个密钥变量已导出，且 IDEA 从终端重启继承 | ❌ 待用户操作 |
-| 4 | 8081–8089 已释放（停九个应用容器，保留基础设施） | ❌ 待用户授权 |
-| 5 | `~/.data-platform/{worker-output,data-service,manifests}` 存在且可写 | ✅ 已完成 |
+### 15.5 在 IDEA 中启动
 
-基础设施（MySQL 3306、Kafka 19092、Nacos 8848）当前 healthy，Round 3 可直接复用，无需重启。
+```bash
+./deploy/scripts/select-environment.sh dev   # 或 local（本机 Docker）
+./deploy/scripts/select-environment.sh status
+```
+
+九个 Run Configuration 固定加载 `deploy/environments/.env.active`；dev 与 local 的差异只在 `.env.dev` / `.env.local` 内容中。按 `1-identity` … `9-gateway` 启动，或运行 `ALL-services`。
+
+dev 下三个输出目录通常在 `.env.dev` 中指向 `~/.data-platform/dev` 以便端到端联调；local 默认见 `.env.local.example`。
+
+### 15.6 实测结果（2026-12-21）
+
+用 `deploy/dev/verify-nine-services.sh` 完整跑一遍：
+
+| 验证项 | 结果 |
+|---|---|
+| 九服务 `/actuator/health` | **9/9 UP**（`{"status":"UP"}` http=200），启动到全绿约 16 秒 |
+| dev Nacos 注册 | `{"count":9}`，九个服务名齐全 |
+| Flyway 在 dev 库建表 | `platform_management_db` 14、`task_control_db` 11、`worker_runtime_db` 8、其余各 3 |
+| Doris 连接池 | PM / Worker / Data Service 三个独立池均创建成功（`数据库=data_platform_poc`） |
+| Gateway 无 API Key | `401` |
+| Gateway 带 API Key 投递订单事件 | **`202 Accepted`**，返回真实 `ingestionId` / `eventId` |
+| Kafka Topic | 服务自动创建 5 个（`dp.ingestion.record-accepted.v1`、`dp.task.execution-{requested,succeeded,failed}.v1`），均 3 分区 rf=1 |
+| Outbox 投递 | `dp.ingestion.record-accepted.v1` 状态 `PUBLISHED`，已落到 partition 1 offset 0 |
+| dev MySQL 落库 | `ingestion_db.ingestion_record` 1 行 |
+| dev Doris 表 | `poc_events`、`ods_order_poc`、`ods_payment_poc` 三张齐全 |
+
+**未验证**：Worker Runner 真实领取任务（`WORKER_RUNTIME_RUNNER_ENABLED` 默认 false）、Doris 物理写入与回读、发布链路。这些需要显式打开开关并配合 Mock Executor。
+
+### 15.7 已知风险（dev 侧，未在本轮加固）
+
+1. **Doris `root` / `admin` 空密码即可登录**，任何能访问 `9030` 的机器都有管理员权限。
+2. **Kafka 完全开放**，无 SASL / ACL。
+3. **Nacos 控制台为默认口令 `nacos`/`nacos`**，`server.identity.key` 仍是默认占位串。
+4. **MySQL `max_connections=151`**：九服务共 6 个 Hikari 池（默认上限 10/池）+ Nacos 自身连接池，当前余量充足，但并发压测前需评估。

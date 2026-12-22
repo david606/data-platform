@@ -449,7 +449,7 @@ public record ApiError(String code, String message, String correlationId) {
 | data-service | ✅ | ✅ | ❌ | ✅(test) | ❌ |
 | gateway / identity / ingestion / pipeline / scheduler / task-control | ✅ | ❌ | ❌ | ❌ | ❌ |
 
-`deploy/environments/.env.{dev,test,prod}.example` 全部只含 `DORIS_*` 变量，暗示「环境差异只有 Doris」，与实际不符（其他服务也有 DB/Kafka 差异）。
+`deploy/environments/.env.{local,dev}.example` 已统一全量章节；test/prod 模板仍可能只有 Doris，与运行态不完全一致时需单独核对。
 
 ### 5.4 测试可运行性：新人第一道墙
 
