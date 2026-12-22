@@ -26,7 +26,8 @@ services:
     healthcheck:
       test:
         - CMD-SHELL
-        - 'MYSQL_PWD="$(cat /run/secrets/mysql_root_password)" mysqladmin ping -h 127.0.0.1 -uroot'
+        # Root password is injected via MYSQL_ROOT_PASSWORD; this service does not mount /run/secrets/mysql_root_password.
+        - 'MYSQL_PWD="$$MYSQL_ROOT_PASSWORD" mysqladmin ping -h 127.0.0.1 -uroot'
       interval: 10s
       timeout: 5s
       retries: 12
