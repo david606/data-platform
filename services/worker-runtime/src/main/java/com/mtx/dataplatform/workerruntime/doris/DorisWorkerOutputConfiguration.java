@@ -2,6 +2,8 @@ package com.mtx.dataplatform.workerruntime.doris;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mtx.dataplatform.workerruntime.execution.ClaimOutputTypeWriter;
+import com.mtx.dataplatform.workerruntime.execution.output.DimMeituanOrderStatusOutputTypeWriter;
+import com.mtx.dataplatform.workerruntime.execution.output.DorisDimMeituanOrderStatusWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisDwdMeituanOrderWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisMeituanOrderWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisOdsOrderWriter;
@@ -134,6 +136,28 @@ public class DorisWorkerOutputConfiguration {
             DorisDwdMeituanOrderWriter dorisDwdMeituanOrderWriter
     ) {
         return new DwdMeituanOrderOutputTypeWriter(dorisDwdMeituanOrderWriter, new ObjectMapper());
+    }
+
+    /** DIM 美团订单状态维度写入器（E4-01）。共用同一个 dorisDataSource，不创建第二套连接池。 */
+    @Bean
+    public DorisDimMeituanOrderStatusWriter dorisDimMeituanOrderStatusWriter(
+            @Qualifier("dorisDataSource") DataSource dorisDataSource
+    ) {
+        return new DorisDimMeituanOrderStatusWriter(dorisDataSource);
+    }
+
+    /**
+     * 美团订单状态维度输出类型（E4-01）。
+     *
+     * <p>与 ODS / DWD 输出类型完全隔离：独立输出类型、独立物理表、独立 Storage Profile。
+     * 本类型没有可空列，因此走严格解析入口。</p>
+     */
+    @Bean
+    public ClaimOutputTypeWriter dimMeituanOrderStatusOutputTypeWriter(
+            DorisDimMeituanOrderStatusWriter dorisDimMeituanOrderStatusWriter
+    ) {
+        return new DimMeituanOrderStatusOutputTypeWriter(
+                dorisDimMeituanOrderStatusWriter, new ObjectMapper());
     }
 
     /**

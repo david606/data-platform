@@ -17,11 +17,13 @@ final class DorisPhysicalLocators {
     static final String ODS_MEITUAN_ORDER_TABLE = "ods_meituan_order";
     /** 美团订单 DWD 表（E3-01）。 */
     static final String DWD_MEITUAN_ORDER_TABLE = "dwd_meituan_order";
+    /** 美团订单状态维度表（E4-01）。 */
+    static final String DIM_MEITUAN_ORDER_STATUS_TABLE = "dim_meituan_order_status";
 
     private static final String SCHEME = "doris";
     private static final Set<String> ALLOWED_TABLES = Set.of(
             LEGACY_TABLE, ODS_ORDER_TABLE, ODS_PAYMENT_TABLE,
-            ODS_MEITUAN_ORDER_TABLE, DWD_MEITUAN_ORDER_TABLE);
+            ODS_MEITUAN_ORDER_TABLE, DWD_MEITUAN_ORDER_TABLE, DIM_MEITUAN_ORDER_STATUS_TABLE);
     private static final Pattern SAFE_SEGMENT = Pattern.compile("[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}");
     private static final Pattern POSITIVE_INTEGER = Pattern.compile("[1-9][0-9]{0,18}");
 

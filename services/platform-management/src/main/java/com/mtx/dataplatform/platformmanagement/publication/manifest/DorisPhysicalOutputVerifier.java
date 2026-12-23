@@ -1,5 +1,6 @@
 package com.mtx.dataplatform.platformmanagement.publication.manifest;
 
+import com.mtx.dataplatform.contracts.example.DimMeituanOrderStatusRow;
 import com.mtx.dataplatform.contracts.example.DwdMeituanOrderRow;
 import com.mtx.dataplatform.contracts.example.OdsMeituanOrderRow;
 import com.mtx.dataplatform.contracts.poc.OdsOrderPocRow;
@@ -94,6 +95,22 @@ public final class DorisPhysicalOutputVerifier implements PhysicalOutputVerifier
 
     static final String DWD_MEITUAN_ORDER_DESCRIBE_SQL = "DESC data_platform_poc.dwd_meituan_order";
 
+    /** DIM 美团订单状态维度表（E4-01）。 */
+    static final String DIM_MEITUAN_ORDER_STATUS_SELECT_SQL = """
+            SELECT task_id, attempt_id, fencing_token, claim_generation,
+                   raw_status, order_status, status_mapping_evidence, status_description,
+                   business_usable, spec_reference, mapping_rule_version,
+                   source_task_id, source_attempt_id, source_raw_payload_sha256
+            FROM data_platform_poc.dim_meituan_order_status
+            WHERE task_id = ?
+              AND attempt_id = ?
+              AND fencing_token = ?
+              AND claim_generation = ?
+            """;
+
+    static final String DIM_MEITUAN_ORDER_STATUS_DESCRIBE_SQL =
+            "DESC data_platform_poc.dim_meituan_order_status";
+
     private static final String LEGACY_SCHEMA_FINGERPRINT_SOURCE = "worker-runtime-simulation-output/v1";
     private final JdbcTemplate jdbcTemplate;
 
@@ -158,6 +175,13 @@ public final class DorisPhysicalOutputVerifier implements PhysicalOutputVerifier
                         "WORKER_OUTPUT_V2_LOCATOR_UNSUPPORTED", null, null, null, null, null);
             }
             return verifyDwdMeituanOrder(request, location);
+        }
+        if (DorisPhysicalLocators.DIM_MEITUAN_ORDER_STATUS_TABLE.equals(location.table())) {
+            if (workerOutputV2) {
+                return VerificationResult.mismatch(
+                        "WORKER_OUTPUT_V2_LOCATOR_UNSUPPORTED", null, null, null, null, null);
+            }
+            return verifyDimMeituanOrderStatus(request, location);
         }
         return verifyLegacyOutput(request, location, workerOutputV2);
     }
@@ -555,6 +579,125 @@ public final class DorisPhysicalOutputVerifier implements PhysicalOutputVerifier
         }
         return VerificationResult.verified(
                 objectVersion, DwdMeituanOrderRow.schemaDigest(), digest, 1L, byteSize);
+    }
+
+    /**
+     * 校验 DIM 美团订单状态维度物理行（E4-01）。
+     *
+     * <p>与 {@link #verifyDwdMeituanOrder} 结构对称：Manifest 证据必须与物理行完全一致，
+     * 包括 Schema Digest、Content Digest、字节数与行数。本表无空值列，因此
+     * {@code business_usable} 用 {@code getBoolean} 读回，与规范化字节的 {@code "true"}/{@code "false"} 一致。</p>
+     */
+    private VerificationResult verifyDimMeituanOrderStatus(
+            VerificationRequest request, DorisPhysicalLocators.ParsedLocator location) {
+        OutputManifest.Member member = request.member();
+        if (!DimMeituanOrderStatusRow.TABLE.equals(member.objectKey())
+                || !DimMeituanOrderStatusRow.LOGICAL_OBJECT_ID.equals(member.logicalObjectId())
+                || member.objectKind() != OutputManifest.ObjectKind.OBJECT
+                || !"DORIS".equals(member.storageEngine())
+                || !DimMeituanOrderStatusRow.STORAGE_PROFILE_ID.equals(member.storageProfileId())
+                || member.physicalObjectVersion() == null || member.schemaDigest() == null
+                || member.contentDigest() == null || member.rowCount() == null || member.byteSize() == null) {
+            return VerificationResult.mismatch(
+                    "DORIS_DIM_MEITUAN_ORDER_STATUS_MANIFEST_EVIDENCE_INVALID",
+                    null, null, null, null, null);
+        }
+
+        final List<ColumnSchema> actualSchema;
+        final List<DimMeituanOrderStatusRow> rows;
+        try {
+            actualSchema = jdbcTemplate.query(
+                    DIM_MEITUAN_ORDER_STATUS_DESCRIBE_SQL, (rs, rowNum) -> new ColumnSchema(
+                            rs.getString("Field"),
+                            normalizeType(rs.getString("Type")),
+                            normalizeBoolean(rs.getString("Null")),
+                            normalizeBoolean(rs.getString("Key"))));
+            rows = jdbcTemplate.query(
+                    DIM_MEITUAN_ORDER_STATUS_SELECT_SQL, dimMeituanOrderStatusRowMapper(),
+                    location.taskId(), location.attemptId(), location.fencingToken(), location.claimGeneration());
+        } catch (DataAccessException exception) {
+            return VerificationResult.indeterminate("DORIS_DIM_MEITUAN_ORDER_STATUS_QUERY_FAILED");
+        }
+
+        if (!expectedDimMeituanOrderStatusSchema().equals(actualSchema)) {
+            return VerificationResult.mismatch(
+                    "DORIS_DIM_MEITUAN_ORDER_STATUS_SCHEMA_MISMATCH",
+                    null, schemaDigest(actualSchema), null, null, null);
+        }
+        if (rows.isEmpty()) return VerificationResult.notFound("DORIS_DIM_MEITUAN_ORDER_STATUS_NOT_FOUND");
+        if (rows.size() != 1) {
+            return VerificationResult.indeterminate("DORIS_DIM_MEITUAN_ORDER_STATUS_RESULT_AMBIGUOUS");
+        }
+
+        DimMeituanOrderStatusRow row = rows.getFirst();
+        byte[] canonicalBytes = row.canonicalBytes();
+        String digest = row.contentDigest();
+        String objectVersion = "sha256:" + digest;
+        long byteSize = canonicalBytes.length;
+        if (!member.physicalObjectVersion().equals(objectVersion)) {
+            return VerificationResult.mismatch(
+                    "PHYSICAL_OBJECT_VERSION_MISMATCH", objectVersion,
+                    DimMeituanOrderStatusRow.schemaDigest(), digest, 1L, byteSize);
+        }
+        if (member.contentDigest() == null || !member.contentDigest().equalsIgnoreCase(digest)) {
+            return VerificationResult.mismatch(
+                    "CONTENT_DIGEST_MISMATCH", objectVersion,
+                    DimMeituanOrderStatusRow.schemaDigest(), digest, 1L, byteSize);
+        }
+        if (!DimMeituanOrderStatusRow.schemaDigest().equalsIgnoreCase(member.schemaDigest())) {
+            return VerificationResult.mismatch(
+                    "SCHEMA_DIGEST_MISMATCH", objectVersion,
+                    DimMeituanOrderStatusRow.schemaDigest(), digest, 1L, byteSize);
+        }
+        if (member.rowCount() != null && member.rowCount() != 1L) {
+            return VerificationResult.mismatch(
+                    "ROW_COUNT_MISMATCH", objectVersion,
+                    DimMeituanOrderStatusRow.schemaDigest(), digest, 1L, byteSize);
+        }
+        if (member.byteSize() != null && member.byteSize() != byteSize) {
+            return VerificationResult.mismatch(
+                    "BYTE_SIZE_MISMATCH", objectVersion,
+                    DimMeituanOrderStatusRow.schemaDigest(), digest, 1L, byteSize);
+        }
+        return VerificationResult.verified(
+                objectVersion, DimMeituanOrderStatusRow.schemaDigest(), digest, 1L, byteSize);
+    }
+
+    /** DIM 美团订单状态维度表的期望结构。 */
+    private static List<ColumnSchema> expectedDimMeituanOrderStatusSchema() {
+        return List.of(
+                new ColumnSchema("task_id", "VARCHAR(128)", false, true),
+                new ColumnSchema("attempt_id", "VARCHAR(128)", false, true),
+                new ColumnSchema("fencing_token", "BIGINT", false, true),
+                new ColumnSchema("claim_generation", "BIGINT", false, true),
+                new ColumnSchema("raw_status", "VARCHAR(16)", false, false),
+                new ColumnSchema("order_status", "VARCHAR(32)", false, false),
+                new ColumnSchema("status_mapping_evidence", "VARCHAR(32)", false, false),
+                new ColumnSchema("status_description", "VARCHAR(512)", false, false),
+                new ColumnSchema("business_usable", "BOOLEAN", false, false),
+                new ColumnSchema("spec_reference", "VARCHAR(128)", false, false),
+                new ColumnSchema("mapping_rule_version", "VARCHAR(64)", false, false),
+                new ColumnSchema("source_task_id", "VARCHAR(128)", false, false),
+                new ColumnSchema("source_attempt_id", "VARCHAR(128)", false, false),
+                new ColumnSchema("source_raw_payload_sha256", "CHAR(64)", false, false));
+    }
+
+    private static RowMapper<DimMeituanOrderStatusRow> dimMeituanOrderStatusRowMapper() {
+        return (rs, rowNum) -> new DimMeituanOrderStatusRow(
+                rs.getString("task_id"),
+                rs.getString("attempt_id"),
+                rs.getLong("fencing_token"),
+                rs.getLong("claim_generation"),
+                rs.getString("raw_status"),
+                rs.getString("order_status"),
+                rs.getString("status_mapping_evidence"),
+                rs.getString("status_description"),
+                rs.getBoolean("business_usable"),
+                rs.getString("spec_reference"),
+                rs.getString("mapping_rule_version"),
+                rs.getString("source_task_id"),
+                rs.getString("source_attempt_id"),
+                rs.getString("source_raw_payload_sha256"));
     }
 
     /** DWD 美团订单表的期望结构。 */
