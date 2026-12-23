@@ -5,3 +5,4 @@ com.mtx.dataplatform.contracts.poc.OdsPaymentPocDatasetDefinition
 com.mtx.dataplatform.contracts.example.OdsMeituanOrderDatasetDefinition
 com.mtx.dataplatform.contracts.example.DwdMeituanOrderDatasetDefinition
 com.mtx.dataplatform.contracts.example.DimMeituanOrderStatusDatasetDefinition
+com.mtx.dataplatform.contracts.example.DwsMeituanOrderStatusDailyDatasetDefinition

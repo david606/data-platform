@@ -57,8 +57,8 @@ UNIQUE KEY (
     fencing_token,
     claim_generation
 )
-DISTRIBUTED BY HASH(task_id) BUCKETS 1
 COMMENT '美团外卖订单 DWD 标准化事实表（示例数据集）。一条记录代表一个订单在一次来源观测下的标准化状态，由一条 ODS 物理行逐字段派生；同一 order_id 可有多条记录，各自对应不同来源观测，平台不代为判断哪条是最新状态。raw_status 保留来源原文，order_status 是标准化值但可能为 UNVERIFIED（status=2 与官方文字冲突），调用方必须结合 status_mapping_evidence 判断是否可用于业务决策；金额元字段与分字段不得相加；来源未提供的可空字段使用 NULL，NULL 不等于 0。'
+DISTRIBUTED BY HASH(task_id) BUCKETS 1
 PROPERTIES (
     "replication_allocation" = "tag.location.default: 1",
     "enable_unique_key_merge_on_write" = "true"

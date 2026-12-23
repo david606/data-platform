@@ -2,6 +2,7 @@ package com.mtx.dataplatform.workerruntime.execution;
 
 import com.mtx.dataplatform.workerruntime.execution.claim.WorkerExecutionClaimRepository;
 import com.mtx.dataplatform.workerruntime.execution.claim.WorkerExecutionClaimRepository.Claim;
+import com.mtx.dataplatform.workerruntime.execution.dws.DwsWindowInputResolver;
 import com.mtx.dataplatform.workerruntime.execution.executor.ResolvedExecutionInput;
 import com.mtx.dataplatform.workerruntime.execution.executor.WorkerExecutionContext;
 import com.mtx.dataplatform.workerruntime.execution.executor.WorkerExecutionResult;
@@ -37,6 +38,7 @@ public class WorkerExecutionRunner {
     private final WorkerExecutorRegistry executors;
     private final IngestionRawPayloadResolver rawPayloadResolver;
     private final OdsRowInputResolver odsRowInputResolver;
+    private final DwsWindowInputResolver dwsWindowInputResolver;
     private final ClaimAwareExecutionResultService results;
 
     public WorkerExecutionRunner(
@@ -45,12 +47,14 @@ public class WorkerExecutionRunner {
             WorkerExecutorRegistry executors,
             IngestionRawPayloadResolver rawPayloadResolver,
             OdsRowInputResolver odsRowInputResolver,
+            DwsWindowInputResolver dwsWindowInputResolver,
             ClaimAwareExecutionResultService results) {
         this.claims = claims;
         this.snapshots = snapshots;
         this.executors = executors;
         this.rawPayloadResolver = rawPayloadResolver;
         this.odsRowInputResolver = odsRowInputResolver;
+        this.dwsWindowInputResolver = dwsWindowInputResolver;
         this.results = results;
     }
 
@@ -117,8 +121,9 @@ public class WorkerExecutionRunner {
             //
             // 分派规则（E3-01 引入）：inputRef 的 scheme 决定由哪个解析器负责。
             //   ingestion-record/.../raw-payload → 从 Ingestion HTTP 拉原始报文（既有行为）
-            //   ods-row://...                     → 从 Doris ODS 读一行（DWD 转换使用）
-            // 两个解析器互不干扰；未知 scheme 由原始报文解析器按其原有错误码拒绝，
+            //   ods-row://...                     → 从 Doris ODS 读一行（DWD/DIM 转换使用）
+            //   dws-window://...                  → 物化一个统计窗口参数（DWS 聚合使用，E5-01-03）
+            // 三个解析器互不干扰；未知 scheme 由原始报文解析器按其原有错误码拒绝，
             // 保持既有 ODS 链路的失败语义不变。
             var resolvedInputs = resolveInputs(snapshot);
             WorkerExecutionContext context = new WorkerExecutionContext(snapshot, resolvedInputs);
@@ -144,6 +149,9 @@ public class WorkerExecutionRunner {
      *
      * <p>未识别的 scheme 交给原始报文解析器处理，由其返回既有的
      * {@code INGESTION_INPUT_REFERENCE_UNSUPPORTED}，不改变 ODS 链路的失败语义。</p>
+     *
+     * <p>这是本类唯一为 DWS 增加的平台通用分派逻辑：只按 scheme 前缀选解析器，
+     * 不含任何窗口语义、聚合规则或业务标识。业务聚合规则在订单 DWS Executor 内。</p>
      */
     private List<ResolvedExecutionInput> resolveInputs(
             ExecutionRegistrationSnapshotLoader.ExecutionSnapshot snapshot) {
@@ -151,6 +159,9 @@ public class WorkerExecutionRunner {
             var first = snapshot.inputRefs().get(0);
             if (first != null && OdsRowInputResolver.supports(first.ref())) {
                 return odsRowInputResolver.resolve(snapshot);
+            }
+            if (first != null && DwsWindowInputResolver.supports(first.ref())) {
+                return dwsWindowInputResolver.resolve(snapshot);
             }
         }
         return rawPayloadResolver.resolve(snapshot);

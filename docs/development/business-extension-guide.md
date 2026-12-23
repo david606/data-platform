@@ -294,14 +294,14 @@ public class MyExecutor implements WorkerExecutor {
 
 | 允许 | 禁止 |
 |---|---|
-| 注入无状态、无 Claim 凭证、无发布权限的领域服务（如 `DataTransformEngine`） | 注入 `DataSource`、`Connection`、`JdbcTemplate` |
-| 注入按受控白名单解析的注册表（如 `DataTransformRegistry`） | 注入 Repository、Claim Token、Claim Generation、Runner ID |
+| 注入无状态、无 Claim 凭证、无发布权限的领域服务 | 注入 `DataSource`、`Connection`、`JdbcTemplate` |
+| 注入按受控白名单解析的注册表 | 注入 Repository、Claim Token、Claim Generation、Runner ID |
 | 由领域服务内部持有数据访问组件并封装 SQL / 连接 / 事务 | 在 Executor 内拼接 SQL、打开连接、管理事务 |
 | 由 Executor 做参数校验、执行编排、生命周期衔接 | 由 Executor 直接写物理表或推进发布状态 |
 
 **依据**：[Worker Executor SPI 最小实施说明](../architecture/09-worker-executor-spi-implementation.md) §2/§4 与 [Worker Runner 编排实现说明](../architecture/10-worker-runner-orchestrator-implementation.md) §3 已明确「Executor 不接触数据库、Repository、Claim 凭证」。本节只澄清「注入领域服务」属于允许形态，**不放宽**上述约束，也不需要修订 09 / 10。
 
-**示例（`DATA_TRANSFORM`）**：`DataTransformExecutor` 只注入 `DataTransformRegistry` 与 `DataTransformEngine`；`DorisTransformEngine` 内部持有 `DorisTransformDataAccess` 完成 SQL、连接、事务与读写。新增 Flink / Spark 时只增加新的 `DataTransformEngine` 实现，Executor 与 Registry 均不改。
+**已实现的先例（请以真实代码为准，不要以类名猜测能力）**：`OdsRowInputResolver` + `OdsRowReader` 是当前唯一落地的形态——解析器只负责把受控 ref 变成经摘要校验的输入字节，表名与列名在代码中固定，Claim 四元组只作绑定参数。需要跨行聚合时，业务领域服务可持有 `JdbcTemplate`（同一形态），但 Executor 本身仍不得注入 `DataSource` / `JdbcTemplate`。订单 DWS 的 `DwdOrderDailyAggregateSource`（领域服务）+ `MeituanOrderDwsDailyAggregateExecutor`（Executor）即按此形态实现。
 
 ### 5.2 taskType 必须唯一——这里有一个必须知道的陷阱
 
@@ -522,7 +522,7 @@ TASKCONTROL_INGESTION_ROUTES_POS_TASKTYPE=PIPELINE_EXECUTION
 
 | 限制 | 影响 | 现状 |
 |---|---|---|
-| **Platform Management 物理核验按表硬编码** | 新增 ODS 表需要修改 `DorisPhysicalOutputVerifier`（加一个 `verifyXxx` 分支）和 `DorisPhysicalLocators`（加白名单表名） | **未抽象**。这是唯一仍需改平台逻辑的扩展点。截至 `ods_meituan_order` 已有三处按表复制（order / payment / meituan-order），重复成本已实际出现。抽象方案（按 `ClaimOutputSchema` 驱动的通用核验）需要同步改造验证端 SPI，风险高于单次示例范围，故仍留作后续 |
+| **Platform Management 物理核验按表硬编码** | 新增 ODS 表需要修改 `DorisPhysicalOutputVerifier`（加一个 `verifyXxx` 分支）和 `DorisPhysicalLocators`（加白名单表名） | **未抽象**。这是唯一仍需改平台逻辑的扩展点。截至 E4-01 已有**五处**按表复制（order / payment / meituan-order / dwd-meituan-order / dim-meituan-order-status）；E5-01-03 落地订单 DWS 后为**六处**。重复成本已实际出现。抽象方案（按 `ClaimOutputSchema` 驱动的通用核验）需要同步改造验证端 SPI，风险高于单次示例范围，故仍留作后续。**抽象触发条件（预先声明）**：出现第 7 张按表核验的表，或出现第二处需要同步修改 Row / Locators / Verifier 三处的需求时，必须先立项抽象再新增表 |
 | **可空列需要平台层三处协同** | 声明 NULL 需要同时改 `ClaimOutputSchema`、DDL 与 Writer 的 `nullableColumns()`；Reader 还必须避免 `Map.copyOf` 与 `getLong` | 已有可用模板（§3.6），但没有编译期强制「三处一致」，只能靠 `DESC` 核验与测试兜住 |
 | Worker 结果 Topic 与执行请求 Topic 曾硬编码 | 无法做完全隔离的部署 | 本轮已改为可配置（`worker-runtime.outbox.publisher.succeeded-topic`、`task-control.kafka.execution-requested-topic`），默认值保持不变 |
 | 非 Doris 集成测试需要真实 MySQL + Kafka | 干净机器上 `./mvnw verify` 会失败 | 既有状况，未在本轮改变；运行方法见 §11 |

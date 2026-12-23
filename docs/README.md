@@ -124,6 +124,7 @@ Proposed 表示待评审批准，不代表已经冻结或实现。ADR 状态变�
 - [E4-01 订单 DIM 最小实现](investigation/developer-edition/E4-01-dim-meituan-order-status.md)：2026-12-23 订单状态维度（14 列）；说明为何门店维被真实数据否决；dev 实测两分支并贯通发布与查询。
 - [E5-01-01 订单 DWS 现状核验与最小实现设计](investigation/developer-edition/E5-01-01-order-dws-current-state-and-minimal-design.md)：2026-12-23 只读核验 DWS 完全未实现；实测 DWD 5 行仅 2 单（同一 ODS 行被 4 次重复转换）；选定「按日状态汇总」最小场景并给出 DDL、聚合口径、Executor/Writer 方案、复用清单、测试与 Dev 验收方案及 12 项风险。状态：设计建议，未实施。
 - [E5-01-02 订单 DWS 方案评审与实施准备](investigation/developer-edition/E5-01-02-order-dws-implementation-review.md)：2026-12-23 对 E5-01-01 的正式评审。逐项决策五个开放问题（新增 `dws-window://` 输入通道；统计日改为 Asia/Shanghai；宽表；必须先补跨状态样本；批准物理核验第 6 次复制）；给出 17 列零可空列最终模型、时区边界换算、五级去重排序键、`source_evidence_digest` 精确算法与期望值、12 新增 + 7 修改的最小清单、测试与 Dev 验收方案；更正指南 §5.1.1 的五个虚构类与 §9「三处」为「五处」的文档漂移。状态：评审结论，未实施。
+- [E5-01-03 订单 DWS 最小实现与真实运行验收](investigation/developer-edition/E5-01-03-order-dws-minimal-implementation.md)：2026-12-23 实现订单按日状态汇总 DWS（17 列零可空列）并完成 dev 端到端验收。真实 Ingestion 链路产生跨状态回调/重复回调/UTC 边界样本；DWS 实表计数与纯 Python 独立重算逐字段相等；`source_evidence_digest` 三组与独立期望值一致；Manifest→Validation（第 6 个 Verifier 分支）→Publication→Pointer→Data Service 查询贯通。含 Doris 集成测试未执行、DWD 数据未冻结、单版本单成员等限制说明。
 - [trade-flow 生产证据 V1](investigation/production-evidence/README.md)：2026-12-06 对旧系统的只读调查记录。结论带证据状态，不能当作 V2 架构基线。日常开发不要默认加载该目录。
 - [S5-01 真实 Doris E2E CI 建设可行性评估](investigation/s5-01-doris-e2e-ci-feasibility.md)：2026-12-19 对「是否将真实 Doris E2E 纳入 CI」的只读评估。状态 Proposed，仅给出建议与前置风险，未实施 CI 改造，不代表已批准的 CI 方案。
 

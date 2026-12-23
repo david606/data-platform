@@ -121,3 +121,127 @@ PROPERTIES (
     "replication_allocation" = "tag.location.default: 1",
     "enable_unique_key_merge_on_write" = "true"
 );
+
+-- ============================================================================
+-- DWD 层：美团订单标准化事实表（E3-01）。
+-- 与 deploy/compose/doris/dwd_meituan_order.sql 逐字一致；两处必须同步修改。
+-- 补齐原因：本文件此前只有 ODS 层，全新环境无法一键 provision DWD/DIM/DWS（E5-01-02 R5）。
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS data_platform_poc.dwd_meituan_order (
+    task_id                     VARCHAR(128) NOT NULL COMMENT '生成该 DWD 行的 Worker Claim 任务 ID，Claim 四元组之一。示例：b53849cefd1247759561922736400af9',
+    attempt_id                  VARCHAR(128) NOT NULL COMMENT '生成该 DWD 行的执行尝试 ID，Claim 四元组之一。示例：9fb27a588d624e1892d4205d10ddebf5',
+    fencing_token               BIGINT NOT NULL COMMENT '防脑裂令牌，Claim 四元组之一，必须大于 0。示例：1',
+    claim_generation            BIGINT NOT NULL COMMENT 'Claim 代次，Claim 四元组之一，必须大于 0。示例：1',
+    order_id                    VARCHAR(128) NOT NULL COMMENT '美团订单号，业务自然键，也是查询层唯一可精确过滤的字段。示例：E2E02D-FC372791BD4C',
+    source_app_id               VARCHAR(64) NOT NULL COMMENT '来源应用 ID，标识接入方。示例：10001',
+    poi_code                    VARCHAR(64) NOT NULL COMMENT '门店编码。示例：2000001',
+    poi_name                    VARCHAR(256) NULL COMMENT '门店名称，透传自 ODS。可为 NULL 表示来源未提供，NULL 不等于空字符串。示例：E2E02D合成门店',
+    raw_status                  VARCHAR(16) NOT NULL COMMENT '美团订单状态原文（来源字段 status），逐字保留，不做语义推断。示例：2。下游判断状态应使用 order_status 并参考 status_mapping_evidence',
+    order_status                VARCHAR(32) NOT NULL COMMENT '标准化订单状态。由 raw_status 按 DE-EXAMPLE-P1-specification.md §7.3 映射：4→ACCEPTED、8→COMPLETED、9→CANCELLED 为官方文字支持；2→UNVERIFIED（与官方文字冲突，不猜测）；其他→UNKNOWN',
+    status_mapping_evidence     VARCHAR(32) NOT NULL COMMENT '状态映射的证据等级：VERIFIED_OFFICIAL（官方 441 文字明确列出）/ CONFLICT（与官方文字冲突，值不可直接用于业务决策）/ UNKNOWN（未列出的取值）。示例：CONFLICT',
+    raw_pay_type                VARCHAR(16) NOT NULL COMMENT '美团支付方式原文（来源字段 payType），逐字保留，未标准化。示例：2',
+    total_amount_yuan           DECIMAL(18, 2) NOT NULL COMMENT '订单总额，单位元，透传自 ODS，固定 2 位小数。示例：123.45。与 *_cent 列为同一笔金额的不同表示，不得相加',
+    original_amount_yuan        DECIMAL(18, 2) NOT NULL COMMENT '订单原价，单位元，透传自 ODS。示例：150.00。为优惠前金额，非实付',
+    shipping_fee_yuan           DECIMAL(18, 2) NOT NULL COMMENT '配送费，单位元，透传自 ODS。示例：5.50。与 logistics_fee_cent 是同一笔费用的两种表示，不得相加',
+    online_payment_cent         BIGINT NULL COMMENT '用户在线支付金额，单位分，透传自 ODS。可为 NULL 表示来源未提供，NULL 不等于 0。示例：12345（等于 123.45 元）',
+    poi_receive_cent            BIGINT NULL COMMENT '商家应收金额，单位分，透传自 ODS。可为 NULL 表示来源未提供，NULL 不等于 0。示例：9000',
+    logistics_fee_cent          BIGINT NULL COMMENT '配送费，单位分，透传自 ODS。可为 NULL 表示来源未提供，NULL 不等于 0。示例：550（等于 5.50 元）',
+    platform_service_fee_cent   BIGINT NULL COMMENT '平台服务费，单位分，透传自 ODS。可为 NULL 表示来源未提供，NULL 不等于 0。示例：456',
+    item_count                  INT NOT NULL COMMENT '商品件数，透传自 ODS（取 wmAppOrderFoods 数组长度），非商品种类数。示例：5。数组为空时为 0',
+    order_created_at            VARCHAR(32) NOT NULL COMMENT '订单创建时间，ISO-8601 UTC 文本，透传自 ODS（原始来源字段 ctime，Unix 秒）。示例：2026-12-23T03:26:21Z。DWS 按此时刻以 Asia/Shanghai 派生业务统计日',
+    source_event_at             VARCHAR(32) NOT NULL COMMENT '来源事件时间，ISO-8601 UTC 文本，透传自 ODS（原始来源字段 timestamp）。示例：2026-12-23T03:28:21Z。DWS 用它判断同一订单的「最晚观测」',
+    source_updated_at           VARCHAR(32) NULL COMMENT '来源更新时间，ISO-8601 UTC 文本，透传自 ODS（原始来源字段 utime）。可为 NULL 表示来源未提供。示例：2026-12-23T03:28:21Z',
+    source_task_id              VARCHAR(128) NOT NULL COMMENT '该 DWD 行对应的 ODS 物理行的 task_id，用于从 DWD 反查 ODS 来源。示例：b53849cefd1247759561922736400af9',
+    source_attempt_id           VARCHAR(128) NOT NULL COMMENT '该 DWD 行对应的 ODS 物理行的 attempt_id，与 source_task_id 一起定位唯一一条 ODS 记录。示例：9fb27a588d624e1892d4205d10ddebf5',
+    source_raw_payload_sha256   CHAR(64) NOT NULL COMMENT '该 DWD 行对应的 ODS 行所引用的原始报文 SHA-256（64 位小写十六进制），透传自 ODS 的 raw_payload_sha256，用于追溯到 ingestion 原始证据'
+)
+UNIQUE KEY (
+    task_id,
+    attempt_id,
+    fencing_token,
+    claim_generation
+)
+COMMENT '美团外卖订单 DWD 标准化事实表（示例数据集）。一条记录代表一个订单在一次来源观测下的标准化状态，由一条 ODS 物理行逐字段派生；同一 order_id 可有多条记录，各自对应不同来源观测，平台不代为判断哪条是最新状态。raw_status 保留来源原文，order_status 是标准化值但可能为 UNVERIFIED（status=2 与官方文字冲突），调用方必须结合 status_mapping_evidence 判断是否可用于业务决策；金额元字段与分字段不得相加；来源未提供的可空字段使用 NULL，NULL 不等于 0。'
+DISTRIBUTED BY HASH(task_id) BUCKETS 1
+PROPERTIES (
+    "replication_allocation" = "tag.location.default: 1",
+    "enable_unique_key_merge_on_write" = "true"
+);
+
+-- ============================================================================
+-- DIM 层：美团订单状态维度表（E4-01）。
+-- 与 deploy/compose/doris/dim_meituan_order_status.sql 逐字一致；两处必须同步修改。
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS data_platform_poc.dim_meituan_order_status (
+    task_id                     VARCHAR(128) NOT NULL COMMENT '生成该 DIM 行的 Worker Claim 任务 ID，Claim 四元组之一。示例：a1b2c3d4e5f60718293a4b5c6d7e8f90',
+    attempt_id                  VARCHAR(128) NOT NULL COMMENT '生成该 DIM 行的执行尝试 ID，Claim 四元组之一。示例：0f1e2d3c4b5a69788796a5b4c3d2e1f0',
+    fencing_token               BIGINT NOT NULL COMMENT '防脑裂令牌，Claim 四元组之一，必须大于 0。示例：1',
+    claim_generation            BIGINT NOT NULL COMMENT 'Claim 代次，Claim 四元组之一，必须大于 0。示例：1',
+    raw_status                  VARCHAR(16) NOT NULL COMMENT '美团订单状态原文（来源字段 status），逐字保留，是本维度的业务键。示例：2。它只说明「来源给了这个值」，业务含义必须看 order_status 与 status_mapping_evidence',
+    order_status                VARCHAR(32) NOT NULL COMMENT '标准化订单状态。映射规则见 DE-EXAMPLE-P1-specification.md §7.3：4→ACCEPTED、8→COMPLETED、9→CANCELLED 有官方文字支持；2→UNVERIFIED（与官方文字冲突，不猜测）；其余→UNKNOWN',
+    status_mapping_evidence     VARCHAR(32) NOT NULL COMMENT '状态映射的证据等级：VERIFIED_OFFICIAL（官方 441 文字明确列出）/ CONFLICT（与官方文字冲突，不可直接用于业务决策）/ UNKNOWN（官方未列出的取值）。示例：CONFLICT',
+    status_description          VARCHAR(512) NOT NULL COMMENT '该状态码的中文说明。官方 441 文字已列出时为其原文（如「商家已接单」）；status=2 明确写为「官方文字未列出且语义冲突，未确认」而不是猜一个业务含义；其他取值写为「官方文字未列出，语义未知」',
+    business_usable             BOOLEAN NOT NULL COMMENT '该状态码的语义是否已确认、可直接用于业务决策。由 status_mapping_evidence 派生：VERIFIED_OFFICIAL 为 true，CONFLICT 与 UNKNOWN 为 false。它只表示「码的含义是否可信」，不表示「该订单当前处于什么状态」',
+    spec_reference              VARCHAR(128) NOT NULL COMMENT '该映射结论的权威出处，用于审计追溯。示例：DE-EXAMPLE-P1-specification.md §7.3',
+    mapping_rule_version        VARCHAR(64) NOT NULL COMMENT '映射规则版本。规则内容变化时必须提升版本，便于下游识别历史行使用的是哪一版规则。示例：meituan-order-status/v1',
+    source_task_id              VARCHAR(128) NOT NULL COMMENT '该 DIM 行所依据的 ODS 物理行的 task_id，用于从 DIM 反查 ODS 来源。示例：b53849cefd1247759561922736400af9',
+    source_attempt_id           VARCHAR(128) NOT NULL COMMENT '该 DIM 行所依据的 ODS 物理行的 attempt_id，与 source_task_id 一起定位唯一一条 ODS 记录。示例：9fb27a588d624e1892d4205d10ddebf5',
+    source_raw_payload_sha256   CHAR(64) NOT NULL COMMENT '该 DIM 行所依据的 ODS 行所引用的原始报文 SHA-256（64 位小写十六进制），透传自 ODS 的 raw_payload_sha256，用于追溯到 ingestion 原始证据'
+)
+UNIQUE KEY (
+    task_id,
+    attempt_id,
+    fencing_token,
+    claim_generation
+)
+COMMENT '美团订单状态维度表（示例数据集）。一条记录描述「一个状态码意味着什么、能否用于业务决策」，是订单事实表的参照维度，不是订单事实本身。raw_status 是业务键并逐字保留来源值；order_status 是标准化值；status_mapping_evidence 给出映射证据等级；business_usable 仅由证据等级派生，不表示订单当前状态。status=2 与官方 441 文字冲突，因此 order_status=UNVERIFIED 且 business_usable=false，不猜测为待接单。物理行由 Claim 四元组唯一标识，同一 raw_status 可能出现在多行，消费方应按 raw_status 去重并取最高 mapping_rule_version。'
+DISTRIBUTED BY HASH(task_id) BUCKETS 1
+PROPERTIES (
+    "replication_allocation" = "tag.location.default: 1",
+    "enable_unique_key_merge_on_write" = "true"
+);
+
+-- ============================================================================
+-- DWS 层：美团订单按日状态汇总表（E5-01-03）。
+-- 与 deploy/compose/doris/dws_meituan_order_status_daily.sql 逐字一致；两处必须同步修改。
+--
+-- 业务粒度：一行 = 一个业务统计日（stat_date，Asia/Shanghai 中国自然日）。
+-- 物理身份：Claim 四元组。平台写路径是「一次 Claim 恰好一行」且无跨 Claim upsert，
+-- 因此同一 stat_date 可因重跑存在多行；消费方须取最大 claim_generation（再取最大 task_id）。
+--
+-- 去重纪律（关键）：order_count_* 按 order_id 去重后计数；dwd_row_count 是去重前的
+-- DWD 物理行数，用于让重复转换可见，绝不可当作订单数；去重只改变状态归属，不改变订单数。
+--
+-- 零可空列：零贡献行会使任务失败而不产出行，因此 latest_source_event_at 恒有值。
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS data_platform_poc.dws_meituan_order_status_daily (
+    task_id                          VARCHAR(128) NOT NULL COMMENT '生成该 DWS 行的 Worker Claim 任务 ID，Claim 四元组之一。示例：b53849cefd1247759561922736400af9。用于隔离不同任务的物理行并支撑写后读回确认',
+    attempt_id                       VARCHAR(128) NOT NULL COMMENT '生成该 DWS 行的执行尝试 ID，Claim 四元组之一。示例：9fb27a588d624e1892d4205d10ddebf5。同一任务重试会产生不同 attempt，与 fencing_token 共同保证写入幂等',
+    fencing_token                    BIGINT NOT NULL COMMENT '防脑裂令牌，Claim 四元组之一，必须大于 0。示例：1。用于拒绝过期 Claim 的写入',
+    claim_generation                 BIGINT NOT NULL COMMENT 'Claim 代次，Claim 四元组之一，必须大于 0。示例：1。同一 stat_date 因重跑存在多行时，消费方取最大 claim_generation 的那一行',
+    stat_date                        VARCHAR(10) NOT NULL COMMENT '业务统计日，时区 Asia/Shanghai（中国自然日，非 UTC 日），格式 YYYY-MM-DD，由 DWD 的 order_created_at 按该时区派生。它是本表的业务粒度。示例：2026-12-23。注意 UTC 日期与中国自然日边界不一致：2026-12-22T16:00:00Z 属于本日的起点',
+    aggregate_rule_version           VARCHAR(64) NOT NULL COMMENT '汇总规则版本，含业务时区。去重键、状态分桶、日期派生方式或时区变化时必须提升，便于下游识别历史行使用的规则，且不得跨版本比较。示例：meituan-order-dws-daily/v1+Asia/Shanghai',
+    dwd_row_count                    BIGINT NOT NULL COMMENT '参与本次汇总的 DWD 物理行数（去重前）。同一 ODS 行可能被多次 Claim 重复转换，因此该值通常大于 order_count_total，二者不可混用，也绝不可当作订单数。示例：5（对应 order_count_total=2，说明有 3 行是重复转换）',
+    order_count_total                BIGINT NOT NULL COMMENT '去重后的订单数，等于当日 distinct order_id 数量，即每个订单只保留最晚来源事件（source_event_at）那一行后的行数。示例：2',
+    order_count_accepted             BIGINT NOT NULL COMMENT '最新观测状态为 ACCEPTED（商家已接单，官方 441 文字明确列出）的订单数。示例：1',
+    order_count_completed            BIGINT NOT NULL COMMENT '最新观测状态为 COMPLETED（已完成，官方 441 文字明确列出）的订单数。示例：0',
+    order_count_cancelled            BIGINT NOT NULL COMMENT '最新观测状态为 CANCELLED（已取消，官方 441 文字明确列出）的订单数。示例：0',
+    order_count_unverified           BIGINT NOT NULL COMMENT '最新观测状态为 UNVERIFIED 的订单数。该状态对应美团 status=2，与官方 441 文字冲突、业务语义未确认，绝不等于「待接单」，不得据此判断订单进度。示例：1',
+    order_count_unknown              BIGINT NOT NULL COMMENT '最新观测状态为 UNKNOWN（官方文字未列出的取值）的订单数。示例：0',
+    order_count_business_usable      BIGINT NOT NULL COMMENT '状态语义已确认（status_mapping_evidence=VERIFIED_OFFICIAL）的订单数，可直接用于业务决策。示例：1。它表示「状态码含义可信」，不表示订单处于什么状态',
+    order_count_not_business_usable  BIGINT NOT NULL COMMENT '状态语义未确认（CONFLICT 或 UNKNOWN）的订单数，不得用于业务决策。与 order_count_business_usable 之和恒等于 order_count_total。示例：1',
+    latest_source_event_at           VARCHAR(32) NOT NULL COMMENT '参与汇总的 DWD 行中最晚的来源事件时间，ISO-8601 UTC 文本，保留原始来源时间语义（不因统计时区转换而改写）。因零贡献行直接失败，本列恒有值。示例：2026-12-23T05:17:06Z',
+    source_evidence_digest           CHAR(64) NOT NULL COMMENT '贡献行（去重前全部行，与 dwd_row_count 同口径）的 Claim 四元组按 (task_id, attempt_id, fencing_token, claim_generation) 升序、以竖线分隔并用换行拼接后的 SHA-256（64 位小写十六进制），用于审计复现本次汇总的来源集合，使同口径不同结果可解释。示例：d6dac498b367b21f421bfc5df979cdbff2cbeef1b7a500af690cda0014214fdd'
+)
+UNIQUE KEY (
+    task_id,
+    attempt_id,
+    fencing_token,
+    claim_generation
+)
+COMMENT '美团订单按日状态汇总表（示例数据集，DWS 层）。一行代表一个业务统计日（stat_date，时区 Asia/Shanghai）的订单汇总。订单数按 order_id 去重后统计，状态取该订单当日最晚来源事件（source_event_at）对应的标准化状态；dwd_row_count 保留去重前的 DWD 物理行数，用于观察重复规模（同一 ODS 行可能被多次 Claim 重复转换，因此 dwd_row_count 通常大于 order_count_total，二者不可混用，dwd_row_count 绝不是订单数）。状态分桶固定为 ACCEPTED/COMPLETED/CANCELLED/UNVERIFIED/UNKNOWN；UNVERIFIED 表示美团 status=2 与官方 441 文字冲突、业务语义未确认，绝不等于「待接单」，下游必须结合 order_count_business_usable 判断是否可用于业务决策。本表不含任何金额指标（金额语义未经业务确认），不含门店与商品维度。统计范围仅为 DWD 已覆盖的订单，不等于全量订单。物理行由 Claim 四元组唯一标识，同一 stat_date 可能因重跑存在多行，消费方应取最大 claim_generation（再取最大 task_id）的那一行，且不得跨 aggregate_rule_version 比较。本表零可空列：零贡献行会使任务失败而不产出行，因此不存在无观测时间的行。'
+DISTRIBUTED BY HASH(task_id) BUCKETS 1
+PROPERTIES (
+    "replication_allocation" = "tag.location.default: 1",
+    "enable_unique_key_merge_on_write" = "true"
+);

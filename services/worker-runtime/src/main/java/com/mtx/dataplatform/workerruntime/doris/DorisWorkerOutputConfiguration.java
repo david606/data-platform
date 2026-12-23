@@ -5,11 +5,13 @@ import com.mtx.dataplatform.workerruntime.execution.ClaimOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DimMeituanOrderStatusOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisDimMeituanOrderStatusWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisDwdMeituanOrderWriter;
+import com.mtx.dataplatform.workerruntime.execution.output.DorisDwsMeituanOrderStatusDailyWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisMeituanOrderWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisOdsOrderWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisOdsPaymentWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisWorkerOutputWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DwdMeituanOrderOutputTypeWriter;
+import com.mtx.dataplatform.workerruntime.execution.output.DwsMeituanOrderStatusDailyOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.OdsMeituanOrderOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.OdsOrderOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.OdsPaymentOutputTypeWriter;
@@ -158,6 +160,41 @@ public class DorisWorkerOutputConfiguration {
     ) {
         return new DimMeituanOrderStatusOutputTypeWriter(
                 dorisDimMeituanOrderStatusWriter, new ObjectMapper());
+    }
+
+    /** 订单 DWS 写入器（E5-01-03）。共用同一个 dorisDataSource，不创建第二套连接池。 */
+    @Bean
+    public DorisDwsMeituanOrderStatusDailyWriter dorisDwsMeituanOrderStatusDailyWriter(
+            @Qualifier("dorisDataSource") DataSource dorisDataSource
+    ) {
+        return new DorisDwsMeituanOrderStatusDailyWriter(dorisDataSource);
+    }
+
+    /**
+     * 订单 DWS 输出类型（E5-01-03）。
+     *
+     * <p>与 ODS / DWD / DIM 输出类型完全隔离：独立输出类型、独立物理表、独立 Storage Profile。
+     * 本类型同样没有可空列（零贡献行直接失败，不产出行），因此走严格解析入口。</p>
+     */
+    @Bean
+    public ClaimOutputTypeWriter dwsMeituanOrderStatusDailyOutputTypeWriter(
+            DorisDwsMeituanOrderStatusDailyWriter dorisDwsMeituanOrderStatusDailyWriter
+    ) {
+        return new DwsMeituanOrderStatusDailyOutputTypeWriter(
+                dorisDwsMeituanOrderStatusDailyWriter, new ObjectMapper());
+    }
+
+    /**
+     * 订单每日汇总的只读领域服务（E5-01-03）。
+     *
+     * <p>只读，不写任何表。共用同一个 {@code dorisDataSource}，不创建第二套连接池。
+     * 放在本配置中是因为它同样只在 Doris 启用时才有意义（需要真实 DWD 表）。</p>
+     */
+    @Bean
+    public com.mtx.dataplatform.workerruntime.execution.dws.DwdOrderDailyAggregateSource
+            dwdOrderDailyAggregateSource(@Qualifier("dorisDataSource") DataSource dorisDataSource) {
+        return new com.mtx.dataplatform.workerruntime.execution.dws.DwdOrderDailyAggregateSource(
+                dorisDataSource);
     }
 
     /**

@@ -2,6 +2,7 @@ package com.mtx.dataplatform.platformmanagement.publication.manifest;
 
 import com.mtx.dataplatform.contracts.example.DimMeituanOrderStatusRow;
 import com.mtx.dataplatform.contracts.example.DwdMeituanOrderRow;
+import com.mtx.dataplatform.contracts.example.DwsMeituanOrderStatusDailyRow;
 import com.mtx.dataplatform.contracts.example.OdsMeituanOrderRow;
 import com.mtx.dataplatform.contracts.poc.OdsOrderPocRow;
 import com.mtx.dataplatform.contracts.poc.OdsPaymentPocRow;
@@ -111,6 +112,25 @@ public final class DorisPhysicalOutputVerifier implements PhysicalOutputVerifier
     static final String DIM_MEITUAN_ORDER_STATUS_DESCRIBE_SQL =
             "DESC data_platform_poc.dim_meituan_order_status";
 
+    /** DWS 美团订单按日状态汇总表（E5-01-03）。 */
+    static final String DWS_MEITUAN_ORDER_STATUS_DAILY_SELECT_SQL = """
+            SELECT task_id, attempt_id, fencing_token, claim_generation,
+                   stat_date, aggregate_rule_version,
+                   dwd_row_count, order_count_total,
+                   order_count_accepted, order_count_completed, order_count_cancelled,
+                   order_count_unverified, order_count_unknown,
+                   order_count_business_usable, order_count_not_business_usable,
+                   latest_source_event_at, source_evidence_digest
+            FROM data_platform_poc.dws_meituan_order_status_daily
+            WHERE task_id = ?
+              AND attempt_id = ?
+              AND fencing_token = ?
+              AND claim_generation = ?
+            """;
+
+    static final String DWS_MEITUAN_ORDER_STATUS_DAILY_DESCRIBE_SQL =
+            "DESC data_platform_poc.dws_meituan_order_status_daily";
+
     private static final String LEGACY_SCHEMA_FINGERPRINT_SOURCE = "worker-runtime-simulation-output/v1";
     private final JdbcTemplate jdbcTemplate;
 
@@ -182,6 +202,13 @@ public final class DorisPhysicalOutputVerifier implements PhysicalOutputVerifier
                         "WORKER_OUTPUT_V2_LOCATOR_UNSUPPORTED", null, null, null, null, null);
             }
             return verifyDimMeituanOrderStatus(request, location);
+        }
+        if (DorisPhysicalLocators.DWS_MEITUAN_ORDER_STATUS_DAILY_TABLE.equals(location.table())) {
+            if (workerOutputV2) {
+                return VerificationResult.mismatch(
+                        "WORKER_OUTPUT_V2_LOCATOR_UNSUPPORTED", null, null, null, null, null);
+            }
+            return verifyDwsMeituanOrderStatusDaily(request, location);
         }
         return verifyLegacyOutput(request, location, workerOutputV2);
     }
@@ -661,6 +688,145 @@ public final class DorisPhysicalOutputVerifier implements PhysicalOutputVerifier
         }
         return VerificationResult.verified(
                 objectVersion, DimMeituanOrderStatusRow.schemaDigest(), digest, 1L, byteSize);
+    }
+
+    /**
+     * 校验 DWS 美团订单按日状态汇总物理行（E5-01-03）。
+     *
+     * <p><b>这是第 6 次按表复制（E5-01-02 Q5 已批准，刻意不抽象）</b>。
+     * 裁决序列与 {@link #verifyDimMeituanOrderStatus} 完全一致：Manifest 证据完整性 →
+     * {@code DESC} 结构比对 → 恰好一行 → {@code physicalObjectVersion} / {@code contentDigest} /
+     * {@code schemaDigest} / {@code rowCount} / {@code byteSize} 五连校验。</p>
+     *
+     * <p>为什么不抽象：{@code DorisPhysicalOutputVerifier} 与 {@code DorisPhysicalLocators}
+     * 是<b>已验收数据的唯一物理裁决点</b>。改造它会使既有 6 张表的核验口径同时变动，
+     * 风险远高于一次机械复制。复制不引入判断力，结构不符会立刻以 {@code SCHEMA_MISMATCH} 暴露。
+     * 抽象触发条件已预先声明：出现第 7 张按表核验的表，或出现第二处需要同步修改
+     * Row / Locators / Verifier 三处的需求。</p>
+     *
+     * <p>本表零可空列，因此 9 个计数列用 {@code getLong} 读回是安全的，
+     * 不需要 {@code getObject(..., Long.class)}。</p>
+     */
+    private VerificationResult verifyDwsMeituanOrderStatusDaily(
+            VerificationRequest request, DorisPhysicalLocators.ParsedLocator location) {
+        OutputManifest.Member member = request.member();
+        if (!DwsMeituanOrderStatusDailyRow.TABLE.equals(member.objectKey())
+                || !DwsMeituanOrderStatusDailyRow.LOGICAL_OBJECT_ID.equals(member.logicalObjectId())
+                || member.objectKind() != OutputManifest.ObjectKind.OBJECT
+                || !"DORIS".equals(member.storageEngine())
+                || !DwsMeituanOrderStatusDailyRow.STORAGE_PROFILE_ID.equals(member.storageProfileId())
+                || member.physicalObjectVersion() == null || member.schemaDigest() == null
+                || member.contentDigest() == null || member.rowCount() == null || member.byteSize() == null) {
+            return VerificationResult.mismatch(
+                    "DORIS_DWS_MEITUAN_ORDER_STATUS_DAILY_MANIFEST_EVIDENCE_INVALID",
+                    null, null, null, null, null);
+        }
+
+        final List<ColumnSchema> actualSchema;
+        final List<DwsMeituanOrderStatusDailyRow> rows;
+        try {
+            actualSchema = jdbcTemplate.query(
+                    DWS_MEITUAN_ORDER_STATUS_DAILY_DESCRIBE_SQL, (rs, rowNum) -> new ColumnSchema(
+                            rs.getString("Field"),
+                            normalizeType(rs.getString("Type")),
+                            normalizeBoolean(rs.getString("Null")),
+                            normalizeBoolean(rs.getString("Key"))));
+            rows = jdbcTemplate.query(
+                    DWS_MEITUAN_ORDER_STATUS_DAILY_SELECT_SQL, dwsMeituanOrderStatusDailyRowMapper(),
+                    location.taskId(), location.attemptId(), location.fencingToken(), location.claimGeneration());
+        } catch (DataAccessException exception) {
+            return VerificationResult.indeterminate(
+                    "DORIS_DWS_MEITUAN_ORDER_STATUS_DAILY_QUERY_FAILED");
+        }
+
+        if (!expectedDwsMeituanOrderStatusDailySchema().equals(actualSchema)) {
+            return VerificationResult.mismatch(
+                    "DORIS_DWS_MEITUAN_ORDER_STATUS_DAILY_SCHEMA_MISMATCH",
+                    null, schemaDigest(actualSchema), null, null, null);
+        }
+        if (rows.isEmpty()) {
+            return VerificationResult.notFound("DORIS_DWS_MEITUAN_ORDER_STATUS_DAILY_NOT_FOUND");
+        }
+        if (rows.size() != 1) {
+            return VerificationResult.indeterminate(
+                    "DORIS_DWS_MEITUAN_ORDER_STATUS_DAILY_RESULT_AMBIGUOUS");
+        }
+
+        DwsMeituanOrderStatusDailyRow row = rows.getFirst();
+        byte[] canonicalBytes = row.canonicalBytes();
+        String digest = row.contentDigest();
+        String objectVersion = "sha256:" + digest;
+        long byteSize = canonicalBytes.length;
+        if (!member.physicalObjectVersion().equals(objectVersion)) {
+            return VerificationResult.mismatch(
+                    "PHYSICAL_OBJECT_VERSION_MISMATCH", objectVersion,
+                    DwsMeituanOrderStatusDailyRow.schemaDigest(), digest, 1L, byteSize);
+        }
+        if (member.contentDigest() == null || !member.contentDigest().equalsIgnoreCase(digest)) {
+            return VerificationResult.mismatch(
+                    "CONTENT_DIGEST_MISMATCH", objectVersion,
+                    DwsMeituanOrderStatusDailyRow.schemaDigest(), digest, 1L, byteSize);
+        }
+        if (!DwsMeituanOrderStatusDailyRow.schemaDigest().equalsIgnoreCase(member.schemaDigest())) {
+            return VerificationResult.mismatch(
+                    "SCHEMA_DIGEST_MISMATCH", objectVersion,
+                    DwsMeituanOrderStatusDailyRow.schemaDigest(), digest, 1L, byteSize);
+        }
+        if (member.rowCount() != null && member.rowCount() != 1L) {
+            return VerificationResult.mismatch(
+                    "ROW_COUNT_MISMATCH", objectVersion,
+                    DwsMeituanOrderStatusDailyRow.schemaDigest(), digest, 1L, byteSize);
+        }
+        if (member.byteSize() != null && member.byteSize() != byteSize) {
+            return VerificationResult.mismatch(
+                    "BYTE_SIZE_MISMATCH", objectVersion,
+                    DwsMeituanOrderStatusDailyRow.schemaDigest(), digest, 1L, byteSize);
+        }
+        return VerificationResult.verified(
+                objectVersion, DwsMeituanOrderStatusDailyRow.schemaDigest(), digest, 1L, byteSize);
+    }
+
+    /** DWS 美团订单按日状态汇总表的期望结构（17 列，全部 NOT NULL）。 */
+    private static List<ColumnSchema> expectedDwsMeituanOrderStatusDailySchema() {
+        return List.of(
+                new ColumnSchema("task_id", "VARCHAR(128)", false, true),
+                new ColumnSchema("attempt_id", "VARCHAR(128)", false, true),
+                new ColumnSchema("fencing_token", "BIGINT", false, true),
+                new ColumnSchema("claim_generation", "BIGINT", false, true),
+                new ColumnSchema("stat_date", "VARCHAR(10)", false, false),
+                new ColumnSchema("aggregate_rule_version", "VARCHAR(64)", false, false),
+                new ColumnSchema("dwd_row_count", "BIGINT", false, false),
+                new ColumnSchema("order_count_total", "BIGINT", false, false),
+                new ColumnSchema("order_count_accepted", "BIGINT", false, false),
+                new ColumnSchema("order_count_completed", "BIGINT", false, false),
+                new ColumnSchema("order_count_cancelled", "BIGINT", false, false),
+                new ColumnSchema("order_count_unverified", "BIGINT", false, false),
+                new ColumnSchema("order_count_unknown", "BIGINT", false, false),
+                new ColumnSchema("order_count_business_usable", "BIGINT", false, false),
+                new ColumnSchema("order_count_not_business_usable", "BIGINT", false, false),
+                new ColumnSchema("latest_source_event_at", "VARCHAR(32)", false, false),
+                new ColumnSchema("source_evidence_digest", "CHAR(64)", false, false));
+    }
+
+    private static RowMapper<DwsMeituanOrderStatusDailyRow> dwsMeituanOrderStatusDailyRowMapper() {
+        return (rs, rowNum) -> new DwsMeituanOrderStatusDailyRow(
+                rs.getString("task_id"),
+                rs.getString("attempt_id"),
+                rs.getLong("fencing_token"),
+                rs.getLong("claim_generation"),
+                rs.getString("stat_date"),
+                rs.getString("aggregate_rule_version"),
+                rs.getLong("dwd_row_count"),
+                rs.getLong("order_count_total"),
+                rs.getLong("order_count_accepted"),
+                rs.getLong("order_count_completed"),
+                rs.getLong("order_count_cancelled"),
+                rs.getLong("order_count_unverified"),
+                rs.getLong("order_count_unknown"),
+                rs.getLong("order_count_business_usable"),
+                rs.getLong("order_count_not_business_usable"),
+                rs.getString("latest_source_event_at"),
+                rs.getString("source_evidence_digest"));
     }
 
     /** DIM 美团订单状态维度表的期望结构。 */

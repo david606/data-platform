@@ -31,6 +31,7 @@ class WorkerExecutionRunnerTest {
     private WorkerExecutorRegistry executors;
     private IngestionRawPayloadResolver rawPayloadResolver;
     private com.mtx.dataplatform.workerruntime.execution.ods.OdsRowInputResolver odsRowInputResolver;
+    private com.mtx.dataplatform.workerruntime.execution.dws.DwsWindowInputResolver dwsWindowInputResolver;
     private ClaimAwareExecutionResultService results;
     private WorkerExecutionRunner runner;
     private Claim claim;
@@ -44,9 +45,11 @@ class WorkerExecutionRunnerTest {
         rawPayloadResolver = mock(IngestionRawPayloadResolver.class);
         odsRowInputResolver = mock(
                 com.mtx.dataplatform.workerruntime.execution.ods.OdsRowInputResolver.class);
+        dwsWindowInputResolver = mock(
+                com.mtx.dataplatform.workerruntime.execution.dws.DwsWindowInputResolver.class);
         results = mock(ClaimAwareExecutionResultService.class);
         runner = new WorkerExecutionRunner(claims, snapshots, executors, rawPayloadResolver,
-                odsRowInputResolver, results);
+                odsRowInputResolver, dwsWindowInputResolver, results);
         claim = new Claim(41, "task-41", "attempt-41", 7, 1, "claim-token",
                 "runner-test", Instant.parse("2026-12-10T00:01:00Z"));
         snapshot = new ExecutionRegistrationSnapshotLoader.ExecutionSnapshot(
@@ -85,6 +88,64 @@ class WorkerExecutionRunnerTest {
         order.verify(executor).execute(any(WorkerExecutionContext.class));
         order.verify(results).submit(eq(claim), any(ExecutionResultRequest.class));
         verify(claims, never()).renew(any(), any());
+    }
+
+    @Test
+    void dispatchesDwsWindowRefToDwsWindowResolverInsteadOfRawPayloadResolver() {
+        // 与既有 ods-row:// 用例同构：scheme 决定解析器，原始报文解析器不得被调用。
+        WorkerExecutor executor = mock(WorkerExecutor.class);
+        when(claims.claimNext("runner-test", Duration.ofSeconds(30))).thenReturn(claim);
+        when(snapshots.load(claim)).thenReturn(dwsWindowSnapshot());
+        when(executors.resolve(dwsWindowSnapshot())).thenReturn(executor);
+        when(executor.execute(any(WorkerExecutionContext.class)))
+                .thenReturn(WorkerExecutionResult.succeeded("dws-output"));
+        when(dwsWindowInputResolver.resolve(dwsWindowSnapshot())).thenReturn(List.of(
+                new com.mtx.dataplatform.workerruntime.execution.executor.ResolvedExecutionInput(
+                        "dws-window://2026-12-23",
+                        com.mtx.dataplatform.contracts.window.DwsWindowReference.version("2026-12-23"),
+                        "application/json",
+                        "{\"windowType\":\"STAT_DATE\",\"statDate\":\"2026-12-23\"}".getBytes())));
+        when(results.submit(eq(claim), any(ExecutionResultRequest.class))).thenReturn(
+                new ExecutionResultService.Submission(
+                        "result-event", "CREATED", "SUCCEEDED", "localmanifest://ref", "digest", "manifest"));
+
+        runner.runOne("runner-test", Duration.ofSeconds(30), Duration.ofSeconds(10));
+
+        verify(dwsWindowInputResolver).resolve(dwsWindowSnapshot());
+        verify(rawPayloadResolver, never()).resolve(any());
+        verify(odsRowInputResolver, never()).resolve(any());
+    }
+
+    @Test
+    void doesNotEnterExecutorOrSubmitResultWhenDwsWindowResolutionFails() {
+        WorkerExecutor executor = mock(WorkerExecutor.class);
+        when(claims.claimNext("runner-test", Duration.ofSeconds(30))).thenReturn(claim);
+        when(snapshots.load(claim)).thenReturn(dwsWindowSnapshot());
+        when(executors.resolve(dwsWindowSnapshot())).thenReturn(executor);
+        when(dwsWindowInputResolver.resolve(dwsWindowSnapshot())).thenThrow(
+                new com.mtx.dataplatform.workerruntime.execution.dws.DwsWindowInputResolver
+                        .DwsWindowResolutionException("DWS_WINDOW_CONTENT_DIGEST_MISMATCH"));
+
+        assertThatThrownBy(() -> runner.runOne(
+                "runner-test", Duration.ofSeconds(30), Duration.ofSeconds(10)))
+                .isInstanceOf(com.mtx.dataplatform.workerruntime.execution.dws
+                        .DwsWindowInputResolver.DwsWindowResolutionException.class)
+                .hasMessageContaining("DWS_WINDOW_CONTENT_DIGEST_MISMATCH");
+
+        verify(executor, never()).execute(any());
+        verify(results, never()).submit(any(), any());
+        verify(rawPayloadResolver, never()).resolve(any());
+    }
+
+    private static ExecutionRegistrationSnapshotLoader.ExecutionSnapshot dwsWindowSnapshot() {
+        return new ExecutionRegistrationSnapshotLoader.ExecutionSnapshot(
+                9, "event-41", Instant.parse("2026-12-10T00:00:00Z"),
+                "task-41", "attempt-41", 7, "MEITUAN_ORDER_DWS_DAILY_AGGREGATE",
+                "pipeline-1", "v1",
+                List.of(new com.mtx.dataplatform.contracts.TaskExecutionRequestedPayload.ImmutableReference(
+                        "dws-window://2026-12-23",
+                        com.mtx.dataplatform.contracts.window.DwsWindowReference.version("2026-12-23"))),
+                List.of());
     }
 
     @Test
