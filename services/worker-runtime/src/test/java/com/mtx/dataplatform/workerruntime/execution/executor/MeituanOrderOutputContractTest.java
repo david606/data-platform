@@ -42,6 +42,17 @@ class MeituanOrderOutputContractTest {
      * 提供 4 个元素使 {@code item_count = 4}。</p>
      */
     private static String payloadWithoutAnyCentField() {
+        return payloadWithPoiReceiveDetail("{ \"actOrderChargeByMt\": 0 }");
+    }
+
+    /** 四个分值键全部提供（非 NULL 场景）。 */
+    private static String payloadWithAllCentFields() {
+        return payloadWithPoiReceiveDetail("""
+                { "onlinePayment": 1725, "wmPoiReceiveCent": 1299,
+                  "logisticsFee": 370, "foodShareFeeChargeByPoi": 456 }""");
+    }
+
+    private static String payloadWithPoiReceiveDetail(String poiReceiveDetail) {
         return """
                 {
                   "notifyType": "441",
@@ -60,16 +71,20 @@ class MeituanOrderOutputContractTest {
                     "wm_poi_name": "示例门店"
                   },
                   "structured": {
-                    "poiReceiveDetail": { "actOrderChargeByMt": 0 },
+                    "poiReceiveDetail": %s,
                     "wmAppOrderFoods": [
                       {"food_name": "A"}, {"food_name": "B"}, {"food_name": "C"}, {"food_name": "D"}
                     ]
                   }
                 }
-                """;
+                """.formatted(poiReceiveDetail);
     }
 
     private WorkerExecutionContext context() {
+        return contextWith(payloadWithoutAnyCentField());
+    }
+
+    private WorkerExecutionContext contextWith(String payload) {
         ExecutionRegistrationSnapshotLoader.ExecutionSnapshot snapshot =
                 new ExecutionRegistrationSnapshotLoader.ExecutionSnapshot(
                         1, "event-1", Instant.parse("2026-12-10T00:00:00Z"),
@@ -79,7 +94,7 @@ class MeituanOrderOutputContractTest {
                         List.of());
         ResolvedExecutionInput input = new ResolvedExecutionInput(
                 INPUT_REF, INPUT_VERSION, "application/json",
-                payloadWithoutAnyCentField().getBytes(StandardCharsets.UTF_8));
+                payload.getBytes(StandardCharsets.UTF_8));
         return new WorkerExecutionContext(snapshot, List.of(input));
     }
 
@@ -119,6 +134,53 @@ class MeituanOrderOutputContractTest {
         // 契约要求所有列都是 JSON 字符串；解析器只接受 textual 值。
         assertThat(itemCount.isTextual()).as("item_count must be a JSON string").isTrue();
         assertThat(itemCount.asText()).isEqualTo("4");
+    }
+
+    // ---------- L6：四个分值列非 NULL 时也必须是 JSON 字符串 ----------
+
+    @Test
+    void nonNullCentFieldsSerializeAsJsonStringsAndParseCorrectly() throws Exception {
+        WorkerExecutionResult result = executor.execute(contextWith(payloadWithAllCentFields()));
+        assertThat(result.outcome()).isEqualTo(WorkerExecutionResult.Outcome.SUCCEEDED);
+
+        JsonNode row = mapper.readTree(result.outputContent()).path("rows").get(0);
+        Map<String, String> expected = Map.of(
+                "online_payment_cent", "1725",
+                "poi_receive_cent", "1299",
+                "logistics_fee_cent", "370",
+                "platform_service_fee_cent", "456");
+
+        for (Map.Entry<String, String> entry : expected.entrySet()) {
+            JsonNode node = row.get(entry.getKey());
+            assertThat(node).as("%s must exist", entry.getKey()).isNotNull();
+            // 关键：非 NULL 时也必须是字符串，否则生产解析器会判为字段缺失。
+            assertThat(node.isTextual())
+                    .as("%s must be a JSON string, not a number", entry.getKey()).isTrue();
+            assertThat(node.asText()).isEqualTo(entry.getValue());
+        }
+    }
+
+    @Test
+    void productionParserAcceptsBothNullAndNonNullCentFields() {
+        // 场景一：四个分值全为 null。
+        Map<String, String> allNull = ClaimOutputContentParser.parseSingleRowWithNullables(
+                mapper, executor.execute(context()).outputContent(),
+                OdsMeituanOrderRow.OUTPUT_TYPE, businessColumns(),
+                OdsMeituanOrderRow.NULLABLE_COLUMNS, "ODS_MEITUAN_ORDER");
+        for (String column : List.of("online_payment_cent", "poi_receive_cent",
+                "logistics_fee_cent", "platform_service_fee_cent")) {
+            assertThat(allNull.get(column)).as("%s must parse to null", column).isNull();
+        }
+
+        // 场景二：四个分值全部非 null，且解析后的数值与输入一致。
+        Map<String, String> allPresent = ClaimOutputContentParser.parseSingleRowWithNullables(
+                mapper, executor.execute(contextWith(payloadWithAllCentFields())).outputContent(),
+                OdsMeituanOrderRow.OUTPUT_TYPE, businessColumns(),
+                OdsMeituanOrderRow.NULLABLE_COLUMNS, "ODS_MEITUAN_ORDER");
+        assertThat(allPresent.get("online_payment_cent")).isEqualTo("1725");
+        assertThat(allPresent.get("poi_receive_cent")).isEqualTo("1299");
+        assertThat(allPresent.get("logistics_fee_cent")).isEqualTo("370");
+        assertThat(allPresent.get("platform_service_fee_cent")).isEqualTo("456");
     }
 
     @Test

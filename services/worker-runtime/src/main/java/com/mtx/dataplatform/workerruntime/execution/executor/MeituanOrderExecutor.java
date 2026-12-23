@@ -226,10 +226,11 @@ public class MeituanOrderExecutor implements WorkerExecutor {
                     totalAmount,
                     originalAmount,
                     shippingFee,
-                    onlinePaymentCent,
-                    poiReceiveCent,
-                    logisticsFeeCent,
-                    platformServiceFeeCent,
+                    // 四个分值列：NULL 保持 null，非 NULL 转字符串。见 MeituanOrderRow 的类注释。
+                    centOrNull(onlinePaymentCent),
+                    centOrNull(poiReceiveCent),
+                    centOrNull(logisticsFeeCent),
+                    centOrNull(platformServiceFeeCent),
                     // 转成字符串：解析器只接受 textual 值（见 MeituanOrderRow 的类注释）。
                     Integer.toString(itemCount),
                     orderCreatedAt,
@@ -294,6 +295,17 @@ public class MeituanOrderExecutor implements WorkerExecutor {
             }
         }
         throw new IllegalArgumentException("MEITUAN_ORDER_CENT_INVALID:" + name);
+    }
+
+    /**
+     * 分值转输出字符串。
+     *
+     * <p>{@code null} 必须保持 {@code null}（序列化为 JSON {@code null}），
+     * 不能变成 {@code "0"} 或 {@code 0} —— 那会把「来源未提供」伪装成「来源给了 0」。
+     * 非 null 转字符串，满足解析器只接受 textual 值的契约。</p>
+     */
+    private static String centOrNull(Long value) {
+        return value == null ? null : Long.toString(value);
     }
 
     /** 商品条目数：数组长度；缺失或非数组按 0 处理（不是金额，不做精度判断）。 */
@@ -375,10 +387,11 @@ public class MeituanOrderExecutor implements WorkerExecutor {
             String total_amount_yuan,
             String original_amount_yuan,
             String shipping_fee_yuan,
-            Long online_payment_cent,
-            Long poi_receive_cent,
-            Long logistics_fee_cent,
-            Long platform_service_fee_cent,
+            // 必须是字符串：解析器只接受 textual 值。NULL 仍序列化为 JSON null。
+            String online_payment_cent,
+            String poi_receive_cent,
+            String logistics_fee_cent,
+            String platform_service_fee_cent,
             // 必须是字符串：解析器只接受 textual 值。见类注释。
             String item_count,
             String order_created_at,
