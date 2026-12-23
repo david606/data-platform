@@ -116,6 +116,10 @@ fi
 # Gateway 与 Identity 共享的服务间令牌。约定与 CI / .env.example 一致：openssl rand -hex 24。
 write_if_missing identity_gateway_token "$(rand_hex 24)"
 
+# Worker → Ingestion 专用服务令牌（E2-01-SEC-01）。与 identity_gateway_token 严格分离。
+# 同一份文件被 ingestion 与 worker-runtime 共同挂载，保证两端自动同值。
+write_if_missing worker_ingestion_token "$(rand_hex 32)"
+
 # Identity API Key 表只保存 SHA-256 哈希。明文写入 gitignore 目录下的 caller 文件，不打印。
 if [[ ! -e "$secret_dir/identity_api_keys.yaml" ]]; then
   api_secret="$(rand_hex 32)"

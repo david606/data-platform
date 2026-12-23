@@ -152,6 +152,10 @@ services:
         target: spring.cloud.nacos.discovery.password
       - source: ingestion_db_password
         target: spring.datasource.password
+      # Worker → Ingestion 专用服务令牌（E2-01-SEC-01）。
+      # configtree 把文件名映射为配置键：worker_ingestion_token → ingestion.internal-auth.worker-token
+      - source: worker_ingestion_token
+        target: ingestion/internal-auth/worker-token
     ports: ["127.0.0.1:8084:8084"]
   pipeline:
     <<: *app-defaults
@@ -249,6 +253,10 @@ services:
         target: spring.cloud.nacos.discovery.password
       - source: worker_runtime_db_password
         target: spring.datasource.password
+      # Worker → Ingestion 专用服务令牌（E2-01-SEC-01）。必须与 ingestion 服务同值。
+      # configtree 把文件名映射为配置键：worker_ingestion_token → worker-runtime.input.ingestion.service-token
+      - source: worker_ingestion_token
+        target: worker-runtime/input/ingestion/service-token
     volumes:
       - worker-output-data:/var/lib/data-platform/worker-output
     ports: ["127.0.0.1:8088:8088"]
@@ -312,5 +320,9 @@ secrets:
   # 仅保存在本机 Secret 目录，不提交到 Git。
   identity_gateway_token:
     file: ./secrets/identity_gateway_token
+  # Worker → Ingestion 专用服务令牌（E2-01-SEC-01）。
+  # 与 identity_gateway_token 严格分离，不得互相复用。仅保存在本机 Secret 目录。
+  worker_ingestion_token:
+    file: ./secrets/worker_ingestion_token
   identity_api_keys:
     file: ./secrets/identity_api_keys.yaml

@@ -1,7 +1,10 @@
 package com.mtx.dataplatform.workerruntime.execution;
 
 import com.mtx.dataplatform.contracts.TaskExecutionRequestedPayload.ImmutableReference;
+import com.mtx.dataplatform.contracts.auth.InternalServiceAuthentication;
 import com.mtx.dataplatform.workerruntime.execution.executor.ResolvedExecutionInput;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -29,22 +32,33 @@ import java.util.regex.Pattern;
  */
 @Component
 public class IngestionRawPayloadResolver {
+    private static final Logger log = LoggerFactory.getLogger(IngestionRawPayloadResolver.class);
     private static final Pattern REF_PATTERN = Pattern.compile(
             "^ingestion-record/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/raw-payload$");
     private static final Pattern SHA256_PATTERN = Pattern.compile("^[0-9a-f]{64}$");
     private static final String DIGEST_HEADER = "X-Payload-SHA256";
+    private static final String SERVICE_ID_HEADER = "X-Service-Id";
 
     private final URI serviceOrigin;
     private final Duration timeout;
     private final int maxBytes;
+    private final String serviceToken;
     private final HttpClient client;
 
     public IngestionRawPayloadResolver(
             @Value("${worker-runtime.input.ingestion.base-url:http://127.0.0.1:8084}") String baseUrl,
             @Value("${worker-runtime.input.ingestion.timeout-ms:5000}") long timeoutMillis,
-            @Value("${worker-runtime.input.ingestion.max-bytes:10485760}") int maxBytes) {
+            @Value("${worker-runtime.input.ingestion.max-bytes:10485760}") int maxBytes,
+            @Value("${worker-runtime.input.ingestion.service-token:}") String serviceToken) {
         if (timeoutMillis < 1 || maxBytes < 1 || maxBytes == Integer.MAX_VALUE) {
             throw new IllegalArgumentException("INVALID_INGESTION_INPUT_RESOLVER_CONFIGURATION");
+        }
+        // 令牌为空不阻止构造：服务必须能独立启动。缺失只在 resolve() 时以明确错误码失败，
+        // 绝不以匿名请求降级。
+        this.serviceToken = serviceToken == null ? "" : serviceToken;
+        if (this.serviceToken.isBlank()) {
+            log.warn("worker-runtime.input.ingestion.service-token 未配置：读取 Ingestion 原始报文将被拒绝（401）。"
+                    + "请通过环境变量 WORKER_INGESTION_TOKEN 注入与 Ingestion 相同的令牌。");
         }
         try {
             URI configured = URI.create(baseUrl);
@@ -71,6 +85,10 @@ public class IngestionRawPayloadResolver {
         if (snapshot == null || snapshot.inputRefs() == null || snapshot.inputRefs().size() != 1) {
             throw new RawPayloadResolutionException("INGESTION_INPUT_REFERENCE_COUNT_INVALID");
         }
+        // 令牌缺失时明确失败，不发起匿名请求：宁可失败也不把「未认证」伪装成「已认证」。
+        if (serviceToken.isBlank()) {
+            throw new RawPayloadResolutionException("INGESTION_SERVICE_TOKEN_NOT_CONFIGURED");
+        }
         ImmutableReference reference = snapshot.inputRefs().get(0);
         if (reference == null || reference.ref() == null || reference.version() == null
                 || !SHA256_PATTERN.matcher(reference.version()).matches()) {
@@ -82,7 +100,11 @@ public class IngestionRawPayloadResolver {
         }
 
         URI endpoint = serviceOrigin.resolve("/internal/ingestion/records/" + matcher.group(1) + "/raw-payload");
-        HttpRequest request = HttpRequest.newBuilder(endpoint).timeout(timeout).GET().build();
+        HttpRequest request = HttpRequest.newBuilder(endpoint)
+                .timeout(timeout)
+                .header(InternalServiceAuthentication.SERVICE_TOKEN_HEADER, serviceToken)
+                .header(SERVICE_ID_HEADER, InternalServiceAuthentication.WORKER_RUNTIME_SERVICE_ID)
+                .GET().build();
         try {
             HttpResponse<byte[]> response = client.send(request,
                     info -> new BoundedBodySubscriber(maxBytes));

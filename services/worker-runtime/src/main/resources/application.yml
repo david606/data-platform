@@ -62,6 +62,10 @@ worker-runtime:
       base-url: ${WORKER_RUNTIME_INGESTION_BASE_URL:http://127.0.0.1:8084}
       timeout-ms: ${WORKER_RUNTIME_INGESTION_TIMEOUT_MS:5000}
       max-bytes: ${WORKER_RUNTIME_INGESTION_MAX_BYTES:10485760}
+      # 内部服务间令牌：必须与 Ingestion 的 WORKER_INGESTION_TOKEN 同值。
+      # 未配置时不阻止启动（九个服务须能独立启动），但读取原始报文会被拒绝（401），
+      # 不会匿名降级。令牌不得写入日志或异常信息。
+      service-token: ${WORKER_INGESTION_TOKEN:}
   output:
     root: ${WORKER_OUTPUT_ROOT:/var/lib/data-platform/worker-output}
   execution-result:
