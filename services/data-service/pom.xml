@@ -17,6 +17,13 @@
     <dependency><groupId>org.flywaydb</groupId><artifactId>flyway-mysql</artifactId><scope>runtime</scope></dependency>
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-actuator</artifactId></dependency>
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-test</artifactId><scope>test</scope></dependency>
+    <!--
+      仅测试范围：Doris Writer → Reader 闭环集成测试（E5-06）需要调用真实的
+      DorisWorkerOutputWriter 写入，再用本模块的 DorisPhysicalReader 读回。
+      沿用 ingestion 的既有做法：用 classes classifier，因为主产物是 Spring Boot fat jar，
+      不能作为普通依赖引用。
+    -->
+    <dependency><groupId>com.mtx.dataplatform</groupId><artifactId>worker-runtime-service</artifactId><version>${project.version}</version><classifier>classes</classifier><scope>test</scope></dependency>
   </dependencies>
   <build><plugins><plugin><groupId>org.springframework.boot</groupId><artifactId>spring-boot-maven-plugin</artifactId></plugin></plugins></build>
 </project>
