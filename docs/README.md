@@ -107,6 +107,13 @@ Proposed 表示待评审批准，不代表已经冻结或实现。ADR 状态变�
 ### 调查记录（非权威，默认不加载）
 
 - [E2-01 美团专属 ODS 示例执行记录](investigation/developer-edition/E2-01-meituan-ods-execution-record.md)：2026-12-22 E2-01 的实际交付范围、两个阻断决策、列集与规格的差异、真实测试结果与未验证环节。
+- [E2-01 VERIFY-09 原始报文证据链核验](investigation/developer-edition/E2-01-VERIFY-09-raw-payload-evidence-audit.md)：2026-12-23 只读核验美团原始报文留存与 ODS 追溯链。结论：留存机制正确，但从未在真实回调上端到端验证。
+- [E2-01 VERIFY-10 PII 安全治理核验](investigation/developer-edition/E2-01-VERIFY-10-pii-security-governance-audit.md)：2026-12-23 只读核验 PII 存储、访问控制与生命周期。结论：13 个 PII 字段在 MySQL 明文重复三处，无认证、无审计、无 TTL。
+- [E2-01 VERIFY-11 PII 安全架构设计](investigation/developer-edition/E2-01-VERIFY-11-pii-security-architecture.md)：2026-12-23 最小安全架构提案（未实施），含服务身份认证、数据生命周期分层、DB 权限模型与 A/B/C 实施分级。
+- [E2-01 SEC-01 服务身份认证实施](investigation/developer-edition/E2-01-SEC-01-service-authentication-implementation.md)：2026-12-23 Worker → Ingestion 专用令牌、认证授权与访问审计的实现与测试结果。含 HEAD 缺陷已由 SEC-03 修复的说明。
+- [E2-01 SEC-02 安全实现审查](investigation/developer-edition/E2-01-SEC-02-security-implementation-review.md)：2026-12-23 对 SEC-01 的只读代码审查。发现 P0（HEAD 认证绕过），已由 SEC-03 修复；保留审查时的历史判断。
+- [E2-01 SEC-03 HEAD 认证边界修复](investigation/developer-edition/E2-01-SEC-03-head-authentication-boundary.md)：2026-12-23 修复 HEAD 绕过认证与授权的问题（路径匹配即认证，非 GET 返回 405），10 项测试通过。
+- [E2-01 SEC-04 文档同步与提交前核验](investigation/developer-edition/E2-01-SEC-04-document-sync-and-commit-readiness.md)：2026-12-23 同步 SEC-01/02/03 文档、沉淀「认证过滤不得按 HTTP 方法放行」通用约束，并给出建议提交分组。
 - [trade-flow 生产证据 V1](investigation/production-evidence/README.md)：2026-12-06 对旧系统的只读调查记录。结论带证据状态，不能当作 V2 架构基线。日常开发不要默认加载该目录。
 - [S5-01 真实 Doris E2E CI 建设可行性评估](investigation/s5-01-doris-e2e-ci-feasibility.md)：2026-12-19 对「是否将真实 Doris E2E 纳入 CI」的只读评估。状态 Proposed，仅给出建议与前置风险，未实施 CI 改造，不代表已批准的 CI 方案。
 
