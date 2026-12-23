@@ -3,6 +3,7 @@ package com.mtx.dataplatform.workerruntime.execution;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mtx.dataplatform.contracts.example.OdsMeituanOrderRow;
+import com.mtx.dataplatform.workerruntime.doris.DorisIntegrationTestTarget;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisMeituanOrderWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisWorkerOutputWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.OdsMeituanOrderOutputTypeWriter;
@@ -37,16 +38,18 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /**
  * 真实 MySQL 不可变登记、真实 Doris 美团订单写入/读取与真实 Manifest 的端到端验证。
  *
- * <p>仅在明确设置 {@code DORIS_IT_ENABLED=true} 时运行；目标严格限定为
- * {@code data_platform_poc}。每次运行使用新的 Claim 身份，不清理、不覆盖历史证据，
+ * <p>仅在明确设置 {@code DORIS_IT_ENABLED=true} 时运行。目标地址由 {@code DORIS_JDBC_URL}
+ * 提供（不再硬编码任何主机），但库名必须严格等于 {@code data_platform_poc}，
+ * 否则在建立连接之前中止。每次运行使用新的 Claim 身份，不清理、不覆盖历史证据，
  * 并保留「身份已存在则停止」保护。</p>
  *
  * <p><b>本类额外验证可空列</b>：正文中 {@code online_payment_cent} 等为 {@code null}，
  * 真实 Doris 读回后必须仍是 NULL，而不是被 JDBC 读成 0。</p>
  *
- * <p>未设置开关时整类跳过，不建立任何连接。</p>
+ * <p>未设置开关时整类跳过，不建立任何连接。本类不建表、不执行 DDL：
+ * 目标表必须由部署流程预先创建。</p>
  */
-@EnabledIfEnvironmentVariable(named = "DORIS_IT_ENABLED", matches = "true")
+@EnabledIfEnvironmentVariable(named = DorisIntegrationTestTarget.ENABLED_VARIABLE, matches = "true")
 @ActiveProfiles("test")
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -61,7 +64,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 })
 class DorisMeituanOrderWriterAdapterIntegrationTest {
 
-    private static final String POC_JDBC_URL = "jdbc:mysql://192.168.0.198:9030/data_platform_poc";
     private static final String MYSQL_DATABASE = "worker_runtime_test_db";
     private static final String RUN_SUFFIX = UUID.randomUUID().toString().replace("-", "").substring(0, 16);
 
@@ -90,16 +92,10 @@ class DorisMeituanOrderWriterAdapterIntegrationTest {
             """.formatted(RAW_DIGEST);
 
     static {
-        if ("true".equals(System.getenv("DORIS_IT_ENABLED"))) {
-            String url = System.getenv("DORIS_JDBC_URL");
-            String username = System.getenv("DORIS_USERNAME");
-            if (url == null || url.isBlank() || username == null || username.isBlank()) {
-                throw new IllegalStateException("Doris 美团订单集成测试缺少 JDBC URL 或用户名，已停止且未连接");
-            }
-            String withoutQuery = url.split("\\?", 2)[0];
-            if (url.indexOf('@') >= 0 || !POC_JDBC_URL.equals(withoutQuery)) {
-                throw new IllegalStateException("Doris 美团订单集成测试目标不是 data_platform_poc，已停止且未连接");
-            }
+        // 目标地址改由环境变量提供（DORIS_JDBC_URL），不再硬编码任何主机。
+        // 校验顺序：门控 → 必填项 → 库名；全部发生在建立连接之前。
+        if (DorisIntegrationTestTarget.gateEnabled(System.getenv())) {
+            DorisIntegrationTestTarget.fromEnvironment(System.getenv());
         }
     }
 
