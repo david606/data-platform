@@ -122,6 +122,7 @@ Proposed 表示待评审批准，不代表已经冻结或实现。ADR 状态变�
 - [E3-01-02 ODS 契约修复与 DWD 发布闭环](investigation/developer-edition/E3-01-02-ods-contract-fix-and-dwd-publication.md)：2026-12-23 修复 4 个金额字段的 JSON 字符串契约；补齐 DWD Dataset/Contract/Reader，Publication 与 Data Service 查询贯通。
 - [E3-01-03 非 NULL 金额端到端验证](investigation/developer-edition/E3-01-03-non-null-cent-e2e-verification.md)：2026-12-23 四个金额字段非 NULL 时完整往返 ODS→DWD→查询，闭合 L5 遗留项。
 - [E4-01 订单 DIM 最小实现](investigation/developer-edition/E4-01-dim-meituan-order-status.md)：2026-12-23 订单状态维度（14 列）；说明为何门店维被真实数据否决；dev 实测两分支并贯通发布与查询。
+- [E5-01-01 订单 DWS 现状核验与最小实现设计](investigation/developer-edition/E5-01-01-order-dws-current-state-and-minimal-design.md)：2026-12-23 只读核验 DWS 完全未实现；实测 DWD 5 行仅 2 单（同一 ODS 行被 4 次重复转换）；选定「按日状态汇总」最小场景并给出 DDL、聚合口径、Executor/Writer 方案、复用清单、测试与 Dev 验收方案及 12 项风险。状态：设计建议，未实施。
 - [trade-flow 生产证据 V1](investigation/production-evidence/README.md)：2026-12-06 对旧系统的只读调查记录。结论带证据状态，不能当作 V2 架构基线。日常开发不要默认加载该目录。
 - [S5-01 真实 Doris E2E CI 建设可行性评估](investigation/s5-01-doris-e2e-ci-feasibility.md)：2026-12-19 对「是否将真实 Doris E2E 纳入 CI」的只读评估。状态 Proposed，仅给出建议与前置风险，未实施 CI 改造，不代表已批准的 CI 方案。
 
