@@ -1,5 +1,6 @@
 package com.mtx.dataplatform.platformmanagement.publication.manifest;
 
+import com.mtx.dataplatform.contracts.example.DwdMeituanOrderRow;
 import com.mtx.dataplatform.contracts.example.OdsMeituanOrderRow;
 import com.mtx.dataplatform.contracts.poc.OdsOrderPocRow;
 import com.mtx.dataplatform.contracts.poc.OdsPaymentPocRow;
@@ -75,6 +76,24 @@ public final class DorisPhysicalOutputVerifier implements PhysicalOutputVerifier
 
     static final String MEITUAN_ORDER_DESCRIBE_SQL = "DESC data_platform_poc.ods_meituan_order";
 
+    /** DWD 美团订单表（E3-01）。 */
+    static final String DWD_MEITUAN_ORDER_SELECT_SQL = """
+            SELECT task_id, attempt_id, fencing_token, claim_generation,
+                   order_id, source_app_id, poi_code, poi_name,
+                   raw_status, order_status, status_mapping_evidence, raw_pay_type,
+                   total_amount_yuan, original_amount_yuan, shipping_fee_yuan,
+                   online_payment_cent, poi_receive_cent, logistics_fee_cent, platform_service_fee_cent,
+                   item_count, order_created_at, source_event_at, source_updated_at,
+                   source_task_id, source_attempt_id, source_raw_payload_sha256
+            FROM data_platform_poc.dwd_meituan_order
+            WHERE task_id = ?
+              AND attempt_id = ?
+              AND fencing_token = ?
+              AND claim_generation = ?
+            """;
+
+    static final String DWD_MEITUAN_ORDER_DESCRIBE_SQL = "DESC data_platform_poc.dwd_meituan_order";
+
     private static final String LEGACY_SCHEMA_FINGERPRINT_SOURCE = "worker-runtime-simulation-output/v1";
     private final JdbcTemplate jdbcTemplate;
 
@@ -132,6 +151,13 @@ public final class DorisPhysicalOutputVerifier implements PhysicalOutputVerifier
                         "WORKER_OUTPUT_V2_LOCATOR_UNSUPPORTED", null, null, null, null, null);
             }
             return verifyOdsMeituanOrder(request, location);
+        }
+        if (DorisPhysicalLocators.DWD_MEITUAN_ORDER_TABLE.equals(location.table())) {
+            if (workerOutputV2) {
+                return VerificationResult.mismatch(
+                        "WORKER_OUTPUT_V2_LOCATOR_UNSUPPORTED", null, null, null, null, null);
+            }
+            return verifyDwdMeituanOrder(request, location);
         }
         return verifyLegacyOutput(request, location, workerOutputV2);
     }
@@ -451,6 +477,146 @@ public final class DorisPhysicalOutputVerifier implements PhysicalOutputVerifier
         }
         return VerificationResult.verified(
                 objectVersion, OdsMeituanOrderRow.schemaDigest(), digest, 1L, byteSize);
+    }
+
+    /**
+     * 校验 DWD 美团订单物理行（E3-01）。
+     *
+     * <p>与 {@link #verifyOdsMeituanOrder} 结构对称：Manifest 证据必须与物理行完全一致，
+     * 包括 Schema Digest、Content Digest、字节数与行数。</p>
+     */
+    private VerificationResult verifyDwdMeituanOrder(
+            VerificationRequest request, DorisPhysicalLocators.ParsedLocator location) {
+        OutputManifest.Member member = request.member();
+        if (!DwdMeituanOrderRow.TABLE.equals(member.objectKey())
+                || !DwdMeituanOrderRow.LOGICAL_OBJECT_ID.equals(member.logicalObjectId())
+                || member.objectKind() != OutputManifest.ObjectKind.OBJECT
+                || !"DORIS".equals(member.storageEngine())
+                || !DwdMeituanOrderRow.STORAGE_PROFILE_ID.equals(member.storageProfileId())
+                || member.physicalObjectVersion() == null || member.schemaDigest() == null
+                || member.contentDigest() == null || member.rowCount() == null || member.byteSize() == null) {
+            return VerificationResult.mismatch(
+                    "DORIS_DWD_MEITUAN_ORDER_MANIFEST_EVIDENCE_INVALID", null, null, null, null, null);
+        }
+
+        final List<ColumnSchema> actualSchema;
+        final List<DwdMeituanOrderRow> rows;
+        try {
+            actualSchema = jdbcTemplate.query(DWD_MEITUAN_ORDER_DESCRIBE_SQL, (rs, rowNum) -> new ColumnSchema(
+                    rs.getString("Field"),
+                    normalizeType(rs.getString("Type")),
+                    normalizeBoolean(rs.getString("Null")),
+                    normalizeBoolean(rs.getString("Key"))));
+            rows = jdbcTemplate.query(
+                    DWD_MEITUAN_ORDER_SELECT_SQL, dwdMeituanOrderRowMapper(),
+                    location.taskId(), location.attemptId(), location.fencingToken(), location.claimGeneration());
+        } catch (DataAccessException exception) {
+            return VerificationResult.indeterminate("DORIS_DWD_MEITUAN_ORDER_QUERY_FAILED");
+        }
+
+        if (!expectedDwdMeituanOrderSchema().equals(actualSchema)) {
+            return VerificationResult.mismatch(
+                    "DORIS_DWD_MEITUAN_ORDER_SCHEMA_MISMATCH", null, schemaDigest(actualSchema), null, null, null);
+        }
+        if (rows.isEmpty()) return VerificationResult.notFound("DORIS_DWD_MEITUAN_ORDER_NOT_FOUND");
+        if (rows.size() != 1) {
+            return VerificationResult.indeterminate("DORIS_DWD_MEITUAN_ORDER_RESULT_AMBIGUOUS");
+        }
+
+        DwdMeituanOrderRow row = rows.getFirst();
+        byte[] canonicalBytes = row.canonicalBytes();
+        String digest = row.contentDigest();
+        String objectVersion = "sha256:" + digest;
+        long byteSize = canonicalBytes.length;
+        if (!member.physicalObjectVersion().equals(objectVersion)) {
+            return VerificationResult.mismatch(
+                    "PHYSICAL_OBJECT_VERSION_MISMATCH", objectVersion, DwdMeituanOrderRow.schemaDigest(),
+                    digest, 1L, byteSize);
+        }
+        if (member.contentDigest() == null || !member.contentDigest().equalsIgnoreCase(digest)) {
+            return VerificationResult.mismatch(
+                    "CONTENT_DIGEST_MISMATCH", objectVersion, DwdMeituanOrderRow.schemaDigest(),
+                    digest, 1L, byteSize);
+        }
+        if (!DwdMeituanOrderRow.schemaDigest().equalsIgnoreCase(member.schemaDigest())) {
+            return VerificationResult.mismatch(
+                    "SCHEMA_DIGEST_MISMATCH", objectVersion, DwdMeituanOrderRow.schemaDigest(),
+                    digest, 1L, byteSize);
+        }
+        if (member.rowCount() != null && member.rowCount() != 1L) {
+            return VerificationResult.mismatch(
+                    "ROW_COUNT_MISMATCH", objectVersion, DwdMeituanOrderRow.schemaDigest(),
+                    digest, 1L, byteSize);
+        }
+        if (member.byteSize() != null && member.byteSize() != byteSize) {
+            return VerificationResult.mismatch(
+                    "BYTE_SIZE_MISMATCH", objectVersion, DwdMeituanOrderRow.schemaDigest(),
+                    digest, 1L, byteSize);
+        }
+        return VerificationResult.verified(
+                objectVersion, DwdMeituanOrderRow.schemaDigest(), digest, 1L, byteSize);
+    }
+
+    /** DWD 美团订单表的期望结构。 */
+    private static List<ColumnSchema> expectedDwdMeituanOrderSchema() {
+        return List.of(
+                new ColumnSchema("task_id", "VARCHAR(128)", false, true),
+                new ColumnSchema("attempt_id", "VARCHAR(128)", false, true),
+                new ColumnSchema("fencing_token", "BIGINT", false, true),
+                new ColumnSchema("claim_generation", "BIGINT", false, true),
+                new ColumnSchema("order_id", "VARCHAR(128)", false, false),
+                new ColumnSchema("source_app_id", "VARCHAR(64)", false, false),
+                new ColumnSchema("poi_code", "VARCHAR(64)", false, false),
+                new ColumnSchema("poi_name", "VARCHAR(256)", true, false),
+                new ColumnSchema("raw_status", "VARCHAR(16)", false, false),
+                new ColumnSchema("order_status", "VARCHAR(32)", false, false),
+                new ColumnSchema("status_mapping_evidence", "VARCHAR(32)", false, false),
+                new ColumnSchema("raw_pay_type", "VARCHAR(16)", false, false),
+                new ColumnSchema("total_amount_yuan", "DECIMAL(18,2)", false, false),
+                new ColumnSchema("original_amount_yuan", "DECIMAL(18,2)", false, false),
+                new ColumnSchema("shipping_fee_yuan", "DECIMAL(18,2)", false, false),
+                new ColumnSchema("online_payment_cent", "BIGINT", true, false),
+                new ColumnSchema("poi_receive_cent", "BIGINT", true, false),
+                new ColumnSchema("logistics_fee_cent", "BIGINT", true, false),
+                new ColumnSchema("platform_service_fee_cent", "BIGINT", true, false),
+                new ColumnSchema("item_count", "INT", false, false),
+                new ColumnSchema("order_created_at", "VARCHAR(32)", false, false),
+                new ColumnSchema("source_event_at", "VARCHAR(32)", false, false),
+                new ColumnSchema("source_updated_at", "VARCHAR(32)", true, false),
+                new ColumnSchema("source_task_id", "VARCHAR(128)", false, false),
+                new ColumnSchema("source_attempt_id", "VARCHAR(128)", false, false),
+                new ColumnSchema("source_raw_payload_sha256", "CHAR(64)", false, false));
+    }
+
+    private static RowMapper<DwdMeituanOrderRow> dwdMeituanOrderRowMapper() {
+        return (rs, rowNum) -> new DwdMeituanOrderRow(
+                rs.getString("task_id"),
+                rs.getString("attempt_id"),
+                rs.getLong("fencing_token"),
+                rs.getLong("claim_generation"),
+                rs.getString("order_id"),
+                rs.getString("source_app_id"),
+                rs.getString("poi_code"),
+                rs.getString("poi_name"),
+                rs.getString("raw_status"),
+                rs.getString("order_status"),
+                rs.getString("status_mapping_evidence"),
+                rs.getString("raw_pay_type"),
+                rs.getString("total_amount_yuan"),
+                rs.getString("original_amount_yuan"),
+                rs.getString("shipping_fee_yuan"),
+                // 可空列：getObject 保留 NULL，getLong 会把 NULL 读成 0。
+                rs.getObject("online_payment_cent", Long.class),
+                rs.getObject("poi_receive_cent", Long.class),
+                rs.getObject("logistics_fee_cent", Long.class),
+                rs.getObject("platform_service_fee_cent", Long.class),
+                rs.getInt("item_count"),
+                rs.getString("order_created_at"),
+                rs.getString("source_event_at"),
+                rs.getString("source_updated_at"),
+                rs.getString("source_task_id"),
+                rs.getString("source_attempt_id"),
+                rs.getString("source_raw_payload_sha256"));
     }
 
     /**

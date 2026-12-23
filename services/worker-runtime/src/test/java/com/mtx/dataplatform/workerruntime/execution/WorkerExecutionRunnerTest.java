@@ -30,6 +30,7 @@ class WorkerExecutionRunnerTest {
     private ExecutionRegistrationSnapshotLoader snapshots;
     private WorkerExecutorRegistry executors;
     private IngestionRawPayloadResolver rawPayloadResolver;
+    private com.mtx.dataplatform.workerruntime.execution.ods.OdsRowInputResolver odsRowInputResolver;
     private ClaimAwareExecutionResultService results;
     private WorkerExecutionRunner runner;
     private Claim claim;
@@ -41,8 +42,11 @@ class WorkerExecutionRunnerTest {
         snapshots = mock(ExecutionRegistrationSnapshotLoader.class);
         executors = mock(WorkerExecutorRegistry.class);
         rawPayloadResolver = mock(IngestionRawPayloadResolver.class);
+        odsRowInputResolver = mock(
+                com.mtx.dataplatform.workerruntime.execution.ods.OdsRowInputResolver.class);
         results = mock(ClaimAwareExecutionResultService.class);
-        runner = new WorkerExecutionRunner(claims, snapshots, executors, rawPayloadResolver, results);
+        runner = new WorkerExecutionRunner(claims, snapshots, executors, rawPayloadResolver,
+                odsRowInputResolver, results);
         claim = new Claim(41, "task-41", "attempt-41", 7, 1, "claim-token",
                 "runner-test", Instant.parse("2026-12-10T00:01:00Z"));
         snapshot = new ExecutionRegistrationSnapshotLoader.ExecutionSnapshot(

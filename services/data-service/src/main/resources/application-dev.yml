@@ -29,3 +29,7 @@ platform:
       # （DorisMeituanOrderPhysicalReader），否则 Data Service 启动失败。
       - storage-engine: DORIS
         storage-profile-id: doris-example-meituan-order-v1
+      # 美团订单 DWD 示例（E3-01）：独立 Profile，必须恰好对应一个 Reader
+      # （DorisDwdMeituanOrderPhysicalReader），否则 Data Service 启动失败。
+      - storage-engine: DORIS
+        storage-profile-id: doris-example-dwd-meituan-order-v1

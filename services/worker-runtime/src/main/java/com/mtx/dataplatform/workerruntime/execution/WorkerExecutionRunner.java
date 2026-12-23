@@ -2,13 +2,16 @@ package com.mtx.dataplatform.workerruntime.execution;
 
 import com.mtx.dataplatform.workerruntime.execution.claim.WorkerExecutionClaimRepository;
 import com.mtx.dataplatform.workerruntime.execution.claim.WorkerExecutionClaimRepository.Claim;
+import com.mtx.dataplatform.workerruntime.execution.executor.ResolvedExecutionInput;
 import com.mtx.dataplatform.workerruntime.execution.executor.WorkerExecutionContext;
 import com.mtx.dataplatform.workerruntime.execution.executor.WorkerExecutionResult;
 import com.mtx.dataplatform.workerruntime.execution.executor.WorkerExecutor;
 import com.mtx.dataplatform.workerruntime.execution.executor.WorkerExecutorRegistry;
+import com.mtx.dataplatform.workerruntime.execution.ods.OdsRowInputResolver;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -33,6 +36,7 @@ public class WorkerExecutionRunner {
     private final ExecutionRegistrationSnapshotLoader snapshots;
     private final WorkerExecutorRegistry executors;
     private final IngestionRawPayloadResolver rawPayloadResolver;
+    private final OdsRowInputResolver odsRowInputResolver;
     private final ClaimAwareExecutionResultService results;
 
     public WorkerExecutionRunner(
@@ -40,11 +44,13 @@ public class WorkerExecutionRunner {
             ExecutionRegistrationSnapshotLoader snapshots,
             WorkerExecutorRegistry executors,
             IngestionRawPayloadResolver rawPayloadResolver,
+            OdsRowInputResolver odsRowInputResolver,
             ClaimAwareExecutionResultService results) {
         this.claims = claims;
         this.snapshots = snapshots;
         this.executors = executors;
         this.rawPayloadResolver = rawPayloadResolver;
+        this.odsRowInputResolver = odsRowInputResolver;
         this.results = results;
     }
 
@@ -106,9 +112,15 @@ public class WorkerExecutionRunner {
         try (Heartbeat heartbeat = startHeartbeat(claim, leaseDuration, heartbeatInterval)) {
             ExecutionRegistrationSnapshotLoader.ExecutionSnapshot snapshot = snapshots.load(claim);
             WorkerExecutor executor = executors.resolve(snapshot);
-            // 网络读取发生在快照加载之后、Executor 执行之前，不持有数据库事务。
-            // 只有通过固定 Ingestion 服务地址和摘要校验的输入才会进入执行上下文。
-            var resolvedInputs = rawPayloadResolver.resolve(snapshot);
+            // 网络/存储读取发生在快照加载之后、Executor 执行之前，不持有数据库事务。
+            // 只有通过固定来源与摘要校验的输入才会进入执行上下文。
+            //
+            // 分派规则（E3-01 引入）：inputRef 的 scheme 决定由哪个解析器负责。
+            //   ingestion-record/.../raw-payload → 从 Ingestion HTTP 拉原始报文（既有行为）
+            //   ods-row://...                     → 从 Doris ODS 读一行（DWD 转换使用）
+            // 两个解析器互不干扰；未知 scheme 由原始报文解析器按其原有错误码拒绝，
+            // 保持既有 ODS 链路的失败语义不变。
+            var resolvedInputs = resolveInputs(snapshot);
             WorkerExecutionContext context = new WorkerExecutionContext(snapshot, resolvedInputs);
             WorkerExecutionResult execution = executor.execute(context);
             if (execution == null) {
@@ -125,6 +137,23 @@ public class WorkerExecutionRunner {
 
     private Heartbeat startHeartbeat(Claim claim, Duration leaseDuration, Duration interval) {
         return new Heartbeat(claim, leaseDuration, interval);
+    }
+
+    /**
+     * 按 inputRef 的 scheme 选择输入解析器。
+     *
+     * <p>未识别的 scheme 交给原始报文解析器处理，由其返回既有的
+     * {@code INGESTION_INPUT_REFERENCE_UNSUPPORTED}，不改变 ODS 链路的失败语义。</p>
+     */
+    private List<ResolvedExecutionInput> resolveInputs(
+            ExecutionRegistrationSnapshotLoader.ExecutionSnapshot snapshot) {
+        if (snapshot != null && snapshot.inputRefs() != null && !snapshot.inputRefs().isEmpty()) {
+            var first = snapshot.inputRefs().get(0);
+            if (first != null && OdsRowInputResolver.supports(first.ref())) {
+                return odsRowInputResolver.resolve(snapshot);
+            }
+        }
+        return rawPayloadResolver.resolve(snapshot);
     }
 
     private static ExecutionResultRequest toRequest(

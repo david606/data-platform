@@ -2,10 +2,12 @@ package com.mtx.dataplatform.workerruntime.doris;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mtx.dataplatform.workerruntime.execution.ClaimOutputTypeWriter;
+import com.mtx.dataplatform.workerruntime.execution.output.DorisDwdMeituanOrderWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisMeituanOrderWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisOdsOrderWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisOdsPaymentWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisWorkerOutputWriter;
+import com.mtx.dataplatform.workerruntime.execution.output.DwdMeituanOrderOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.OdsMeituanOrderOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.OdsOrderOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.OdsPaymentOutputTypeWriter;
@@ -59,6 +61,26 @@ public class DorisWorkerOutputConfiguration {
         return new DorisMeituanOrderWriter(dorisDataSource);
     }
 
+    /** DWD 美团订单写入器（E3-01）。共用同一个 dorisDataSource，不创建第二套连接池。 */
+    @Bean
+    public DorisDwdMeituanOrderWriter dorisDwdMeituanOrderWriter(
+            @Qualifier("dorisDataSource") DataSource dorisDataSource
+    ) {
+        return new DorisDwdMeituanOrderWriter(dorisDataSource);
+    }
+
+    /**
+     * ODS 单行读取器（E3-01）。供 DWD 转换读取 ODS 一行。
+     *
+     * <p>共用同一个 {@code dorisDataSource}，不创建第二套连接池。只读，不写任何表。</p>
+     */
+    @Bean
+    public com.mtx.dataplatform.workerruntime.execution.ods.OdsRowReader odsRowReader(
+            @Qualifier("dorisDataSource") DataSource dorisDataSource
+    ) {
+        return new com.mtx.dataplatform.workerruntime.execution.ods.OdsRowReader(dorisDataSource);
+    }
+
     /**
      * ODS Order POC V1 输出类型。
      *
@@ -99,6 +121,19 @@ public class DorisWorkerOutputConfiguration {
             DorisMeituanOrderWriter dorisMeituanOrderWriter
     ) {
         return new OdsMeituanOrderOutputTypeWriter(dorisMeituanOrderWriter, new ObjectMapper());
+    }
+
+    /**
+     * 美团订单 DWD 输出类型（E3-01）。
+     *
+     * <p>与 ODS 输出类型完全隔离：独立输出类型、独立物理表、独立 Storage Profile。
+     * 同样声明可空列，因此走可空解析入口。</p>
+     */
+    @Bean
+    public ClaimOutputTypeWriter dwdMeituanOrderOutputTypeWriter(
+            DorisDwdMeituanOrderWriter dorisDwdMeituanOrderWriter
+    ) {
+        return new DwdMeituanOrderOutputTypeWriter(dorisDwdMeituanOrderWriter, new ObjectMapper());
     }
 
     /**

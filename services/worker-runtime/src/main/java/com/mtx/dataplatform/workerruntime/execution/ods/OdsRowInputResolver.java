@@ -1,0 +1,98 @@
+package com.mtx.dataplatform.workerruntime.execution.ods;
+
+import com.mtx.dataplatform.contracts.TaskExecutionRequestedPayload.ImmutableReference;
+import com.mtx.dataplatform.contracts.ods.OdsRowReference;
+import com.mtx.dataplatform.workerruntime.execution.ExecutionRegistrationSnapshotLoader;
+import com.mtx.dataplatform.workerruntime.execution.executor.ResolvedExecutionInput;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+
+import java.util.List;
+
+/**
+ * 解析 {@code ods-row://} 引用，把一条 ODS 物理行作为 Executor 输入。
+ *
+ * <p><b>与 {@code IngestionRawPayloadResolver} 的分工</b>：两者都实现「把 inputRef 变成
+ * Executor 可读的字节」，但 scheme 不同、数据来源不同。由
+ * {@code WorkerExecutionRunner} 按 ref 前缀分派，互不干扰。</p>
+ *
+ * <p><b>摘要校验</b>：{@code inputRef.version} 必须是该 ODS 行内容的 SHA-256。
+ * 读取后重新计算并比对；不一致即失败，不返回内容。这与原始报文解析器的
+ * 「摘要不匹配就拒绝」保持同一纪律。</p>
+ *
+ * <p><b>不改变既有语义</b>：本类只读，不写任何表；不修改 Claim、租约或幂等逻辑。</p>
+ */
+@Component
+public class OdsRowInputResolver {
+
+    private static final Logger log = LoggerFactory.getLogger(OdsRowInputResolver.class);
+
+    private static final String CONTENT_TYPE = "application/json";
+
+    private final OdsRowReader reader;
+
+    public OdsRowInputResolver(OdsRowReader reader) {
+        this.reader = reader;
+    }
+
+    /** 该 ref 是否由本解析器处理。 */
+    public static boolean supports(String ref) {
+        return ref != null && ref.startsWith(OdsRowReference.SCHEME);
+    }
+
+    /**
+     * 解析一个 ODS 行引用。
+     *
+     * @throws OdsRowResolutionException 引用非法、行不存在、行不唯一或摘要不匹配
+     */
+    public List<ResolvedExecutionInput> resolve(
+            ExecutionRegistrationSnapshotLoader.ExecutionSnapshot snapshot) {
+        if (snapshot == null || snapshot.inputRefs() == null || snapshot.inputRefs().size() != 1) {
+            throw new OdsRowResolutionException("ODS_ROW_INPUT_REFERENCE_COUNT_INVALID");
+        }
+        ImmutableReference reference = snapshot.inputRefs().get(0);
+        if (reference == null || reference.ref() == null || reference.version() == null) {
+            throw new OdsRowResolutionException("ODS_ROW_INPUT_REFERENCE_INVALID");
+        }
+        final OdsRowReference target;
+        try {
+            target = OdsRowReference.parse(reference.ref());
+        } catch (IllegalArgumentException exception) {
+            throw new OdsRowResolutionException(
+                    "ODS_ROW_INPUT_REFERENCE_UNSUPPORTED:" + exception.getMessage(), exception);
+        }
+
+        final OdsRowReader.ReadResult result;
+        try {
+            result = reader.readOne(target);
+        } catch (OdsRowReader.OdsRowNotFoundException notFound) {
+            throw new OdsRowResolutionException("ODS_ROW_NOT_FOUND", notFound);
+        } catch (OdsRowReader.OdsRowAmbiguousException ambiguous) {
+            throw new OdsRowResolutionException("ODS_ROW_AMBIGUOUS", ambiguous);
+        } catch (RuntimeException failure) {
+            throw new OdsRowResolutionException("ODS_ROW_READ_FAILED", failure);
+        }
+
+        if (!result.sha256().equals(reference.version())) {
+            // 内容与声明的版本不一致：不返回内容，避免下游基于不可信数据做转换。
+            throw new OdsRowResolutionException("ODS_ROW_CONTENT_DIGEST_MISMATCH");
+        }
+        log.debug("ODS row resolved: table={}, taskId={}, attemptId={}",
+                target.table(), target.taskId(), target.attemptId());
+        return List.of(new ResolvedExecutionInput(
+                reference.ref(), reference.version(), CONTENT_TYPE,
+                result.json().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+    }
+
+    /** ODS 行解析失败。 */
+    public static class OdsRowResolutionException extends RuntimeException {
+        public OdsRowResolutionException(String message) {
+            super(message);
+        }
+
+        public OdsRowResolutionException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+}
