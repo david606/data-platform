@@ -114,6 +114,10 @@ Proposed 表示待评审批准，不代表已经冻结或实现。ADR 状态变�
 - [E2-01 SEC-02 安全实现审查](investigation/developer-edition/E2-01-SEC-02-security-implementation-review.md)：2026-12-23 对 SEC-01 的只读代码审查。发现 P0（HEAD 认证绕过），已由 SEC-03 修复；保留审查时的历史判断。
 - [E2-01 SEC-03 HEAD 认证边界修复](investigation/developer-edition/E2-01-SEC-03-head-authentication-boundary.md)：2026-12-23 修复 HEAD 绕过认证与授权的问题（路径匹配即认证，非 GET 返回 405），10 项测试通过。
 - [E2-01 SEC-04 文档同步与提交前核验](investigation/developer-edition/E2-01-SEC-04-document-sync-and-commit-readiness.md)：2026-12-23 同步 SEC-01/02/03 文档、沉淀「认证过滤不得按 HTTP 方法放行」通用约束，并给出建议提交分组。
+- [E2-02-01 美团 E2E 前置核验](investigation/developer-edition/E2-02-01-meituan-e2e-prerequisites.md)：2026-12-23 只读核验令牌配置、路由、Runner 与执行入口，识别 4 个阻塞项。
+- [E2-02-03 美团 ODS 输出契约修复](investigation/developer-edition/E2-02-03-meituan-ods-output-contract-fix.md)：2026-12-23 定位 `item_count` 类型与解析器文本约定不一致，改为 String；补充「Executor 真实输出→生产解析器」契约测试。
+- [E2-02-04 美团 ODS 端到端验证](investigation/developer-edition/E2-02-04-meituan-ods-e2e-verification.md)：2026-12-23 真实 dev 环境全链路 PASS（回调→Ingestion→Kafka→Task Control→Worker→Doris→Manifest→Validation→Publication→Pointer→Data Service），含全部关键 ID。
+- [E2-02-05 美团 ODS Example 收尾](investigation/developer-edition/E2-02-05-meituan-ods-example-closeout.md)：2026-12-23 E2-02 交付摘要、两个配置项的定性与处理结论、交接 E3 的注意事项。
 - [trade-flow 生产证据 V1](investigation/production-evidence/README.md)：2026-12-06 对旧系统的只读调查记录。结论带证据状态，不能当作 V2 架构基线。日常开发不要默认加载该目录。
 - [S5-01 真实 Doris E2E CI 建设可行性评估](investigation/s5-01-doris-e2e-ci-feasibility.md)：2026-12-19 对「是否将真实 Doris E2E 纳入 CI」的只读评估。状态 Proposed，仅给出建议与前置风险，未实施 CI 改造，不代表已批准的 CI 方案。
 
