@@ -4,6 +4,7 @@
 > 日期：2026-12-23
 > 关联：[E5-01-03 实现与验收](E5-01-03-order-dws-minimal-implementation.md)、[E5-01-02 方案评审](E5-01-02-order-dws-implementation-review.md)、[E5-01-01 现状核验](E5-01-01-order-dws-current-state-and-minimal-design.md)、[业务扩展开发指南](../../development/business-extension-guide.md)、[数据写入与数据集发布架构专项](../../architecture/05-data-write-and-publication.md)
 > 状态：**只读复盘**。本阶段未修改任何业务代码、DDL、配置或数据库，未启动任何服务，未重跑端到端验收。
+> **后续**：本文 P0-1 已在 [E5-03](E5-03-order-dws-dedup-rule-correction.md) 中按本文建议完成契约与文档订正。本文中出现的 `max claim_generation → max task_id` 均为**被判定为无效的原文引用**，用于记录订正前状态，不再代表当前有效规则。
 > 范围：以已完成的 E5-01-03 订单 DWS 为基础，沿「外部回调 → Data Service 查询」完整链路复盘平台通用能力与业务实现的边界。
 
 ---
@@ -430,6 +431,8 @@ import com.mtx.dataplatform.contracts.example.OdsMeituanOrderRow;
 -- Consumers MUST deduplicate by stat_date (max claim_generation, then max task_id).
 ```
 （`deploy/compose/doris/dws_meituan_order_status_daily.sql:7`；同样文字见 `DwsMeituanOrderStatusDailyRow:26-28` 与 `DwsMeituanOrderStatusDailyReadModel:190-192` 的 `CompatibilityDeclaration`）
+
+> **[E5-03 订正]** 以上为**订正前的原文引用**，用于保留证据。该规则已在 E5-03 中从 DDL 注释、`DwsMeituanOrderStatusDailyRow` 与 `CompatibilityDeclaration` 三处删除，替换为「当前不存在可靠的跨独立运行结果排序依据」。详见 [E5-03](E5-03-order-dws-dedup-rule-correction.md)。
 
 **证据二**：`claim_generation` 是**按 work_item 递增**，不是全局递增：
 ```349:349:services/worker-runtime/src/main/java/com/mtx/dataplatform/workerruntime/execution/claim/WorkerExecutionClaimRepository.java

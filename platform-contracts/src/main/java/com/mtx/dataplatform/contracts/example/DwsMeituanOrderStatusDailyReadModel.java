@@ -187,9 +187,14 @@ public final class DwsMeituanOrderStatusDailyReadModel {
                                 + "UNVERIFIED 表示美团 status=2 与官方 441 文字冲突、业务语义未确认，"
                                 + "绝不等于「待接单」，下游必须结合 order_count_business_usable 判断；"
                                 + "本数据集不含任何金额指标、不含门店与商品维度，统计范围仅为 DWD 已覆盖的订单，"
-                                + "不等于全量订单；同一 stat_date 可能因重跑存在多行，"
-                                + "消费方应取最大 claim_generation（再取最大 task_id）的那一行，"
-                                + "且不得跨 aggregate_rule_version 比较。")
+                                + "不等于全量订单；同一 stat_date 可能因重跑存在多行，但当前不存在可靠的"
+                                + "跨独立运行结果排序依据：claim_generation 只在同一 work_item 内递增，"
+                                + "不能跨 work_item 比较新旧（不同独立运行可能都是 1），task_id 是随机 UUID，"
+                                + "不代表执行时间顺序。因此不得按最大 claim_generation 再取最大 task_id 判定最新行，"
+                                + "也不得把任意一行描述为最新有效结果。受治理查询只消费当前 Published Pointer 指向的"
+                                + "dataset_version 中的单个 Manifest 成员，不返回多行，也不做多行去重；"
+                                + "直读物理表须自行记录读取时刻的 dataset_version 与 Pointer revision。"
+                                + "不同 aggregate_rule_version 之间不得比较。")
         );
         String digest = new DatasetReadContractDigestCalculator().calculate(draft);
         return new DatasetReadContract(

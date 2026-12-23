@@ -3,6 +3,7 @@
 > 文档类型：评审记录（非权威，默认不加载）
 > 状态：**只读核验 + 方案评审结论**。本阶段未修改任何 Java 代码、SQL/DDL、配置或数据库数据，未启动或重启任何服务，未创建测试业务数据。
 > 适用范围：E5-01-03 实施输入。文中「代码/数据证据」「设计决策」「待验证」严格分节标注。
+> **订正（E5-03，2026-12-23）**：本文 §3.6 的 L3「消费方取最大 `claim_generation`，再取最大 `task_id`」去重规则**已作废**，不是有效的新旧判定规则。理由与统一表述见 [E5-03 订正记录](E5-03-order-dws-dedup-rule-correction.md) 与 [E5-02 §6.1.2](E5-02-meituan-order-example-architecture-review.md)。本文其余评审结论保持原样。
 > 上位依据：[业务扩展开发指南](../../development/business-extension-guide.md)、[数据写入与数据集发布架构专项](../../architecture/05-data-write-and-publication.md)。
 > 评审对象：[E5-01-01 订单 DWS 现状核验与最小实现设计](E5-01-01-order-dws-current-state-and-minimal-design.md)。
 
@@ -294,7 +295,7 @@ t0.isBefore(t1) == true，但 lex(t0, t1) == +1   ← 字典序与时间序相�
 > **业务粒度**：一行 = 一个统计日（`stat_date`，`Asia/Shanghai` 业务日）的订单汇总。
 > **物理身份**：Claim 四元组 `(task_id, attempt_id, fencing_token, claim_generation)`。
 
-`stat_date` 只是 VALUE 列而非物理键。这不是设计疏忽，而是平台约束的直接后果：`ClaimOutputTypeWriter` 明确「`insert()` 只做精确插入，不实现存在则更新」，`DorisWorkerOutputWriterAdapter` 的幂等判定按 Claim 四元组。**同一 `stat_date` 可因重跑存在多行**，消费方必须按 §3.6 的 L3 规则去重。
+`stat_date` 只是 VALUE 列而非物理键。这不是设计疏忽，而是平台约束的直接后果：`ClaimOutputTypeWriter` 明确「`insert()` 只做精确插入，不实现存在则更新」，`DorisWorkerOutputWriterAdapter` 的幂等判定按 Claim 四元组。**同一 `stat_date` 可因重跑存在多行**；该多行问题的处置规则见 §3.6 的 L3（**已由 E5-03 订正**）。
 
 ### 3.3 字段定义（17 列，零可空列）
 
@@ -362,7 +363,9 @@ order_count_business_usable + order_count_not_business_usable = order_count_tota
 |---|---|---|---|
 | **L1 查询去重** | `ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY …) = 1` | 决定**订单归入哪个状态桶** | §7.3 |
 | **L2 显式暴露** | 同时输出 `dwd_row_count`（去重前）与 `order_count_total`（去重后） | 让重复**可见**而非被掩盖 | 二者差值即重复规模 |
-| **L3 消费方去重** | 同一 `stat_date` 取**最大 `claim_generation`**，再取最大 `task_id` 的那一行；不同 `aggregate_rule_version` 不跨版本比较 | 抵消平台无跨 Claim upsert | `ClaimOutputTypeWriter`「只做精确插入」 |
+| **L3 消费方去重** | ~~同一 `stat_date` 取**最大 `claim_generation`**，再取最大 `task_id` 的那一行~~ **已作废（E5-03）** | 原意是抵消平台无跨 Claim upsert，但该规则不成立：`claim_generation` 只在同一 work_item 内递增、不可跨 work_item 比较，`task_id` 是随机 UUID 不代表时间序；当前不存在可靠的跨独立运行结果排序依据 | `ClaimOutputTypeWriter`「只做精确插入」；`WorkerExecutionClaimRepository` 按 work_item 递增；`TaskExecutionService` 用随机 UUID |
+
+> **E5-03 订正**：上表 L3 已作废。`aggregate_rule_version` 不同不得比较这一约束继续有效；受治理查询只消费单个 Manifest 成员，不返回多行，也不做多行去重。统一表述见 [E5-03](E5-03-order-dws-dedup-rule-correction.md)。
 
 **必须澄清一处易误解点**：L1 的去重**不改变订单数**。`COUNT(DISTINCT order_id)` 在去重前后完全相同；去重只改变「该订单算哪个状态」。E5-01-01 §6.2 R4「订单数按去重后的 `order_id` 计数」措辞容易让人以为去重影响计数。**真正会导致计数错误的是用 DWD 行数当订单数**（5 vs 2），这一点必须靠 R8-a 与 `dwd_row_count` / `order_count_total` 的双列暴露来防。
 
@@ -376,8 +379,10 @@ DWD 物理行数，用于观察重复规模（同一 ODS 行可能被多次 Clai
 UNVERIFIED 表示美团 status=2 与官方 441 文字冲突、业务语义未确认，绝不等于「待接单」，下游必须结合
 order_count_business_usable 判断是否可用于业务决策。本表不含任何金额指标（金额语义未经业务确认），不含门店与商品维度。
 统计范围仅为 DWD 已覆盖的订单，不等于全量订单。物理行由 Claim 四元组唯一标识，同一 stat_date 可能因重跑存在多行，
-消费方应取最大 claim_generation（再取最大 task_id）的那一行，且不得跨 aggregate_rule_version 比较。
+~~消费方应取最大 claim_generation（再取最大 task_id）的那一行，~~且不得跨 aggregate_rule_version 比较。
 ```
+
+> **E5-03 订正**：上面 §3.7 表级 COMMENT 中的去重句已作废（保留删除线仅为记录当时方案）。当前生效表述见 `deploy/compose/doris/dws_meituan_order_status_daily.sql` 与 [E5-03](E5-03-order-dws-dedup-rule-correction.md)。
 
 ### 3.8 Doris DDL（E5-01-03 落地内容，本阶段未执行）
 
@@ -389,6 +394,8 @@ order_count_business_usable 判断是否可用于业务决策。本表不含任�
 -- Physical identity: one row belongs to one immutable Worker Claim identity, because the platform
 -- write path is "exactly one row per Claim" and performs no cross-Claim upsert.
 -- Consumers MUST deduplicate by stat_date (max claim_generation, then max task_id).
+-- ^^^ [E5-03 订正] 上一行规则已作废：claim_generation 不可跨 work_item 比较，task_id 是随机 UUID，
+--     不代表执行时间顺序。当前不存在可靠的跨独立运行结果排序依据。生效表述见 E5-03 与当前 DDL。
 --
 -- Deduplication discipline (critical):
 --   * order_count_* count DISTINCT order_id after keeping the latest observation per order.
@@ -773,7 +780,7 @@ sha256 = d6dac498b367b21f421bfc5df979cdbff2cbeef1b7a500af690cda0014214fdd
 | R6 | 物理核验第 **6** 次按表复制 | 中 | 债务加重。已声明抽象触发条件（第 7 张表，或三处需同步修改的第二类需求） |
 | R7 | 宽表状态列固化 | 中 | 新增状态需新建 datasetId。因枚举由代码封闭定义，代价可控；已在文档写明 |
 | R8 | 文档漂移：指南 §5.1.1 的 5 个类不存在 | 中 | 见 §11。**必须修正**，否则持续误导后续开发 |
-| R9 | 同 `stat_date` 重跑产生多行 | 中 | 平台无 upsert。已用 L3 消费方去重 + `aggregate_rule_version` 缓解；契约 `CompatibilityDeclaration` 必须显式声明 |
+| R9 | 同 `stat_date` 重跑产生多行 | 中 | 平台无 upsert。原拟用 L3 消费方去重缓解，但**该规则已由 E5-03 判定无效**；当前不存在可靠的跨独立运行结果排序依据。契约 `CompatibilityDeclaration` 已按 E5-03 显式声明 |
 | R10 | 文本字典序依赖固定时间格式 | **中** | 已实测：出现小数秒时字典序与时间序相反（§2.2.5）。当前数据无小数秒，但须用格式断言 fail-closed 保护 |
 | R11 | 无调度能力 | 低 | `services/scheduler` 仅 `Application.java`。本期靠手工建任务，按日自动汇总**不在本期范围** |
 | R12 | 时区决策未经业务确认 | **中** | Q2 已按 Asia/Shanghai 决策，但业务含义（下单日 / 门店本地时区）需业务签字。若否决，改常量 + 提升 `aggregate_rule_version` |

@@ -22,9 +22,16 @@ import java.util.regex.Pattern;
  * </ul>
  * <p>{@code stat_date} 只是 VALUE 列而非物理键。这不是设计疏忽，而是平台约束的直接后果：
  * {@code ClaimOutputTypeWriter} 明确「{@code insert()} 只做精确插入，不实现存在则更新」，
- * 幂等判定按 Claim 四元组。因此<b>同一 {@code stat_date} 可因重跑存在多行</b>，
- * 消费方必须按「最大 {@code claim_generation}，再取最大 {@code task_id}」去重，
- * 且不得跨 {@code aggregate_rule_version} 比较。</p>
+ * 幂等判定按 Claim 四元组。因此<b>同一 {@code stat_date} 可因重跑存在多行</b>。</p>
+ *
+ * <p><b>当前不存在可靠的跨独立运行结果排序依据（必须显式说明）</b>：
+ * {@code claim_generation} 只在同一个 work_item 内递增，<b>不能跨 work_item 比较新旧</b>
+ * （两次独立运行可能都是 1）；{@code task_id} 是随机 UUID，<b>不代表执行时间顺序</b>。
+ * 因此「最大 {@code claim_generation}，再取最大 {@code task_id}」<b>不是有效的新旧判定规则</b>，
+ * 也不得把任意一行描述为「最新有效结果」。受治理查询只消费当前 Published Pointer 指向的
+ * {@code dataset_version} 中的单个 Manifest 成员，<b>不返回多行，也不做多行去重</b>。
+ * 直读物理表的消费方须自行记录读取时刻的 {@code dataset_version} 与 Pointer revision；
+ * 不同 {@code aggregate_rule_version} 之间不得比较。</p>
  *
  * <p><b>为什么是宽表（状态透视成列）而不是长表（一状态一行）</b>：
  * {@code ClaimOutputContentParser} 强制「一次 Claim 恰好一行」。宽表把「一天的完整汇总」

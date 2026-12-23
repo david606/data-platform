@@ -4,6 +4,7 @@
 > 日期：2026-12-23
 > 关联：[E5-01-02 方案评审](E5-01-02-order-dws-implementation-review.md)、[E5-01-01 现状核验](E5-01-01-order-dws-current-state-and-minimal-design.md)、[E3-01 DWD](E3-01-dwd-meituan-order-example.md)、[E4-01 DIM](E4-01-dim-meituan-order-status.md)
 > 状态：**已实现，并在真实 dev 环境完成端到端验收（含真实数据库查询核对）**
+> **订正（E5-03，2026-12-23）**：本文 §5.2 注释曾把「同一 stat_date 多行」的处置表述为「消费方需按 `claim_generation` 去重」。该说法**已作废**，不是有效的新旧判定规则（见 [E5-03](E5-03-order-dws-dedup-rule-correction.md)）。**本文全部实际观测结果（计数、摘要、`contentDigest`、`source_evidence_digest`、表结构实测）保持不变，未篡改。**
 
 ---
 
@@ -249,7 +250,9 @@ FROM dwd_meituan_order WHERE order_id='E2E02D-FC372791BD4C' ORDER BY source_even
 
 > 第一、二行是**同口径两次运行**（为走通发布链路重跑一次），`stat_date` 相同、
 > `contentDigest` 与 `source_evidence_digest` **完全相同** → 证明聚合是确定性的（同一输入 → 同一结果），
-> 也直观展示「同一 stat_date 可因重跑存在多行，消费方需按 claim_generation 去重」。
+> 也直观展示「同一 stat_date 可因重跑存在多行」。
+>
+> **[E5-03 订正]** 此处原写「消费方需按 `claim_generation` 去重」，该表述已作废：`claim_generation` 只在同一 work_item 内递增、不可跨 work_item 比较，`task_id` 是随机 UUID 不代表时间序，当前不存在可靠的跨独立运行结果排序依据。观测事实（两行 `contentDigest` 与 `source_evidence_digest` 完全相同）不变。
 
 **独立推导（纯 Python 从 Doris 原始行重算，未使用 Java 代码）**
 

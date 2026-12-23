@@ -3,6 +3,7 @@
 > 文档类型：调查记录（非权威，默认不加载）
 > 状态：**只读核验 + 设计建议**。本阶段未修改任何 Java 代码、SQL/DDL、配置或数据库数据，未启动任何服务。
 > 适用范围：E5-01-02 实施输入。文中「实际证据」与「设计建议」「待验证」严格分节标注。
+> **订正（E5-03，2026-12-23）**：本文原 L3「消费方取最大 `claim_generation`，再取最大 `task_id`」去重规则**已作废**，不是有效的新旧判定规则。理由与统一表述见 [E5-03 订正记录](E5-03-order-dws-dedup-rule-correction.md) 与 [E5-02 §6.1.2](E5-02-meituan-order-example-architecture-review.md)。本文其余核验数据与设计内容保持原样。
 > 上位依据：[业务扩展开发指南](../../development/business-extension-guide.md)、[数据写入与数据集发布架构专项](../../architecture/05-data-write-and-publication.md)。
 > 前序记录：[E3-01 DWD](../developer-edition/E3-01-dwd-meituan-order-example.md)、[E4-01 DIM](../developer-edition/E4-01-dim-meituan-order-status.md)。
 
@@ -284,7 +285,9 @@ OUTPUT_MUST_CONTAIN_EXACTLY_ONE_ROW
 |---|---|---|
 | **L1 查询去重** | R3 的 `ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY …)` | 消除同订单多观测，保证订单数正确 |
 | **L2 显式暴露** | 输出 `dwd_row_count`（去重前行数）与 `order_count_total`（去重后） | 让「5 行 vs 2 单」的重复**可见而非被掩盖**；差值即重复规模 |
-| **L3 消费方去重** | 平台无跨 Claim upsert，同一 `stat_date` 可因重跑产生多行 | 消费方按 `stat_date` 取**最大 `claim_generation`，再取最大 `task_id`** 的那一行；`aggregate_rule_version` 不同则视为不同口径，不跨版本比较 |
+| **L3 消费方去重** | 平台无跨 Claim upsert，同一 `stat_date` 可因重跑产生多行 | ~~消费方按 `stat_date` 取**最大 `claim_generation`，再取最大 `task_id`** 的那一行~~ **已作废（E5-03）**：`claim_generation` 只在同一 work_item 内递增，不能跨 work_item 比较；`task_id` 是随机 UUID，不代表执行时间顺序。当前不存在可靠的跨独立运行结果排序依据，不得判定「最新行」 |
+
+> **E5-03 订正**：上表 L3 原规则已作废，统一表述见 [E5-03](E5-03-order-dws-dedup-rule-correction.md)。`aggregate_rule_version` 不同不得比较这一约束继续有效。
 
 **L3 是平台约束的必然结果，不是设计偷懒。** `ClaimOutputTypeWriter` 明确「`insert()` 只做精确插入，不实现存在则更新」，因此 DWS 与 DWD 一样无法在物理层对业务键做 upsert。
 
@@ -350,9 +353,11 @@ OUTPUT_MUST_CONTAIN_EXACTLY_ONE_ROW
 因此 dwd_row_count 通常大于 order_count_total，二者不可混用）。状态分桶固定为 ACCEPTED/COMPLETED/CANCELLED/UNVERIFIED/UNKNOWN；
 UNVERIFIED 表示美团 status=2 与官方 441 文字冲突、业务语义未确认，绝不等于「待接单」，下游必须结合 order_count_business_usable 判断。
 本表不含任何金额指标（金额语义未经业务确认），不含门店与商品维度。统计范围仅为 DWD 已覆盖的订单，不等于全量订单。
-物理行由 Claim 四元组唯一标识，同一 stat_date 可能因重跑存在多行，消费方应取最大 claim_generation（再取最大 task_id）的那一行，
+物理行由 Claim 四元组唯一标识，同一 stat_date 可能因重跑存在多行，~~消费方应取最大 claim_generation（再取最大 task_id）的那一行，~~
 且不得跨 aggregate_rule_version 比较。
 ```
+
+> **E5-03 订正**：上面这段表级 COMMENT 中的去重句已作废（保留删除线仅为记录当时草案）。`claim_generation` 不可跨 work_item 比较，`task_id` 不构成时间序，当前不存在可靠的跨独立运行结果排序依据。当前生效表述见 `deploy/compose/doris/dws_meituan_order_status_daily.sql` 与 [E5-03](E5-03-order-dws-dedup-rule-correction.md)。
 
 ### 7.4 Doris DDL 设计
 
@@ -364,6 +369,8 @@ UNVERIFIED 表示美团 status=2 与官方 441 文字冲突、业务语义未确
 -- Physical identity: one row belongs to one immutable Worker Claim identity, because the
 -- platform write path is "exactly one row per Claim" and performs no cross-Claim upsert.
 -- Consumers MUST deduplicate by stat_date (max claim_generation, then max task_id).
+-- ^^^ [E5-03 订正] 上一行规则已作废：claim_generation 不可跨 work_item 比较，task_id 是随机 UUID，
+--     不代表执行时间顺序。当前不存在可靠的跨独立运行结果排序依据。生效表述见 E5-03 与当前 DDL。
 --
 -- Deduplication discipline (critical):
 --   * order_count_* count DISTINCT order_id after keeping the latest observation per order.
@@ -411,6 +418,8 @@ PROPERTIES (
     "enable_unique_key_merge_on_write" = "true"
 );
 ```
+
+> **E5-03 订正**：上述草案 DDL 中的表级 `COMMENT` 仍含已作废的去重句（保留原文以便追溯）。当前生效表述见 `deploy/compose/doris/dws_meituan_order_status_daily.sql` 与 [E5-03](E5-03-order-dws-dedup-rule-correction.md)。
 
 > **待验证**：`source_evidence_digest` 要求 Executor 对贡献行集合做稳定排序后计算 SHA-256。排序键必须完全确定（建议 `task_id, attempt_id, fencing_token, claim_generation` 字典序），否则同一数据重跑会产生不同摘要。E5-01-02 需以测试固定该行为。
 
