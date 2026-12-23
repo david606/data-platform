@@ -547,10 +547,40 @@ DWS 实表的 9 个计数、2 个时间/摘要字段与「纯 Python 从 DWD 原
 
 ## 13. Git 提交信息
 
-见提交后的实际值（§14）。
+| 项 | 值 |
+|---|---|
+| 分支 | `feature/developer-edition-example` |
+| Commit SHA | `451bda26c0d39fd183f875f237b69821b8660523` |
+| Short SHA | `451bda2` |
+| Commit Message | `feat(example): implement order DWS daily aggregate with real dev acceptance` |
+| 变更规模 | 33 文件，+4581 / -10 |
+| 父提交 | `e4f8cdc`（E5-01-02 评审报告） |
 
 ---
 
 ## 14. 提交与远端同步状态
 
-> 本节在提交完成后填写实际 SHA、Commit Message 与远端同步结果。
+| 项 | 结果 |
+|---|---|
+| 推送 | **成功**：`e4f8cdc..451bda2  feature/developer-edition-example -> feature/developer-edition-example` |
+| 本地 vs 远端 | `git rev-list --left-right --count origin/...HEAD` → **`0  0`**（完全同步） |
+| 分支状态 | `## feature/developer-edition-example...origin/feature/developer-edition-example`（无 ahead/behind 标记） |
+
+### 14.1 提交后工作区状态（如实说明）
+
+`git status` 仅剩 **4 个未跟踪的临时验收脚本**，已明确排除在提交之外：
+
+```
+?? deploy/dev/e5-01-03-inject.py          # 注入真实回调的临时脚本
+?? deploy/dev/e5-01-03-ods-digest.py      # 计算 ODS 行摘要的临时脚本
+?? deploy/dev/e5-01-03-run-services.sh    # 常驻启动 7 个服务的临时脚本
+?? deploy/dev/e5-01-03-start-services.sh  # 早期启动脚本（已被 run-services 取代）
+```
+
+保留原因：它们含本地端口、合成密钥与运行路径，属一次性验收工具，不构成长期交付物
+（符合 `docs/README.md`「一次性执行过程不进入长期上下文」）。**未跟踪，不影响仓库状态**。
+
+### 14.2 服务状态
+
+7 个 dev 服务**已全部停止**（`8082/8083/8084/8085/8087/8088/8089` 均返回 `000`）。
+未清理 dev 环境中的历史僵尸 work item（沿用 E3-01-02 L2 的处理方式）。
