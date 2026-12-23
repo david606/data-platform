@@ -62,11 +62,22 @@ public final class QueryExecutionController {
 
     @ExceptionHandler({
             PublishedDatasetReadResolutionService.DatasetNotPublishedException.class,
+            PublishedDatasetReadResolutionService.DatasetVersionNotQueryableException.class,
             QueryDefinitionResolver.QueryDefinitionNotFoundException.class
     })
     public ResponseEntity<ApiError> handleNotFound(RuntimeException exception) {
-        String code = exception instanceof PublishedDatasetReadResolutionService.DatasetNotPublishedException
-                ? "DATASET_NOT_PUBLISHED" : "QUERY_DEFINITION_NOT_FOUND";
+        String code;
+        if (exception instanceof PublishedDatasetReadResolutionService.DatasetVersionNotQueryableException version) {
+            code = switch (version.reason()) {
+                case NOT_FOUND -> "DATASET_VERSION_NOT_FOUND";
+                case NOT_PUBLISHED -> "DATASET_VERSION_NOT_PUBLISHED";
+                case MANIFEST_UNAVAILABLE -> "DATASET_VERSION_MANIFEST_UNAVAILABLE";
+            };
+        } else if (exception instanceof PublishedDatasetReadResolutionService.DatasetNotPublishedException) {
+            code = "DATASET_NOT_PUBLISHED";
+        } else {
+            code = "QUERY_DEFINITION_NOT_FOUND";
+        }
         return ResponseEntity.status(HttpStatus.NOT_FOUND).body(new ApiError(code, exception.getMessage()));
     }
 

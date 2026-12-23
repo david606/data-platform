@@ -209,7 +209,16 @@ public final class QueryRequestValidator {
             List<String> filterTemplateIds,
             List<String> sortTemplateIds,
             Integer pageNumber,
-            Integer pageSize
+            Integer pageSize,
+            /**
+             * 可选的历史已发布 Dataset Version。
+             *
+             * <p>{@code null} 表示沿用既有默认行为：查询当前 Published Pointer 指向的版本。
+             * 显式指定时只查询该版本；版本不存在、未成功发布、不属于该 Dataset 或缺少 Manifest
+             * 时查询失败，绝不回退到当前版本。该字段不参与参数、过滤或排序模板校验，
+             * 也不能用于绕过 Dataset 级访问控制。</p>
+             */
+            String datasetVersionId
     ) {
         public QueryRequest {
             Objects.requireNonNull(parameterValues, "parameterValues");
@@ -218,6 +227,21 @@ public final class QueryRequestValidator {
             parameterValues = QueryParameterValues.immutableCopy(parameterValues);
             filterTemplateIds = List.copyOf(filterTemplateIds);
             sortTemplateIds = List.copyOf(sortTemplateIds);
+            if (datasetVersionId != null && datasetVersionId.isBlank()) {
+                throw new QueryRequestValidationException(
+                        "INVALID_DATASET_VERSION_ID", "datasetVersionId must not be blank when provided");
+            }
+        }
+
+        /** 保持既有调用方签名：默认查询当前已发布版本。 */
+        public QueryRequest(
+                Map<String, Object> parameterValues,
+                List<String> filterTemplateIds,
+                List<String> sortTemplateIds,
+                Integer pageNumber,
+                Integer pageSize
+        ) {
+            this(parameterValues, filterTemplateIds, sortTemplateIds, pageNumber, pageSize, null);
         }
     }
 

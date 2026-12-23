@@ -118,10 +118,18 @@ public final class QueryExecutionService {
         Objects.requireNonNull(request, "request");
 
         // 先固定已发布快照，再按完整 Contract Identity 解析 Contract；两次 HTTP 共用入口 Deadline。
-        ResolvedDatasetReadContext readContext = publishedDatasetResolver.resolveContext(datasetId, deadline);
+        // 未指定 datasetVersionId 时沿用既有 Pointer 当前版本解析入口；指定时只解析该历史已发布版本。
+        ResolvedDatasetReadContext readContext = request.datasetVersionId() == null
+                ? publishedDatasetResolver.resolveContext(datasetId, deadline)
+                : publishedDatasetResolver.resolveContext(datasetId, request.datasetVersionId(), deadline);
         ensureExecutionActive(deadline, cancellationContext);
         if (!datasetId.equals(readContext.snapshot().datasetId())) {
             throw new IllegalStateException("resolved published snapshot belongs to another dataset");
+        }
+        // 显式版本请求必须落在被请求的版本上，防止控制面返回其他版本时静默串版。
+        if (request.datasetVersionId() != null
+                && !request.datasetVersionId().equals(readContext.snapshot().datasetVersionId())) {
+            throw new IllegalStateException("resolved published snapshot does not match the requested Dataset Version");
         }
 
         ensureExecutionActive(deadline, cancellationContext);

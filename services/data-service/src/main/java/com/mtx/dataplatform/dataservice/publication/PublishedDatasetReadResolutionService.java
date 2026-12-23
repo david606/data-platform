@@ -45,12 +45,20 @@ public class PublishedDatasetReadResolutionService {
      * 仅返回已发布快照的兼容入口，不套用查询执行预算。
      */
     public PublishedDatasetSnapshot resolve(String datasetId) {
-        return findPublished(datasetId, null);
+        return findPublished(datasetId, null, null);
+    }
+
+    /**
+     * 仅返回指定历史已发布版本的快照，不套用查询执行预算。
+     * 版本不可查询时抛出 {@link DatasetVersionNotQueryableException}，不回退到当前版本。
+     */
+    public PublishedDatasetSnapshot resolveVersion(String datasetId, String datasetVersionId) {
+        return findPublished(datasetId, datasetVersionId, null);
     }
 
     /** 独立读取解析入口，不套用查询执行预算。 */
     public ResolvedDatasetReadContext resolveContext(String datasetId) {
-        return bind(datasetId, null);
+        return bind(datasetId, null, null);
     }
 
     /**
@@ -59,11 +67,42 @@ public class PublishedDatasetReadResolutionService {
      */
     public ResolvedDatasetReadContext resolveContext(String datasetId, QueryExecutionDeadline deadline) {
         Objects.requireNonNull(deadline, "deadline");
-        return bind(datasetId, deadline);
+        return bind(datasetId, null, deadline);
     }
 
-    private ResolvedDatasetReadContext bind(String datasetId, QueryExecutionDeadline deadline) {
-        PublishedDatasetSnapshot snapshot = findPublished(datasetId, deadline);
+    /**
+     * 按显式 Dataset Version 解析读取上下文。
+     *
+     * <p>指定版本时只接受该历史已发布版本的快照与其绑定的精确 Contract；版本不存在或未被接受为
+     * 已发布版本时抛出 {@link DatasetVersionNotQueryableException}，不静默回退到当前 Pointer 版本。
+     * 权限与租户边界仍由入口认证层和 Dataset 级解析共同决定，本方法不新增旁路。</p>
+     */
+    public ResolvedDatasetReadContext resolveContext(String datasetId, String datasetVersionId) {
+        return bind(datasetId, datasetVersionId, null);
+    }
+
+    /**
+     * 按显式 Dataset Version 解析读取上下文。
+     *
+     * <p>指定版本时只接受该历史已发布版本的快照与其绑定的精确 Contract；版本不存在或未被接受为
+     * 已发布版本时抛出 {@link DatasetVersionNotQueryableException}，不静默回退到当前 Pointer 版本。
+     * 权限与租户边界仍由入口认证层和 Dataset 级解析共同决定，本方法不新增旁路。</p>
+     */
+    public ResolvedDatasetReadContext resolveContext(
+            String datasetId,
+            String datasetVersionId,
+            QueryExecutionDeadline deadline
+    ) {
+        Objects.requireNonNull(deadline, "deadline");
+        return bind(datasetId, datasetVersionId, deadline);
+    }
+
+    private ResolvedDatasetReadContext bind(
+            String datasetId,
+            String datasetVersionId,
+            QueryExecutionDeadline deadline
+    ) {
+        PublishedDatasetSnapshot snapshot = findPublished(datasetId, datasetVersionId, deadline);
         DatasetReadContractIdentity identity = new DatasetReadContractIdentity(
                 snapshot.datasetId(),
                 snapshot.contractId(),
@@ -83,14 +122,51 @@ public class PublishedDatasetReadResolutionService {
         return new ResolvedDatasetReadContext(snapshot, contract, identity);
     }
 
-    private PublishedDatasetSnapshot findPublished(String datasetId, QueryExecutionDeadline deadline) {
+    private PublishedDatasetSnapshot findPublished(
+            String datasetId,
+            String datasetVersionId,
+            QueryExecutionDeadline deadline
+    ) {
         if (datasetId == null || datasetId.isBlank()) {
             throw new IllegalArgumentException("datasetId must not be blank");
         }
-        Optional<PublishedDatasetSnapshot> published = deadline == null
-                ? publishedDatasetClient.findPublished(datasetId)
-                : publishedDatasetClient.findPublished(datasetId, deadline);
-        return published.orElseThrow(() -> new DatasetNotPublishedException(datasetId));
+        // 空白版本标识不是合法请求：在发起任何远程调用前拒绝，避免被当作「不存在」处理。
+        if (datasetVersionId != null && datasetVersionId.isBlank()) {
+            throw new IllegalArgumentException("datasetVersionId must not be blank when provided");
+        }
+        final Optional<PublishedDatasetSnapshot> published;
+        try {
+            if (datasetVersionId == null) {
+                // 默认路径保持既有调用与既有语义：解析 Published Pointer 当前版本。
+                published = deadline == null
+                        ? publishedDatasetClient.findPublished(datasetId)
+                        : publishedDatasetClient.findPublished(datasetId, deadline);
+            } else {
+                published = publishedDatasetClient.findPublished(datasetId, datasetVersionId, deadline);
+            }
+        } catch (PlatformManagementPublishedDatasetClient.DatasetVersionRejectedException rejected) {
+            // 未发布或 Manifest 不一致的显式版本必须明确失败，不回退到当前 Pointer 版本。
+            throw new DatasetVersionNotQueryableException(
+                    datasetId,
+                    datasetVersionId,
+                    reasonOf(rejected.platformErrorCode()),
+                    rejected);
+        }
+        return published.orElseThrow(() -> datasetVersionId == null
+                ? new DatasetNotPublishedException(datasetId)
+                : new DatasetVersionNotQueryableException(
+                        datasetId, datasetVersionId, DatasetVersionRejectionReason.NOT_FOUND));
+    }
+
+    /**
+     * 把 Platform Management 的错误码映射为读取层的拒绝原因。
+     * 未知或缺失的错误码按「未成功发布」处理：拒绝语义一致，但不会把它误报为不存在。
+     */
+    private static DatasetVersionRejectionReason reasonOf(String platformErrorCode) {
+        if ("DATASET_VERSION_MANIFEST_INCONSISTENT".equals(platformErrorCode)) {
+            return DatasetVersionRejectionReason.MANIFEST_UNAVAILABLE;
+        }
+        return DatasetVersionRejectionReason.NOT_PUBLISHED;
     }
 
     private void verifyManifestBindings(PublishedDatasetSnapshot snapshot, DatasetReadContract contract) {
@@ -121,6 +197,55 @@ public class PublishedDatasetReadResolutionService {
     public static class DatasetNotPublishedException extends RuntimeException {
         public DatasetNotPublishedException(String datasetId) {
             super("Dataset has no published version: " + datasetId);
+        }
+    }
+
+    /**
+     * 显式请求的 Dataset Version 不可查询的细分原因。
+     * 用于让 API 明确区分「不存在」「未发布」「缺少 Manifest」，同时都不回退到当前版本。
+     */
+    public enum DatasetVersionRejectionReason {
+        /** 版本不存在，或不属于请求的 Dataset（两者对外不做区分）。 */
+        NOT_FOUND,
+        /** 版本存在但尚未成功发布。 */
+        NOT_PUBLISHED,
+        /** 版本已发布，但缺少可用的 Manifest 或成员证据。 */
+        MANIFEST_UNAVAILABLE
+    }
+
+    /**
+     * 显式请求的 Dataset Version 不可查询。
+     *
+     * <p>覆盖版本不存在、不属于该 Dataset、尚未成功发布，以及缺少可用 Manifest 的情形。
+     * 无论哪种情形都不允许回退到当前 Published Pointer 版本。</p>
+     */
+    public static class DatasetVersionNotQueryableException extends RuntimeException {
+        private final String datasetVersionId;
+        private final DatasetVersionRejectionReason reason;
+
+        public DatasetVersionNotQueryableException(
+                String datasetId, String datasetVersionId, DatasetVersionRejectionReason reason) {
+            this(datasetId, datasetVersionId, reason, null);
+        }
+
+        public DatasetVersionNotQueryableException(
+                String datasetId,
+                String datasetVersionId,
+                DatasetVersionRejectionReason reason,
+                Throwable cause
+        ) {
+            super("Dataset Version is not queryable as a committed published version: "
+                    + datasetId + "/" + datasetVersionId + " (" + reason + ")", cause);
+            this.datasetVersionId = datasetVersionId;
+            this.reason = Objects.requireNonNull(reason, "reason");
+        }
+
+        public String datasetVersionId() {
+            return datasetVersionId;
+        }
+
+        public DatasetVersionRejectionReason reason() {
+            return reason;
         }
     }
 
