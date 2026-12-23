@@ -1,0 +1,20 @@
+# dev 环境专用配置（E2-02 端到端验证）。
+#
+# 只在这里放 dev 专属覆盖，避免影响 local 与其他 profile。
+# 现有 application.yml 的 `routes: {}` 是空占位，Spring 会用本文件的 map 覆盖它。
+#
+# 路由规则（来自 IngestionSourceRoutes 注释）：
+#   1. key 是 sourceId 的精确匹配，大小写敏感。
+#   2. sourceId 含 "." / ":" / "-" 时不能用环境变量表达（relaxed binding 会吞掉分隔符），
+#      必须写在 YAML 中。meituan-waimai-order 含 "-"，因此只能放在这里。
+#   3. taskType 必须与 Worker Runtime 已注册 Executor 的 taskType 精确相等。
+#      美团订单 ODS 使用独立 taskType MEITUAN_ORDER_OBSERVATION（见 MeituanOrderExecutor）。
+#   4. pipelineId 必须是已 PUBLISHED 的版本；当前 dev 只有一个：
+#      203cdb3f-0a84-430a-9973-c227736524e2 / v1
+task-control:
+  ingestion:
+    routes:
+      meituan-waimai-order:
+        pipeline-id: 203cdb3f-0a84-430a-9973-c227736524e2
+        pipeline-version: v1
+        task-type: MEITUAN_ORDER_OBSERVATION

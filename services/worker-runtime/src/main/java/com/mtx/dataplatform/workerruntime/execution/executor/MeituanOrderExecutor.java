@@ -230,7 +230,8 @@ public class MeituanOrderExecutor implements WorkerExecutor {
                     poiReceiveCent,
                     logisticsFeeCent,
                     platformServiceFeeCent,
-                    itemCount,
+                    // 转成字符串：解析器只接受 textual 值（见 MeituanOrderRow 的类注释）。
+                    Integer.toString(itemCount),
                     orderCreatedAt,
                     sourceEventAt,
                     sourceUpdatedAt,
@@ -355,6 +356,13 @@ public class MeituanOrderExecutor implements WorkerExecutor {
      *
      * <p>可空字段使用 {@link Long} / {@code null}，序列化后是 JSON {@code null}，
      * 由 {@code ClaimOutputContentParser.parseSingleRowWithNullables} 解析为真正 NULL。</p>
+     *
+     * <p><b>所有列都必须是 JSON 字符串</b>（包括 {@code item_count}）。原因是
+     * {@code ClaimOutputContentParser.parseSingleRowWithNullables} 只接受
+     * {@code value.isTextual()} 的值：非文本值（例如 JSON 数字 {@code 4}）会被判为
+     * 「字段缺失」并抛出 {@code ODS_MEITUAN_ORDER_OUTPUT_ROW_FIELD_REQUIRED}。
+     * E2-02-02 的真实回调正是因此失败 —— 此前 {@code item_count} 声明为 {@code int}，
+     * 序列化后是数字，而单测从未把 Executor 的真实输出交给解析器，所以未暴露。</p>
      */
     private record MeituanOrderRow(
             String callback_type,
@@ -371,7 +379,8 @@ public class MeituanOrderExecutor implements WorkerExecutor {
             Long poi_receive_cent,
             Long logistics_fee_cent,
             Long platform_service_fee_cent,
-            int item_count,
+            // 必须是字符串：解析器只接受 textual 值。见类注释。
+            String item_count,
             String order_created_at,
             String source_event_at,
             String source_updated_at,

@@ -155,8 +155,12 @@ public class WorkerExecutionPollingLoop implements SmartLifecycle {
                     } catch (RuntimeException exception) {
                         // Keep the polling loop alive; durable Claim state and lease recovery
                         // determine whether this Work Item can be attempted again.
-                        log.warn("Worker Runner invocation ended with {}",
-                                exception.getClass().getSimpleName());
+                        //
+                        // 诊断修复（E2-02-02）：原实现只记录异常类名，丢弃 message 与堆栈，
+                        // 导致执行失败无法定位根因（见 E2-02-02 报告：IllegalArgumentException 无上下文）。
+                        // 这里补充 message 与异常链，仍保持「不中断轮询」的原语义。
+                        log.warn("Worker Runner invocation ended: {}",
+                                exception.getMessage(), exception);
                     } finally {
                         inFlight.decrementAndGet();
                     }
