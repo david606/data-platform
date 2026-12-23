@@ -272,7 +272,12 @@ ODS.task_id / attempt_id 相同；ODS.input_ref = ingestion-record/e078d511-.../
 
 **未提交**（本任务未要求提交）。
 
-### 10.1 新增（13 个）
+> 计数口径：按**文件**计。本任务的 `git status` 输出中，`worker-runtime/.../execution/ods/`
+> 下有 2 个新文件（`OdsRowReader`、`OdsRowInputResolver`），默认 `git status` 会把未跟踪
+> 目录折叠成 1 行。本节按文件展开计数（等价于 `--untracked-files=all`），共 **17 + 11 = 28 个文件**；
+> 折叠视图为 27 行。E3-01-03 报告沿用了折叠口径的「27」，已在该文档更正。
+
+### 10.1 新增（17 个）
 
 ```
 deploy/compose/doris/dwd_meituan_order.sql
@@ -294,7 +299,7 @@ docs/investigation/developer-edition/E3-01-*.md
 docs/investigation/developer-edition/E3-01-02-*.md
 ```
 
-### 10.2 修改（10 个）
+### 10.2 修改（11 个）
 
 ```
 platform-contracts/src/main/resources/META-INF/services/...BusinessDatasetDefinition
