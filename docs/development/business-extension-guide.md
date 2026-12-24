@@ -510,11 +510,21 @@ TASKCONTROL_INGESTION_ROUTES_POS_TASKTYPE=PIPELINE_EXECUTION
 
 ### 8.4 已知缺口（本轮未解决，不要误以为已支持）
 
-- Ingestion 只接受 `application/json`（`IngestionEventService` 中 `CONTENT_TYPE_UNSUPPORTED`）。
-- 没有验签扩展点（全仓 0 处签名校验实现）。
-- 美团外卖回调是 `application/x-www-form-urlencoded` 且需要 MD5 验签，**当前无法直接接入**。
+> **本节状态（E5-08 核验后订正）**：本节曾列出「只接受 application/json」「没有验签扩展点」「美团 form 回调无法接入」三项缺口。这三项**均已由美团专属适配器解决**，不再成立。以下是当前真实缺口。
 
-这三项属于独立的接入能力缺口，不在本轮交付范围内，不得在业务方案中假设它们已具备。
+**已解决（不再是缺口）**：
+
+| 曾记录为缺口 | 现状 | 证据 |
+|---|---|---|
+| 只接受 `application/json` | 通用入口 `IngestionEventController` 仍只接受 JSON；美团回调走**独立入口** `MeituanCallbackController`（`consumes=application/x-www-form-urlencoded`） | `MeituanCallbackController:49` |
+| 没有验签扩展点 | 已有 `MeituanSignatureVerifier`，MD5 验签在生产路径默认开启（`require-signature: true`），未配置密钥时**失败关闭**并拒绝所有回调 | `MeituanSignatureVerifier`、`application.yml:67` |
+| 美团 form 回调无法接入 | 已接入：`/internal/ingestion/meituan/callbacks/{notifyType}`，支持 `order-status`/`delivery-status`/`meal-assessment`/`meal-done`/`refund` 五种路径 | `MeituanNotifyType`、`MeituanCallbackService` |
+
+**当前真实缺口**：
+
+- **退款族只有接入，没有处理**。`MeituanNotifyType` 会产出 `sourceId=meituan-waimai-refund`，但 `task-control` 的 `application-dev.yml` **只有 `meituan-waimai-order`** 一条路由，Worker 也没有任何退款 taskType。退款回调会被 Ingestion **可靠持久化后 ACK 成功**，随后 Task Control 抛 `INGESTION_SOURCE_ROUTE_NOT_CONFIGURED`，经 5 次重试进入 DLT 并留下 `task_execution_consumer_retry` / `task_execution_dead_letter` 记录。**这不是静默丢失**（原始报文、Outbox、失败账本、死信全部可查），但**退款业务完全不可用**，且 ACK 语义是「已接收」而非「已处理」——补 Executor 后历史已 ACK 的退款**不会**自动补处理。详见 [E5-07 退款链路可靠性核验](../investigation/developer-edition/E5-07-refund-message-reliability-review.md)。
+- **真实验签未与美团平台比对**。验签实现与官方条文自洽，且用合成密钥有 10 项测试；但仓库无真实 `consumer_secret`，因此「与美团平台一致」**未验证**。
+- **440/855/969 回调只接入、未消费**。这些回调能接收并 ACK（进订单族），但 ODS 表没有对应列、也没有 Executor 消费，属「可靠接收但不支持业务处理」。
 
 ---
 
@@ -522,7 +532,7 @@ TASKCONTROL_INGESTION_ROUTES_POS_TASKTYPE=PIPELINE_EXECUTION
 
 | 限制 | 影响 | 现状 |
 |---|---|---|
-| **Platform Management 物理核验按表硬编码** | 新增 ODS 表需要修改 `DorisPhysicalOutputVerifier`（加一个 `verifyXxx` 分支）和 `DorisPhysicalLocators`（加白名单表名） | **未抽象**。这是唯一仍需改平台逻辑的扩展点。截至 E4-01 已有**五处**按表复制（order / payment / meituan-order / dwd-meituan-order / dim-meituan-order-status）；E5-01-03 落地订单 DWS 后为**六处**。重复成本已实际出现。抽象方案（按 `ClaimOutputSchema` 驱动的通用核验）需要同步改造验证端 SPI，风险高于单次示例范围，故仍留作后续。**抽象触发条件（预先声明）**：出现第 7 张按表核验的表，或出现第二处需要同步修改 Row / Locators / Verifier 三处的需求时，必须先立项抽象再新增表 |
+| **Platform Management 物理核验按表硬编码** | 新增 ODS 表需要修改 `DorisPhysicalOutputVerifier`（加一个 `verifyXxx` 分支）和 `DorisPhysicalLocators`（加白名单表名） | **未抽象**。这是唯一仍需改平台逻辑的扩展点。**E5-08 实测当前为七处**：`verifyLegacyOutput`、`verifyOdsOrder`、`verifyOdsPayment`、`verifyOdsMeituanOrder`、`verifyDwdMeituanOrder`、`verifyDimMeituanOrderStatus`、`verifyDwsMeituanOrderStatusDaily`（`DorisPhysicalOutputVerifier` 共 7 个 verify 方法；`DorisPhysicalLocators.ALLOWED_TABLES` 为 7 张表）。**此前声明的抽象触发条件「出现第 7 张按表核验的表」已被满足**，但本任务只做文档核验，未实施抽象；是否立项由后续决策，不得因本文订正而认为抽象已完成 |
 | **可空列需要平台层三处协同** | 声明 NULL 需要同时改 `ClaimOutputSchema`、DDL 与 Writer 的 `nullableColumns()`；Reader 还必须避免 `Map.copyOf` 与 `getLong` | 已有可用模板（§3.6），但没有编译期强制「三处一致」，只能靠 `DESC` 核验与测试兜住 |
 | Worker 结果 Topic 与执行请求 Topic 曾硬编码 | 无法做完全隔离的部署 | 本轮已改为可配置（`worker-runtime.outbox.publisher.succeeded-topic`、`task-control.kafka.execution-requested-topic`），默认值保持不变 |
 | 非 Doris 集成测试需要真实 MySQL + Kafka | 干净机器上 `./mvnw verify` 会失败 | 既有状况，未在本轮改变；运行方法见 §11 |
@@ -579,14 +589,20 @@ export PIPELINE_DB_PASSWORD="$(cat deploy/compose/secrets/pipeline_db_password)"
 
 ```bash
 export DORIS_IT_ENABLED=true
-export DORIS_JDBC_URL="jdbc:mysql://192.168.0.198:9030/data_platform_poc"
+# 地址必须按你的环境填写。192.168.0.198 是历史地址，E5-08 核验时已不可达，不要照抄。
+export DORIS_JDBC_URL="jdbc:mysql://<doris-fe-host>:9030/data_platform_poc"
 export DORIS_USERNAME=root
 export DORIS_PASSWORD=""
 ./mvnw -B -ntp -pl platform-contracts,services/worker-runtime,services/data-service -am \
   test -Dtest='Doris*IntegrationTest' -Dsurefire.failIfNoSpecifiedTests=false
 ```
 
-测试会校验目标库必须是 `data_platform_poc`，否则直接停止且不连接。每次运行使用新的 Claim 身份，不清理历史数据。
+测试会校验目标库必须是 `data_platform_poc`，否则直接停止且不连接。
+
+**数据隔离方式（E5-06 起）**：新增的 Writer → Reader 闭环测试（`DorisWriterReaderRoundTripIntegrationTest`、
+`DorisOdsMeituanOrderWriterReaderRoundTripIntegrationTest`）每次运行生成新 `task_id`，写入前断言身份不存在，
+`finally` 中按该 `task_id` 精确 `DELETE` 并断言零残留。**既有部分 IT 仍采用「固定身份 + 不清理」范式**，
+两种范式并存，不要假设所有 Doris IT 都会自清理。
 
 ### 11.5 本地启动完整链路
 
@@ -608,11 +624,17 @@ docker compose -f deploy/compose/compose.yaml \
 ### 11.6 建物理表
 
 ```bash
-mysql -h 192.168.0.198 -P 9030 -u root < deploy/compose/doris/ods_payment_poc.sql
-mysql -h 192.168.0.198 -P 9030 -u root -e "DESC data_platform_poc.ods_payment_poc;"
+# 主机按你的环境填写；192.168.0.198 已失效，不要照抄。
+mysql -h <doris-fe-host> -P 9030 -u root < deploy/compose/doris/ods_payment_poc.sql
+mysql -h <doris-fe-host> -P 9030 -u root -e "DESC data_platform_poc.ods_payment_poc;"
 ```
 
 `DESC` 结果必须与 `ClaimOutputSchema` 的列定义逐列一致（名称、类型、NULL、KEY），否则 Reader 与 Verifier 都会拒绝。
+
+**全量建表**：`deploy/dev/doris-poc-schema.sql` 当前包含 **7 张表**（`poc_events`、`ods_order_poc`、
+`ods_payment_poc`、`ods_meituan_order`、`dwd_meituan_order`、`dim_meituan_order_status`、
+`dws_meituan_order_status_daily`），可一次性建全。注意 `deploy/dev/provision-doris.sh` 执行后
+**只校验前 3 张表存在**，其余 4 张虽会创建但脚本不做断言——缺表时脚本不会失败。
 
 ---
 

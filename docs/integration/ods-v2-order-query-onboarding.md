@@ -1,8 +1,8 @@
 # ODS v2 订单查询业务接入指南
 
-- 状态：S4 首版业务接入文档，对应代码基线 `dfc20b4`
+- 状态：S4 首版业务接入文档；基线 `dfc20b4`，E5-08 核验后补充 E5-04 历史版本查询能力（`datasetVersionId`）与验证边界说明
 - 面向读者：需要查询订单数据的业务开发人员
-- 覆盖范围：经 Gateway 使用 API Key 查询 ODS v2 已发布订单数据
+- 覆盖范围：经 Gateway 使用 API Key 查询 ODS v2 已发布订单数据（含按历史版本查询）
 - 明确不覆盖：数据写入、数据集发布、调度、其他数据集的查询
 
 > 本文所有接口路径、字段名、错误码均取自当前仓库代码实现，未使用推测值。
@@ -143,6 +143,43 @@ POST /api/datasets/{datasetId}/queries/{queryId}/versions/{queryVersion}/execute
 | `sortTemplateIds` | array | **是** | 排序模板 ID 列表；当前数据集**不支持排序**，必须传 `[]` |
 | `pageNumber` | integer | 否 | 页码，从 1 开始；省略时默认 1；小于 1 报错 |
 | `pageSize` | integer | 否 | 每页条数；省略时默认 10；上限 100 |
+| `datasetVersionId` | string | 否 | **按指定历史数据版本查询**（E5-04 新增）。省略时查当前已发布版本；传入时只查该版本。见 §5.4 |
+
+### 5.4 历史版本查询（可选）
+
+默认查询读取的是**当前已发布指针**指向的版本。若需要读取某个确定的历史版本（例如复现某天的结果），
+可在请求体中传入 `datasetVersionId`：
+
+```json
+{
+  "parameterValues": { "orderId": "MTX-S3-POC-20261219-001" },
+  "filterTemplateIds": ["order-id-equals"],
+  "sortTemplateIds": [],
+  "pageNumber": 1,
+  "pageSize": 10,
+  "datasetVersionId": "version-5b2e8730aa1f4eb22aad901666ae6578"
+}
+```
+
+行为约束（均已实现）：
+
+| 情形 | 结果 |
+|---|---|
+| 省略 `datasetVersionId` | 查当前已发布版本（默认行为，与旧版本兼容） |
+| 传入当前版本 ID | 结果与省略时**字节级一致** |
+| 传入历史版本 ID | 只读该版本的 Manifest 与物理数据 |
+| 版本 ID 不存在 | `404 DATASET_VERSION_NOT_FOUND`，**不回退**当前版本 |
+| 版本存在但未发布 | 明确失败，**不回退**当前版本 |
+| 版本属于另一个数据集 | `404 DATASET_VERSION_NOT_FOUND`（不泄露存在性） |
+| 空白字符串 | `400` |
+
+**验证边界（重要）**：「不存在版本」「跨数据集版本」「空白值」「显式当前版本 == 默认响应」「显式历史版本返回历史数据」
+五个场景已经过**真实 HTTP 验证**（`platform-management:8083` 与 `data-service:8089` 的 `/internal/**` 入口）。
+「未发布版本」与「缺 Manifest 版本」两个场景**未验证**——dev 环境全部版本均为 AVAILABLE 且各有 COMMITTED 发布记录，
+制造这些条件需要破坏既有数据。详见 [E5-05 历史版本查询真实 HTTP 验收](../investigation/developer-edition/E5-05-historical-version-http-acceptance.md)。
+
+**Gateway 对外路径未验证**：上述 HTTP 验收只覆盖内部 `/internal/**` 入口，**未**经 Gateway 的
+`/api/datasets/...` 对外路径验证。业务接入前请与平台确认 Gateway 层行为。
 
 ### 5.1 `parameterValues` 支持的参数
 

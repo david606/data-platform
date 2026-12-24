@@ -67,6 +67,10 @@
 | [数据写入与数据集发布架构专项 V1.0](architecture/05-data-write-and-publication.md) | Worker 输出隔离、Output Manifest、Doris 暂存、数据集版本、发布可见性与回滚 | Proposed / 未实现，待 ADR 与 Doris 验证 |
 | [Dataset Publication Control 接口与状态机契约 V1.2](architecture/06-dataset-publication-control-contract.md) | 状态机、内部 REST、MySQL 逻辑持久化模型、发布事务、Doris 物理版本隔离候选与验证矩阵 | Proposed / 未实现；U03 MySQL 接入已提交，业务 DDL 与 Doris 验证待完成 |
 | [Dataset Publication Control MySQL 数据模型详细设计 V1.0](architecture/07-dataset-publication-control-mysql-data-model.md) | 九张逻辑表的字段、唯一约束、索引、幂等、事务/CAS、Flyway 迁移与验收矩阵 | Proposed / 待评审；未创建业务 DDL |
+| [Worker Runner Work Item 与 Claim Repository 实施设计](architecture/08-worker-runner-claim-implementation-design.md) | Work Item 持久化、Claim Repository 与租约语义 | Draft（实施前设计，待评审） |
+| [Worker Executor SPI 最小实施说明](architecture/09-worker-executor-spi-implementation.md) | Executor SPI 边界、mock 实现与「Executor 不接触数据库」约束 | Implemented（仅 SPI 与 mock） |
+| [Worker Runner Orchestrator 实施说明](architecture/10-worker-runner-orchestrator-implementation.md) | 单项编排流程；不含队列轮询 | Implemented（one-item orchestration） |
+| [Worker Runner Polling Loop 与生命周期实施说明](architecture/11-worker-runner-polling-loop-lifecycle.md) | 有界轮询循环、启停与生命周期；需显式开启 | Implemented（opt-in） |
 
 ### 决策记录（ADR）
 
@@ -98,7 +102,9 @@ Proposed 表示待评审批准，不代表已经冻结或实现。ADR 状态变�
 
 ### 业务接入文档
 
-- [ODS v2 订单查询业务接入指南](integration/ods-v2-order-query-onboarding.md)：经 Gateway + API Key 查询已发布订单数据的接口契约、参数、错误码与 curl 示例。对应当前代码实现，供业务开发人员直接使用。
+- [ODS v2 订单查询业务接入指南](integration/ods-v2-order-query-onboarding.md)：经 Gateway + API Key 查询已发布订单数据的接口契约、参数、错误码与 curl 示例，含 E5-04 历史版本查询（`datasetVersionId`）。对应当前代码实现，供业务开发人员直接使用。
+- [美团外卖首期接入契约与实施边界](integration/meituan-waimai-ingestion.md)：美团回调路径、字段、验签与幂等边界的接入基线（部分字段待真实报文核验）。
+- [美团外卖回调报文核验](integration/meituan-waimai-payload-analysis.md)：回调样本报文的逐字段核验记录。
 
 ### 待建立的架构专项
 - 数据架构：业务概念模型、数据流、分层模型、物理模型和质量规则仍需建立；数据写入与数据集发布已有独立提议专项，见[数据写入与数据集发布架构专项 V1.0](architecture/05-data-write-and-publication.md)。
@@ -131,6 +137,7 @@ Proposed 表示待评审批准，不代表已经冻结或实现。ADR 状态变�
 - [E5-05 历史版本查询真实 HTTP 验收](investigation/developer-edition/E5-05-historical-version-http-acceptance.md)：2026-12-23 对 E5-04 的 `datasetVersionId` 做真实服务 HTTP 验收（仅启动 platform-management:8083 与 data-service:8089）。8 个场景中 6 个通过：默认查询当前版本、显式当前版本与默认响应**字节级一致**（1409/1409/7080 字节）、显式历史版本真实返回历史数据（`stat_date` 由 2026-12-24 变 2026-12-23、`dwd_row_count` 由 1 变 7）、DWD 上复验「v2 已发布 v1 仍可查」、不存在版本与跨 Dataset 版本均返回同一个 404 `DATASET_VERSION_NOT_FOUND`（不泄露存在性）、空白版本 400。用 Manifest `physicalLocator` ↔ Doris Claim 四元组交叉验证查询结果确属指定版本。**未验证**「未发布版本」与「缺 Manifest 版本」两个场景：Dev 中 7 个版本全部 AVAILABLE 且各有 1 条 COMMITTED PUBLISH、8 个 Manifest 成员数全部匹配，制造测试条件会破坏既有数据，故如实标注为未覆盖。零源码改动、零 DDL、零数据写入，Pointer 与版本数前后逐字节相同。
 - [E5-06 Doris Writer / Reader 集成测试补齐](investigation/developer-edition/E5-06-doris-writer-reader-integration-tests.md)：2026-12-23 在现有测试体系内补齐 Doris Writer → Reader 的真实闭环集成测试，未改生产代码、DDL 或数据。新增 2 个 `DORIS_IT_ENABLED` 门控测试类共 16 项（`poc_events` 9 项 + `ods_meituan_order` 7 项），覆盖正常写入并读取、多行、字段映射与类型、NULL 列（含 NULL vs 0）、空结果与缺失行、完整 Claim 四元组物理定位、证据漂移与连接失败异常；全部在 `192.168.1.50:9030/data_platform_poc` 真实执行并通过。隔离靠每次运行的新 `task_id` + `finally` 精确清理，实测零残留、未改动既有 9 行数据。**未闭合**：DWS 写入幂等/内容冲突路径仍无自动化 IT（E5-01-03 §7.4 N1 部分保留）；既有 `DorisMeituanOrderWriterAdapterIntegrationTest` 与 11 项 data-service 上下文测试因 MySQL 测试库凭据缺失失败，已证明为既有环境阻塞。唯一结构性改动为 `data-service` 的 `test` 作用域 `worker-runtime-service`（`classes` classifier）依赖，沿用 `ingestion` 先例。
 - [E5-07 退款遗留链路可靠性核验](investigation/developer-edition/E5-07-refund-message-reliability-review.md)：2026-12-24 只读核验 `meituan-waimai-refund` 从接收到最终处置的完整链路。结论：**未发现静默丢失风险** —— ACK 严格晚于 `ingestion_record` + `ingestion_event_outbox` 同事务提交，所有失败路径返回 `{"data":"fail"}`；退款因 `sourceId=meituan-waimai-refund` 无路由而在 Task Control 确定性失败（`INGESTION_SOURCE_ROUTE_NOT_CONFIGURED`），经 5 次重试进入 DLT，`task_execution_consumer_retry`（`last_error_code`/`first_failed_at`/`DLT_PENDING`）与 `task_execution_dead_letter`（`CONFIRMED` + broker offset）三重可追踪。**订正 E5-02 G-1**：原文「业务事件丢失」不准确，应为「业务不可用但事件已可靠留存」，故其建议的「未支持类型不 ACK」并非必要。缺口（非静默丢失）：无退款路由/Executor、DLT Topic 无代码消费方、两个账本无 HTTP 查询入口、ACK 语义为「已接收」而非「已处理」。含 111 项真实 MySQL 测试全部通过，其中 3 项为本次新增的 `RefundRouteAbsenceReliabilityIntegrationTest`。零生产代码、零 DDL、零业务数据改动。
+- [E5-08 Developer Edition 开发手册一致性核验](investigation/developer-edition/E5-08-developer-guide-consistency-review.md)：2026-12-24 核验开发手册与真实实现的一致性（深度核验 10 份 + 结构核验约 110 份）。发现 12 处不一致，修正 9 处（全部为文档），3 处仅记录。**最严重发现是「已实现写成未实现」**：业务扩展指南 §8.4 曾声称「只接受 JSON」「没有验签」「美团 form 回调无法接入」，三项均已实现（`MeituanCallbackController`、`MeituanSignatureVerifier`、`MeituanNotifyType`）。其余修正：物理核验分支六→七且抽象触发条件**已满足**、失效 Doris 地址 `192.168.0.198` 改占位符、启动指南「Worker/Doris/发布链路未验证」订正、Doris 表数三→七、onboarding 补 E5-04 历史版本查询（含 5 已验/2 未验/Gateway 未验的边界）、根 README 补 CI 不含 Doris 且不覆盖当前分支、索引补 6 份遗漏文档、修 1 个断链。含已实现/部分实现/未实现的完整能力区分。零生产代码、零 DDL、零数据改动。
 - [trade-flow 生产证据 V1](investigation/production-evidence/README.md)：2026-12-06 对旧系统的只读调查记录。结论带证据状态，不能当作 V2 架构基线。日常开发不要默认加载该目录。
 - [S5-01 真实 Doris E2E CI 建设可行性评估](investigation/s5-01-doris-e2e-ci-feasibility.md)：2026-12-19 对「是否将真实 Doris E2E 纳入 CI」的只读评估。状态 Proposed，仅给出建议与前置风险，未实施 CI 改造，不代表已批准的 CI 方案。
 

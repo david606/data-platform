@@ -2,7 +2,7 @@
 
 > 文档类型：**执行记录**（非权威，按需追溯）
 > 日期：2026-12-23
-> 关联：[E2-02-05 交接](../E2-02-05-meituan-ods-example-closeout.md)、[DE-EXAMPLE-01 计划](DE-EXAMPLE-01-plan.md) §5.3
+> 关联：[E2-02-05 交接](E2-02-05-meituan-ods-example-closeout.md)、[DE-EXAMPLE-01 计划](DE-EXAMPLE-01-plan.md) §5.3
 > 状态：**已实现并在真实 dev 环境验证通过**
 
 ## 1. 执行前核验

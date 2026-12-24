@@ -11,7 +11,16 @@
 - Worker 输出 → Manifest Registration → Validation → Publication → Published Pointer → Data Service 实际读取。
 - CI 启用 Nacos 认证，并验证未认证请求被拒绝、有效 Token 请求成功。
 
+> **CI 覆盖范围（E5-08 核验）**：CI 只启动 `compose.infrastructure.yaml` 与 `compose.yaml`（MySQL + Kafka + Nacos + 九服务），
+> **不包含 Doris**。因此上述 POC 中的 Manifest → Publication → Data Service 读取链路在 CI 里走的是 **LOCAL_FILE 存储**，
+> 不是真实 Doris。真实 Doris 读写由 `DORIS_IT_ENABLED` 门控的集成测试覆盖，**未纳入 CI**。
+> 另：CI workflow 当前只在 `main`、`feat/08-04c-http-client-adr`、`architecture/data-write-publication-v1`、
+> `feature/data-service-doris-reader` 四个分支触发，**不包含** `feature/developer-edition-example`。
+
 POC 使用 CI 临时基础设施和 Mock Executor 生成的两条测试数据；不代表已接入真实业务数据源、Doris 或生产环境，也不代表完整数据平台能力已经交付。
+
+**当前已交付的数据层能力**（dev 环境真实跑通，非规划）：ODS（订单 / 支付 / 美团订单）、DWD（美团订单）、
+DIM（美团订单状态）、DWS（美团订单按日状态汇总）。ADS 与调度（`services/scheduler` 仅有启动类）**未实现**。
 
 ## 架构方向
 

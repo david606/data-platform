@@ -97,7 +97,7 @@ java -version                   # 期望 21.x
 | MySQL | `127.0.0.1:3306` | root 密码在 `deploy/compose/.env` 的 `MYSQL_ROOT_PASSWORD`；应用账号密码在 `deploy/compose/secrets/*_db_password` |
 | Kafka（EXTERNAL listener） | `127.0.0.1:19092` | 无认证；`KAFKA_AUTO_CREATE_TOPICS_ENABLE=false`，Topic 由 `kafka-topic-init` 预建 |
 | Nacos | `127.0.0.1:8848` | `NACOS_AUTH_ENABLE=false`（当前 `.env`），无认证 |
-| Doris（可选，Alienware） | `192.168.0.198:9030` | 用户名 `root`，密码为空（`secrets/platform.doris.datasource.password` 为 0 字节） |
+| Doris（可选，Alienware） | `192.168.0.198:9030` — **E5-08 核验时已不可达，勿照抄** | 用户名 `root`，密码为空（`secrets/platform.doris.datasource.password` 为 0 字节） |
 | Doris（可选，本机 Compose） | `127.0.0.1:9030` | 见 `compose.doris-poc.yaml` |
 
 ### 3.3 推荐启动方式（只起基础设施，不起应用容器）
@@ -625,12 +625,20 @@ curl -s "http://127.0.0.1:8089/internal/datasets/dataset.poc.orders/resolved-rea
 
 ### 9.3 已验证 vs 未验证
 
+> **状态订正（E5-08）**：本节此前记录「Worker Runner、Doris 物理写入与发布链路未验证」「dev Doris 物理读写未复验」。
+> 这些能力此后已由 E2-02-04 / E3-01 / E4-01 / E5-01-03 / E5-05 / E5-06 在 dev 环境真实跑通。下表已更新；
+> 历史记录保留在对应调查文档中，不以本表覆盖。
+
 | 项 | 状态 |
 |---|---|
 | 上述链路在 CI 中跑通（含 Nacos 认证） | **已由仓库记录证实**（`docs/development/02-engineering-skeleton.md` 第 9 节，Build #734） |
 | 上述链路在 IDEA 本地九进程模式下跑通 | **NOT VERIFIED**。local 模式本轮未重新做九服务启动验收 |
-| IDEA 九服务连接共享 dev 基础设施 | 2026-12-21 冒烟通过，见第 13.6 节；Worker Runner、Doris 物理写入与发布链路仍未验证 |
-| 真实 Doris 读写 | local 侧 `192.168.0.198:9030` 核查时不可达；dev Doris 表已创建，物理读写未在本轮复验 |
+| IDEA 九服务连接共享 dev 基础设施 | 2026-12-21 冒烟通过，见第 13.6 节 |
+| Worker Runner 领取与执行 | **dev 已跑通**（E2-02-04 全链路 PASS） |
+| Doris 物理写入 | **dev 已跑通**（E2-02-04 ODS、E3-01 DWD、E4-01 DIM、E5-01-03 DWS） |
+| 发布链路（Validation / Publication / Pointer） | **dev 已跑通**（E2-02-04 起，E5-05 复验含历史版本） |
+| 真实 Doris 读写自动化测试 | **已执行**（E5-06 新增 16 项闭环 IT 全部通过，目标 `data_platform_poc`） |
+| 真实服务 HTTP 验收（Gateway 入口） | **未验证**。E5-05 只验证了 `platform-management:8083` 与 `data-service:8089` 的内部 `/internal/**` 入口，**未经验证 Gateway 对外路径** |
 | Compose 全量启动 | `deploy/compose/.env` 必须提供 MySQL 初始化所需密码，包括 `PIPELINE_DB_PASSWORD` |
 
 ---
@@ -701,7 +709,10 @@ Round 1/2 的逐文件验收表、端口占用快照、`SPRING_DATASOURCE_PASSWO
 # 1) dev MySQL：建 6 个业务库 + 6 个 test 库 + 9 个独立账号（幂等，只增不删）
 MYSQL_ROOT_PASSWORD=1111 ./deploy/dev/provision-mysql.sh
 
-# 2) dev Doris：建 data_platform_poc 与三张 POC 表（幂等）
+# 2) dev Doris：建 data_platform_poc 与 7 张 POC/示例表（幂等）
+#    注意：脚本执行后只断言前 3 张表（poc_events / ods_order_poc / ods_payment_poc）存在；
+#    其余 4 张（ods_meituan_order / dwd_meituan_order / dim_meituan_order_status /
+#    dws_meituan_order_status_daily）会被创建但脚本不校验，缺表时不会失败。
 ./deploy/dev/provision-doris.sh
 
 # 3) 生成个人 dev 环境文件（已被 .gitignore 排除）
