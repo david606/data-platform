@@ -6,11 +6,15 @@ import com.mtx.dataplatform.platformmanagement.publication.manifest.DorisVerific
 import com.mtx.dataplatform.platformmanagement.publication.manifest.OutputManifest;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.PhysicalOutputVerifier;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.PhysicalOutputVerifierPlugin;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.jdbc.core.RowMapper;
 
+import javax.sql.DataSource;
 import java.util.List;
 
 /**
@@ -18,8 +22,14 @@ import java.util.List;
  *
  * <p>与 DWD 插件结构对称。本表无空值列，因此 {@code business_usable} 用 {@code getBoolean} 读回，
  * 与规范化字节的 {@code "true"}/{@code "false"} 一致。</p>
+ *
+ * <p><b>数据源必须显式限定为 {@code dorisDataSource}</b>：Platform Management 同时存在 MySQL
+ * 元数据库（{@code @Primary}）与 Doris 核验库两个 {@code DataSource}。不加 {@code @Qualifier}
+ * 时注入的是 MySQL 元数据库，{@code DESC}/{@code SELECT} 会因 {@code Unknown database
+ * 'data_platform_poc'} 失败，核验被降级为 {@code INDETERMINATE}。</p>
  */
 @Component
+@ConditionalOnProperty(prefix = "platform.doris", name = "enabled", havingValue = "true")
 public final class DimMeituanOrderStatusVerificationPlugin implements PhysicalOutputVerifierPlugin {
 
     public static final String SELECT_SQL = """
@@ -38,6 +48,19 @@ public final class DimMeituanOrderStatusVerificationPlugin implements PhysicalOu
 
     private final JdbcTemplate jdbcTemplate;
 
+    /**
+     * 容器装配入口：显式取 {@code dorisDataSource}，由它构造 Doris 专用的 {@code JdbcTemplate}。
+     *
+     * <p>不能直接注入 {@code JdbcTemplate}：多数据源下容器里唯一的 {@code jdbcTemplate} Bean
+     * 绑定的是 {@code @Primary} 的 MySQL 元数据库。</p>
+     */
+    @Autowired
+    public DimMeituanOrderStatusVerificationPlugin(
+            @Qualifier("dorisDataSource") DataSource dorisDataSource) {
+        this(new JdbcTemplate(dorisDataSource));
+    }
+
+    /** 测试入口：直接注入已构造好的模板，便于用 mock 覆盖各核验分支。 */
     public DimMeituanOrderStatusVerificationPlugin(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = jdbcTemplate;
     }

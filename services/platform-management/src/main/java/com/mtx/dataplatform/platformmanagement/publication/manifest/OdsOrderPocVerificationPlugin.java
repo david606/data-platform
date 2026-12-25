@@ -1,11 +1,15 @@
 package com.mtx.dataplatform.platformmanagement.publication.manifest;
 
 import com.mtx.dataplatform.contracts.poc.OdsOrderPocRow;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.jdbc.core.RowMapper;
 
+import javax.sql.DataSource;
 import java.util.List;
 
 /**
@@ -18,8 +22,14 @@ import java.util.List;
  * <p><b>裁决顺序与抽取前完全一致</b>：Manifest 证据完整性 → {@code DESC} 结构比对 →
  * 恰好一行 → 五连证据校验。结构不符返回 {@code SCHEMA_MISMATCH} 并附带实测结构摘要，
  * 这是排查「契约与 DDL 漂移」的唯一线索，不可省略。</p>
+ *
+ * <p><b>数据源必须显式限定为 {@code dorisDataSource}</b>：Platform Management 同时存在 MySQL
+ * 元数据库（{@code @Primary}）与 Doris 核验库两个 {@code DataSource}。不加 {@code @Qualifier}
+ * 时注入的是 MySQL 元数据库，{@code DESC}/{@code SELECT} 会因 {@code Unknown database
+ * 'data_platform_poc'} 失败，核验被降级为 {@code INDETERMINATE}。</p>
  */
 @Component
+@ConditionalOnProperty(prefix = "platform.doris", name = "enabled", havingValue = "true")
 final class OdsOrderPocVerificationPlugin implements PhysicalOutputVerifierPlugin {
 
     static final String SELECT_SQL = """
@@ -36,6 +46,18 @@ final class OdsOrderPocVerificationPlugin implements PhysicalOutputVerifierPlugi
 
     private final JdbcTemplate jdbcTemplate;
 
+    /**
+     * 容器装配入口：显式取 {@code dorisDataSource}，由它构造 Doris 专用的 {@code JdbcTemplate}。
+     *
+     * <p>不能直接注入 {@code JdbcTemplate}：多数据源下容器里唯一的 {@code jdbcTemplate} Bean
+     * 绑定的是 {@code @Primary} 的 MySQL 元数据库。</p>
+     */
+    @Autowired
+    OdsOrderPocVerificationPlugin(@Qualifier("dorisDataSource") DataSource dorisDataSource) {
+        this(new JdbcTemplate(dorisDataSource));
+    }
+
+    /** 测试入口：直接注入已构造好的模板，便于用 mock 覆盖各核验分支。 */
     OdsOrderPocVerificationPlugin(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = jdbcTemplate;
     }

@@ -6,11 +6,15 @@ import com.mtx.dataplatform.platformmanagement.publication.manifest.DorisVerific
 import com.mtx.dataplatform.platformmanagement.publication.manifest.OutputManifest;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.PhysicalOutputVerifier;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.PhysicalOutputVerifierPlugin;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.jdbc.core.RowMapper;
 
+import javax.sql.DataSource;
 import java.util.List;
 
 /**
@@ -19,8 +23,13 @@ import java.util.List;
  * <p>与 {@link OdsMeituanOrderVerificationPlugin} 结构对称：Manifest 证据必须与物理行完全一致，
  * 包括 Schema Digest、Content Digest、字节数与行数。DWD 比 ODS 多三个溯源列、
  * 少了 callback_type / input_* 四列，其余列结构相同。</p>
+ *
+ * <p><b>数据源必须显式限定为 {@code dorisDataSource}</b>，否则注入的是 {@code @Primary}
+ * 的 MySQL 元数据库，核验会因 {@code Unknown database 'data_platform_poc'} 降级为
+ * {@code INDETERMINATE}。</p>
  */
 @Component
+@ConditionalOnProperty(prefix = "platform.doris", name = "enabled", havingValue = "true")
 public final class DwdMeituanOrderVerificationPlugin implements PhysicalOutputVerifierPlugin {
 
     public static final String SELECT_SQL = """
@@ -42,6 +51,12 @@ public final class DwdMeituanOrderVerificationPlugin implements PhysicalOutputVe
 
     private final JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    public DwdMeituanOrderVerificationPlugin(@Qualifier("dorisDataSource") DataSource dorisDataSource) {
+        this(new JdbcTemplate(dorisDataSource));
+    }
+
+    /** 测试入口：直接注入已构造好的模板，便于用 mock 覆盖各核验分支。 */
     public DwdMeituanOrderVerificationPlugin(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = jdbcTemplate;
     }

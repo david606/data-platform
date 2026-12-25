@@ -1,11 +1,15 @@
 package com.mtx.dataplatform.platformmanagement.publication.manifest;
 
 import com.mtx.dataplatform.contracts.poc.OdsPaymentPocRow;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.jdbc.core.RowMapper;
 
+import javax.sql.DataSource;
 import java.util.List;
 
 /**
@@ -14,8 +18,13 @@ import java.util.List;
  * <p>裁决序列与 {@link OdsOrderPocVerificationPlugin} 完全一致，差异只在表、列集合与契约类型；
  * 两者的共同部分（结构比对、五连证据校验）已收敛到 {@link DorisVerificationSupport}，
  * 避免两条 ODS 链路出现不同口径。</p>
+ *
+ * <p><b>数据源必须显式限定为 {@code dorisDataSource}</b>，否则注入的是 {@code @Primary}
+ * 的 MySQL 元数据库，核验会因 {@code Unknown database 'data_platform_poc'} 降级为
+ * {@code INDETERMINATE}。</p>
  */
 @Component
+@ConditionalOnProperty(prefix = "platform.doris", name = "enabled", havingValue = "true")
 final class OdsPaymentPocVerificationPlugin implements PhysicalOutputVerifierPlugin {
 
     static final String SELECT_SQL = """
@@ -33,6 +42,12 @@ final class OdsPaymentPocVerificationPlugin implements PhysicalOutputVerifierPlu
 
     private final JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    OdsPaymentPocVerificationPlugin(@Qualifier("dorisDataSource") DataSource dorisDataSource) {
+        this(new JdbcTemplate(dorisDataSource));
+    }
+
+    /** 测试入口：直接注入已构造好的模板，便于用 mock 覆盖各核验分支。 */
     OdsPaymentPocVerificationPlugin(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = jdbcTemplate;
     }

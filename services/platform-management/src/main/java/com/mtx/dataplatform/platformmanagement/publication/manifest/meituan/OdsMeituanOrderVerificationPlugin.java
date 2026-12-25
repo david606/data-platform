@@ -6,11 +6,15 @@ import com.mtx.dataplatform.platformmanagement.publication.manifest.DorisVerific
 import com.mtx.dataplatform.platformmanagement.publication.manifest.OutputManifest;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.PhysicalOutputVerifier;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.PhysicalOutputVerifierPlugin;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.jdbc.core.RowMapper;
 
+import javax.sql.DataSource;
 import java.util.List;
 
 /**
@@ -23,8 +27,13 @@ import java.util.List;
  *
  * <p><b>可空列必须用 {@code getObject}</b>：四个金额字段可为 NULL，
  * {@code getLong} 会把 NULL 读成 0，等于伪造金额。这是本表与两条 POC ODS 链路唯一的实质差异。</p>
+ *
+ * <p><b>数据源必须显式限定为 {@code dorisDataSource}</b>，否则注入的是 {@code @Primary}
+ * 的 MySQL 元数据库，核验会因 {@code Unknown database 'data_platform_poc'} 降级为
+ * {@code INDETERMINATE}。</p>
  */
 @Component
+@ConditionalOnProperty(prefix = "platform.doris", name = "enabled", havingValue = "true")
 public final class OdsMeituanOrderVerificationPlugin implements PhysicalOutputVerifierPlugin {
 
     public static final String SELECT_SQL = """
@@ -46,6 +55,12 @@ public final class OdsMeituanOrderVerificationPlugin implements PhysicalOutputVe
 
     private final JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    public OdsMeituanOrderVerificationPlugin(@Qualifier("dorisDataSource") DataSource dorisDataSource) {
+        this(new JdbcTemplate(dorisDataSource));
+    }
+
+    /** 测试入口：直接注入已构造好的模板，便于用 mock 覆盖各核验分支。 */
     public OdsMeituanOrderVerificationPlugin(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = jdbcTemplate;
     }
