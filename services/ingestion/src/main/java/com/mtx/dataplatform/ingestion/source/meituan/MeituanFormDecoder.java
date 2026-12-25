@@ -47,28 +47,14 @@ public final class MeituanFormDecoder {
     /**
      * 需要二次解码、且二次解码后是 JSON 的字段（按字段名白名单，非通用规则）。
      *
-     * <p>依据：{@code docs/integration/samples/meituan} 下 12 份脱敏样本实测。</p>
+     * <p>依据：{@code docs/integration/samples/meituan} 下订单族脱敏样本实测。</p>
      */
     static final Set<String> DOUBLE_DECODED_JSON_FIELDS = Set.of(
             "poiReceiveDetail",
             "wmAppOrderFoods",
             "activity",
-            "food",
-            "order_tag_list",
-            "incmp_modules",
             "fetch_pictures",
             "delivery_pictures");
-
-    /**
-     * 需要二次解码、但二次解码后仍是纯文本的字段。
-     *
-     * <p><b>与 P1 §5.5 表格的偏差（本轮实测纠正，必须记录）</b>：P1 把 {@code reason}
-     * 归入「只解一次」的标量组，但两份退款样本里 {@code reason} 的原始值是
-     * {@code %25E5%25B0%2591%25E9%2580%2581%25E9%2594%2599%25E9%2580%2581}；
-     * form 解码一次后仍是 {@code %E5%B0%91...}，必须再解一次才得到 {@code 少送错送}。
-     * 样本证据优先于文档表格，故纳入本名单。</p>
-     */
-    static final Set<String> DOUBLE_DECODED_TEXT_FIELDS = Set.of("reason");
 
     private MeituanFormDecoder() {
     }
@@ -92,7 +78,7 @@ public final class MeituanFormDecoder {
 
     /** 按字段名决定解码次数；白名单外的字段只解一次。 */
     static String decodeField(String name, String rawValue) {
-        if (DOUBLE_DECODED_JSON_FIELDS.contains(name) || DOUBLE_DECODED_TEXT_FIELDS.contains(name)) {
+        if (DOUBLE_DECODED_JSON_FIELDS.contains(name)) {
             return percentDecode(percentDecode(rawValue, true), false);
         }
         return percentDecode(rawValue, true);

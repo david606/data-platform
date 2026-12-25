@@ -31,7 +31,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * {@code synthetic-secret-not-from-meituan} 复算 {@code sig}，证据等级 {@code SYNTHETIC_TEST}。
  * 真实美团平台验签为 {@code UNVERIFIED}（无合法真实密钥，样本 {@code sig} 均为 {@code REDACTED}）。</p>
  *
- * <p><b>样本使用</b>：报文正文来自仓库内 12 份脱敏真实样本（{@code VERIFIED_SAMPLE}）。
+ * <p><b>样本使用</b>：报文正文来自仓库内订单族 10 份脱敏真实样本（{@code VERIFIED_SAMPLE}）。
  * 唯一的人工改动是把 {@code sig=REDACTED} 替换为合成密钥算出的签名——这是为了让
  * 「验签成功路径」可被测试覆盖，不构成「真实平台验签已通过」的证据。</p>
  *
@@ -211,19 +211,20 @@ class MeituanCallbackServiceIntegrationTest {
     }
 
     @Test
-    @DisplayName("VERIFIED_SAMPLE: 退款报文映射为 REFUND 事件族并使用独立 sourceId")
-    void refundCallbackUsesSeparateSourceId() throws IOException {
+    @DisplayName("退款回调路径当前未支持：明确拒绝且不产生 Ingestion 记录")
+    void refundCallbackPathIsRejectedAsUnsupported() throws IOException {
+        // 退款业务未实现，因此该路径不再登记为可接入类型。必须显式失败，不得 ACK 成功。
         byte[] body = withSyntheticSignature(sample("refund/partial-refund-notify-part.form"));
-        var result = service.handle("refund", FORM, body);
-        track(result.ingestionId());
+        long before = countIngestionRecords();
 
-        assertThat(result.acknowledged()).isTrue();
-        assertThat(jdbc.queryForObject(
-                "SELECT source_id FROM ingestion_record WHERE ingestion_id = ?",
-                String.class, result.ingestionId())).isEqualTo("meituan-waimai-refund");
-        assertThat(jdbc.queryForObject(
-                "SELECT business_event_type FROM ingestion_record WHERE ingestion_id = ?",
-                String.class, result.ingestionId())).isEqualTo("REFUND");
+        var result = service.handle("refund", FORM, body);
+
+        assertThat(result.acknowledged()).isFalse();
+        assertThat(result.ackBody()).isEqualTo("{\"data\":\"fail\"}");
+        assertThat(result.code()).isEqualTo("MEITUAN_CALLBACK_PATH_UNSUPPORTED");
+        assertThat(result.ingestionId()).isNull();
+        assertThat(result.rawCallbackId()).isNull();
+        assertThat(countIngestionRecords()).isEqualTo(before);
     }
 
     @Test
@@ -472,25 +473,25 @@ class MeituanCallbackServiceIntegrationTest {
     @DisplayName("BusinessEventType 未被扩展：适配器只使用既有三个事件族")
     void businessEventTypeEnumIsNotExtended() {
         // 平台 CHECK 约束只允许 ORDER / PAYMENT / REFUND，本阶段不扩展枚举。
+        // 美团适配器当前只产出 ORDER 事件族；平台通用的 REFUND 能力保持不变。
         assertThat(BusinessEventType.values()).hasSize(3);
         assertThat(MeituanNotifyType.MeituanSource.ORDER.businessEventType()).isEqualTo("ORDER");
-        assertThat(MeituanNotifyType.MeituanSource.REFUND.businessEventType()).isEqualTo("REFUND");
     }
 
     @Test
     @DisplayName("UUID 无关断言：每次接入生成独立的 ingestion 与 rawCallback 主键")
     void eachAcceptedCallbackGetsDistinctIdentifiers() throws IOException {
-        byte[] orderBody = withSyntheticSignature(sample("order/non-accepting-order-status-2.form"));
-        byte[] refundBody = withSyntheticSignature(sample("refund/partial-refund-notify-part.form"));
+        byte[] firstBody = withSyntheticSignature(sample("order/non-accepting-order-status-2.form"));
+        byte[] secondBody = withSyntheticSignature(sample("order/non-accepting-order-status-4.form"));
 
-        var order = service.handle("order-status", FORM, orderBody);
-        track(order.ingestionId());
-        var refund = service.handle("refund", FORM, refundBody);
-        track(refund.ingestionId());
+        var first = service.handle("order-status", FORM, firstBody);
+        track(first.ingestionId());
+        var second = service.handle("order-status", FORM, secondBody);
+        track(second.ingestionId());
 
-        assertThat(order.ingestionId()).isNotEqualTo(refund.ingestionId());
-        assertThat(order.rawCallbackId()).isNotEqualTo(refund.rawCallbackId());
+        assertThat(first.ingestionId()).isNotEqualTo(second.ingestionId());
+        assertThat(first.rawCallbackId()).isNotEqualTo(second.rawCallbackId());
         // 主键必须是合法 UUID 形态，便于日志与证据关联。
-        assertThat(UUID.fromString(order.rawCallbackId())).isNotNull();
+        assertThat(UUID.fromString(first.rawCallbackId())).isNotNull();
     }
 }

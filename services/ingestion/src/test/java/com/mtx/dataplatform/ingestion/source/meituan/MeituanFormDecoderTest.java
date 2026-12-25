@@ -16,7 +16,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  *
  * <p>证据等级：</p>
  * <ul>
- *   <li>{@code VERIFIED_SAMPLE} — 直接读取仓库内 12 份脱敏真实样本 {@code docs/integration/samples/meituan}；</li>
+ *   <li>{@code VERIFIED_SAMPLE} — 直接读取仓库内订单族 10 份脱敏真实样本 {@code docs/integration/samples/meituan}；</li>
  *   <li>{@code SYNTHETIC_TEST} — 手工构造的边界报文（空值、非法转义、重复参数）。</li>
  * </ul>
  *
@@ -68,22 +68,8 @@ class MeituanFormDecoderTest {
     }
 
     @Test
-    @DisplayName("VERIFIED_SAMPLE: reason 需要两次解码（与 P1 §5.5 表格的偏差）")
-    void refundReasonRequiresTwoDecodes() throws IOException {
-        var form = MeituanFormDecoder.decode(sample("refund/partial-refund-notify-part.form"));
-
-        // P1 把 reason 归入「只解一次」，但样本原始值为 %25E5...，只解一次仍是 %E5...。
-        assertThat(form.text("reason")).isEqualTo("少送错送");
-        assertThat(form.text("reason")).doesNotContain("%");
-    }
-
-    @Test
     @DisplayName("VERIFIED_SAMPLE: 空字符串字段保留为空，不被当成 0 或默认值")
     void emptyStringFieldsStayEmpty() throws IOException {
-        var refund = MeituanFormDecoder.decode(sample("refund/partial-refund-notify-part.form"));
-        assertThat(refund.text("pictures")).isEmpty();
-        assertThat(refund.contains("pictures")).isTrue();
-
         var delivery = MeituanFormDecoder.decode(sample("order/non-accepting-delivery-status.form"));
         assertThat(delivery.text("third_order_id")).isEmpty();
         assertThat(delivery.text("cancel_reason")).isEmpty();
@@ -112,10 +98,6 @@ class MeituanFormDecoderTest {
         var delivery = MeituanFormDecoder.decode(sample("order/non-accepting-delivery-status.form"));
         assertThat(delivery.text("fetch_pictures")).isEqualTo("[]");
         assertThat(delivery.text("delivery_pictures")).isEqualTo("[]");
-
-        var refund = MeituanFormDecoder.decode(sample("refund/partial-refund-notify-part.form"));
-        assertThat(refund.text("order_tag_list")).isEqualTo("[]");
-        assertThat(refund.text("incmp_modules")).isEqualTo("[12]");
     }
 
     @Test
@@ -164,7 +146,7 @@ class MeituanFormDecoderTest {
     }
 
     @Test
-    @DisplayName("VERIFIED_SAMPLE: 全部 12 份样本都能被解析，且 sig 不进入解码结果")
+    @DisplayName("VERIFIED_SAMPLE: 全部 10 份订单族样本都能被解析，且 sig 不进入解码结果")
     void allPublishedSamplesParse() throws IOException {
         String[] files = {
                 "order/non-accepting-order-status-2.form",
@@ -176,9 +158,7 @@ class MeituanFormDecoderTest {
                 "order/meal-assessment-food-done-2-on-time-0.form",
                 "order/meal-assessment-food-done-2-on-time-1.form",
                 "order/meal-assessment-food-done-3-on-time-2.form",
-                "order/meal-done.form",
-                "refund/partial-refund-notify-part.form",
-                "refund/partial-refund-notify-agree.form"
+                "order/meal-done.form"
         };
         for (String file : files) {
             var form = MeituanFormDecoder.decode(sample(file));

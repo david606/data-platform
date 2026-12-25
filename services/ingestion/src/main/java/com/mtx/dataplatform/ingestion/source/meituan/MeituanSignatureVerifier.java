@@ -22,7 +22,7 @@ import java.util.Map;
  * </ol>
  *
  * <p><b>证据边界（不得美化，验收报告必须逐字保留）</b>：算法条文为 {@code VERIFIED_OFFICIAL}，
- * 但仓库内 12 份样本的 {@code sig} 均为 {@code REDACTED}，真实 {@code consumer_secret}
+ * 但仓库内 10 份订单族样本的 {@code sig} 均为 {@code REDACTED}，真实 {@code consumer_secret}
  * 为 {@code NOT_AVAILABLE}。因此：</p>
  * <ul>
  *   <li>本类的正确性只由<b>合成密钥</b>测试证明，证据等级 {@code SYNTHETIC_TEST}；</li>

@@ -51,23 +51,30 @@ class MeituanEventMapperTest {
     }
 
     @Test
-    @DisplayName("sourceId 按业务族分离：订单族与退款族不得共用")
+    @DisplayName("sourceId 按业务族分离：订单族各回调共用一个 sourceId")
     void sourceIdsAreSeparatedByBusinessFamily() {
         assertThat(MeituanNotifyType.ORDER_STATUS.source().sourceId()).isEqualTo("meituan-waimai-order");
         assertThat(MeituanNotifyType.DELIVERY_STATUS.source().sourceId()).isEqualTo("meituan-waimai-order");
         assertThat(MeituanNotifyType.MEAL_ASSESSMENT.source().sourceId()).isEqualTo("meituan-waimai-order");
         assertThat(MeituanNotifyType.MEAL_DONE.source().sourceId()).isEqualTo("meituan-waimai-order");
-        assertThat(MeituanNotifyType.REFUND.source().sourceId()).isEqualTo("meituan-waimai-refund");
 
         // 一个 sourceId 只能对应一个 taskType，因此事件族必须区分。
-        assertThat(MeituanNotifyType.REFUND.source().businessEventType()).isEqualTo("REFUND");
         assertThat(MeituanNotifyType.ORDER_STATUS.source().businessEventType()).isEqualTo("ORDER");
+    }
+
+    @Test
+    @DisplayName("退款回调路径不再被识别：不把未实现的业务暴露为已支持")
+    void refundPathIsNoLongerRecognized() {
+        // 退款业务当前未实现，因此不登记 refund 路径；它必须走未知路径的明确拒绝分支。
+        assertThatThrownBy(() -> MeituanNotifyType.fromPathSegment("refund"))
+                .isInstanceOf(MeituanProtocolException.class)
+                .hasMessage("MEITUAN_CALLBACK_PATH_UNSUPPORTED");
     }
 
     // ---------------------------------------------------------------- 字段校验
 
     @Test
-    @DisplayName("VERIFIED_SAMPLE: 12 份样本全部通过各自类型的字段校验")
+    @DisplayName("VERIFIED_SAMPLE: 10 份订单族样本全部通过各自类型的字段校验")
     void allSamplesPassTheirFieldValidation() throws IOException {
         MeituanNotifyType.fromPathSegment("order-status").requireFields(form("order/non-accepting-order-status-2.form"));
         MeituanNotifyType.fromPathSegment("order-status").requireFields(form("order/non-accepting-order-status-4.form"));
@@ -79,8 +86,6 @@ class MeituanEventMapperTest {
         MeituanNotifyType.fromPathSegment("meal-assessment").requireFields(form("order/meal-assessment-food-done-2-on-time-1.form"));
         MeituanNotifyType.fromPathSegment("meal-assessment").requireFields(form("order/meal-assessment-food-done-3-on-time-2.form"));
         MeituanNotifyType.fromPathSegment("meal-done").requireFields(form("order/meal-done.form"));
-        MeituanNotifyType.fromPathSegment("refund").requireFields(form("refund/partial-refund-notify-part.form"));
-        MeituanNotifyType.fromPathSegment("refund").requireFields(form("refund/partial-refund-notify-agree.form"));
     }
 
     @Test
@@ -121,48 +126,13 @@ class MeituanEventMapperTest {
                 .hasMessage("MEITUAN_CALLBACK_VARIANT_UNSUPPORTED");
     }
 
-    @Test
-    @DisplayName("SYNTHETIC_TEST: 未知 notify_type 被拒绝，已知枚举被接受")
-    void refundNotifyTypeEnumIsEnforced() {
-        String base = "order_id=1&refund_id=8&app_id=10001&app_poi_code=2&res_type=2&ctime=1&timestamp=2";
-        for (String known : new String[]{"part", "agree", "reject", "cancelRefund"}) {
-            var form = MeituanFormDecoder.decode(
-                    (base + "&notify_type=" + known).getBytes(StandardCharsets.UTF_8));
-            MeituanNotifyType.REFUND.requireFields(form);
-        }
-        var unknown = MeituanFormDecoder.decode(
-                (base + "&notify_type=bogus").getBytes(StandardCharsets.UTF_8));
-        assertThatThrownBy(() -> MeituanNotifyType.REFUND.requireFields(unknown))
-                .isInstanceOf(MeituanProtocolException.class)
-                .hasMessage("MEITUAN_FIELD_TYPE_MISMATCH:notify_type");
-    }
-
-    @Test
-    @DisplayName("SYNTHETIC_TEST: 退款 money 空串被接受（官方写明可能为空），非空必须是数字")
-    void refundMoneyAcceptsEmptyStringButRejectsGarbage() {
-        String base = "order_id=1&refund_id=8&app_id=10001&app_poi_code=2&res_type=2"
-                + "&notify_type=part&ctime=1&timestamp=2";
-
-        MeituanNotifyType.REFUND.requireFields(MeituanFormDecoder.decode(
-                (base + "&money=").getBytes(StandardCharsets.UTF_8)));
-        MeituanNotifyType.REFUND.requireFields(MeituanFormDecoder.decode(
-                (base + "&money=7.17").getBytes(StandardCharsets.UTF_8)));
-
-        assertThatThrownBy(() -> MeituanNotifyType.REFUND.requireFields(MeituanFormDecoder.decode(
-                (base + "&money=abc").getBytes(StandardCharsets.UTF_8))))
-                .isInstanceOf(MeituanProtocolException.class)
-                .hasMessage("MEITUAN_FIELD_TYPE_MISMATCH:money");
-    }
-
     // ---------------------------------------------------------------- 业务键与事件 ID
 
     @Test
-    @DisplayName("业务自然键：订单类用 order_id，退款类用 refund_id")
+    @DisplayName("业务自然键：订单族取 order_id")
     void businessKeyFollowsBusinessFamily() throws IOException {
         assertThat(MeituanEventMapper.businessKey(MeituanNotifyType.ORDER_STATUS,
                 form("order/non-accepting-order-status-2.form"))).isEqualTo("9000000000000000001");
-        assertThat(MeituanEventMapper.businessKey(MeituanNotifyType.REFUND,
-                form("refund/partial-refund-notify-part.form"))).isEqualTo("80000000001");
     }
 
     @Test
@@ -183,20 +153,6 @@ class MeituanEventMapperTest {
         String id1 = MeituanEventMapper.sourceEventId(MeituanNotifyType.ORDER_STATUS, first);
         String id2 = MeituanEventMapper.sourceEventId(MeituanNotifyType.ORDER_STATUS, second);
         assertThat(id1).isEqualTo(id2).isEqualTo("9000000000000000001:441:1796539415");
-    }
-
-    @Test
-    @DisplayName("VERIFIED_SAMPLE: 同一退款单的 part 与 agree 产生不同 sourceEventId（是两条通知）")
-    void refundPartAndAgreeAreDistinctEvents() throws IOException {
-        var part = form("refund/partial-refund-notify-part.form");
-        var agree = form("refund/partial-refund-notify-agree.form");
-
-        String partId = MeituanEventMapper.sourceEventId(MeituanNotifyType.REFUND, part);
-        String agreeId = MeituanEventMapper.sourceEventId(MeituanNotifyType.REFUND, agree);
-        assertThat(partId).isNotEqualTo(agreeId);
-        // 业务键相同（同一退款单），但通知类型不同。
-        assertThat(MeituanEventMapper.businessKey(MeituanNotifyType.REFUND, part))
-                .isEqualTo(MeituanEventMapper.businessKey(MeituanNotifyType.REFUND, agree));
     }
 
     @Test
@@ -284,23 +240,6 @@ class MeituanEventMapperTest {
     }
 
     @Test
-    @DisplayName("VERIFIED_SAMPLE: pictures 空串不被当成 JSON，且登记为 EMPTY_VALUE")
-    void emptyStringIsNotTreatedAsJson() throws IOException {
-        var form = form("refund/partial-refund-notify-part.form");
-        ObjectNode mapped = MAPPER.map(MeituanNotifyType.REFUND, form,
-                "event-1", Instant.ofEpochSecond(1796538931), MeituanSignatureVerifier.Outcome.VERIFIED);
-
-        // pictures 不在二次解码白名单内，因此既不进入 structured，也不产生 mappingErrors。
-        // 它的空串原值必须保留在 fields 中。
-        assertThat(mapped.path("fields").path("pictures").asText()).isEmpty();
-        assertThat(mapped.path("fields").has("pictures")).isTrue();
-
-        // food 是白名单字段，必须解析为数组。
-        assertThat(mapped.path("structured").path("food").isArray()).isTrue();
-        assertThat(mapped.path("structured").path("food").size()).isEqualTo(3);
-    }
-
-    @Test
     @DisplayName("SYNTHETIC_TEST: 白名单字段为空串时登记 EMPTY_VALUE，不解析成 JSON")
     void blankWhitelistedFieldRecordsEmptyValue() {
         var form = MeituanFormDecoder.decode(
@@ -359,19 +298,13 @@ class MeituanEventMapperTest {
     }
 
     @Test
-    @DisplayName("VERIFIED_SAMPLE: 退款报文映射包含 refund_id 与 notify_type，且无支付交易号")
-    void refundMappingHasNoPaymentTransactionId() throws IOException {
-        var form = form("refund/partial-refund-notify-part.form");
-        ObjectNode mapped = MAPPER.map(MeituanNotifyType.REFUND, form,
-                "event-1", Instant.ofEpochSecond(1796538931), MeituanSignatureVerifier.Outcome.VERIFIED);
+    @DisplayName("VERIFIED_SAMPLE: 订单报文映射不含支付交易号，映射层不凭空生成支付流水标识")
+    void orderMappingHasNoPaymentTransactionId() throws IOException {
+        var form = form("order/non-accepting-order-status-2.form");
+        ObjectNode mapped = MAPPER.map(MeituanNotifyType.ORDER_STATUS, form,
+                "event-1", Instant.ofEpochSecond(1796539415), MeituanSignatureVerifier.Outcome.VERIFIED);
 
         var fields = mapped.path("fields");
-        assertThat(fields.path("refund_id").asText()).isEqualTo("80000000001");
-        assertThat(fields.path("notify_type").asText()).isEqualTo("part");
-        assertThat(fields.path("money").asText()).isEqualTo("7.17");
-        assertThat(fields.path("res_type").asText()).isEqualTo("2");
-        assertThat(fields.path("reason").asText()).isEqualTo("少送错送");
-
         // 业务事实：样本中没有支付交易号，映射也不得凭空生成。
         assertThat(fields.has("payment_transaction_id")).isFalse();
         assertThat(fields.has("transaction_id")).isFalse();

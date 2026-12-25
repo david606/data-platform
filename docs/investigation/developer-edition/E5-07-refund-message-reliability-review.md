@@ -4,6 +4,8 @@
 > 日期：2026-12-24
 > 关联：[E5-02 架构复盘](E5-02-meituan-order-example-architecture-review.md)（§6.2 G-1 / §6.3 P1-2 的原始判断，本文对其措辞作订正）、[E5-06 Doris 读写集成测试](E5-06-doris-writer-reader-integration-tests.md)（前一任务）、[业务扩展开发指南](../../development/business-extension-guide.md)（路由配置规则）
 > 状态：**未发现静默丢失风险**。退款消息在 Ingestion 侧可靠持久化后才 ACK；在 Task Control 侧因无路由而确定性失败，经 5 次重试后进入 DLT 并留下可追踪账本记录。**但 E5-02 G-1 的「业务事件丢失」表述不准确，本文订正**。
+>
+> **后续变更（2026-12-25，历史保留）**：美团退款业务实现已从代码中移除 —— `MeituanNotifyType` 不再登记 `refund` 路径与 `meituan-waimai-refund` sourceId，退款专属字段校验、映射分支与相关测试一并删除；`RefundRouteAbsenceReliabilityIntegrationTest` 随之移除。因此本文描述的「退款回调可被接收并 ACK 后进入 DLT」的**当前行为已不成立**：现在退款回调路径会被直接判为 `MEITUAN_CALLBACK_PATH_UNSUPPORTED` 并返回 `{"data":"fail"}`，不落库。本文其余关于 ACK 时序、Outbox 同事务、重试与 DLT 账本的通用结论仍然有效，作为历史证据保留。
 
 ---
 

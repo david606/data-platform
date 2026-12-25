@@ -229,7 +229,7 @@ echo "本次验收证据目录: $ACCEPT_DIR"
 | 20 | Data Service 查询（内部） | 已实现 | 是 | `QueryExecutionController` |
 | 21 | Gateway 查询（对外） | 已实现 | **受限**：需要 API Key 明文，仓库中不存在（见 §13） | `gateway.auth` + `identity.api-keys` |
 | 22 | 调度（按日自动汇总） | **未实现** | — | `services/scheduler` 仅有 `Application.java` |
-| 23 | 退款回调全链路 | 部分实现 | 否（不在本文范围） | `sourceId=meituan-waimai-refund` 无路由 → 确定性失败进 DLT |
+| 23 | 退款回调全链路 | **未实现** | 否 | 美团退款业务实现已移除；`refund` 路径返回 `MEITUAN_CALLBACK_PATH_UNSUPPORTED`（见 §17.3 N8） |
 
 ### 2.1 已实现但容易被误认为"已通过"的点
 
@@ -2124,7 +2124,7 @@ done
 | N5 | 真实美团平台验签 | **未验证**（合成密钥，等级 `SYNTHETIC_TEST`；真实为 `UNVERIFIED`） |
 | N6 | query 参数参与签名 | **未实现**（当前只用 form 参数） |
 | N7 | `consumer_secret` URL 编码规则 | **未确定**（当前按原文拼接，不编码） |
-| N8 | 退款回调端到端 | **部分**：`meituan-waimai-refund` 无路由 → 确定性失败进 DLT；事件已可靠留存 |
+| N8 | 退款回调端到端 | **未实现**：美团退款业务实现已移除，`refund` 路径返回 `MEITUAN_CALLBACK_PATH_UNSUPPORTED` 且不落库；平台通用 `REFUND` 事件能力仍保留 |
 | N9 | `/internal/**` 认证 | **未实现**（除 Worker 读原始报文一处）；不可暴露到不可信网络 |
 | N10 | CI 覆盖 | 当前 CI **不含 Doris**，且不覆盖 `feature/developer-edition-example` 分支 |
 

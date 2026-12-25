@@ -31,7 +31,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * {@link MeituanEventMapper} 与<b>真实</b> {@link OrderWorkerExecutor} 串起
  * 「form → 映射 → 执行」，专门锁住这条契约。</p>
  *
- * <p><b>证据等级</b>：报文来自 {@code VERIFIED_SAMPLE}（仓库内 12 份脱敏真实样本）。
+ * <p><b>证据等级</b>：报文来自 {@code VERIFIED_SAMPLE}（仓库内订单族 10 份脱敏真实样本）。
  * 验签结论仅作为映射入参，<b>本类不参与验签、也不证明任何真实美团验签能力</b>。</p>
  *
  * <p><b>实际测试边界（如实记录，不得当成完整链路已验证）</b>：本类直接构造
@@ -104,7 +104,7 @@ class MeituanOrderExecutorContractTest {
     // ---------------------------------------------------------------- 根层业务键
 
     @Test
-    @DisplayName("VERIFIED_SAMPLE: 订单族映射结果在根层携带 order_id")
+    @DisplayName("VERIFIED_SAMPLE: 订单族映射结果在根层携带 order_id，且不伪造其它业务键")
     void orderFamilyExposesBusinessKeyAtRoot() throws IOException {
         byte[] payload = mappedPayload("order/non-accepting-order-status-2.form", MeituanNotifyType.ORDER_STATUS);
         JsonNode root = JSON.readTree(payload);
@@ -120,18 +120,6 @@ class MeituanOrderExecutorContractTest {
         assertThat(root.has("fields")).isTrue();
         assertThat(root.has("structured")).isTrue();
         assertThat(root.path("notifyType").asText()).isEqualTo("441");
-    }
-
-    @Test
-    @DisplayName("VERIFIED_SAMPLE: 退款族映射结果在根层携带 refund_id，且不伪造 order_id")
-    void refundFamilyExposesRefundIdAtRoot() throws IOException {
-        byte[] payload = mappedPayload("refund/partial-refund-notify-part.form", MeituanNotifyType.REFUND);
-        JsonNode root = JSON.readTree(payload);
-
-        assertThat(root.path("refund_id").asText()).isEqualTo("80000000001");
-        // 退款族不得凭空多出 order_id 业务键（order_id 只作为原始字段存在于 fields 中）。
-        assertThat(root.has("order_id")).isFalse();
-        assertThat(root.path("fields").path("order_id").asText()).isEqualTo("9000000000000000012");
     }
 
     @Test
@@ -213,15 +201,6 @@ class MeituanOrderExecutorContractTest {
                 Instant.EPOCH, MeituanSignatureVerifier.Outcome.VERIFIED))
                 .isInstanceOf(MeituanProtocolException.class)
                 .hasMessage("MEITUAN_BUSINESS_KEY_MISSING");
-
-        // 退款族缺 refund_id（即使有 order_id 也不能拿它顶替）。
-        var noRefundId = MeituanFormDecoder.decode(
-                "order_id=1&app_id=10001&app_poi_code=2&notify_type=part&timestamp=1"
-                        .getBytes(StandardCharsets.UTF_8));
-        assertThatThrownBy(() -> MAPPER.map(MeituanNotifyType.REFUND, noRefundId, "e",
-                Instant.EPOCH, MeituanSignatureVerifier.Outcome.VERIFIED))
-                .isInstanceOf(MeituanProtocolException.class)
-                .hasMessage("MEITUAN_BUSINESS_KEY_MISSING");
     }
 
     @Test
@@ -278,12 +257,9 @@ class MeituanOrderExecutorContractTest {
     // ---------------------------------------------------------------- 边界声明
 
     @Test
-    @DisplayName("退款族当前没有可执行 Executor：不得据此声称退款可路由")
-    void refundFamilyHasNoExecutableTaskType() {
-        // 退款族根层业务键是 refund_id，而既有两个 Executor 都按 order_id 校验，
-        // 因此退款事件在 P2 阶段没有可用 taskType。该事实必须显式记录，
-        // 不得在路由配置中把退款配成可执行链路（本轮不配置路由）。
-        assertThat(MeituanEventMapper.businessKeyField(MeituanNotifyType.REFUND)).isEqualTo("refund_id");
-        assertThat(MeituanEventMapper.businessKeyField(MeituanNotifyType.ORDER_STATUS)).isEqualTo("order_id");
+    @DisplayName("适配器只产出订单族业务键：根层业务键字段固定为 order_id")
+    void businessKeyFieldIsAlwaysOrderId() {
+        // 当前只接入订单族，根层业务键固定为 order_id。
+        assertThat(MeituanEventMapper.businessKeyField()).isEqualTo("order_id");
     }
 }

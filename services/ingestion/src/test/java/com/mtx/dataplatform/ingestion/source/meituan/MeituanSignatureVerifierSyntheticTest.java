@@ -17,7 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <b>不能</b>证明「与美团平台一致」。</p>
  *
  * <p><b>真实平台验签为 {@code UNVERIFIED}</b>：仓库内没有合法真实测试密钥
- * （{@code NOT_AVAILABLE}），12 份样本的 {@code sig} 均为 {@code REDACTED}。
+ * （{@code NOT_AVAILABLE}），10 份订单族样本的 {@code sig} 均为 {@code REDACTED}。
  * 本类任何断言都不得被引用为「美团验签已通过」的证据。</p>
  */
 class MeituanSignatureVerifierSyntheticTest {

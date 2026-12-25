@@ -4,6 +4,7 @@
 > 日期：2026-12-24
 > 关联：[E5-02 美团订单示例架构复盘](E5-02-meituan-order-example-architecture-review.md)、[E5-04 历史版本查询](E5-04-dataset-historical-version-query.md)、[E5-05 历史版本 HTTP 验收](E5-05-historical-version-http-acceptance.md)、[E5-06 Doris 读写集成测试](E5-06-doris-writer-reader-integration-tests.md)、[E5-07 退款链路可靠性核验](E5-07-refund-message-reliability-review.md)、[E5-08 开发手册一致性核验](E5-08-developer-guide-consistency-review.md)
 > 状态：**只做盘点与规划**。零 Java 生产代码改动、零 DDL、零数据库数据写入、零配置改动、零账号/密码/认证变更。
+> **后续变更（2026-12-25，历史保留）**：美团退款业务实现已从代码中移除。本文中「退款族无路由、事件进 DLT」的表述描述的是**当时状态**；当前退款回调路径已不再被识别（`MEITUAN_CALLBACK_PATH_UNSUPPORTED`）。本文其余盘点结论仍按当时基线成立，不追溯修改。
 > 本文是 Developer Edition 下一阶段开发的**事实依据**，不是权威架构文档，不替代 [docs/README.md](../../README.md) 索引中的任何权威条目。
 
 ---
