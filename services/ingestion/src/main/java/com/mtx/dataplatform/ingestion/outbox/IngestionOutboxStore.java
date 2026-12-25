@@ -7,7 +7,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.time.Duration;
 import java.util.UUID;
 
-/** MySQL lease and claim-token fencing for concurrent Ingestion Outbox publishers. */
+/** 为并发的 Ingestion Outbox 发布者提供 MySQL 租约与 claim token 栅栏隔离（fencing）。 */
 @Repository
 public class IngestionOutboxStore {
     private final JdbcTemplate jdbc;

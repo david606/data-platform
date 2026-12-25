@@ -3,8 +3,8 @@ package com.mtx.dataplatform.workerruntime.execution.executor;
 import java.nio.charset.StandardCharsets;
 
 /**
- * Executor output is data, not an authorization to persist, publish, or change Task state.
- * The Runner translates this value into the existing Claim-aware result request.
+ * Executor 的输出只是数据，不是可以持久化、发布或改变 Task 状态的授权。
+ * Runner 负责把这个值翻译成既有的、感知 Claim 的结果请求。
  */
 public record WorkerExecutionResult(
         Outcome outcome,

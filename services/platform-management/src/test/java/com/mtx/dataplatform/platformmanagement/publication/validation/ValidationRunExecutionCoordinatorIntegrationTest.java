@@ -133,7 +133,7 @@ class ValidationRunExecutionCoordinatorIntegrationTest {
                 @Override
                 public ValidationRuleResult evaluate(ValidationRuleContext context) {
                     try {
-                        // The initial lease is 300 ms. A 1.2 s rule can finish only if heartbeat renews it.
+                        // 初始租约为 300 ms。这条耗时 1.2 s 的规则只有靠心跳续租才能跑完。
                         Thread.sleep(1_200);
                     } catch (InterruptedException interrupted) {
                         Thread.currentThread().interrupt();

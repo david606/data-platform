@@ -4,7 +4,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
-/** Explicit per-field operations allowed by the read contract; absence means denied. */
+/** 读取契约允许的、按字段显式声明的操作；未声明的操作视为拒绝。 */
 public record QueryCapability(
         String logicalObjectId,
         Map<String, FieldCapability> fields

@@ -12,8 +12,8 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Worker Runtime legacy simulation result endpoint.
- * It does not carry Worker Claim credentials and therefore must remain opt-in.
+ * Worker Runtime 的旧版模拟结果端点。
+ * 它不携带 Worker Claim 凭据，因此必须始终保持为显式开启（opt-in）。
  */
 @RestController
 @RequestMapping("/internal/executions")

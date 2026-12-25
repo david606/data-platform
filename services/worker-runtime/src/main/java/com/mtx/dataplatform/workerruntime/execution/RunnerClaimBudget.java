@@ -3,8 +3,8 @@ package com.mtx.dataplatform.workerruntime.execution;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Process-local cap on successful claims. An empty claim releases the reservation.
- * A successful claim keeps it for the rest of the process, including executor failure.
+ * 进程内的成功领取次数上限。一次空领取会释放预留名额；
+ * 一次成功的领取则会占用名额直到进程结束，即使 Executor 随后失败也不例外。
  */
 final class RunnerClaimBudget {
 

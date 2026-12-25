@@ -15,12 +15,11 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.Objects;
 
 /**
- * Internal governed-query endpoint. The request selects an exact Query Definition and supplies
- * parameter/template values only; SQL, field IDs and physical storage identifiers are never accepted.
+ * 内部受治理查询端点。请求只选取一个精确的 Query Definition，并只提供参数与模板取值；
+ * 永远不接受 SQL、字段 ID 和物理存储标识符。
  *
- * <p>This endpoint is intended for the platform's trusted internal network in the current POC.
- * Production exposure must be protected by the platform's service authentication and authorization
- * policy before it is made reachable outside that boundary.</p>
+ * <p>当前 POC 阶段，本端点仅面向平台可信内网。在让它可被该边界之外访问之前，
+ * 生产暴露必须由平台的服务认证与授权策略保护。</p>
  */
 @RestController
 @RequestMapping("/internal/datasets/{datasetId}/queries")

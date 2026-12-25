@@ -13,8 +13,8 @@ import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Publishes committed Outbox rows. The legacy route remains drainable during rolling migration;
- * new intake records are validated and sent only through the accepted-record v1 contract.
+ * 发布已提交的 Outbox 行。滚动迁移期间，旧路由仍然可以继续排空；
+ * 新的接入记录只经过 accepted-record v1 契约校验并发送。
  */
 @Component
 public class IngestionOutboxPublisher {
@@ -95,7 +95,7 @@ public class IngestionOutboxPublisher {
             return;
         }
 
-        // Existing committed Outbox rows are allowed to drain on their original route unchanged.
+        // 已提交的存量 Outbox 行允许按原路由原样继续排空。
         String sourceId = payload.path("sourceId").asText();
         String sourceEventId = payload.path("sourceEventId").asText();
         String expectedLegacySubject = "source/" + sourceId + "/event/" + sourceEventId;

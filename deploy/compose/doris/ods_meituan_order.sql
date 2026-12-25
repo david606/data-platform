@@ -1,23 +1,20 @@
--- Isolated MTX Data Platform V2 ODS Meituan Order table (Developer Edition example).
--- Scope is restricted to data_platform_poc; never apply to legacy trade_warehouse.
--- One physical row belongs to one immutable Worker Claim identity.
+-- MTX 数据平台 V2 ODS 美团订单表（Developer Edition 示例），独立隔离。
+-- 作用范围仅限 data_platform_poc；禁止应用到历史库 trade_warehouse。
+-- 一条物理行只属于一个不可变的 Worker Claim 身份。
 --
--- Business semantics: this table stores SOURCE ORDER FACTS from the Meituan Waimai
--- non-accepting-order callback (441). It is not a standard order model and not a
--- payment transaction:
---   * raw_status / raw_pay_type keep the source values verbatim; no status inference.
---   * *_yuan columns are yuan (DECIMAL 18,2); *_cent columns are cents (BIGINT).
---     The two representations must never be added together.
---   * There is no payment transaction id in the source payload, so this table has no
---     such column at all. Do not backfill it with order_id.
+-- 业务语义：本表存储美团外卖「非接单订单状态回调」（441）中的来源订单事实。
+-- 它既不是标准订单模型，也不是支付交易：
+--   * raw_status / raw_pay_type 逐字保留来源取值，不做状态推断。
+--   * *_yuan 列的单位是元（DECIMAL 18,2）；*_cent 列的单位是分（BIGINT）。
+--     两种表示绝不可相加。
+--   * 来源报文中没有支付交易号，因此本表根本没有该列。不得用 order_id 回填。
 --
--- Nullable columns express "the source payload did not provide this field".
--- They must stay byte-identical with OdsMeituanOrderRow.SCHEMA: any drift makes both
--- DorisPhysicalOutputVerifier and DorisMeituanOrderPhysicalReader reject the row.
+-- 可空列表示「来源报文未提供该字段」。
+-- 这些列必须与 OdsMeituanOrderRow.SCHEMA 保持字节级一致：一旦发生漂移，
+-- DorisPhysicalOutputVerifier 与 DorisMeituanOrderPhysicalReader 都会拒绝该行。
 --
--- Column comments below are metadata only. They do NOT participate in schemaDigest,
--- contentDigest or Manifest verification, so adding or editing them cannot break
--- published evidence.
+-- 下方列注释仅为元数据，不参与 schemaDigest、contentDigest 或 Manifest 校验，
+-- 因此新增或修改列注释不会破坏已发布的证据。
 CREATE TABLE IF NOT EXISTS data_platform_poc.ods_meituan_order (
     task_id                     VARCHAR(128) NOT NULL COMMENT 'Worker 任务 ID，Claim 四元组之一。示例：dorismeituan1a2b3c4d5e6f7890。用于隔离不同任务的物理行',
     attempt_id                  VARCHAR(128) NOT NULL COMMENT '执行尝试 ID，Claim 四元组之一。示例：attempt-meituan-1。同一任务重试产生不同的 attempt',

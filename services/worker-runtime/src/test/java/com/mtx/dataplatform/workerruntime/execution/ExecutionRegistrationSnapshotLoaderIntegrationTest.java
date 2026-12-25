@@ -19,7 +19,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** Real MySQL coverage for immutable Registration loading and current-Claim fencing. */
+/** 针对真实 MySQL 覆盖不可变 Registration 的加载，以及当前 Claim 的栅栏隔离（fencing）。 */
 @ActiveProfiles("test")
 @SpringBootTest(properties = {
         "spring.kafka.listener.auto-startup=false",

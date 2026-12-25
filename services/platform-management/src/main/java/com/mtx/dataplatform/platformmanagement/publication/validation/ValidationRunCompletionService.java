@@ -48,7 +48,7 @@ public class ValidationRunCompletionService {
     }
 
     private ValidationRunCompleted completeInTransaction(CompleteValidationRunCommand command) {
-        // Lock order matches lease recovery: Validation Run first, then its Write Intent.
+        // 加锁顺序与租约回收保持一致：先 Validation Run，再它的 Write Intent。
         RunSnapshot run = jdbcTemplate.query("""
                 SELECT validation_run_id, write_intent_id, manifest_id, manifest_digest,
                        contract_version, rule_set_id, rule_set_version, run_status,

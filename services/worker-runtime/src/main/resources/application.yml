@@ -70,11 +70,11 @@ worker-runtime:
     root: ${WORKER_OUTPUT_ROOT:/var/lib/data-platform/worker-output}
   execution-result:
     http:
-      # Legacy endpoint has no Worker Claim credential; enable only for isolated local simulation.
+      # 旧版端点不携带 Worker Claim 凭据；仅在隔离的本地模拟场景下启用。
       enabled: ${WORKER_RUNTIME_LEGACY_RESULT_HTTP_ENABLED:false}
   kafka:
     consumer:
-      # Listener routing is configurable; defaults preserve the production event contract.
+      # 监听路由可配置；默认值保持与生产事件契约一致。
       execution-requested-topic: ${WORKER_RUNTIME_EXECUTION_REQUESTED_TOPIC:dp.task.execution-requested.v1}
       execution-requested-group: ${WORKER_RUNTIME_EXECUTION_REQUESTED_GROUP:worker-runtime.task-execution-requested}
       retry-backoff-ms: ${WORKER_RUNTIME_KAFKA_RETRY_BACKOFF_MS:1000}
@@ -96,18 +96,18 @@ worker-runtime:
       send-timeout: ${WORKER_OUTBOX_SEND_TIMEOUT:10s}
       batch-size: ${WORKER_OUTBOX_BATCH_SIZE:20}
   runner:
-    # Disabled by default. Enable only when lease and heartbeat policy values are explicitly supplied.
+    # 默认关闭。只有在显式提供了租约与心跳策略取值时才可启用。
     enabled: ${WORKER_RUNTIME_RUNNER_ENABLED:false}
     poll-delay: ${WORKER_RUNTIME_RUNNER_POLL_DELAY:1000ms}
     max-concurrency: ${WORKER_RUNTIME_RUNNER_MAX_CONCURRENCY:1}
     lease-duration: ${WORKER_RUNTIME_RUNNER_LEASE_DURATION:}
     heartbeat-interval: ${WORKER_RUNTIME_RUNNER_HEARTBEAT_INTERVAL:}
     shutdown-timeout: ${WORKER_RUNTIME_RUNNER_SHUTDOWN_TIMEOUT:30s}
-    # Empty keeps the existing global claim scan. A value restricts READY and expired takeover to that task.
+    # 为空时保持既有的全局 Claim 扫描；一旦取值，则把 READY 领取与过期接管都限制在该 task 上。
     target-task-id: ${WORKER_RUNTIME_RUNNER_TARGET_TASK_ID:}
-    # Optional attempt filter. It requires target-task-id. Empty keeps task-only or global behavior.
+    # 可选的 attempt 过滤条件。使用它必须先设置 target-task-id。为空时保持仅按 task 或全局的行为。
     target-attempt-id: ${WORKER_RUNTIME_RUNNER_TARGET_ATTEMPT_ID:}
-    # Empty means unlimited claims for the process. A positive value stops further claims after that many successes.
+    # 为空表示该进程可无限领取。取正值时，成功领取达到该次数后即停止继续领取。
     max-claims: ${WORKER_RUNTIME_RUNNER_MAX_CLAIMS:}
 platform:
   doris:

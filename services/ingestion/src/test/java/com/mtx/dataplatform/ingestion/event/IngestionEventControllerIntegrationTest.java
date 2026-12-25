@@ -24,7 +24,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * Verifies the internal raw-evidence HTTP contract, including exact bytes and digest metadata.
+ * 校验内部原始证据的 HTTP 契约，包括精确字节与摘要元数据。
  *
  * <p>自 E2-01-SEC-01 起，读取原始报文必须先通过服务身份认证。本类使用合成令牌，
  * 不涉及任何真实凭证或真实个人信息。</p>

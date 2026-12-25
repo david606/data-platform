@@ -6,11 +6,11 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Immutable, versioned query template bound to one exact Dataset Read Contract.
+ * 绑定到某一个精确 Dataset Read Contract 的不可变、带版本的查询模板。
  *
- * <p>The definition contains logical field IDs and named parameters only. It never accepts
- * physical table or column names, SQL fragments, or caller-provided expressions. Physical
- * resolution is deferred to the Data Service planner after exact publication resolution.</p>
+ * <p>该定义只包含逻辑字段 ID 与命名参数，从不接受物理表名、物理列名、SQL 片段
+ * 或调用方自定义表达式。物理解析在完成精确的发布解析之后，交由 Data Service 的
+ * planner 处理。</p>
  */
 public record QueryDefinition(
         String queryId,
@@ -80,7 +80,7 @@ public record QueryDefinition(
         }
     }
 
-    /** A filter is selected by template ID; its field and operator are never caller supplied. */
+    /** 过滤条件通过模板 ID 选取；其字段与操作符永远不由调用方提供。 */
     public record FilterTemplate(
             String templateId,
             String fieldId,
@@ -102,7 +102,7 @@ public record QueryDefinition(
         }
     }
 
-    /** Sort selection is restricted to named templates with a fixed direction. */
+    /** 排序选择仅限具名模板，且排序方向固定。 */
     public record SortTemplate(String templateId, String fieldId, SortDirection direction) {
         public SortTemplate {
             requireText(templateId, "templateId");

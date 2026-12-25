@@ -6,7 +6,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.time.Duration;
 import java.util.UUID;
 
-/** Persistent claim/lease repository for Task Control's execution-request outbox. */
+/** Task Control 执行请求 Outbox 的持久化 claim/lease 仓储。 */
 @Repository
 public class ExecutionRequestOutboxStore {
     private final JdbcTemplate jdbc;

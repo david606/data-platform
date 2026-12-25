@@ -521,7 +521,7 @@ class DatasetPublicationPreparationServiceIntegrationTest {
     }
 
     private void createCompetingReadyIntent() {
-        // Schema IDs are VARCHAR(64); keep fixture identifiers bounded independently of datasetId.
+        // Schema ID 是 VARCHAR(64)；fixture 标识符要独立于 datasetId 控制长度上限。
         String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
         competingIntentId = "ci-" + suffix;
         competingManifestId = "cm-" + suffix;

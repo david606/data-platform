@@ -324,7 +324,7 @@ public class DatasetPublicationPreparationService {
                 Objects.toString(intent.expectedDatasetVersionId(), ""),
                 intent.selectedValidationRunId(), actorId
         );
-        // Preserve the pre-V10 hash for historical intents whose contract digest is intentionally NULL.
+        // 对 contract digest 有意为 NULL 的历史 intent，保留 V10 之前的哈希算法。
         String canonical = intent.contractDigest() == null ? legacyCanonical
                 : legacyCanonical + "|" + intent.contractId() + "|" + intent.contractVersion()
                 + "|" + intent.outputSchemaVersion() + "|" + HexFormat.of().formatHex(intent.contractDigest());

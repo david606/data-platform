@@ -69,7 +69,7 @@ class ManifestRegistrationIntegrationTest {
     @MockitoBean
     private TaskControlAcceptedExecutionResultClient taskControlClient;
 
-    // Manifest tests isolate registry behavior; exact binding is covered by WriteIntentServiceIntegrationTest.
+    // Manifest 测试只隔离注册表行为；精确绑定由 WriteIntentServiceIntegrationTest 覆盖。
     @MockitoBean
     private DatasetReadContractRegistryService contractRegistry;
 

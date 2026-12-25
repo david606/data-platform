@@ -1,10 +1,10 @@
--- Isolated MTX Data Platform V2 ODS Payment Observation POC table.
--- Scope is restricted to data_platform_poc; never apply to legacy trade_warehouse.
--- One physical row belongs to one immutable Worker Claim identity.
+-- MTX 数据平台 V2 ODS 支付观测 POC 表，独立隔离。
+-- 作用范围仅限 data_platform_poc；禁止应用到历史库 trade_warehouse。
+-- 一条物理行只属于一个不可变的 Worker Claim 身份。
 --
--- Business semantics: this table stores PAYMENT OBSERVATIONS, not payment transactions.
--- Meituan Waimai order callbacks carry no payment transaction id; pay_type only means
--- cash-on-delivery vs online. Do not treat amount as a reconciled receipt.
+-- 业务语义：本表存储的是「支付观测」，不是支付交易。
+-- 美团外卖订单回调不携带支付交易号；pay_type 只表示货到付款还是在线支付。
+-- 不得把 amount 当作已对账的收款金额。
 CREATE TABLE IF NOT EXISTS data_platform_poc.ods_payment_poc (
     task_id             VARCHAR(128) NOT NULL,
     attempt_id          VARCHAR(128) NOT NULL,

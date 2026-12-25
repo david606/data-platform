@@ -8,7 +8,7 @@
   <packaging>pom</packaging>
   <name>Platform Dependency BOM</name>
   <properties>
-    <!-- Keep versions local to this imported BOM: Maven resolves it while building the root model. -->
+    <!-- 版本保留在当前导入的 BOM 中：Maven 构建根模型时会解析它。 -->
     <spring-boot.version>4.0.0</spring-boot.version>
     <spring-cloud.version>2025.1.0</spring-cloud.version>
     <spring-cloud-alibaba.version>2025.1.0.0</spring-cloud-alibaba.version>

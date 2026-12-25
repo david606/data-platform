@@ -11,8 +11,8 @@ import java.util.Comparator;
 import java.util.HexFormat;
 
 /**
- * Computes the semantic SHA-256 identity of a Dataset Read Contract using RFC 8785 JCS.
- * Lifecycle status and the digest field itself are excluded; the declared digest profile is included.
+ * 按 RFC 8785 JCS 计算 Dataset Read Contract 的语义 SHA-256 身份。
+ * 生命周期状态与摘要字段本身不参与计算；声明的 digest profile 参与计算。
  */
 public final class DatasetReadContractDigestCalculator {
     public static final String PROFILE = "RFC8785_JCS_SHA256_V1";

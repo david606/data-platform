@@ -9,7 +9,7 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** Covers immutability and cross-reference invariants of the public read-contract model. */
+/** 覆盖公开读取契约模型的不可变性，以及跨引用不变量。 */
 class DatasetReadContractTest {
     private static final String DIGEST = "a".repeat(64);
 

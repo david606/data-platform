@@ -5,7 +5,7 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** Golden vectors cover JCS ordering, primitive serialization, Unicode preservation and I-JSON rejection. */
+/** 基准向量覆盖 JCS 排序、基本类型序列化、Unicode 保留，以及 I-JSON 拒绝。 */
 class JcsCanonicalizerTest {
     @Test
     void shouldCanonicalizePropertyOrderNumbersNullUnicodeAndArrayOrder() {

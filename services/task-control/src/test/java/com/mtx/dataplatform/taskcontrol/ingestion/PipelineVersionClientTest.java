@@ -27,7 +27,7 @@ class PipelineVersionClientTest {
             } catch (InterruptedException exception) {
                 Thread.currentThread().interrupt();
             } catch (IOException ignored) {
-                // The client is expected to close the connection when its read timeout expires.
+                // 读超时到期时，预期该客户端会关闭连接。
             } finally {
                 exchange.close();
             }

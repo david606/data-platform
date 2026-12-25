@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** Verifies exact schema selection and deterministic rejection behavior. */
+/** 校验精确的 Schema 选取，以及确定性的拒绝行为。 */
 class EventPayloadSchemaRegistryTest {
     private final EventPayloadSchemaRegistry registry = new EventPayloadSchemaRegistry(new ObjectMapper());
 

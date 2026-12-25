@@ -4,7 +4,7 @@ import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
-/** Task Control startup; scheduled Outbox publication is part of the service runtime. */
+/** Task Control 启动入口；定时 Outbox 发布是本服务运行时的一部分。 */
 @EnableScheduling
 @SpringBootApplication
 public class Application {

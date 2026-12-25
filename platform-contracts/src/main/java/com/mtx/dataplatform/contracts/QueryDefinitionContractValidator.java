@@ -6,8 +6,8 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * Verifies that a query definition stays within the field-level capabilities of its exact read contract.
- * This is a pure validation boundary; it does not resolve publications or access storage.
+ * 校验一个查询定义是否始终落在其精确读取契约所授予的字段级能力范围内。
+ * 这是一个纯校验边界：它不解析发布版本，也不访问存储。
  */
 public final class QueryDefinitionContractValidator {
 

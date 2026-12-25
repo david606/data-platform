@@ -170,8 +170,8 @@ public class PublishedDatasetReadResolutionService {
     }
 
     private void verifyManifestBindings(PublishedDatasetSnapshot snapshot, DatasetReadContract contract) {
-        // One logical object may be represented by multiple physical members (for example, partitions).
-        // Validate every member rather than collapsing the manifest to a single row per logical object.
+        // 一个逻辑对象可能对应多个物理成员（例如分区）。
+        // 因此要逐个校验所有成员，而不是把 Manifest 折叠成每个逻辑对象一行。
         Map<String, java.util.List<PublishedDatasetSnapshot.Member>> manifestMembers = snapshot.members().stream()
                 .collect(Collectors.groupingBy(PublishedDatasetSnapshot.Member::logicalObjectId));
         Map<String, LogicalObjectDefinition> contractObjects = contract.logicalObjects().stream()

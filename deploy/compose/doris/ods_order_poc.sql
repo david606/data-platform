@@ -1,6 +1,6 @@
--- Isolated MTX Data Platform V2 ODS Order POC table.
--- Scope is restricted to data_platform_poc; never apply to legacy trade_warehouse.
--- One physical row belongs to one immutable Worker Claim identity.
+-- MTX 数据平台 V2 ODS 订单 POC 表，独立隔离。
+-- 作用范围仅限 data_platform_poc；禁止应用到历史库 trade_warehouse。
+-- 一条物理行只属于一个不可变的 Worker Claim 身份。
 CREATE TABLE IF NOT EXISTS data_platform_poc.ods_order_poc (
     task_id             VARCHAR(128) NOT NULL,
     attempt_id          VARCHAR(128) NOT NULL,

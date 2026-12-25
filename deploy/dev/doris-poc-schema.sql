@@ -79,9 +79,9 @@ PROPERTIES (
     "enable_unique_key_merge_on_write" = "true"
 );
 
--- ODS Meituan Order example table: kept in sync with deploy/compose/doris/ods_meituan_order.sql.
--- Nullable columns express "source payload did not provide this field"; they must stay
--- byte-identical with OdsMeituanOrderRow.SCHEMA or verification/read will fail closed.
+-- ODS 美团订单示例表：与 deploy/compose/doris/ods_meituan_order.sql 保持同步。
+-- 可空列表示「来源报文未提供该字段」；这些列必须与 OdsMeituanOrderRow.SCHEMA
+-- 保持字节级一致，否则校验或读取会失败关闭（fail closed）。
 CREATE TABLE IF NOT EXISTS data_platform_poc.ods_meituan_order (
     task_id                     VARCHAR(128) NOT NULL COMMENT 'Worker 任务 ID，Claim 四元组之一。示例：dorismeituan1a2b3c4d5e6f7890。用于隔离不同任务的物理行',
     attempt_id                  VARCHAR(128) NOT NULL COMMENT '执行尝试 ID，Claim 四元组之一。示例：attempt-meituan-1。同一任务重试产生不同的 attempt',

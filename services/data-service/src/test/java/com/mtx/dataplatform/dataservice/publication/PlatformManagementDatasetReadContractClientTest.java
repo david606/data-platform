@@ -26,7 +26,7 @@ import static org.springframework.test.web.client.match.MockRestRequestMatchers.
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withResourceNotFound;
 
-/** Verifies exact Contract identity transport and independent semantic digest verification in Data Service. */
+/** 校验 Data Service 侧对 Contract 身份的精确传输，以及对语义摘要的独立复核。 */
 class PlatformManagementDatasetReadContractClientTest {
 
     private static final String DIGEST = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";

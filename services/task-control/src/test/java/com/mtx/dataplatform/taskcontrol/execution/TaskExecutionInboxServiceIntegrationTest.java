@@ -60,7 +60,7 @@ class TaskExecutionInboxServiceIntegrationTest {
         for (String taskId : taskIds) {
             jdbcTemplate.update("DELETE FROM task_execution_result_report WHERE task_id = ?", taskId);
             jdbcTemplate.update("DELETE FROM task_accepted_execution_result WHERE task_id = ?", taskId);
-            // Remove Task-owned execution records before deleting the parent Task.
+            // 在删除父 Task 之前，先移除 Task 自己持有的执行记录。
             jdbcTemplate.update("DELETE FROM task_execution_request_outbox WHERE task_id = ?", taskId);
             jdbcTemplate.update("DELETE FROM task_execution_context_snapshot WHERE task_id = ?", taskId);
             jdbcTemplate.update("DELETE FROM task_attempt WHERE task_id = ?", taskId);

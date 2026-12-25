@@ -39,8 +39,8 @@ parse_orchestrate_args() {
 }
 
 assemble_cli_args() {
-  # Bash 3.2 (macOS /bin/bash) treats "${array[@]}" on an empty array as unset under nounset;
-  # build one argv list so dry-run never expands an empty EXECUTE_ARGS.
+  # Bash 3.2（macOS 的 /bin/bash）在 nounset 下会把空数组的 "${array[@]}" 视为未设置；
+  # 因此这里统一拼成一个 argv 列表，让 dry-run 永远不会展开为空的 EXECUTE_ARGS。
   CLI_ARGS=("${PASS_ARGS[@]}")
   if [[ ${#EXECUTE_ARGS[@]} -gt 0 ]]; then
     CLI_ARGS=("${EXECUTE_ARGS[@]}" "${PASS_ARGS[@]}")

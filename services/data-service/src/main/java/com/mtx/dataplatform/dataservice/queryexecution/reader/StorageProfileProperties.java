@@ -6,11 +6,10 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Explicit allow-list of storage routes enabled in this Data Service deployment.
+ * 本 Data Service 部署中显式启用的存储路由白名单。
  *
- * <p>This is routing identity only. Connection endpoints and credentials belong to a
- * storage-specific adapter and must be supplied through its controlled secret/configuration
- * mechanism, never through a published Manifest or Dataset snapshot.</p>
+ * <p>这里只承载路由身份。连接地址与凭据属于具体的存储适配器，必须通过该适配器
+ * 受控的密钥/配置机制提供，绝不能经由已发布的 Manifest 或 Dataset 快照传递。</p>
  */
 @ConfigurationProperties(prefix = "platform.data-service")
 public class StorageProfileProperties {

@@ -19,7 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * Uses the Compose MySQL test database to verify claim locking, state transitions and fencing.
+ * 使用 Compose 的 MySQL 测试库，验证 claim 加锁、状态迁移与栅栏隔离（fencing）。
  */
 @ActiveProfiles("test")
 @SpringBootTest(properties = {
@@ -113,7 +113,7 @@ class WorkerExecutionClaimRepositoryIntegrationTest {
         claims.markRunning(oldClaim);
         expireLease(fixture);
 
-        // Scope this takeover to the fixture: the shared test database may contain other eligible work items.
+        // 把这次接管限定在本 fixture 范围内：共享测试库中可能还存在其他可领取的 work item。
         var newClaim = claims.claimNext("runner-running-new", Duration.ofSeconds(60), fixture.taskId());
         assertThat(newClaim).isNotNull();
         assertThat(newClaim.workItemId()).isEqualTo(fixture.workItemId());
@@ -250,7 +250,7 @@ class WorkerExecutionClaimRepositoryIntegrationTest {
     }
 
     private void expireLease(Fixture fixture) {
-        // Use the database clock and avoid sleeps or host-clock assumptions.
+        // 使用数据库时钟，避免依赖 sleep 或宿主机时钟假设。
         jdbc.update("""
                 UPDATE worker_execution_work_item
                 SET lease_until = TIMESTAMP('1900-01-01 00:00:00'),

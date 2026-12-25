@@ -20,9 +20,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * Exercises the persistent outbox claim protocol against the real Task Control MySQL schema.
- * These tests deliberately manipulate only lease timestamps; claim tokens and state transitions
- * remain owned by ExecutionRequestOutboxStore.
+ * 针对真实的 Task Control MySQL Schema，演练持久化 outbox 的 claim 协议。
+ * 这些测试刻意只操作租约时间戳；claim token 与状态迁移仍由
+ * ExecutionRequestOutboxStore 负责。
  */
 @ActiveProfiles("test")
 @SpringBootTest(properties = "task-control.outbox.publisher.enabled=false")
@@ -53,8 +53,8 @@ class ExecutionRequestOutboxReliabilityIntegrationTest {
         String constraintName = "chk_test_outbox_reject_atomicity";
         boolean constraintCreated = false;
 
-        // A narrowly scoped CHECK constraint injects a deterministic failure at the final
-        // Outbox insert without requiring elevated MySQL privileges or changing server settings.
+        // 一条范围极窄的 CHECK 约束，在最终的 Outbox 插入处注入确定性失败；
+        // 这既不需要提升 MySQL 权限，也不需要修改服务器设置。
         jdbcTemplate.execute("""
                 ALTER TABLE task_execution_request_outbox
                 ADD CONSTRAINT chk_test_outbox_reject_atomicity

@@ -1,28 +1,28 @@
--- MTX Data Platform DWD Meituan Order table (Developer Edition example, E3-01).
--- Scope is restricted to data_platform_poc; never apply to legacy trade_warehouse.
+-- MTX 数据平台 DWD 美团订单表（Developer Edition 示例，E3-01）。
+-- 作用范围仅限 data_platform_poc；禁止应用到历史库 trade_warehouse。
 --
--- Business meaning: one row is the DWD projection of exactly one ODS row identified by
--- the same Claim quadruple (task_id, attempt_id, fencing_token, claim_generation).
--- It carries no fact that is not already present in ods_meituan_order; every value is
--- either passed through verbatim or derived by an explicit, documented rule.
+-- 业务含义：一行是且仅是一条 ODS 行的 DWD 投影，两者由同一 Claim 四元组
+-- （task_id, attempt_id, fencing_token, claim_generation）对应。
+-- 本表不携带任何 ods_meituan_order 中不存在的事实；每个取值要么逐字透传，
+-- 要么由一条显式且有文档记录的规则派生。
 --
--- Status discipline (important):
---   * raw_status keeps the Meituan `status` value verbatim.
---   * order_status is the normalized value. Meituan `status=2` is marked CONFLICT in
---     DE-EXAMPLE-P1-specification.md §7.3 (it contradicts the official 441 text), so it
---     maps to 'UNVERIFIED' instead of being guessed as 'PENDING_ACCEPTANCE'.
---   * status_mapping_evidence records how confident that mapping is
---     (VERIFIED_OFFICIAL / CONFLICT / UNKNOWN) so consumers can gate on it.
+-- 状态纪律（重要）：
+--   * raw_status 逐字保留美团 `status` 取值。
+--   * order_status 是标准化后的取值。美团 `status=2` 在
+--     DE-EXAMPLE-P1-specification.md §7.3 中标记为 CONFLICT（与官方 441 文字矛盾），
+--     因此映射为 'UNVERIFIED'，而不是猜测成 'PENDING_ACCEPTANCE'。
+--   * status_mapping_evidence 记录该映射的可信程度
+--     （VERIFIED_OFFICIAL / CONFLICT / UNKNOWN），供下游据此设置准入条件。
 --
--- Amount discipline: *_yuan is yuan (DECIMAL 18,2); *_cent is cents (BIGINT).
--- They are two representations of the same money and must never be added together.
+-- 金额纪律：*_yuan 的单位是元（DECIMAL 18,2）；*_cent 的单位是分（BIGINT）。
+-- 二者是同一笔金额的两种表示，绝不可相加。
 --
--- NULL discipline: a NULL means "the source did not provide this field".
--- It never means zero. Do not backfill with 0 or ''.
+-- NULL 纪律：NULL 表示「来源未提供该字段」，
+-- 从不表示零。不得用 0 或 '' 回填。
 --
--- Deliberately absent: no payment transaction id (the Meituan order payload has none,
--- and backfilling it with order_id would fabricate a payment fact); no refund linkage
--- (refunds belong to a separate dataset).
+-- 有意缺失：没有支付交易号（美团订单报文本身没有，
+-- 若用 order_id 回填等于伪造支付事实）；没有退款关联
+-- （退款属于独立数据集）。
 CREATE TABLE IF NOT EXISTS data_platform_poc.dwd_meituan_order (
     task_id                     VARCHAR(128) NOT NULL COMMENT '生成该 DWD 行的 Worker Claim 任务 ID，Claim 四元组之一。示例：b53849cefd1247759561922736400af9',
     attempt_id                  VARCHAR(128) NOT NULL COMMENT '生成该 DWD 行的执行尝试 ID，Claim 四元组之一。示例：9fb27a588d624e1892d4205d10ddebf5',

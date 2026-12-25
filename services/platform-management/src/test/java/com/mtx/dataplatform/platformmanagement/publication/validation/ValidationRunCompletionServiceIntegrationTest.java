@@ -78,7 +78,7 @@ class ValidationRunCompletionServiceIntegrationTest {
     @AfterEach
     void cleanUp() {
         if (intentId == null) return;
-        // Release the composite selected-run FK before deleting the referenced Run rows.
+        // 在删除被引用的 Run 行之前，先解除复合外键 selected-run 的约束。
         jdbcTemplate.update("""
                 UPDATE dataset_write_intent
                 SET selected_validation_run_id = NULL

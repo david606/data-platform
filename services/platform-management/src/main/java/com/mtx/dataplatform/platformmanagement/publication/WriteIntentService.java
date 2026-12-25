@@ -86,7 +86,7 @@ public class WriteIntentService {
             return returnIfSameRequest(existing.get(), requestHash);
         }
 
-        // Resolve the exact published version before creating a new binding; no latest/fallback lookup is allowed.
+        // 创建新绑定之前先解析出精确的已发布版本；不允许任何"最新版本"或回退查找。
         contractRegistry.resolveForBinding(new DatasetReadContractIdentity(
                 command.datasetId(), command.contractId(), command.contractVersion(),
                 command.outputSchemaVersion(), command.contractDigest()

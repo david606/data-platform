@@ -1,4 +1,4 @@
-# Build from the repository root, for example:
+# 从仓库根目录构建，例如：
 # docker build -f deploy/docker/Dockerfile.service \
 #   --build-arg MODULE_PATH=services/gateway \
 #   --build-arg ARTIFACT_ID=gateway-service .

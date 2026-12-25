@@ -101,7 +101,7 @@ class PocReadModelTest {
         assertThat(bytes).hasSize(260);
         assertThat(descriptor).doesNotContain("\r").endsWith("NOT_BLANK");
         assertThat(descriptor.split("\n", -1)).hasSize(11);
-        assertThat(bytes[0]).isNotEqualTo((byte) 0xEF); // no BOM
+        assertThat(bytes[0]).isNotEqualTo((byte) 0xEF); // 无 BOM
         assertThat(PocReadModel.workerOutputSchemaDigestV2()).isEqualTo(V2_SCHEMA_DIGEST);
         assertThat(sha256(bytes)).isEqualTo(V2_SCHEMA_DIGEST);
         assertThat(sha256((descriptor + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8)))

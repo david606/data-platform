@@ -36,11 +36,11 @@ services:
       PLATFORM_DORIS_DATASOURCE_URL: "jdbc:mysql://192.168.0.198:9030/data_platform_poc"
       PLATFORM_DORIS_DATASOURCE_USERNAME: "root"
       PLATFORM_DORIS_DATASOURCE_CONNECTION_TIMEOUT: "5000ms"
-      # SPRING_APPLICATION_JSON replaces the indexed list as a whole; retain LOCAL_FILE and all Doris profiles.
-      # doris-ods-payment-poc-v1 must have exactly one matching RoutedPhysicalReader
-      # (DorisOdsPaymentPhysicalReader), otherwise Data Service fails closed at startup.
-      # doris-example-meituan-order-v1 must have exactly one matching RoutedPhysicalReader
-      # (DorisMeituanOrderPhysicalReader), for the same fail-closed reason.
+      # SPRING_APPLICATION_JSON 会整体替换索引列表；必须同时保留 LOCAL_FILE 与全部 Doris profile。
+      # doris-ods-payment-poc-v1 必须有且仅有一个匹配的 RoutedPhysicalReader
+      # （DorisOdsPaymentPhysicalReader），否则 Data Service 会在启动时失败关闭。
+      # doris-example-meituan-order-v1 同样必须有且仅有一个匹配的 RoutedPhysicalReader
+      # （DorisMeituanOrderPhysicalReader），原因同样是失败关闭。
       SPRING_APPLICATION_JSON: '{"platform":{"data-service":{"storage-profiles":[{"storage-engine":"LOCAL_FILE","storage-profile-id":"local-worker-output-v1"},{"storage-engine":"DORIS","storage-profile-id":"doris-poc-events-v1"},{"storage-engine":"DORIS","storage-profile-id":"doris-ods-order-poc-v1"},{"storage-engine":"DORIS","storage-profile-id":"doris-ods-payment-poc-v1"},{"storage-engine":"DORIS","storage-profile-id":"doris-example-meituan-order-v1"}]}}}'
     secrets:
       - source: platform_doris_datasource_password

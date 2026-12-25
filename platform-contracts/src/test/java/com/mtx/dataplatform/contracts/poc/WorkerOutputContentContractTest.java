@@ -116,11 +116,11 @@ class WorkerOutputContentContractTest {
         byte[] prefix = utf8("{\"rows\":[{\"order_id\":\"");
         byte[] suffix = utf8("\"}]}");
         for (byte[] invalid : new byte[][]{
-                {(byte) 0xC3, (byte) 0x28},           // bad continuation
-                {(byte) 0xFF},                         // never valid
-                {(byte) 0xE2, (byte) 0x82},            // truncated 3-byte sequence
-                {(byte) 0xC0, (byte) 0xAF},            // overlong
-                {(byte) 0xED, (byte) 0xA0, (byte) 0x80} // encoded surrogate
+                {(byte) 0xC3, (byte) 0x28},           // 非法续接字节
+                {(byte) 0xFF},                         // 永远非法
+                {(byte) 0xE2, (byte) 0x82},            // 三字节序列被截断
+                {(byte) 0xC0, (byte) 0xAF},            // 超长编码（overlong）
+                {(byte) 0xED, (byte) 0xA0, (byte) 0x80} // 代理区编码
         }) {
             byte[] content = concat(prefix, invalid, suffix);
             assertThat(codeOf(content)).isEqualTo(WorkerOutputContentContract.UTF8_INVALID);

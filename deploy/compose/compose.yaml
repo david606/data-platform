@@ -44,8 +44,8 @@ services:
       - ./secrets/nacos-server.env
     volumes:
       - nacos-data:/home/nacos/data
-    # Nacos may take over a minute to finish standalone startup. Do not start
-    # application clients merely because the container process has started.
+    # Nacos 单机模式启动可能需要一分多钟。不要仅因为容器进程已经启动，
+    # 就开始启动应用客户端。
     healthcheck:
       test:
         - CMD-SHELL
@@ -207,7 +207,7 @@ services:
       TASK_CONTROL_DB_URL: "jdbc:mysql://mysql:3306/task_control_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8"
       TASK_CONTROL_DB_USERNAME: task_control_app
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
-      # Optional, CI/local POC-only source route. Empty defaults keep production-like local config unbound.
+      # 可选的、仅用于 CI/本地 POC 的来源路由。默认为空，使类生产的本地配置保持未绑定状态。
       TASKCONTROL_INGESTION_ROUTES_CIE2E_PIPELINEID: ${TASKCONTROL_INGESTION_ROUTES_CIE2E_PIPELINEID:-}
       TASKCONTROL_INGESTION_ROUTES_CIE2E_PIPELINEVERSION: ${TASKCONTROL_INGESTION_ROUTES_CIE2E_PIPELINEVERSION:-}
       TASKCONTROL_INGESTION_ROUTES_CIE2E_TASKTYPE: ${TASKCONTROL_INGESTION_ROUTES_CIE2E_TASKTYPE:-}
@@ -238,7 +238,7 @@ services:
       WORKER_RUNTIME_DB_USERNAME: worker_runtime_app
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       WORKER_RUNTIME_INGESTION_BASE_URL: http://ingestion:8084
-      # Pass CI-only execution switches into the container; application defaults remain disabled.
+      # 把仅用于 CI 的执行开关传入容器；应用侧的默认值仍保持关闭。
       WORKER_RUNTIME_RUNNER_ENABLED: ${WORKER_RUNTIME_RUNNER_ENABLED:-false}
       WORKER_RUNTIME_RUNNER_LEASE_DURATION: ${WORKER_RUNTIME_RUNNER_LEASE_DURATION:-}
       WORKER_RUNTIME_RUNNER_HEARTBEAT_INTERVAL: ${WORKER_RUNTIME_RUNNER_HEARTBEAT_INTERVAL:-}

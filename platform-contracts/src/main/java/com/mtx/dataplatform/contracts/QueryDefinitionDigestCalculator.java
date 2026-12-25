@@ -10,11 +10,10 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 
 /**
- * Produces the immutable semantic identity of a Query Definition.
+ * 生成 Query Definition 的不可变语义身份。
  *
- * <p>The canonical content includes the exact Dataset Read Contract identity and every
- * executable query-template constraint. Lifecycle and audit data are deliberately absent:
- * they describe registry state, not the query definition itself.</p>
+ * <p>规范化内容包含精确的 Dataset Read Contract 身份，以及每一条可执行的查询模板约束。
+ * 生命周期与审计数据被刻意排除：它们描述的是注册表状态，而不是查询定义本身。</p>
  */
 public final class QueryDefinitionDigestCalculator {
     public static final String PROFILE = "RFC8785_JCS_SHA256_V1";
@@ -30,7 +29,7 @@ public final class QueryDefinitionDigestCalculator {
     }
 
     /**
-     * Returns the RFC 8785 canonical JSON persisted alongside the digest for auditability.
+     * 返回与摘要一同持久化的 RFC 8785 规范化 JSON，用于审计追溯。
      */
     public String canonicalContent(QueryDefinition definition) {
         if (definition == null) {
@@ -48,7 +47,7 @@ public final class QueryDefinitionDigestCalculator {
     }
 
     /**
-     * Calculates lowercase hexadecimal SHA-256 over the UTF-8 RFC 8785 canonical content.
+     * 对 UTF-8 编码的 RFC 8785 规范化内容计算小写十六进制 SHA-256。
      */
     public String calculate(QueryDefinition definition) {
         byte[] canonicalBytes = canonicalContent(definition).getBytes(StandardCharsets.UTF_8);

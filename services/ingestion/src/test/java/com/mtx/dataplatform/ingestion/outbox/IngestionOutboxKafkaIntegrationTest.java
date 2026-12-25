@@ -26,7 +26,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Verifies accepted-record delivery and broker-position persistence against the real CI Kafka broker. */
+/** 针对真实的 CI Kafka broker，验证 accepted-record 投递与 broker 位点持久化。 */
 @ActiveProfiles("test")
 @SpringBootTest(properties = {
         "ingestion.outbox.publisher.enabled=true",

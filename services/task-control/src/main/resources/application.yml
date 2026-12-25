@@ -103,11 +103,11 @@ task-control:
       failed-topic: ${TASK_CONTROL_RESULT_FAILED_TOPIC:dp.task.execution-failed.v1}
       group-id: ${TASK_CONTROL_RESULT_CONSUMER_GROUP:task-control.task-execution-results}
     listener:
-      # Six threads map one-to-one to the two current three-partition result topics.
-      # Increase this together with partition count if the local topic topology changes.
+      # 六个线程与当前两个三分区的结果 Topic 一一对应。
+      # 如果本地 Topic 拓扑发生变化，需要连同分区数一起调整。
       concurrency: ${TASK_CONTROL_KAFKA_LISTENER_CONCURRENCY:6}
     ingestion-listener:
-      # Dedicated overrides allow broker-level recovery tests without changing production defaults.
+      # 专属覆盖项，使 broker 级别的恢复测试不必改动生产默认值。
       topic: ${TASK_CONTROL_INGESTION_LISTENER_TOPIC:dp.ingestion.record-accepted.v1}
       group-id: ${TASK_CONTROL_INGESTION_LISTENER_GROUP_ID:task-control.ingestion-record-accepted}
       concurrency: ${TASK_CONTROL_INGESTION_LISTENER_CONCURRENCY:3}

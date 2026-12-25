@@ -17,7 +17,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** Verifies exact Query Definition execution resolution against the isolated MySQL registry. */
+/** 针对隔离的 MySQL 注册表，验证 Query Definition 的精确执行解析。 */
 @ActiveProfiles("test")
 @SpringBootTest(properties = "spring.cloud.nacos.discovery.enabled=false")
 class QueryDefinitionResolverIntegrationTest {

@@ -10,7 +10,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** Guards the accepted-record v1 schema and its fail-closed version selection. */
+/** 守护 accepted-record v1 Schema，以及其失败关闭的版本选取逻辑。 */
 class IngestionEventSchemaTest {
     private final ObjectMapper mapper = new ObjectMapper();
     private final EventPayloadSchemaRegistry registry = new EventPayloadSchemaRegistry(mapper);

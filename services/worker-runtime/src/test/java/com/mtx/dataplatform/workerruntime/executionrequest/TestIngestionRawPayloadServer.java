@@ -11,7 +11,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
-/** Test-only Ingestion endpoint serving immutable payloads with their SHA-256 digest. */
+/** 仅用于测试的 Ingestion 端点，提供不可变载荷及其 SHA-256 摘要。 */
 final class TestIngestionRawPayloadServer {
     private static final String PREFIX = "/internal/ingestion/records/";
     private static final ConcurrentMap<String, byte[]> PAYLOADS = new ConcurrentHashMap<>();

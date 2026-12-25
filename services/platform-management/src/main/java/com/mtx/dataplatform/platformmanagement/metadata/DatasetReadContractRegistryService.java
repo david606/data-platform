@@ -29,8 +29,8 @@ public class DatasetReadContractRegistryService {
 
     private final JdbcTemplate jdbcTemplate;
     private final TransactionTemplate transactionTemplate;
-    // Platform Management does not expose a shared ObjectMapper bean; keep the registry codec local
-    // so its canonical persistence format cannot be changed by unrelated application-wide Jackson settings.
+    // Platform Management 没有暴露共享的 ObjectMapper bean；注册表的编解码器保持本地私有，
+    // 这样它的规范化持久化格式就不会被应用级别的其他 Jackson 配置改动。
     private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
     private final DatasetReadContractDigestCalculator digestCalculator =
             new DatasetReadContractDigestCalculator();
@@ -91,7 +91,7 @@ public class DatasetReadContractRegistryService {
         }
     }
 
-    /** Resolve an immutable historical definition by its complete identity, regardless of lifecycle status. */
+    /** 按完整身份解析某个不可变的历史定义，与它的生命周期状态无关。 */
     public DatasetReadContract resolveExact(DatasetReadContractIdentity identity) {
         validateIdentity(identity);
         StoredVersion stored = findStored(identity, false);
@@ -102,7 +102,7 @@ public class DatasetReadContractRegistryService {
         return decodeAndVerify(identity, stored);
     }
 
-    /** Resolve a contract for a new execution/query binding; deprecated versions remain available for history only. */
+    /** 为新的执行/查询绑定解析契约；已废弃的版本仅供历史追溯使用。 */
     public DatasetReadContract resolveForBinding(DatasetReadContractIdentity identity) {
         DatasetReadContract contract = resolveExact(identity);
         if (contract.status() != DatasetReadContract.Status.PUBLISHED) {

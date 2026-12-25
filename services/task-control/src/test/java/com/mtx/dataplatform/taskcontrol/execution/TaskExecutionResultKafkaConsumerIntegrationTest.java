@@ -28,9 +28,9 @@ import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Verifies the Task Control result consumer against the real Kafka broker and isolated test schema.
- * The dedicated test Topic and Group prevent the running Compose service from stealing test records.
- * Worker Runtime publishes the same envelope and payload shape through its transactional Outbox.
+ * 针对真实的 Kafka broker 与隔离的测试 Schema，验证 Task Control 的结果消费者。
+ * 专属的测试 Topic 与 Group 可避免正在运行的 Compose 服务抢走测试记录。
+ * Worker Runtime 通过它自己的事务性 Outbox 发布相同信封与载荷结构。
  */
 @ActiveProfiles("test")
 @SpringBootTest(properties = {
@@ -81,7 +81,7 @@ class TaskExecutionResultKafkaConsumerIntegrationTest {
         awaitTaskStatus(assignment.taskId(), "SUCCEEDED");
         awaitCommitted(first);
 
-        // A broker redelivery has a new physical offset but retains the same logical Event ID and bytes.
+        // broker 重投会产生新的物理 offset，但保留同一个逻辑 Event ID 与相同的字节。
         var duplicate = publish(assignment.taskId(), event);
         awaitRetryRows(eventId, 2);
         awaitCommitted(duplicate);

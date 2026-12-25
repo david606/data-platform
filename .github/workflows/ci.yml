@@ -1,6 +1,6 @@
 name: build
 
-# Keep the active publication POC branch covered by the same full verification job; rerun after schema-aligned changes.
+# 让当前活跃的 publication POC 分支也走同一套完整校验任务；schema 对齐类改动之后需重新运行。
 on:
   push:
     branches: [main, feat/08-04c-http-client-adr, architecture/data-write-publication-v1, feature/data-service-doris-reader]
@@ -18,7 +18,7 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     env:
-      # Disposable CI credentials. They are not production secrets and are not read from GitHub Secrets.
+      # 一次性 CI 凭据。它们不是生产密钥，也不从 GitHub Secrets 读取。
       COMPOSE_PROJECT_NAME: data-platform
       COMPOSE_FILE: deploy/compose/compose.infrastructure.yaml:deploy/compose/compose.yaml
       MYSQL_ROOT_PASSWORD: ci-mysql-root-password
@@ -31,14 +31,14 @@ jobs:
       # 验证 Nacos 真实客户端认证；仅使用每次 CI 临时生成的管理员凭据。
       NACOS_AUTH_ENABLE: "true"
       KAFKA_CLUSTER_ID: 5L6g3nShT-eMCtK--X86sw
-      # Single-broker CI values only; production topic topology remains environment-specific.
+      # 仅用于单 Broker 的 CI 取值；生产 Topic 拓扑仍由各环境自行决定。
       TASK_EXECUTION_REQUEST_TOPIC_PARTITIONS: 3
       TASK_EXECUTION_REQUEST_TOPIC_REPLICATION_FACTOR: 1
-      # CI-only execution path: never enabled by application defaults or production Compose settings.
+      # 仅 CI 使用的执行路径：绝不会被应用默认值或生产 Compose 配置启用。
       WORKER_RUNTIME_RUNNER_ENABLED: "true"
       WORKER_RUNTIME_RUNNER_LEASE_DURATION: 30s
       WORKER_RUNTIME_RUNNER_HEARTBEAT_INTERVAL: 5s
-      # CI exercises the concrete order executor; the configurable mock stays disabled.
+      # CI 验证的是具体的订单 Executor；可配置的 mock 保持关闭。
       WORKER_RUNTIME_MOCK_EXECUTOR_ENABLED: "false"
       DATA_SERVICE_SPRING_PROFILES_ACTIVE: local
       WORKER_OUTBOX_PUBLISHER_ENABLED: "true"
@@ -87,8 +87,8 @@ jobs:
           grep -q '^NACOS_AUTH_IDENTITY_VALUE=.' "$secret_dir/nacos-server.env"
           decoded_token_bytes="$(printf '%s' "$nacos_token" | base64 --decode | wc -c | tr -d '[:space:]')"
           test "$decoded_token_bytes" -ge 32
-          # File-backed Compose secrets preserve source-file permissions; application containers run as UID 10001.
-          # Keep the host directory private while making only mounted application credentials readable in-container.
+          # 基于文件的 Compose secrets 会保留源文件权限；应用容器以 UID 10001 运行。
+          # 保持宿主机目录私有，同时只让被挂载的应用凭据在容器内可读。
           chmod 444 "$secret_dir/ingestion_db_password" "$secret_dir/task_control_db_password" \
             "$secret_dir/worker_runtime_db_password" "$secret_dir/platform_management_db_password" \
             "$secret_dir/data_service_db_password" "$secret_dir/pipeline_db_password" \
@@ -263,7 +263,7 @@ jobs:
 
       - name: Start all services
         env:
-          # Enable real local-file adapters only for disposable Compose services, not Maven tests.
+          # 只为一次性 Compose 服务启用真实的本地文件适配器，不用于 Maven 测试。
           PLATFORM_MANIFEST_REGISTRATION_ENABLED: "true"
           PLATFORM_POC_BOOTSTRAP_ENABLED: "true"
         run: docker compose up -d --build
@@ -543,7 +543,7 @@ jobs:
             docker compose logs ingestion task-control worker-runtime --no-color || true
             exit 1
           fi
-          # Read the immutable Worker artifact and prove its row came from this request's raw payload.
+          # 读取不可变的 Worker 产物，并证明它的行确实来自本次请求的原始报文。
           worker_event="$(worker_sql "SELECT event_payload FROM worker_event_outbox WHERE task_id = '$task_id' AND event_type = 'task.execution.succeeded' LIMIT 1")"
           manifest_ref="$(jq -er '.payload.outputManifestRef' <<< "$worker_event")"
           case "$manifest_ref" in
@@ -703,8 +703,8 @@ jobs:
 
           suffix="${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}"
 
-          # Direct Task Control smoke tasks must use the same immutable Ingestion reference
-          # contract as callback-created tasks; arbitrary ci:// references are not resolvable.
+          # 直接构造的 Task Control 冒烟任务，必须使用与回调创建的任务相同的
+          # 不可变 Ingestion 引用契约；任意的 ci:// 引用无法被解析。
           input_payload="$(jq -cn --arg suffix "$suffix" '{order_id:("CI-WORKER-INPUT-" + $suffix),amount:12.50,currency:"USD"}')"
           input_event_id="ci-worker-input-$suffix"
           occurred_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"

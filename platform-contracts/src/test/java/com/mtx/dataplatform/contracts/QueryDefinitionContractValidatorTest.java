@@ -9,7 +9,7 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** Ensures query templates cannot expand the field and operation surface granted by a read contract. */
+/** 确保查询模板无法扩张读取契约所授予的字段与操作范围。 */
 class QueryDefinitionContractValidatorTest {
     private static final String DIGEST = "a".repeat(64);
     private final QueryDefinitionContractValidator validator = new QueryDefinitionContractValidator();

@@ -7,8 +7,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
- * Configurable local executor used to prove the SPI without introducing business logic.
- * It only returns a structured result; it cannot write output or commit Worker state.
+ * 可配置的本地 Executor，用于在不引入业务逻辑的前提下验证 SPI。
+ * 它只返回结构化结果；既不能写输出，也不能提交 Worker 状态。
  */
 @Component
 @ConditionalOnProperty(
@@ -35,7 +35,8 @@ public class MockWorkerExecutor implements WorkerExecutor {
         } catch (RuntimeException exception) {
             throw new IllegalArgumentException("INVALID_MOCK_EXECUTOR_MODE", exception);
         }
-        // Compose may pass an explicitly empty environment value; treat it as unset so the mock still emits the read-contract shape.
+        // Compose 可能传入一个显式为空的环境变量值；这里把它当作未设置处理，
+        // 这样 mock 仍然会输出符合读取契约的结构。
         this.outputContent = outputContent == null || outputContent.isBlank()
                 ? DEFAULT_OUTPUT_CONTENT
                 : outputContent;

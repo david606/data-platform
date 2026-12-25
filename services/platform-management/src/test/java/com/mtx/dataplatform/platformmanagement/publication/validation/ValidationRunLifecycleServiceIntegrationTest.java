@@ -222,7 +222,7 @@ class ValidationRunLifecycleServiceIntegrationTest {
                 """, Integer.class, writeIntentId)).isEqualTo(1);
         assertThat(service.recoverExpiredRuns(10, "validation-recovery")).isZero();
 
-        // Recovery clears the execution token; a late heartbeat from the former runner cannot revive it.
+        // 回收会清除执行令牌；前一个 runner 迟到的心跳无法让它复活。
         assertThatThrownBy(() -> service.renewLease(
                 new ValidationRunLifecycleService.RenewValidationRunLeaseCommand(
                         started.validationRunId(), started.executionToken(), Duration.ofMinutes(3)
@@ -335,8 +335,8 @@ class ValidationRunLifecycleServiceIntegrationTest {
             assertThat(workers.awaitTermination(3, TimeUnit.SECONDS)).isTrue();
         }
 
-        // An already-expired lease can never be revived. SKIP LOCKED may defer recovery
-        // when the renewal transaction briefly owns the Run row, so retry after both racers exit.
+        // 已经过期的租约永远无法复活。当续租事务短暂持有 Run 行时，SKIP LOCKED 可能
+        // 使回收延后，因此要在两个竞争者都退出之后重试。
         assertThat(renewalSucceeded).isFalse();
         if (recovered == 0) {
             recovered = service.recoverExpiredRuns(10, "lease-race-recovery-retry");

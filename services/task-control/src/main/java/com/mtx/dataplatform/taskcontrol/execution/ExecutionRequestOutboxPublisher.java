@@ -13,8 +13,8 @@ import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Publishes committed execution requests. Broker acknowledgement is required before marking PUBLISHED;
- * an uncertain acknowledgement is retried with the original eventId for consumer-side idempotency.
+ * 发布已提交的执行请求。必须拿到 Broker 确认之后才能标记为 PUBLISHED；
+ * 确认结果不确定时，使用原始 eventId 重试，以便消费方按幂等处理。
  */
 @Component
 public class ExecutionRequestOutboxPublisher {
@@ -96,10 +96,10 @@ public class ExecutionRequestOutboxPublisher {
                 var metadata = kafka.send(record).get(sendTimeout.toMillis(), TimeUnit.MILLISECONDS).getRecordMetadata();
                 store.markPublished(claim, metadata.partition(), metadata.offset());
             } catch (EventPayloadSchemaRegistry.ContractValidationException exception) {
-                // Deterministic contract failures are quarantined, not retried forever.
+                // 确定性的契约校验失败直接隔离，不做无限重试。
                 store.markQuarantined(claim, exception.errorCode());
             } catch (Exception exception) {
-                // Registry I/O and Kafka failures remain retryable; no message is marked published.
+                // 注册表 I/O 与 Kafka 失败保持可重试；不把任何消息标记为已发布。
                 store.markRetry(claim, safeErrorCode(exception));
             }
         }

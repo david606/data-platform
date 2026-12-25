@@ -26,7 +26,7 @@ services:
     healthcheck:
       test:
         - CMD-SHELL
-        # Root password is injected via MYSQL_ROOT_PASSWORD; this service does not mount /run/secrets/mysql_root_password.
+        # root 口令通过 MYSQL_ROOT_PASSWORD 注入；本服务不挂载 /run/secrets/mysql_root_password。
         - 'MYSQL_PWD="$$MYSQL_ROOT_PASSWORD" mysqladmin ping -h 127.0.0.1 -uroot'
       interval: 10s
       timeout: 5s
@@ -36,7 +36,7 @@ services:
       - platform
 
 
-  # Local single-broker topic provisioning. Defaults are development values, not production topology decisions.
+  # 本地单 Broker 的 Topic 初始化。这里的默认值是开发取值，不代表生产拓扑决策。
   kafka-topic-init:
     image: apache/kafka:4.1.2
     restart: "no"

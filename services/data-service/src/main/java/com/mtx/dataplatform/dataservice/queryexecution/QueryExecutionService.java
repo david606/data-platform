@@ -99,8 +99,8 @@ public final class QueryExecutionService {
     }
 
     /**
-     * Executes an exact query version against the currently published dataset snapshot.
-     * The request contains only governed parameter and template selections, never SQL or physical IDs.
+     * 针对当前已发布的数据集快照，执行一个精确的查询版本。
+     * 请求只包含受治理的参数与模板选择，永远不含 SQL 或物理标识符。
      */
     public QueryExecutionResult execute(
             String datasetId,
@@ -270,8 +270,8 @@ public final class QueryExecutionService {
     }
 
     /**
-     * Signals that a registered query version is valid in isolation but bound to a different
-     * immutable read contract than the dataset snapshot selected for this execution.
+     * 表示某个已登记的查询版本单独看是有效的，但它绑定的不可变读取契约
+     * 与本次执行选中的数据集快照不是同一个。
      */
     public static class QueryDefinitionBindingException extends IllegalStateException {
         public QueryDefinitionBindingException(String message) {

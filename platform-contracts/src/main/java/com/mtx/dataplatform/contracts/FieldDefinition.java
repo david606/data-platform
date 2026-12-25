@@ -2,7 +2,7 @@ package com.mtx.dataplatform.contracts;
 
 import java.util.Objects;
 
-/** Stable logical field identity and its declared logical type. */
+/** 稳定的逻辑字段身份及其声明的逻辑类型。 */
 public record FieldDefinition(
         String fieldId,
         String name,

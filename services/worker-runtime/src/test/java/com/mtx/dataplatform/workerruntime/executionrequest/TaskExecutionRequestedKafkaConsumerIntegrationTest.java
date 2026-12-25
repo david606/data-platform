@@ -35,9 +35,9 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 /**
- * Verifies the Worker Runtime request ingress against the Compose Kafka broker and MySQL test schema.
- * These tests exercise the actual listener for broker-delivered records; the database-failure case
- * invokes the same listener method directly so its acknowledgment boundary can be asserted precisely.
+ * 针对 Compose 的 Kafka broker 与 MySQL 测试 Schema，验证 Worker Runtime 的请求入口。
+ * 这些测试通过真实监听器处理由 broker 投递的记录；数据库故障场景则直接调用同一个
+ * 监听器方法，以便精确断言其确认边界。
  */
 @ActiveProfiles("test")
 @SpringBootTest(properties = {
@@ -71,7 +71,7 @@ class TaskExecutionRequestedKafkaConsumerIntegrationTest {
                     WHERE source_topic = ? AND source_partition = ? AND source_offset = ?
                     """, TOPIC, position.partition(), position.offset());
         }
-        // Work items reference registrations; remove dependent rows before their parents.
+        // work item 引用 registration；必须先删除依赖行，再删除其父行。
         for (String taskId : taskIds) {
             jdbcTemplate.update("DELETE FROM worker_execution_work_item WHERE task_id = ?", taskId);
             jdbcTemplate.update("DELETE FROM worker_execution_registration WHERE task_id = ?", taskId);
@@ -148,7 +148,7 @@ class TaskExecutionRequestedKafkaConsumerIntegrationTest {
         org.apache.kafka.clients.producer.RecordMetadata metadata;
         try {
             metadata = send(message);
-            // Leave the database failure in place long enough for the listener to attempt delivery.
+            // 让数据库故障保持足够长的时间，使监听器有机会尝试投递。
             Thread.sleep(2_500L);
             TopicPartition partition = new TopicPartition(metadata.topic(), metadata.partition());
             assertThat(committedOffset(partition)).isLessThanOrEqualTo(metadata.offset());
@@ -162,7 +162,7 @@ class TaskExecutionRequestedKafkaConsumerIntegrationTest {
             jdbcTemplate.execute("ALTER TABLE worker_execution_request_inbox DROP CHECK " + constraint);
         }
 
-        // Once MySQL recovers, the same uncommitted Kafka record must be retried and registered.
+        // MySQL 一旦恢复，这条仍未提交的 Kafka 记录必须被重试并完成登记。
         awaitCount("SELECT COUNT(*) FROM worker_execution_request_inbox WHERE event_id = ?",
                 message.eventId(), 1);
         awaitCount("SELECT COUNT(*) FROM worker_execution_registration WHERE event_id = ?",
@@ -174,8 +174,8 @@ class TaskExecutionRequestedKafkaConsumerIntegrationTest {
     void shouldRollbackInboxAndRegistrationWhenWorkItemInsertFailsAndRetryAfterRecovery() throws Exception {
         var message = createMessage("work-item-insert-failure");
         String constraint = "chk_test_work_item_insert_failure";
-        // Scope the temporary fault to this fixture so existing READY rows remain valid
-        // when MySQL validates the CHECK constraint at ALTER TABLE time.
+        // 把临时故障限定在本 fixture 内，这样在 MySQL 于 ALTER TABLE 时校验
+        // CHECK 约束的那一刻，既有的 READY 行仍然有效。
         jdbcTemplate.execute("ALTER TABLE worker_execution_work_item "
                 + "ADD CONSTRAINT chk_test_work_item_insert_failure "
                 + "CHECK (task_id <> '" + message.taskId() + "' OR work_status <> 'READY')");
@@ -253,8 +253,8 @@ class TaskExecutionRequestedKafkaConsumerIntegrationTest {
                 futures.add(executor.submit(() -> {
                     ready.countDown();
                     start.await();
-                    // This direct service-concurrency test uses synthetic source coordinates.
-                    // Keep them outside partition 0, which is populated by the real Kafka tests.
+                    // 这个直接调用服务的并发测试使用合成的来源坐标。
+                    // 将它们保持在分区 0 之外——该分区由真实的 Kafka 测试填充。
                     return registrations.register(
                             message.eventId(), "task.execution.requested", 1, message.correlationId(),
                             TOPIC, 99, offset, message.bytes(), payload);
@@ -313,7 +313,7 @@ class TaskExecutionRequestedKafkaConsumerIntegrationTest {
 
     @Test
     void shouldEnforceWorkItemStateFieldChecksForEveryLifecycleState() {
-        // Positive rows prove that each documented state shape is accepted by real MySQL.
+        // 正向用例证明每一种已文档化的状态形态都能被真实 MySQL 接受。
         WorkItemFixture ready = createWorkItemFixture("constraint-ready");
         insertWorkItem(ready, "READY", 0, null, null, null, null, null, null, null);
 
@@ -329,7 +329,7 @@ class TaskExecutionRequestedKafkaConsumerIntegrationTest {
         insertWorkItem(reported, "RESULT_REPORTED", 1, null, "runner-3",
                 dbTimestamp(), null, dbTimestamp(), UUID.randomUUID().toString(), dbTimestamp());
 
-        // Each negative row changes one required field while keeping its registration FK valid.
+        // 每个反向用例只改动一个必填字段，同时保持其 registration 外键仍然有效。
         WorkItemFixture invalidReady = createWorkItemFixture("constraint-invalid-ready");
         assertThatThrownBy(() -> insertWorkItem(invalidReady, "READY", 1, null, null,
                 null, null, null, null, null))
@@ -373,13 +373,13 @@ class TaskExecutionRequestedKafkaConsumerIntegrationTest {
         insertWorkItem(first, "READY", 0, null, null, null, null, null, null, null);
 
         WorkItemFixture second = createWorkItemFixture("constraint-unique-second");
-        // A distinct, valid Registration ID ensures this failure is the (task_id, attempt_id) key.
+        // 使用一个不同但合法的 Registration ID，可确保这次失败命中的是 (task_id, attempt_id) 键。
         assertThatThrownBy(() -> insertWorkItemWithIdentity(
                 first.taskId(), first.attemptId(), second.registrationId(),
                 "READY", 0, null, null, null, null, null, null, null))
                 .isInstanceOf(org.springframework.dao.DuplicateKeyException.class);
 
-        // A distinct task/attempt pair ensures this failure is the registration_id unique key.
+        // 使用一对不同的 task/attempt，可确保这次失败命中的是 registration_id 唯一键。
         assertThatThrownBy(() -> insertWorkItemWithIdentity(
                 second.taskId(), second.attemptId(), first.registrationId(),
                 "READY", 0, null, null, null, null, null, null, null))

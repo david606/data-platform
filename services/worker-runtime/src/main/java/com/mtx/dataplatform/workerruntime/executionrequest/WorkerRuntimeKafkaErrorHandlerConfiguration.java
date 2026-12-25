@@ -8,12 +8,11 @@ import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.util.backoff.FixedBackOff;
 
 /**
- * Keeps transient execution-request failures retryable instead of allowing the listener container's
- * finite default recovery policy to skip and commit a message. Deterministic contract failures are
- * quarantined and acknowledged by the listener itself; this handler is for failures that escape it.
+ * 让短暂性的执行请求失败保持可重试，而不是让监听容器按有限的默认恢复策略跳过并提交消息。
+ * 确定性的契约校验失败由监听器自身隔离并确认；本处理器只处理从监听器逃逸出来的失败。
  *
- * The retry count is intentionally unlimited. The delay is an operational setting, not an event
- * contract decision, and can be tuned per deployment while ADR-0003 remains Proposed.
+ * 重试次数刻意设为不限制。重试延迟是一项运维设置，不是事件契约决策；
+ * 在 ADR-0003 仍处于 Proposed 状态期间，它可以按部署环境调整。
  */
 @Configuration
 public class WorkerRuntimeKafkaErrorHandlerConfiguration {

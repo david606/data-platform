@@ -38,8 +38,8 @@ public class IngestionRecordAcceptedKafkaConsumer {
     private final Duration leaseDuration;
 
     /*
-     * Field defaults keep directly constructed unit-test adapters aligned with production defaults.
-     * Spring overrides these values so isolated broker tests can use a dedicated topic/group.
+     * 字段默认值让直接构造的单元测试适配器与生产默认值保持一致。
+     * Spring 会覆盖这些取值，因此隔离的 broker 测试可以使用专属的 topic/group。
      */
     @Value("${task-control.kafka.ingestion-listener.topic:dp.ingestion.record-accepted.v1}")
     private String topic = DEFAULT_TOPIC;

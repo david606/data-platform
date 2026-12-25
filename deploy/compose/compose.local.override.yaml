@@ -1,5 +1,6 @@
-# Optional fourth compose file: set Worker runner/mock via deploy/compose/.env without editing compose.doris-poc.override.yaml.
-# Example COMPOSE_FILE=compose.infrastructure.yaml:compose.yaml:compose.doris-poc.override.yaml:compose.local.override.yaml
+# 可选的第四个 compose 文件：通过 deploy/compose/.env 设置 Worker runner/mock，
+# 而无需修改 compose.doris-poc.override.yaml。
+# 示例 COMPOSE_FILE=compose.infrastructure.yaml:compose.yaml:compose.doris-poc.override.yaml:compose.local.override.yaml
 services:
   worker-runtime:
     environment:

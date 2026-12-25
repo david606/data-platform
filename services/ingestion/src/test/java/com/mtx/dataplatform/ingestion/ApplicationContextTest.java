@@ -4,7 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 
-/** Verifies that the Ingestion Spring context and its Flyway schema can be initialized. */
+/** 校验 Ingestion 的 Spring 上下文及其 Flyway Schema 能够完成初始化。 */
 @ActiveProfiles("test")
 @SpringBootTest(properties = {
         "spring.cloud.nacos.discovery.enabled=false",

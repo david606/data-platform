@@ -3,8 +3,8 @@ package com.mtx.dataplatform.contracts;
 import java.util.Objects;
 
 /**
- * Exact immutable identity used to resolve a Dataset Read Contract.
- * The digest is part of the identity so callers cannot silently substitute another definition.
+ * 用于解析 Dataset Read Contract 的精确不可变身份。
+ * 摘要属于身份的一部分，因此调用方无法悄悄替换成另一个定义。
  */
 public record DatasetReadContractIdentity(
         String datasetId,

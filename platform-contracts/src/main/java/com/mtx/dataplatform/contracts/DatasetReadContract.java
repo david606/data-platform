@@ -6,8 +6,8 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Immutable public definition of the logical read surface for one dataset version.
- * This model deliberately contains no persistence, framework, or query-engine types.
+ * 一个数据集版本的逻辑读取面，对外暴露的不可变公开定义。
+ * 本模型刻意不包含任何持久化、框架或查询引擎类型。
  */
 public record DatasetReadContract(
         DatasetReadContractIdentity identity,
@@ -67,7 +67,7 @@ public record DatasetReadContract(
         DRAFT, PUBLISHED, DEPRECATED, RETIRED
     }
 
-    /** Explicit compatibility statement; V1 performs no implicit coercion or inference. */
+    /** 显式的兼容性声明；V1 不做任何隐式类型转换或推断。 */
     public record CompatibilityDeclaration(String policy, String statement) {
         public CompatibilityDeclaration {
             requireText(policy, "compatibility policy");

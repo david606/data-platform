@@ -1,8 +1,8 @@
 package com.mtx.dataplatform.workerruntime.execution.executor;
 
 /**
- * A defensive copy of one immutable input whose reference and content digest were verified
- * by the Runner's trusted input resolver before execution.
+ * 一份不可变输入的防御性副本；该输入的引用与内容摘要已在执行之前由 Runner 的可信
+ * 输入解析器校验过。
  */
 public record ResolvedExecutionInput(String ref, String version, String contentType, byte[] content) {
     public ResolvedExecutionInput {

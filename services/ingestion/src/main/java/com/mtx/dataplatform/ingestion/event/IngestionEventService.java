@@ -22,8 +22,8 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 
 /**
- * Owns the intake transaction: immutable raw evidence and its Kafka publication intent
- * are committed together. Kafka is never called from this request transaction.
+ * 负责接入事务：不可变的原始证据与其 Kafka 发布意图一起提交。
+ * 本请求事务内从不调用 Kafka。
  */
 @Service
 public class IngestionEventService {
@@ -83,7 +83,7 @@ public class IngestionEventService {
                     sourceEventId, eventType, occurredAt, baseContentType(contentType),
                     normalizedCorrelationId, rawPayload, rawPayloadNode, digest, receivedAt));
         } catch (DataAccessException race) {
-            // A concurrent request may win the unique idempotency key after our initial lookup.
+            // 在我们首次查询之后，可能有一个并发请求抢先占用了唯一幂等键。
             ExistingRecord winner = findExisting(sourceId, sourceInstanceId, sourceEventId, eventType);
             if (winner == null) throw race;
             return receiptOrConflict(winner, sourceId, sourceInstanceId, sourceEventId, eventType, digest);
@@ -154,7 +154,7 @@ public class IngestionEventService {
                 eventType.name(), receivedAt, false);
     }
 
-    /** Resolves the logical rawPayloadRef without exposing physical storage addresses. */
+    /** 解析逻辑上的 rawPayloadRef，不暴露物理存储地址。 */
     public RawPayload loadRawPayload(String ingestionRecordId) {
         return jdbc.query("""
                 SELECT raw_payload, content_type, payload_sha256

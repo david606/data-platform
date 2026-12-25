@@ -7,7 +7,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** Verifies that Query Definition digests cover the complete immutable query contract. */
+/** 校验 Query Definition 摘要覆盖完整的不可变查询契约。 */
 class QueryDefinitionDigestCalculatorTest {
     private static final String CONTRACT_DIGEST = "a".repeat(64);
     private final QueryDefinitionDigestCalculator calculator = new QueryDefinitionDigestCalculator();

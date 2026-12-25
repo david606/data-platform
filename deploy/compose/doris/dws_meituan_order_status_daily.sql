@@ -1,40 +1,39 @@
--- MTX Data Platform DWS Meituan order daily status summary (Developer Edition example, E5-01-03).
--- Scope is restricted to data_platform_poc; never apply to legacy trade_warehouse.
+-- MTX 数据平台 DWS 美团订单按日状态汇总表（Developer Edition 示例，E5-01-03）。
+-- 作用范围仅限 data_platform_poc；禁止应用到历史库 trade_warehouse。
 --
--- Business grain: one row = one business statistical day (stat_date, Asia/Shanghai).
--- Physical identity: one row belongs to one immutable Worker Claim identity, because the platform
--- write path is "exactly one row per Claim" and performs no cross-Claim upsert.
--- There is NO reliable recency order across independent runs. Do not rank rows.
---   * claim_generation only increments inside one work_item, so it is NOT comparable across
---     work_items; two independent runs can both be 1.
---   * task_id is a random UUID, so it carries no execution-time order.
---   * Consequently "max claim_generation, then max task_id" is NOT a valid recency rule and no
---     single row may be described as "the latest valid result".
--- The governed query path consumes the single Manifest member of the dataset_version currently
--- referenced by the Published Pointer: it never returns multiple rows and performs no multi-row
--- deduplication. A consumer reading this physical table directly must record the dataset_version
--- and Pointer revision observed at read time; the platform offers no row-level recency arbitration.
+-- 业务粒度：一行 = 一个业务统计日（stat_date，Asia/Shanghai）。
+-- 物理身份：一行属于一个不可变的 Worker Claim 身份，因为平台
+-- 写路径是「一次 Claim 恰好一行」，且不做跨 Claim upsert。
+-- 各次独立运行之间不存在可靠的新旧顺序，不得对行排序。
+--   * claim_generation 只在同一个 work_item 内递增，因此不能跨
+--     work_item 比较；两次独立运行可能都是 1。
+--   * task_id 是随机 UUID，不携带执行时间顺序。
+--   * 因此「取最大 claim_generation，再取最大 task_id」不是有效的新旧判定规则，
+--     也不得把任何单行描述为「最新的有效结果」。
+-- 受治理查询消费的是当前 Published Pointer 所指向的 dataset_version 中的单个
+-- Manifest 成员：它从不返回多行，也不做多行去重。直接读取本物理表的消费方必须记录
+-- 读取时刻的 dataset_version 与 Pointer revision；平台不提供行级的新旧仲裁。
 --
--- Deduplication discipline (critical):
---   * order_count_* count DISTINCT order_id after keeping the latest observation per order.
---   * dwd_row_count is the PRE-deduplication DWD row count, exposed so duplicate transformation of
---     the same ODS row stays visible instead of hidden. It is never the order count.
---   * Deduplication changes status attribution, NOT the order count.
+-- 去重纪律（关键）：
+--   * order_count_* 先按订单保留最晚一次观测，再对 order_id 做 DISTINCT 计数。
+--   * dwd_row_count 是去重前的 DWD 行数，之所以暴露该值，是为了让
+--     同一 ODS 行被重复转换的情况可见而不是被隐藏。它绝不是订单数。
+--   * 去重改变的是状态归属，不改变订单数。
 --
--- Status discipline: UNVERIFIED means Meituan status=2 contradicts the official 441 text and its
--- business meaning is unconfirmed. It must never be read as "pending acceptance".
+-- 状态纪律：UNVERIFIED 表示美团 status=2 与官方 441 文字矛盾、
+-- 业务含义未确认。绝不能读作「待接单」。
 --
--- Deliberately absent: no amount columns, no poi dimension (poi_code -> poi_name does not hold),
--- no product dimension, no payment/refund linkage.
+-- 有意缺失：没有金额列，没有门店维度（poi_code -> poi_name 不成立），
+-- 没有商品维度，没有支付/退款关联。
 --
--- Coverage: only orders already covered by DWD. ODS-only orders are not counted.
+-- 覆盖范围：仅包含 DWD 已覆盖的订单。只在 ODS 存在的订单不计入。
 --
--- Null discipline: no column is nullable. A statistical day with zero contributing DWD rows FAILS
--- the task instead of writing a row, so latest_source_event_at always has a value. This removes the
--- only nullable column and lets the writer use the strict parseSingleRow entry.
+-- NULL 纪律：本表没有可空列。某个统计日若没有可贡献的 DWD 行，任务会失败
+-- 而不是写出一行，因此 latest_source_event_at 恒有值。这样就去掉了
+-- 唯一的可空列，写入方可以使用严格的 parseSingleRow 入口。
 --
--- Column comments are metadata only. They do NOT participate in schemaDigest, contentDigest or
--- Manifest verification, so editing them cannot break already published evidence.
+-- 列注释仅为元数据，不参与 schemaDigest、contentDigest 或
+-- Manifest 校验，因此修改列注释不会破坏已发布的证据。
 CREATE TABLE IF NOT EXISTS data_platform_poc.dws_meituan_order_status_daily (
     task_id                          VARCHAR(128) NOT NULL COMMENT '生成该 DWS 行的 Worker Claim 任务 ID，Claim 四元组之一。示例：b53849cefd1247759561922736400af9。它是随机 UUID，不含时间顺序信息，不能用于判断哪一行更新。用于隔离不同任务的物理行并支撑写后读回确认',
     attempt_id                       VARCHAR(128) NOT NULL COMMENT '生成该 DWS 行的执行尝试 ID，Claim 四元组之一。示例：9fb27a588d624e1892d4205d10ddebf5。同一任务重试会产生不同 attempt，与 fencing_token 共同保证写入幂等',

@@ -37,12 +37,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
 
 /**
- * Verifies the HTTP execution path against the persisted Query Definition registry.
+ * 针对已持久化的 Query Definition 注册表，验证 HTTP 执行路径。
  *
- * <p>The registry repository, lifecycle transition and exact-version resolver are real Spring
- * components backed by the isolated test MySQL database. Publication resolution and physical
- * storage remain explicit test doubles, so this test does not claim a Doris or cross-service
- * publication integration.</p>
+ * <p>注册表仓储、生命周期迁移与精确版本解析器都是真实的 Spring 组件，由隔离的测试
+ * MySQL 数据库支撑。发布解析与物理存储仍是显式的测试替身，因此本测试并不宣称覆盖
+ * Doris 或跨服务的发布集成。</p>
  */
 @ActiveProfiles("test")
 @SpringBootTest(properties = "spring.cloud.nacos.discovery.enabled=false")

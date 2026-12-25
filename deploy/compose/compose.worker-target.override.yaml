@@ -1,5 +1,5 @@
-# Temporary local override for P0-02-04D-03B. Do not commit.
-# Pins Worker Runtime to this POC Task / Attempt and keeps Runner / Mock off.
+# P0-02-04D-03B 的临时本地覆盖文件，不要提交。
+# 把 Worker Runtime 固定到本次 POC 的 Task / Attempt，并保持 Runner / Mock 关闭。
 services:
   worker-runtime:
     environment:

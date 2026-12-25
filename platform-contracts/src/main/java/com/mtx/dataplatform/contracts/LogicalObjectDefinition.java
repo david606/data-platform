@@ -5,7 +5,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
-/** Logical object exposed by a dataset, together with its exact physical mapping. */
+/** 数据集对外暴露的逻辑对象，以及它的精确物理映射。 */
 public record LogicalObjectDefinition(
         String logicalObjectId,
         List<FieldDefinition> fields,

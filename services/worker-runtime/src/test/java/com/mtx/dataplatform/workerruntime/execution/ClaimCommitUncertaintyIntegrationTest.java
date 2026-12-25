@@ -29,8 +29,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
 /**
- * Drives a real JDBC commit and then fails the commit call. This is distinct from a
- * repository mock that throws before the database transaction finishes.
+ * 先完成真实的 JDBC 提交，再让提交调用失败。这与"在数据库事务结束前就抛异常的
+ * 仓储 mock"是两种不同的情形。
  */
 @ActiveProfiles("test")
 @SpringBootTest(properties = {
@@ -129,8 +129,8 @@ class ClaimCommitUncertaintyIntegrationTest {
     }
 
     /**
-     * Completes the database commit, then fails the JDBC call that Spring treats as the
-     * commit result. The claim row must already be durable when the caller sees the error.
+     * 先完成数据库提交，再让 Spring 视为提交结果的那次 JDBC 调用失败。
+     * 当调用方看到错误时，claim 行必须已经是持久化的。
      */
     private static final class CommitThenThrowDataSource extends DelegatingDataSource {
         private CommitThenThrowDataSource(DataSource target) {

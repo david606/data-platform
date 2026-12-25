@@ -5,8 +5,8 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
- * Ingestion service startup. Scheduling is limited to durable Outbox publication;
- * business event processing remains downstream in Pipeline/Worker Runtime.
+ * Ingestion 服务启动入口。定时调度仅限于持久化 Outbox 的发布；
+ * 业务事件处理仍在下游的 Pipeline / Worker Runtime 中完成。
  */
 @EnableScheduling
 @SpringBootApplication

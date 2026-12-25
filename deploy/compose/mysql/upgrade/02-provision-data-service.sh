@@ -1,8 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
-# Provision Data Service's private databases and principals on an existing MySQL volume.
-# This additive, idempotent script does not modify another service's schema or data.
+# 在已有的 MySQL 数据卷上，为 Data Service 创建其私有数据库与账号。
+# 本脚本只做增量、幂等操作，不会修改其他服务的 schema 或数据。
 validate_password() {
   local name="$1"
   local value="$2"

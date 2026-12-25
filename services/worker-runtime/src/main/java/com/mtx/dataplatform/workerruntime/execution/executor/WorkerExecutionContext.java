@@ -4,7 +4,7 @@ import com.mtx.dataplatform.workerruntime.execution.ExecutionRegistrationSnapsho
 
 import java.util.List;
 
-/** Immutable execution view: authorization snapshot plus inputs verified before Executor entry. */
+/** 不可变的执行视图：授权快照，以及在进入 Executor 之前已校验过的输入。 */
 public record WorkerExecutionContext(
         ExecutionSnapshot snapshot,
         List<ResolvedExecutionInput> inputs) {

@@ -22,7 +22,7 @@ worker-runtime:
       execution-requested-group: worker-runtime.task-execution-requested-it
   executor:
     mock:
-      # Test simulations opt in explicitly; production defaults must never execute mock work.
+      # 测试模拟必须显式开启；生产默认值绝不能执行 mock 工作。
       enabled: true
   output:
     root: ${java.io.tmpdir}/data-platform-worker-output-test

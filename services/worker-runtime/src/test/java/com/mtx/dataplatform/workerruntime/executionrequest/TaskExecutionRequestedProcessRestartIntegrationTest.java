@@ -37,9 +37,9 @@ import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Verifies request-ingress recovery across actual JVM process termination and restart.
- * The parent test context pauses its listener while a separate Worker Runtime JVM owns the
- * same consumer group, MySQL test schema, and Kafka broker.
+ * 验证在真实 JVM 进程终止并重启之后，请求入口能够恢复。
+ * 父测试上下文会暂停自己的监听器，同时另一个独立的 Worker Runtime JVM 接管同一个
+ * 消费组、MySQL 测试 Schema 与 Kafka broker。
  */
 @ActiveProfiles("test")
 @SpringBootTest(properties = {
@@ -120,7 +120,7 @@ class TaskExecutionRequestedProcessRestartIntegrationTest {
             awaitProcessStarted(second, secondLog);
             awaitConsumerGroupStable();
 
-            // Allow the restarted consumer to complete assignment and any immediately available poll.
+            // 给重启后的消费者留出时间，以完成分区分配并执行任何立即可用的 poll。
             Thread.sleep(1_500L);
             assertThat(second.isAlive()).as("restarted Worker Runtime process").isTrue();
             assertThat(count("SELECT COUNT(*) FROM worker_execution_request_inbox WHERE event_id = ?", eventId))

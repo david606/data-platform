@@ -19,7 +19,7 @@ import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** Verifies source-instance idempotency, immutable raw bytes, and Outbox claim fencing against MySQL. */
+/** 针对 MySQL 验证来源实例幂等、不可变原始字节，以及 Outbox 的 claim 栅栏隔离（fencing）。 */
 @ActiveProfiles("test")
 @SpringBootTest(properties = "ingestion.outbox.publisher.enabled=false")
 class IngestionEventServiceReliabilityIntegrationTest {

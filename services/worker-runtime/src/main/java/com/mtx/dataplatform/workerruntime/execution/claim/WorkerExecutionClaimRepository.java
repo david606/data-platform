@@ -67,10 +67,9 @@ public class WorkerExecutionClaimRepository {
         long leaseMicros = toPositiveMicros(leaseDuration);
 
         return transactions.execute(status -> {
-            // Discover candidates without locks, then lock exactly one Work Item by its
-            // primary key. Holding several state-specific candidate locks while comparing
-            // them can deadlock concurrent takeovers; the current locking read below
-            // rechecks eligibility against the database clock before any mutation.
+            // 先不加锁地发现候选，再按主键只锁住一条 Work Item。若在比较期间同时持有
+            // 多个状态相关的候选锁，会让并发接管互相死锁；下面这次加锁读取会在任何
+            // 变更之前，以数据库时钟重新校验一次资格。
             final int pageSize = 100;
             int offset = 0;
             while (true) {
@@ -117,8 +116,8 @@ public class WorkerExecutionClaimRepository {
                             fencingToken, previousGeneration + 1, claimToken, runnerId, leaseUntil);
                 }
 
-                // A page may consist entirely of rows another Runner currently locks.
-                // Advance without retaining locks; later pages remain eligible candidates.
+                // 一页可能整页都是被其他 Runner 当前锁住的行。
+                // 因此不持有锁直接前进；后续分页仍然是有效的候选。
                 offset += candidateIds.size();
                 if (candidateIds.size() < pageSize) return null;
             }

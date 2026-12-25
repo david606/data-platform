@@ -263,7 +263,7 @@ class OdsOrderPocQueryDefinitionBootstrapIntegrationTest {
     }
 
     /**
-     * Minimal deadline helper to avoid pulling query-execution types into registry tests.
+     * 最小化的 deadline 辅助类，避免把 query-execution 的类型拖进注册表测试。
      */
     private static final class QueryExecutionDeadlineFixture {
         private QueryExecutionDeadlineFixture() {

@@ -17,8 +17,8 @@ import java.time.Instant;
 import java.time.format.DateTimeParseException;
 
 /**
- * Internal intake and raw-evidence resolution API. Provider-facing authentication and Gateway
- * exposure are separate security boundaries and are not implied by these internal endpoints.
+ * 内部接入与原始证据解析 API。面向提供方的身份认证以及 Gateway 暴露属于另外两道
+ * 独立的安全边界，不由这些内部端点隐含提供。
  *
  * <p>原始报文读取的身份认证与授权由 {@code RawPayloadAuthenticationFilter} 在进入本类之前完成；
  * 本类只负责资源存在性判定与审计记录。到达此处时调用方必然已通过认证与授权。</p>

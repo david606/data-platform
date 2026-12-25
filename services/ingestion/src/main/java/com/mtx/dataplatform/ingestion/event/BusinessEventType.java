@@ -1,6 +1,6 @@
 package com.mtx.dataplatform.ingestion.event;
 
-/** The first intake slice deliberately supports only the three initial business event families. */
+/** 首个接入切片刻意只支持最初的三类业务事件族。 */
 public enum BusinessEventType {
     ORDER("ingestion.order.received"),
     PAYMENT("ingestion.payment.received"),

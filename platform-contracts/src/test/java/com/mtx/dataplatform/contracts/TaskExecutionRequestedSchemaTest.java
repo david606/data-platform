@@ -16,8 +16,8 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Keeps the published execution-request JSON Schema, examples, and Java payload in sync.
- * Validation is deliberately performed against the exact event version, not a "latest" schema.
+ * 保持已发布的 execution-request JSON Schema、示例与 Java 载荷三者同步。
+ * 校验刻意针对精确的事件版本执行，而不是某个"最新"的 Schema。
  */
 class TaskExecutionRequestedSchemaTest {
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();

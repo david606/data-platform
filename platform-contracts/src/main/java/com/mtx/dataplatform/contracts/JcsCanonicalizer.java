@@ -12,8 +12,8 @@ import java.util.Iterator;
 import java.util.Map;
 
 /**
- * Narrow adapter around the RFC 8785 implementation.
- * Jackson is used only for strict input checks; canonical bytes are produced by the JCS library.
+ * 围绕 RFC 8785 实现的窄适配层。
+ * Jackson 只用于严格的输入检查；规范化字节由 JCS 库生成。
  */
 public final class JcsCanonicalizer {
     private static final BigInteger MAX_SAFE_INTEGER = BigInteger.valueOf(9_007_199_254_740_991L);

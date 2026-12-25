@@ -14,11 +14,10 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Builds a storage-neutral logical plan from a validated request and one exact published read context.
+ * 基于一份已校验的请求和一个精确的已发布读取上下文，构建与存储无关的逻辑计划。
  *
- * <p>The planner never accepts caller-supplied physical identifiers and never emits SQL. Physical
- * locators come only from the publication snapshot; physical column names come only from the exact
- * Dataset Read Contract bound into that snapshot.</p>
+ * <p>planner 从不接受调用方提供的物理标识符，也从不生成 SQL。物理定位符只能来自
+ * 发布快照；物理列名只能来自绑定在该快照中的精确 Dataset Read Contract。</p>
  */
 public final class QueryPlanner {
 
@@ -49,8 +48,8 @@ public final class QueryPlanner {
 
         DatasetReadContract contract = readContext.contract();
         contractValidator.validate(definition, contract);
-        // ValidatedQueryRequest is a public record, so callers can construct one without using the
-        // request boundary. Re-resolve template IDs and revalidate values and limits at this trust boundary.
+        // ValidatedQueryRequest 是 public record，调用方可以绕过请求边界直接构造。
+        // 因此在这个信任边界上重新解析模板 ID，并重新校验取值与数量上限。
         QueryRequestValidator.ValidatedQueryRequest validatedRequest = requestValidator.validate(definition,
                 new QueryRequestValidator.QueryRequest(request.parameterValues(),
                         request.filters().stream().map(QueryDefinition.FilterTemplate::templateId).toList(),

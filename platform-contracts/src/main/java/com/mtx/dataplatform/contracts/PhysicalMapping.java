@@ -4,8 +4,8 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Contract-owned mapping from stable logical field IDs to physical column names.
- * Physical schema evidence is kept separate from the contract digest.
+ * 由契约自身持有的映射：从稳定的逻辑字段 ID 指向物理列名。
+ * 物理 Schema 证据与契约摘要分开保存。
  */
 public record PhysicalMapping(
         String physicalObjectName,

@@ -40,8 +40,8 @@ import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 /**
- * Sends a persisted outbox record through the real Kafka broker and verifies its wire identity.
- * The Compose topic-init service must provision the declared topic before this test suite runs.
+ * 通过真实的 Kafka broker 发送一条已持久化的 outbox 记录，并校验其线上的身份信息。
+ * 在本测试套件运行之前，Compose 的 topic-init 服务必须已创建好声明的 Topic。
  */
 @ActiveProfiles("test")
 @SpringBootTest(properties = "task-control.outbox.publisher.enabled=false")
@@ -153,9 +153,9 @@ class ExecutionRequestOutboxKafkaIntegrationTest {
             }
             assertThat(consumer.assignment()).isNotEmpty();
 
-            // The delegate waits for the real broker append to be acknowledged, then the
-            // injected adapter hides that acknowledgement from the publisher. This models
-            // the ambiguous outcome where Kafka has the record but the publisher must retry.
+            // 委托方会等待真实 broker 的追加写入被确认，随后注入的适配器把这个确认
+            // 对发布者隐藏起来。这模拟的正是那种结果不确定的情形：Kafka 已持有该记录，
+            // 而发布者必须重试。
             @SuppressWarnings("unchecked")
             KafkaTemplate<String, byte[]> acknowledgementLostKafka = mock(KafkaTemplate.class);
             when(acknowledgementLostKafka.send(any(ProducerRecord.class))).thenAnswer(invocation -> {
@@ -183,7 +183,7 @@ class ExecutionRequestOutboxKafkaIntegrationTest {
 
             var firstRecord = pollEvent(consumer, assignment.eventId());
 
-            // Make the durable retry immediately eligible; production backoff remains unchanged.
+            // 让这次持久化重试立刻变得可执行；生产的退避策略保持不变。
             jdbcTemplate.update("""
                     UPDATE task_execution_request_outbox
                     SET next_attempt_at = UTC_TIMESTAMP(6)
@@ -225,7 +225,7 @@ class ExecutionRequestOutboxKafkaIntegrationTest {
         jdbcTemplate.update("UPDATE task_execution_request_outbox SET event_payload = ? WHERE event_id = ?",
                 invalidEnvelope, assignment.eventId());
 
-        // Prove the exact persisted envelope is rejected before exercising the publisher branch.
+        // 先证明这条精确的持久化信封会被拒绝，再去走发布者的分支逻辑。
         assertThatThrownBy(() -> schemaRegistry.validate(invalidEnvelope))
                 .isInstanceOf(EventPayloadSchemaRegistry.ContractValidationException.class)
                 .hasMessage("EVENT_PAYLOAD_SCHEMA_INVALID");

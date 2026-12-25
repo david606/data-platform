@@ -17,8 +17,8 @@ import java.util.concurrent.ConcurrentMap;
 import java.util.regex.Pattern;
 
 /**
- * Resolves immutable event payload schemas by the exact eventType/schemaVersion pair.
- * The registry is framework-neutral so producers and consumers can share the same contract gate.
+ * 按精确的 eventType/schemaVersion 组合解析不可变的事件载荷 Schema。
+ * 本注册表不依赖任何框架，因此生产方与消费方可以共用同一道契约闸门。
  */
 public final class EventPayloadSchemaRegistry {
     private static final Pattern EVENT_TYPE = Pattern.compile(
@@ -38,7 +38,7 @@ public final class EventPayloadSchemaRegistry {
         this.schemaFactory = JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012);
     }
 
-    /** Validates envelope structure and the payload schema selected by exact event type and version. */
+    /** 校验信封结构，以及按精确事件类型与版本选中的载荷 Schema。 */
     public ValidatedEvent validate(String envelopeJson) {
         final JsonNode envelope;
         try {
@@ -77,7 +77,7 @@ public final class EventPayloadSchemaRegistry {
         JsonSchema schema = schemaFor(eventType, schemaVersion);
         Set<ValidationMessage> errors = schema.validate(envelope.path("payload"));
         if (!errors.isEmpty()) {
-            // Persist a stable code only; payload values must not leak into operational diagnostics.
+            // 只持久化稳定的错误码；载荷中的具体取值不得泄漏到运维诊断信息里。
             throw new ContractValidationException("EVENT_PAYLOAD_SCHEMA_INVALID");
         }
         return new ValidatedEvent(eventId, eventType, schemaVersion, correlationId, subject, envelope.path("payload"));

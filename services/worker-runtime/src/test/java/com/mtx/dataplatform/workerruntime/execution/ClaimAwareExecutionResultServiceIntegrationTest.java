@@ -31,7 +31,7 @@ import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** Real MySQL tests for Claim fencing and the atomic result/outbox/work-item commit. */
+/** 针对真实 MySQL 验证 Claim 的栅栏隔离（fencing），以及 result/outbox/work-item 的原子提交。 */
 @ActiveProfiles("test")
 @SpringBootTest(properties = {
         "spring.kafka.listener.auto-startup=false",
@@ -77,7 +77,7 @@ class ClaimAwareExecutionResultServiceIntegrationTest {
                         taskId, attemptId, fencingToken, claimGeneration, outputContent
                 );
                 if (taskId.equals(expireTaskAfterWrite.getAndSet(null))) {
-                    // Simulate another actor expiring/revoking the Claim while physical I/O is in flight.
+                    // 模拟在物理 I/O 仍在进行时，另一个参与者让该 Claim 过期或被撤销。
                     jdbc.update("""
                             UPDATE worker_execution_work_item
                             SET lease_until = TIMESTAMP('2000-01-01 00:00:00')

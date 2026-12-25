@@ -42,7 +42,7 @@ class StorageProfileSpringConfigurationTest {
             assertThat(context.getBean(StorageProfileProperties.class).getStorageProfiles()).isEmpty();
             assertThat(context.getBean(PhysicalReaderRegistry.class)).isNotNull();
             assertThat(context.getBeansOfType(RoutedPhysicalReader.class)).isEmpty();
-            // MockPhysicalReader is a manually constructed test/development adapter, not a Spring default.
+            // MockPhysicalReader 是手工构造的测试/开发适配器，不是 Spring 的默认组件。
             assertThat(context.getBeansOfType(MockPhysicalReader.class)).isEmpty();
         });
     }

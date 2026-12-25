@@ -12,11 +12,10 @@ import java.time.Instant;
 import java.util.List;
 
 /**
- * Loads the immutable execution authorization captured at Kafka registration time.
+ * 加载在 Kafka 登记时刻捕获的不可变执行授权。
  *
- * The Work Item remains the authority for the current local Claim. Registration columns
- * are checked against the serialized contract snapshot so a partial or corrupted
- * authorization record cannot be passed to an Executor as a valid execution context.
+ * Work Item 仍然是当前本地 Claim 的权威来源。Registration 的各列会与序列化的契约快照
+ * 逐一核对，因此一条残缺或被破坏的授权记录无法作为有效执行上下文传给 Executor。
  */
 @Component
 public class ExecutionRegistrationSnapshotLoader {
@@ -29,8 +28,8 @@ public class ExecutionRegistrationSnapshotLoader {
     }
 
     /**
-     * Returns a defensive, immutable snapshot only for the current unexpired RUNNING Claim.
-     * This is a single read; it does not reserve the Claim or replace final commit fencing.
+     * 仅对当前尚未过期的 RUNNING Claim 返回一份防御性的不可变快照。
+     * 这是一次单次读取；它既不预留该 Claim，也不替代最终提交时的栅栏隔离（fencing）。
      */
     public ExecutionSnapshot load(WorkerExecutionClaimRepository.Claim claim) {
         validateClaim(claim);
@@ -165,7 +164,7 @@ public class ExecutionRegistrationSnapshotLoader {
             String registrationStatus,
             Instant registeredAt) {}
 
-    /** Immutable typed view of the original execution authorization. */
+    /** 原始执行授权的不可变类型化视图。 */
     public record ExecutionSnapshot(
             long registrationId,
             String eventId,

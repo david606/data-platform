@@ -22,7 +22,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** Verifies immutable Contract registration, exact historical resolution and lifecycle-gated new binding on MySQL. */
+/** 在 MySQL 上验证不可变的 Contract 登记、精确历史解析，以及受生命周期门控的新绑定。 */
 @ActiveProfiles("test")
 @SpringBootTest(properties = "spring.cloud.nacos.discovery.enabled=false")
 class DatasetReadContractRegistryServiceIntegrationTest {

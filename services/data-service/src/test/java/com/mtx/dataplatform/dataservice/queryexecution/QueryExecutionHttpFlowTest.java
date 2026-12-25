@@ -33,8 +33,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
 
 /**
- * Exercises the HTTP boundary through the real execution coordinator and synthetic reader.
- * Publication and Query Definition resolution remain isolated test doubles; no database is opened.
+ * 经由真实的执行协调器与合成的 Reader，验证 HTTP 边界。
+ * 发布解析与 Query Definition 解析仍是隔离的测试替身；本测试不打开任何数据库。
  */
 class QueryExecutionHttpFlowTest {
 

@@ -7,11 +7,10 @@ import org.springframework.stereotype.Service;
 import java.util.Objects;
 
 /**
- * Resolves an executable Query Definition by its complete, caller-supplied version identity.
+ * 依据调用方提供的完整版本身份，解析出可执行的 Query Definition。
  *
- * <p>DRAFT versions are never executable. PUBLISHED, DEPRECATED and RETIRED versions remain
- * resolvable only by their exact version key, which preserves already-established references
- * without introducing a latest-version or lifecycle fallback.</p>
+ * <p>DRAFT 版本永远不可执行。PUBLISHED、DEPRECATED 和 RETIRED 版本只能通过各自的精确
+ * 版本键解析，这样既保留了既有的引用关系，也不会引入"最新版本"或生命周期回退。</p>
  */
 @Service
 public final class QueryDefinitionResolver {

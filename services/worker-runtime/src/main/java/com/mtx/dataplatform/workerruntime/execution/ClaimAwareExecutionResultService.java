@@ -18,15 +18,14 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * Claim-aware result commit boundary.
+ * 感知 Claim 的结果提交边界。
  *
- * <p>Physical output persistence is deliberately outside MySQL transactions:
- * a short preflight transaction fences the current Claim, the Writer persists an
- * immutable generation-scoped artifact, and a second short transaction fences the
- * Claim again while committing Result, Outbox, and RESULT_REPORTED atomically.</p>
+ * <p>物理输出的持久化刻意放在 MySQL 事务之外：一个短的预检事务先对当前 Claim 实施栅栏隔离，
+ * Writer 再持久化一个不可变、按 Claim Generation 隔离的产物，最后由第二个短事务
+ * 再次对 Claim 实施栅栏隔离，并原子地提交 Result、Outbox 与 RESULT_REPORTED。</p>
  *
- * <p>If the Claim is lost while writing, the artifact may remain as an isolated
- * orphan under its Claim Generation, but no execution result or event is committed.</p>
+ * <p>如果在写入过程中丢失了 Claim，产物可能作为一个孤立的孤儿留在它的 Claim Generation
+ * 之下，但不会有任何执行结果或事件被提交。</p>
  */
 @Service
 public class ClaimAwareExecutionResultService {
@@ -48,8 +47,8 @@ public class ClaimAwareExecutionResultService {
     }
 
     /**
-     * Persist an immutable artifact outside the control transaction, then commit its
-     * result only if the same unexpired Claim is still current.
+     * 在控制事务之外持久化不可变产物，并且只有在同一个未过期的 Claim 仍然是当前
+     * Claim 时才提交其结果。
      */
     public ExecutionResultService.Submission submit(
             WorkerExecutionClaimRepository.Claim claim,
@@ -59,8 +58,8 @@ public class ClaimAwareExecutionResultService {
         String outcome = request.outcome().toUpperCase();
         String requestHash = sha256(canonicalRequest(claim, request, outcome));
 
-        // The first transaction is intentionally read/lock-only. It releases the
-        // Work Item row before any local filesystem or remote storage operation.
+        // 第一个事务刻意只做读取与加锁。它在任何本地文件系统或远程存储操作之前
+        // 就释放掉 Work Item 行。
         Preflight preflight = Objects.requireNonNull(
                 transactions.execute(status -> preflight(claim, requestHash)),
                 "Claim preflight transaction returned no result"
@@ -76,9 +75,8 @@ public class ClaimAwareExecutionResultService {
             return submission(preflight.eventId(), "DUPLICATE", outcome, artifact);
         }
 
-        // The second transaction re-reads and re-fences the Claim. A lease expiry,
-        // reassignment, or conflicting concurrent submission during the physical
-        // write therefore cannot become an accepted execution result.
+        // 第二个事务会重新读取并重新对 Claim 实施栅栏隔离。因此在物理写入期间发生的
+        // 租约过期、Claim 被重新分配，或并发的冲突提交，都不可能变成一个被接受的执行结果。
         return Objects.requireNonNull(
                 transactions.execute(status -> commit(claim, request, requestHash, outcome, artifact)),
                 "Claim-aware result commit transaction returned no result"
@@ -123,9 +121,9 @@ public class ClaimAwareExecutionResultService {
         }
 
         Existing existing = findExisting(claim);
-        // Two concurrent exact submissions may both pass preflight and persist the
-        // same immutable artifact. The first commits; the second observes that exact
-        // committed fact and returns DUPLICATE without creating another Outbox event.
+        // 两个并发的完全相同的提交可能都通过了预检，并持久化了同一个不可变产物。
+        // 先到者提交成功；后到者观察到这条已提交的完全相同的事实，返回 DUPLICATE，
+        // 而不会再产生一个 Outbox 事件。
         if ("RESULT_REPORTED".equals(work.status())) {
             if (isExactDuplicate(work, existing, requestHash)) {
                 return submission(existing.eventId(), "DUPLICATE", outcome, artifact);

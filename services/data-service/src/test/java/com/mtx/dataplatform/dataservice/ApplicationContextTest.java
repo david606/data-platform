@@ -34,7 +34,7 @@ class ApplicationContextTest {
     void applicationContextLoads() {
         assertThat(applicationContext).isNotNull();
         assertThat(physicalReaderRegistry).isNotNull();
-        // The checked-in default YAML intentionally enables no physical storage adapter.
+        // 仓库中提交的默认 YAML 刻意不启用任何物理存储适配器。
         assertThat(storageProfileProperties.getStorageProfiles()).isEmpty();
         assertThat(applicationContext.getBeansOfType(RoutedPhysicalReader.class)).isEmpty();
     }

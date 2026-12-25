@@ -16,8 +16,8 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * First concrete pipeline executor: validates one resolved raw-order input and emits
- * the immutable ODS Order POC contract. Storage and Task state remain Runner-owned.
+ * 第一个具体的 pipeline Executor：校验一份已解析的原始订单输入，并产出不可变的
+ * ODS Order POC 契约数据。存储与 Task 状态仍由 Runner 负责。
  */
 @Component
 @ConditionalOnProperty(

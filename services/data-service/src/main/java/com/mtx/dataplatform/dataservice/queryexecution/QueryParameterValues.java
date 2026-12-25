@@ -13,7 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Creates detached, recursively immutable snapshots of query parameter values. */
+/** 为查询参数值创建与外部脱离、且递归不可变的快照。 */
 final class QueryParameterValues {
     private QueryParameterValues() { }
 

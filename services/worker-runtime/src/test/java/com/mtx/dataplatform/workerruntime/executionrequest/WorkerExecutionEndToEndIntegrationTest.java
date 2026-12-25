@@ -38,7 +38,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Exercises the real Kafka, MySQL, Runner, and Outbox publication path. */
+/** 演练真实的 Kafka、MySQL、Runner 与 Outbox 发布链路。 */
 @ActiveProfiles("test")
 @SpringBootTest(properties = {
         "spring.kafka.listener.auto-startup=true",

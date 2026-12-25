@@ -1,16 +1,16 @@
-# Compiled class file
+# 编译后的 class 文件
 *.class
 
-# Log file
+# 日志文件
 *.log
 
-# BlueJ files
+# BlueJ 工程文件
 *.ctxt
 
-# Mobile Tools for Java (J2ME)
+# Java 移动开发工具（J2ME）文件
 .mtj.tmp/
 
-# Package Files #
+# 打包产物
 *.jar
 *.war
 *.nar
@@ -19,7 +19,7 @@
 *.tar.gz
 *.rar
 
-# virtual machine crash logs, see http://www.java.com/en/download/help/error_hotspot.xml
+# 虚拟机崩溃日志，参见 http://www.java.com/en/download/help/error_hotspot.xml
 hs_err_pid*
 replay_pid*
 
@@ -27,16 +27,16 @@ replay_pid*
 .idea/
 *.iml
 
-# Maven
+# Maven 构建输出
 **/target/
 
-# Logs
+# 日志
 *.log
 
-# OS
+# 操作系统文件
 .DS_Store
 Thumbs.db
-# Local environment files
+# 本地环境变量文件
 .env
 .env.*
 !.env.example
@@ -49,9 +49,9 @@ deploy/environments/.env.prod
 !deploy/environments/.env.dev.example
 !deploy/environments/.env.test.example
 !deploy/environments/.env.prod.example
-# Local Worker Runtime output (normally mounted as a Docker named volume)
+# 本地 Worker Runtime 输出目录（通常以 Docker 命名卷挂载）
 data/worker-output/
 
-# Local Compose secret files (generated locally; never commit)
+# 本地 Compose 密钥文件（本地生成，绝不提交）
 deploy/compose/secrets/
 /deploy/dev/verify-nine-services.sh

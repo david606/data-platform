@@ -23,12 +23,11 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
- * Coordinates one durable Work Item execution.
+ * 协调一次持久化 Work Item 的执行。
  *
- * The Runner owns the short Claim transitions and result handoff, but never holds a
- * database transaction while an Executor runs. Executors receive an immutable
- * Registration snapshot plus input bytes verified against the trusted Ingestion service;
- * output persistence and the final fenced commit remain behind their dedicated services.
+ * Runner 负责短暂的 Claim 状态迁移与结果交接，但在 Executor 运行期间从不持有数据库事务。
+ * Executor 拿到的是不可变的 Registration 快照，以及已对照可信 Ingestion 服务校验过的
+ * 输入字节；输出持久化与最终带栅栏隔离的提交仍由各自专门的服务负责。
  */
 @Service
 public class WorkerExecutionRunner {
@@ -59,9 +58,8 @@ public class WorkerExecutionRunner {
     }
 
     /**
-     * Claims and executes at most one Work Item. A null result means the queue had no
-     * currently eligible item. Lease and heartbeat durations are supplied by the
-     * caller; this class intentionally does not establish production policy defaults.
+     * 最多领取并执行一条 Work Item。返回 null 表示队列中当前没有可执行的条目。
+     * 租约时长与心跳间隔由调用方提供；本类刻意不设定生产策略的默认值。
      */
     public RunResult runOne(
             String runnerId,
@@ -87,10 +85,10 @@ public class WorkerExecutionRunner {
     }
 
     /**
-     * Same as {@link #runOne(String, Duration, Duration)}, with optional task and attempt
-     * filters and a process-local claim budget. Blank filters keep the wider scan. A null
-     * budget does not limit claims. Only a claimNext call that returns null releases a
-     * reserved slot. A returned Claim or any exception keeps the slot.
+     * 与 {@link #runOne(String, Duration, Duration)} 相同，但额外支持可选的 task 与 attempt
+     * 过滤条件，以及进程内的领取预算。过滤条件为空时保持更宽的扫描范围。预算为 null
+     * 表示不限制领取次数。只有返回 null 的 claimNext 调用才会释放预留名额；
+     * 返回了 Claim 或抛出任何异常，名额都继续被占用。
      */
     public RunResult runOne(
             String runnerId,
@@ -238,9 +236,9 @@ public class WorkerExecutionRunner {
                 }
                 currentClaim.set(claims.renew(currentClaim.get(), leaseDuration));
             } catch (RuntimeException exception) {
-                // The Executor may not be safely interruptible. Mark the Claim unusable
-                // and suppress result commit once it returns; its isolated output cannot
-                // become a committed result without the final Claim-aware transaction.
+                // Executor 未必能被安全中断。这里把 Claim 标记为不可用，并在它返回后
+                // 抑制结果提交；没有最终的感知 Claim 的事务，它产生的孤立输出不可能
+                // 变成已提交的结果。
                 leaseLost.set(true);
             } finally {
                 renewalLock.unlock();
@@ -262,7 +260,7 @@ public class WorkerExecutionRunner {
             scheduler.shutdown();
             renewalLock.lock();
             try {
-                // Acquiring the lock waits for any in-flight heartbeat to finish.
+                // 获取该锁会等待任何正在进行中的心跳结束。
             } finally {
                 renewalLock.unlock();
             }

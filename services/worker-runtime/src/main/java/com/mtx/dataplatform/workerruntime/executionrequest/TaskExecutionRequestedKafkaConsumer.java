@@ -13,8 +13,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 /**
- * Receives immutable execution authorizations and persists them before acknowledging Kafka.
- * Long-running execution is deliberately delegated to a later Worker Runner component.
+ * 接收不可变的执行授权，并在确认 Kafka 之前先将其持久化。
+ * 长时间运行的实际执行被刻意委托给后续的 Worker Runner 组件。
  */
 @Component
 public class TaskExecutionRequestedKafkaConsumer {
@@ -58,17 +58,17 @@ public class TaskExecutionRequestedKafkaConsumer {
             registrations.register(event.eventId(), event.eventType(),
                     event.schemaVersion(), event.correlationId(), record.topic(),
                     record.partition(), record.offset(), record.value(), payload);
-            // Registration/Inbox transaction has committed before this acknowledgment.
+            // 在做出这次确认之前，Registration/Inbox 事务已经提交完成。
             acknowledgment.acknowledge();
         } catch (EventPayloadSchemaRegistry.ContractValidationException
                  | InvalidExecutionRequestException exception) {
             registrations.quarantineInvalid(record.topic(), record.partition(), record.offset(),
                     eventId, safeCode(exception), record.value());
-            // A deterministic poison record is acknowledged only after quarantine commits.
+            // 确定性的毒消息只有在隔离记录提交之后才会被确认。
             acknowledgment.acknowledge();
         } catch (RuntimeException exception) {
-            // Transient database, serialization infrastructure, or registry availability failures
-            // must escape so the source offset remains uncommitted.
+            // 短暂的数据库、序列化基础设施或注册表可用性故障必须向外抛出，
+            // 这样源端的 offset 才不会被提交。
             throw exception;
         } catch (Exception exception) {
             throw new IllegalStateException("EXECUTION_REQUEST_CONSUMPTION_FAILED", exception);

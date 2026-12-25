@@ -5,7 +5,7 @@ import com.mtx.dataplatform.contracts.EventPayloadSchemaRegistry;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-/** Shares the framework-neutral public contract validator with Task Control producers. */
+/** 向 Task Control 的各生产方共享这份与框架无关的公共契约校验器。 */
 @Configuration
 public class TaskControlEventSchemaConfiguration {
     @Bean

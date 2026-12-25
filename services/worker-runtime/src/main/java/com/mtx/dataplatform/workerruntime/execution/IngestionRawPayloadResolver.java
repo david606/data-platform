@@ -27,8 +27,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Resolves only the platform's opaque Ingestion reference format against a configured,
- * trusted service origin. A task reference can never select an arbitrary network target.
+ * 只把平台自有的不透明 Ingestion 引用格式，解析到一份已配置的可信服务源上。
+ * 任务引用永远无法选中任意的网络目标。
  */
 @Component
 public class IngestionRawPayloadResolver {
@@ -80,7 +80,7 @@ public class IngestionRawPayloadResolver {
         this.client = HttpClient.newBuilder().connectTimeout(timeout).followRedirects(HttpClient.Redirect.NEVER).build();
     }
 
-    /** Initial POC contract deliberately resolves exactly one raw Ingestion payload. */
+    /** 初始 POC 契约刻意只解析一份原始 Ingestion 载荷。 */
     public List<ResolvedExecutionInput> resolve(ExecutionRegistrationSnapshotLoader.ExecutionSnapshot snapshot) {
         if (snapshot == null || snapshot.inputRefs() == null || snapshot.inputRefs().size() != 1) {
             throw new RawPayloadResolutionException("INGESTION_INPUT_REFERENCE_COUNT_INVALID");
@@ -147,8 +147,8 @@ public class IngestionRawPayloadResolver {
     }
 
     /**
-     * Buffers only up to the configured ceiling. Because the HTTP client's body stage
-     * completes after this subscriber finishes, the request timeout also bounds body reads.
+     * 只缓冲到配置的上限为止。由于 HTTP 客户端的响应体阶段会在本订阅者结束之后才完成，
+     * 请求超时同样会对响应体读取构成上界。
      */
     private static final class BoundedBodySubscriber implements HttpResponse.BodySubscriber<byte[]> {
         private final int limit;

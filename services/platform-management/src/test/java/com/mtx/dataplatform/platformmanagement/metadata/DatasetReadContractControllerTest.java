@@ -9,7 +9,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** Ensures the internal read boundary delegates only to exact identity resolution, never new-binding resolution. */
+/** 确保内部读取边界只委派给精确身份解析，绝不走新绑定解析。 */
 class DatasetReadContractControllerTest {
 
     @Test

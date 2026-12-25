@@ -7,8 +7,8 @@ import com.mtx.dataplatform.contracts.PublishedDatasetSnapshot;
 import java.util.Objects;
 
 /**
- * Immutable read boundary that binds one published physical snapshot to its exact logical contract.
- * Query planning must consume this value rather than independently resolving a pointer or contract.
+ * 不可变的读取边界：把一个已发布的物理快照绑定到它精确对应的逻辑契约。
+ * 查询规划必须消费这个值，而不是各自独立去解析 pointer 或契约。
  */
 public record ResolvedDatasetReadContext(
         PublishedDatasetSnapshot snapshot,

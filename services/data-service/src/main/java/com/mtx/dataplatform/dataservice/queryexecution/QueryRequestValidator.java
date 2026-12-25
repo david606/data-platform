@@ -21,10 +21,10 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * Validates caller-controlled query inputs against one already-resolved immutable Query Definition.
+ * 依据一份已完成解析的不可变 Query Definition，校验调用方可控的查询输入。
  *
- * <p>This boundary accepts template IDs, never caller-supplied field IDs, operators, SQL, or physical
- * identifiers. It performs no publication resolution and has no storage-engine dependency.</p>
+ * <p>该边界只接受模板 ID，绝不接受调用方提供的字段 ID、操作符、SQL 或物理标识符。
+ * 它不做发布解析，也不依赖任何存储引擎。</p>
  */
 public final class QueryRequestValidator {
 
@@ -104,7 +104,7 @@ public final class QueryRequestValidator {
     private static <T> List<T> selectTemplates(
             List<String> selectedIds, Map<String, T> available, int maximum, String kind
     ) {
-        // Duplicate selection is a more precise client error than the resulting count overflow.
+        // 相比「数量超限」这个结果，重复选择是一个更精确的客户端错误。
         if (selectedIds.stream().distinct().count() != selectedIds.size()) {
             throw invalid("DUPLICATE_" + kind.toUpperCase(), "Selected " + kind + " template IDs must be unique");
         }

@@ -26,7 +26,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Proves committed legacy-format Outbox rows still drain through their original Kafka route. */
+/** 证明已提交的旧格式 Outbox 行仍能沿其原有 Kafka 路由继续排空。 */
 @ActiveProfiles("test")
 @SpringBootTest(properties = {
         "ingestion.outbox.publisher.enabled=true",

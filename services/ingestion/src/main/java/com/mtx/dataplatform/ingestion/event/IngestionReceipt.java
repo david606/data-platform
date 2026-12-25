@@ -2,7 +2,7 @@ package com.mtx.dataplatform.ingestion.event;
 
 import java.time.Instant;
 
-/** Stable acknowledgement returned after the raw record and its publication intent commit together. */
+/** 原始记录与其发布意图一起提交成功后返回的稳定确认回执。 */
 public record IngestionReceipt(
         String ingestionId,
         String eventId,

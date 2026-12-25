@@ -1,40 +1,40 @@
--- MTX Data Platform DIM Meituan Order Status table (Developer Edition example, E4-01).
--- Scope is restricted to data_platform_poc; never apply to legacy trade_warehouse.
+-- MTX 数据平台 DIM 美团订单状态表（Developer Edition 示例，E4-01）。
+-- 作用范围仅限 data_platform_poc；禁止应用到历史库 trade_warehouse。
 --
--- Business meaning: this is a CONFORMED REFERENCE DIMENSION for Meituan order status.
--- It answers "what does this status code mean, and may a business decision rely on it?".
--- It is deliberately NOT a per-order fact table: the order facts live in dwd_meituan_order.
+-- 业务含义：这是美团订单状态的「一致性参照维度」。
+-- 它回答的问题是「这个状态码是什么意思，业务决策能否依赖它」。
+-- 它刻意不是按订单的事实表：订单事实存放在 dwd_meituan_order。
 --
--- Why this dimension (and not a POI dimension) — evidence, not preference:
---   * dev data shows poi_code = 2000001 carrying THREE different poi_name values plus one NULL
---     (E2E02合成门店 / E3C合成门店 / E2E02D合成门店 / NULL). A single order snapshot therefore
---     does NOT determine poi_code -> poi_name. Building dim_meituan_poi from order snapshots
---     would mean inventing master data, which E4-01 explicitly forbids.
---   * raw_status -> order_status IS a pure function of one ODS row, and its semantics are
---     already documented with an evidence level in DE-EXAMPLE-P1-specification.md §7.3.
---   * payType has no verified mapping (tracked as leftover L3/L4), so a pay-type dimension
---     would also be fabrication.
+-- 为什么选这个维度而不是门店维度 —— 依据是证据，不是偏好：
+--   * dev 数据显示 poi_code = 2000001 对应了三个不同的 poi_name 值加一个 NULL
+--     （E2E02合成门店 / E3C合成门店 / E2E02D合成门店 / NULL）。因此单条订单快照
+--     无法确定 poi_code -> poi_name 的映射。用订单快照构造 dim_meituan_poi
+--     等于凭空发明主数据，而 E4-01 明确禁止这样做。
+--   * raw_status -> order_status 是单条 ODS 行的纯函数，其语义
+--     已在 DE-EXAMPLE-P1-specification.md §7.3 中按证据等级记录。
+--   * payType 没有经过验证的映射（记为遗留项 L3/L4），因此支付方式维度
+--     同样属于凭空编造。
 --
--- Status discipline (same contract as DWD, deliberately kept identical):
---   * raw_status is the Meituan `status` value verbatim; it is the business key of this dimension.
---   * order_status is the normalized value; Meituan `status=2` contradicts the official 441 text
---     and maps to 'UNVERIFIED' rather than being guessed as 'PENDING_ACCEPTANCE'.
---   * status_mapping_evidence records the confidence of that mapping.
---   * business_usable is DERIVED from the evidence level only (VERIFIED_OFFICIAL -> true).
---     It is not an independent business judgement: it says "the code semantics are confirmed",
---     nothing about the order itself.
+-- 状态纪律（与 DWD 使用同一套约定，刻意保持一致）：
+--   * raw_status 是美团 `status` 的原始取值；它是本维度的业务键。
+--   * order_status 是标准化取值；美团 `status=2` 与官方 441 文字矛盾，
+--     映射为 'UNVERIFIED'，而不是猜测成 'PENDING_ACCEPTANCE'。
+--   * status_mapping_evidence 记录该映射的可信程度。
+--   * business_usable 仅由证据等级派生（VERIFIED_OFFICIAL -> true）。
+--     它不是独立的业务判断：它只说「码的语义已确认」，
+--     不涉及订单本身的状态。
 --
--- Physical identity: one physical row belongs to one immutable Worker Claim identity
--- (task_id, attempt_id, fencing_token, claim_generation). The same raw_status may therefore
--- appear in several rows produced by different Claims; consumers must deduplicate on raw_status
--- and prefer the highest mapping_rule_version. This mirrors the DWD layer's documented
--- "one observation, one row" constraint rather than inventing a cross-Claim upsert.
+-- 物理身份：一条物理行属于一个不可变的 Worker Claim 身份
+-- （task_id, attempt_id, fencing_token, claim_generation）。因此同一 raw_status 可能
+-- 出现在由不同 Claim 产生的多行中；消费方必须按 raw_status 去重，
+-- 并优先采用 mapping_rule_version 最高的那一行。这与 DWD 层已记录的
+-- 「一次观测一行」约束一致，而不是发明跨 Claim 的 upsert。
 --
--- Null discipline: no column is nullable here. Every attribute is either taken verbatim from
--- the source row or produced by an explicit documented rule; nothing is "unknown by omission".
+-- NULL 纪律：本表没有可空列。每个属性要么逐字取自
+-- 来源行，要么由一条显式且有文档记录的规则产生；不存在「因缺失而未知」的情况。
 --
--- Column comments are metadata only. They do NOT participate in schemaDigest, contentDigest or
--- Manifest verification, so editing them cannot break already published evidence.
+-- 列注释仅为元数据，不参与 schemaDigest、contentDigest 或
+-- Manifest 校验，因此修改列注释不会破坏已发布的证据。
 CREATE TABLE IF NOT EXISTS data_platform_poc.dim_meituan_order_status (
     task_id                     VARCHAR(128) NOT NULL COMMENT '生成该 DIM 行的 Worker Claim 任务 ID，Claim 四元组之一。示例：a1b2c3d4e5f60718293a4b5c6d7e8f90',
     attempt_id                  VARCHAR(128) NOT NULL COMMENT '生成该 DIM 行的执行尝试 ID，Claim 四元组之一。示例：0f1e2d3c4b5a69788796a5b4c3d2e1f0',

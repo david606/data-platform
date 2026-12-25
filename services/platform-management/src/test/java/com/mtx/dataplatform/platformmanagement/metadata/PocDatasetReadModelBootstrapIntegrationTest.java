@@ -14,16 +14,15 @@ import java.util.HexFormat;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Verifies that enabling the POC bootstrap property runs the real ApplicationRunner
- * and publishes the fixed read contract through the Registry on the test database.
+ * 验证启用 POC bootstrap 属性后，会运行真实的 ApplicationRunner，
+ * 并在测试数据库上通过注册表发布固定的读取契约。
  *
- * <p>Bootstrap publishes v1/v2 once when the Spring context starts. Those rows are
- * class-scoped baseline data: each test method only reads them, so cleanup must
- * wait until the class finishes. Deleting them in {@code @AfterEach} would make
- * later methods observe an empty result even though startup publication succeeded.
+ * <p>Bootstrap 在 Spring 上下文启动时只发布一次 v1/v2。这些行是类级别的基线数据：
+ * 每个测试方法只读取它们，因此清理必须等到整个类结束。若在 {@code @AfterEach}
+ * 中删除，后续方法就会观察到空结果，尽管启动期的发布其实已经成功。
  *
- * <p>The same cached context is reused by other bootstrap tests. Closing it after
- * this class forces the next class to run ApplicationRunner again after cleanup.
+ * <p>同一个被缓存的上下文还会被其他 bootstrap 测试复用。若在本类结束时关闭它，
+ * 就会迫使下一个类在清理之后重新运行一次 ApplicationRunner。
  */
 @ActiveProfiles("test")
 @SpringBootTest(properties = {

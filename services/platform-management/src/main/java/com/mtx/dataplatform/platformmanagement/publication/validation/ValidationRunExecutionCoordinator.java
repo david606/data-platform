@@ -13,17 +13,16 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Coordinates the persisted Validation Run lifecycle around rule execution.
+ * 围绕规则执行来协调持久化的 Validation Run 生命周期。
  *
- * <p>Starting the Run and committing its outcome remain separate short transactions.
- * Rule evaluation runs outside a database transaction. A heartbeat keeps the execution
- * lease alive, while the lifecycle and completion services fence stale execution tokens.</p>
+ * <p>启动 Run 与提交其结果始终是两个独立的短事务。规则求值在数据库事务之外运行。
+ * 心跳负责维持执行租约，生命周期服务与完成服务则对过期的执行令牌实施栅栏隔离（fencing）。</p>
  *
- * <p>The heartbeat executor is application-managed so its capacity and shutdown lifecycle
- * are explicit rather than hidden in a static single-thread executor.</p>
+ * <p>心跳执行器由应用自己管理，因此它的容量与关闭生命周期是显式的，
+ * 而不是隐藏在某个静态单线程执行器里。</p>
  *
- * <p>Rule implementation failures are deliberately not translated into FAILED or PASSED.
- * The Run remains RUNNING and is conservatively finalized as INDETERMINATE by lease recovery.</p>
+ * <p>规则实现抛出失败时，刻意不将其翻译成 FAILED 或 PASSED。Run 保持 RUNNING，
+ * 由租约回收保守地最终判定为 INDETERMINATE。</p>
  */
 @Service
 public class ValidationRunExecutionCoordinator {

@@ -8,7 +8,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
-/** Internal Task Control API; task creation must provide immutable execution context. */
+/** Task Control 内部 API；创建任务时必须提供不可变的执行上下文。 */
 @RestController
 @RequestMapping("/internal/tasks")
 public class TaskExecutionController {

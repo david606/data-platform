@@ -24,7 +24,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** Verifies that broker failure retries publication without losing the committed intake fact. */
+/** 校验 broker 故障后重试发布，且不丢失已提交的接入事实。 */
 @ActiveProfiles("test")
 @SpringBootTest(properties = {
         "ingestion.outbox.publisher.enabled=true",

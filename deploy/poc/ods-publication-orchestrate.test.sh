@@ -157,7 +157,7 @@ else
 fi
 
 echo "== exclude internal SNAPSHOT jars and keep third-party deps =="
-# Restore repository ROOT after fixture checks; classpath resolution uses the real reactor.
+# 在完成 fixture 校验之后恢复仓库 ROOT；classpath 解析使用的是真实 reactor。
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 RAW_CP="$(resolve_third_party_classpath)"

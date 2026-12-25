@@ -27,11 +27,11 @@ import java.util.Objects;
 import java.util.Optional;
 
 /**
- * Data Service Query Definition Registry persistence boundary.
+ * Data Service Query Definition Registry 的持久化边界。
  *
- * <p>Registration is serialized by the unique version key and performed in one transaction.
- * An existing version is accepted only when its digest and canonical content match; this
- * repository never updates an existing definition body or resolves an implicit latest version.</p>
+ * <p>登记过程由版本唯一键串行化，并在单个事务内完成。已存在的版本只有在摘要与
+ * 规范化内容完全一致时才会被接受；本仓储从不更新已有定义正文，也不解析隐式的
+ * 最新版本。</p>
  */
 @Repository
 public class QueryDefinitionRegistryRepository {
@@ -77,8 +77,8 @@ public class QueryDefinitionRegistryRepository {
     }
 
     /**
-     * Registers an immutable exact version. Concurrent first writers converge on the unique key;
-     * a second body for the same identity is rejected instead of silently replacing the first.
+     * 登记一个不可变的精确版本。并发的首批写入者会在唯一键上收敛；
+     * 同一身份的第二个正文会被拒绝，而不是悄悄替换第一个。
      */
     public RegistrationResult register(QueryDefinition definition) {
         Objects.requireNonNull(definition, "definition");
@@ -121,7 +121,7 @@ public class QueryDefinitionRegistryRepository {
         return result;
     }
 
-    /** Resolves only the supplied dataset/query/version tuple; no latest-version fallback exists. */
+    /** 只解析传入的 dataset/query/version 三元组；不存在任何"最新版本"回退逻辑。 */
     public Optional<StoredQueryDefinition> findExact(
             String datasetId,
             String queryId,
@@ -282,10 +282,10 @@ public class QueryDefinitionRegistryRepository {
     }
 
     /**
-     * Advances lifecycle state for one exact immutable version.
+     * 推进某一个精确不可变版本的生命周期状态。
      *
-     * <p>The row lock serializes competing transitions. The caller's revision is checked while
-     * holding that lock, so stale operators cannot overwrite a newer lifecycle decision.</p>
+     * <p>行锁会把相互竞争的状态迁移串行化。调用方的 revision 在持有该锁期间被校验，
+     * 因此过期的操作者无法覆盖更新的生命周期决策。</p>
      */
     public StoredQueryDefinition transitionLifecycle(
             String datasetId,
@@ -314,7 +314,7 @@ public class QueryDefinitionRegistryRepository {
                 throw new InvalidLifecycleTransitionException(current.status(), targetStatus);
             }
 
-            // Only enum-approved column names reach SQL formatting; values remain bound parameters.
+            // 只有枚举批准的列名才会进入 SQL 拼接；取值始终保持为绑定参数。
             String timestampColumn = switch (targetStatus) {
                 case PUBLISHED -> "published_at";
                 case DEPRECATED -> "deprecated_at";

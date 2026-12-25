@@ -10,7 +10,7 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** Ensures digest identity is stable and includes all declared semantic contract content. */
+/** 确保摘要身份稳定，并覆盖全部已声明的语义契约内容。 */
 class DatasetReadContractDigestCalculatorTest {
     private static final String SCHEMA_DIGEST = "b".repeat(64);
     private final DatasetReadContractDigestCalculator calculator = new DatasetReadContractDigestCalculator();

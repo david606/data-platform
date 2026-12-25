@@ -29,7 +29,7 @@ import java.util.concurrent.Future;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** Exercises immutable registration and exact-version resolution against the isolated MySQL test database. */
+/** 针对隔离的 MySQL 测试库，验证不可变登记与精确版本解析。 */
 @ActiveProfiles("test")
 @SpringBootTest(properties = "spring.cloud.nacos.discovery.enabled=false")
 class QueryDefinitionRegistryRepositoryTest {

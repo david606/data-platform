@@ -20,12 +20,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Owns the bounded polling and lifecycle around the one-item execution runner.
+ * 负责单条执行 Runner 外围的有界轮询与生命周期。
  *
- * The poller only dispatches work when a worker slot is available. Each worker makes
- * one durable claim attempt, so an empty queue cannot turn into a tight polling loop.
- * Shutdown stops new dispatch first and then gives in-flight executions a bounded
- * opportunity to finish; unfinished Claims remain recoverable through their leases.
+ * poller 只有在存在空闲 worker 槽位时才派发工作。每个 worker 只发起一次持久化领取尝试，
+ * 因此空队列不会退化成紧循环轮询。关闭时先停止新的派发，再给正在执行的实例一个有界的
+ * 完成机会；未完成的 Claim 仍可通过其租约被恢复。
  */
 @Component
 @ConditionalOnProperty(prefix = "worker-runtime.runner", name = "enabled", havingValue = "true")
@@ -153,8 +152,8 @@ public class WorkerExecutionPollingLoop implements SmartLifecycle {
                                     targetTaskId, targetAttemptId, claimBudget);
                         }
                     } catch (RuntimeException exception) {
-                        // Keep the polling loop alive; durable Claim state and lease recovery
-                        // determine whether this Work Item can be attempted again.
+                        // 保持轮询循环存活；这条 Work Item 能否再次尝试，由持久化的 Claim 状态
+                        // 与租约回收决定。
                         //
                         // 诊断修复（E2-02-02）：原实现只记录异常类名，丢弃 message 与堆栈，
                         // 导致执行失败无法定位根因（见 E2-02-02 报告：IllegalArgumentException 无上下文）。
@@ -287,7 +286,7 @@ public class WorkerExecutionPollingLoop implements SmartLifecycle {
 
     @Override
     public int getPhase() {
-        // Start late and stop early relative to the other application lifecycle components.
+        // 相对于其他应用生命周期组件，晚启动、早停止。
         return Integer.MAX_VALUE - 100;
     }
 }

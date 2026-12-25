@@ -24,8 +24,8 @@ import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Verifies that the Spring scheduled publisher drains a committed outbox row without
- * a direct call to publishPending(). MySQL and Kafka are the real integration services.
+ * 验证 Spring 定时发布器能够排空一条已提交的 outbox 行，
+ * 而无需直接调用 publishPending()。MySQL 与 Kafka 都是真实的集成服务。
  */
 @ActiveProfiles("test")
 @SpringBootTest(properties = {
@@ -75,8 +75,8 @@ class ExecutionRequestOutboxScheduledPublisherIntegrationTest {
                     List.of(), correlationId));
             taskIds.add(assignment.taskId());
 
-            // Deliberately do not instantiate the publisher or call publishPending().
-            // The enabled @Scheduled method must claim and publish this outbox row.
+            // 刻意不去实例化发布器，也不调用 publishPending()。
+            // 必须由已启用的 @Scheduled 方法来完成这条 outbox 行的领取与发布。
             ConsumerRecord<String, byte[]> received = awaitEvent(consumer, assignment.eventId());
             assertThat(received.key()).isEqualTo(assignment.taskId());
             assertThat(received.topic()).isEqualTo(TOPIC);

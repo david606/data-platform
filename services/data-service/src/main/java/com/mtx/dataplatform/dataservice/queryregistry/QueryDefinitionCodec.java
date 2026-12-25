@@ -14,11 +14,10 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Rehydrates the executable definition from the registry's canonical semantic document.
+ * 从注册表的规范化语义文档中还原出可执行的查询定义。
  *
- * <p>The registry row is the authority for the dataset identity and digest. Re-serialization
- * through the canonical digest calculator detects malformed or altered persisted content before
- * a definition can cross into query planning.</p>
+ * <p>注册表中的行是数据集身份与摘要的权威来源。在定义进入查询规划之前，
+ * 通过规范化摘要计算器重新序列化一次，可发现格式错误或被篡改的持久化内容。</p>
  */
 @Component
 public final class QueryDefinitionCodec {
