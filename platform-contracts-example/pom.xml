@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <parent><groupId>com.mtx.dataplatform</groupId><artifactId>data-platform</artifactId><version>1.0.0-SNAPSHOT</version><relativePath>../pom.xml</relativePath></parent>
+  <artifactId>platform-contracts-example</artifactId>
+  <name>Platform Example Business Contracts</name>
+
+  <!--
+    业务专属契约模块（I-4 治理）。
+
+    为什么需要独立模块：`platform-contracts` 是 9 个服务共同依赖的公共契约模块，
+    其中 example 包的 14 个美团契约只服务于 3 个服务（worker-runtime /
+    platform-management / data-service）。把它们留在共享模块里，任何业务契约变更
+    都会影响全部 9 个服务，与「业务工程独立演进」直接冲突。
+
+    依赖方向：本模块单向依赖 `platform-contracts`（复用 DatasetReadContract、
+    QueryDefinition 等通用契约），平台契约模块不反向依赖本模块。
+
+    包名保持 `com.mtx.dataplatform.contracts.example` 不变：契约的 digest 与序列化
+    只由字段、表名与声明内容决定，不包含类名或包名，因此迁移不改变任何已发布
+    数据集的 Contract Digest，消费者也无需修改 import。
+  -->
+  <dependencies>
+    <dependency>
+      <groupId>com.mtx.dataplatform</groupId>
+      <artifactId>platform-contracts</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+</project>

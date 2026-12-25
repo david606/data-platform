@@ -1,0 +1,12 @@
+# 业务专属数据集声明（I-4 治理后迁出 platform-contracts）。
+#
+# ServiceLoader 会在 classpath 上发现同名 services 文件的全部副本，因此本文件与
+# platform-contracts 中的同名文件是「按模块拆分」而非「重复声明」：两者内容不重叠，
+# DatasetCatalog 的 datasetId 唯一性校验不会因拆分而失败。
+#
+# 只有依赖本模块的服务（worker-runtime / platform-management / data-service）
+# 才能发现下列数据集；其余服务不依赖本模块，因此不会加载任何业务契约。
+com.mtx.dataplatform.contracts.example.OdsMeituanOrderDatasetDefinition
+com.mtx.dataplatform.contracts.example.DwdMeituanOrderDatasetDefinition
+com.mtx.dataplatform.contracts.example.DimMeituanOrderStatusDatasetDefinition
+com.mtx.dataplatform.contracts.example.DwsMeituanOrderStatusDailyDatasetDefinition

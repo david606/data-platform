@@ -19,6 +19,7 @@
   <modules>
     <module>platform-bom</module>
     <module>platform-contracts</module>
+    <module>platform-contracts-example</module>
     <module>platform-common-core</module>
     <module>platform-observability-starter</module>
     <module>services/gateway</module>

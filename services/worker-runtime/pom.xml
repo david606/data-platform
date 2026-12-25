@@ -21,6 +21,10 @@
         </dependency>
         <dependency>
             <groupId>com.mtx.dataplatform</groupId>
+            <artifactId>platform-contracts-example</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.mtx.dataplatform</groupId>
             <artifactId>platform-common-core</artifactId>
         </dependency>
         <dependency>

@@ -53,6 +53,12 @@
         <artifactId>platform-contracts</artifactId>
         <version>${platform.version}</version>
       </dependency>
+      <!-- I-4 治理：业务专属契约独立模块，由需要它的服务显式依赖。 -->
+      <dependency>
+        <groupId>com.mtx.dataplatform</groupId>
+        <artifactId>platform-contracts-example</artifactId>
+        <version>${platform.version}</version>
+      </dependency>
       <dependency>
         <groupId>com.mtx.dataplatform</groupId>
         <artifactId>platform-common-core</artifactId>
