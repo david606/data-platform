@@ -137,7 +137,7 @@ class WorkerOutputV2PhysicalVerifierTest {
     void dorisVerifiesValidContentAndRowCountThroughTheSharedContract() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         query(jdbc).thenReturn(List.of(VALID));
-        DorisPhysicalOutputVerifier verifier = new DorisPhysicalOutputVerifier(jdbc);
+        DorisPhysicalOutputVerifier verifier = DorisVerifierTestFactory.create(jdbc);
 
         var ok = verifier.verifyWorkerOutputV2(request(DORIS_LOCATOR, VALID.getBytes(StandardCharsets.UTF_8), 2L));
 
@@ -148,7 +148,7 @@ class WorkerOutputV2PhysicalVerifierTest {
     @Test
     void dorisMapsContentViolationsAndRowCountDriftToMismatchAndQueryFailureToIndeterminate() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
-        DorisPhysicalOutputVerifier verifier = new DorisPhysicalOutputVerifier(jdbc);
+        DorisPhysicalOutputVerifier verifier = DorisVerifierTestFactory.create(jdbc);
 
         String blank = "{\"rows\":[{\"order_id\":\" \"}]}";
         query(jdbc).thenReturn(List.of(blank));
@@ -184,7 +184,7 @@ class WorkerOutputV2PhysicalVerifierTest {
     @Test
     void dorisV2RejectsTheOdsLocatorWithoutQueryingAndV1KeepsOpaqueSemantics() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
-        DorisPhysicalOutputVerifier verifier = new DorisPhysicalOutputVerifier(jdbc);
+        DorisPhysicalOutputVerifier verifier = DorisVerifierTestFactory.create(jdbc);
         byte[] content = VALID.getBytes(StandardCharsets.UTF_8);
 
         var ods = verifier.verifyWorkerOutputV2(request(
@@ -273,7 +273,7 @@ class WorkerOutputV2PhysicalVerifierTest {
     @SuppressWarnings("unchecked")
     private static org.mockito.stubbing.OngoingStubbing<List<String>> query(JdbcTemplate jdbc) {
         return when(jdbc.query(
-                eq(DorisPhysicalOutputVerifier.SELECT_SQL), any(RowMapper.class),
+                eq(LegacyPocEventVerificationPlugin.SELECT_SQL), any(RowMapper.class),
                 eq("task-1"), eq("attempt-1"), eq(7L), eq(3L)));
     }
 

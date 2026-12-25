@@ -5,6 +5,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Primary;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 import javax.sql.DataSource;
@@ -26,15 +27,18 @@ public final class RoutingPhysicalOutputVerifier implements PhysicalOutputVerifi
 
     private final LocalFilePhysicalOutputVerifier localFileVerifier;
     private final ObjectProvider<DataSource> dorisDataSource;
+    private final ObjectProvider<PhysicalOutputVerifierPluginRegistry> pluginRegistry;
     private final DorisPhysicalOutputVerifier explicitDorisVerifier;
 
     @Autowired
     public RoutingPhysicalOutputVerifier(
             LocalFilePhysicalOutputVerifier localFileVerifier,
-            @Qualifier("dorisDataSource") ObjectProvider<DataSource> dorisDataSource
+            @Qualifier("dorisDataSource") ObjectProvider<DataSource> dorisDataSource,
+            ObjectProvider<PhysicalOutputVerifierPluginRegistry> pluginRegistry
     ) {
         this.localFileVerifier = Objects.requireNonNull(localFileVerifier, "localFileVerifier");
         this.dorisDataSource = Objects.requireNonNull(dorisDataSource, "dorisDataSource");
+        this.pluginRegistry = pluginRegistry;
         this.explicitDorisVerifier = null;
     }
 
@@ -44,6 +48,7 @@ public final class RoutingPhysicalOutputVerifier implements PhysicalOutputVerifi
     ) {
         this.localFileVerifier = Objects.requireNonNull(localFileVerifier, "localFileVerifier");
         this.dorisDataSource = null;
+        this.pluginRegistry = null;
         this.explicitDorisVerifier = dorisVerifier;
     }
 
@@ -85,7 +90,15 @@ public final class RoutingPhysicalOutputVerifier implements PhysicalOutputVerifi
         if (dataSource == null) {
             return null;
         }
-        return new DorisPhysicalOutputVerifier(dataSource);
+        // 必须传入容器内的插件注册表：否则按表核验插件全部缺席，
+        // 所有表都会退化为旧版 poc_events 回退核验，等于绕过按表证据校验。
+        PhysicalOutputVerifierPluginRegistry registry = pluginRegistry == null
+                ? null
+                : pluginRegistry.getIfAvailable();
+        if (registry == null) {
+            return null;
+        }
+        return new DorisPhysicalOutputVerifier(new JdbcTemplate(dataSource), registry);
     }
 
     private static String scheme(String locator) {

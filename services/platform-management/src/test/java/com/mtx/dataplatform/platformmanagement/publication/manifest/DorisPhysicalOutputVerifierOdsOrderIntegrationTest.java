@@ -79,7 +79,7 @@ class DorisPhysicalOutputVerifierOdsOrderIntegrationTest {
                 (long) row.canonicalBytes().length,
                 "DORIS",
                 OdsOrderPocRow.STORAGE_PROFILE_ID);
-        PhysicalOutputVerifier.VerificationResult result = new DorisPhysicalOutputVerifier(jdbc).verify(
+        PhysicalOutputVerifier.VerificationResult result = DorisVerifierTestFactory.create(jdbc).verify(
                 new PhysicalOutputVerifier.VerificationRequest(
                         taskId, attemptId, row.fencingToken(), row.claimGeneration(),
                         "manifest-ods-verifier", "d".repeat(64), member));

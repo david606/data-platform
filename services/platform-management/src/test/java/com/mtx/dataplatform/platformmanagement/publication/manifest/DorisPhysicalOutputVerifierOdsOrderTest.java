@@ -31,12 +31,12 @@ class DorisPhysicalOutputVerifierOdsOrderTest {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         OdsOrderPocRow row = row();
         stubSchema(jdbc, false);
-        when(jdbc.query(eq(DorisPhysicalOutputVerifier.ODS_SELECT_SQL), anyOdsRowMapper(),
+        when(jdbc.query(eq(OdsOrderPocVerificationPlugin.SELECT_SQL), anyOdsRowMapper(),
                 eq(TASK_ID), eq(ATTEMPT_ID), eq(FENCING_TOKEN), eq(CLAIM_GENERATION)))
                 .thenReturn(List.of(row));
 
         PhysicalOutputVerifier.VerificationResult result =
-                new DorisPhysicalOutputVerifier(jdbc).verify(request(row));
+                DorisVerifierTestFactory.create(jdbc).verify(request(row));
 
         assertThat(result.status()).isEqualTo(PhysicalOutputVerifier.Status.VERIFIED);
         assertThat(result.observedSchemaDigest()).isEqualTo(OdsOrderPocRow.schemaDigest());
@@ -51,12 +51,12 @@ class DorisPhysicalOutputVerifierOdsOrderTest {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         OdsOrderPocRow row = row();
         stubSchema(jdbc, true);
-        when(jdbc.query(eq(DorisPhysicalOutputVerifier.ODS_SELECT_SQL), anyOdsRowMapper(),
+        when(jdbc.query(eq(OdsOrderPocVerificationPlugin.SELECT_SQL), anyOdsRowMapper(),
                 eq(TASK_ID), eq(ATTEMPT_ID), eq(FENCING_TOKEN), eq(CLAIM_GENERATION)))
                 .thenReturn(List.of(row));
 
         PhysicalOutputVerifier.VerificationResult result =
-                new DorisPhysicalOutputVerifier(jdbc).verify(request(row));
+                DorisVerifierTestFactory.create(jdbc).verify(request(row));
 
         assertThat(result.status()).isEqualTo(PhysicalOutputVerifier.Status.MISMATCH);
         assertThat(result.diagnosticCode()).isEqualTo("DORIS_ODS_ORDER_SCHEMA_MISMATCH");
@@ -104,7 +104,7 @@ class DorisPhysicalOutputVerifierOdsOrderTest {
         add(columns, "input_content_type", "varchar(128)", false);
         add(columns, "raw_payload_sha256", "char(64)", false);
 
-        when(jdbc.query(eq(DorisPhysicalOutputVerifier.ODS_DESCRIBE_SQL), any(RowMapper.class)))
+        when(jdbc.query(eq(OdsOrderPocVerificationPlugin.DESCRIBE_SQL), any(RowMapper.class)))
                 .thenAnswer(invocation -> {
                     RowMapper mapper = invocation.getArgument(1);
                     List<Object> mapped = new ArrayList<>();

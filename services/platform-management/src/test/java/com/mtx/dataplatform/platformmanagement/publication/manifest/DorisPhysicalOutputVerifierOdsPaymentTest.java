@@ -37,12 +37,12 @@ class DorisPhysicalOutputVerifierOdsPaymentTest {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         OdsPaymentPocRow row = row();
         stubSchema(jdbc, false);
-        when(jdbc.query(eq(DorisPhysicalOutputVerifier.PAYMENT_SELECT_SQL), anyPaymentRowMapper(),
+        when(jdbc.query(eq(OdsPaymentPocVerificationPlugin.SELECT_SQL), anyPaymentRowMapper(),
                 eq(TASK_ID), eq(ATTEMPT_ID), eq(FENCING_TOKEN), eq(CLAIM_GENERATION)))
                 .thenReturn(List.of(row));
 
         PhysicalOutputVerifier.VerificationResult result =
-                new DorisPhysicalOutputVerifier(jdbc).verify(request(row));
+                DorisVerifierTestFactory.create(jdbc).verify(request(row));
 
         assertThat(result.status()).isEqualTo(PhysicalOutputVerifier.Status.VERIFIED);
         assertThat(result.observedSchemaDigest()).isEqualTo(OdsPaymentPocRow.schemaDigest());
@@ -57,12 +57,12 @@ class DorisPhysicalOutputVerifierOdsPaymentTest {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         OdsPaymentPocRow row = row();
         stubSchema(jdbc, true);
-        when(jdbc.query(eq(DorisPhysicalOutputVerifier.PAYMENT_SELECT_SQL), anyPaymentRowMapper(),
+        when(jdbc.query(eq(OdsPaymentPocVerificationPlugin.SELECT_SQL), anyPaymentRowMapper(),
                 eq(TASK_ID), eq(ATTEMPT_ID), eq(FENCING_TOKEN), eq(CLAIM_GENERATION)))
                 .thenReturn(List.of(row));
 
         PhysicalOutputVerifier.VerificationResult result =
-                new DorisPhysicalOutputVerifier(jdbc).verify(request(row));
+                DorisVerifierTestFactory.create(jdbc).verify(request(row));
 
         assertThat(result.status()).isEqualTo(PhysicalOutputVerifier.Status.MISMATCH);
         assertThat(result.diagnosticCode()).isEqualTo("DORIS_ODS_PAYMENT_SCHEMA_MISMATCH");
@@ -73,12 +73,12 @@ class DorisPhysicalOutputVerifierOdsPaymentTest {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         OdsPaymentPocRow row = row();
         stubSchema(jdbc, false);
-        when(jdbc.query(eq(DorisPhysicalOutputVerifier.PAYMENT_SELECT_SQL), anyPaymentRowMapper(),
+        when(jdbc.query(eq(OdsPaymentPocVerificationPlugin.SELECT_SQL), anyPaymentRowMapper(),
                 eq(TASK_ID), eq(ATTEMPT_ID), eq(FENCING_TOKEN), eq(CLAIM_GENERATION)))
                 .thenReturn(List.of());
 
         PhysicalOutputVerifier.VerificationResult result =
-                new DorisPhysicalOutputVerifier(jdbc).verify(request(row));
+                DorisVerifierTestFactory.create(jdbc).verify(request(row));
 
         assertThat(result.status()).isEqualTo(PhysicalOutputVerifier.Status.NOT_FOUND);
         assertThat(result.diagnosticCode()).isEqualTo("DORIS_ODS_PAYMENT_NOT_FOUND");
@@ -98,7 +98,7 @@ class DorisPhysicalOutputVerifierOdsPaymentTest {
                 valid.member().rowCount(), valid.member().byteSize(),
                 "DORIS", "doris-ods-order-poc-v1");
 
-        PhysicalOutputVerifier.VerificationResult result = new DorisPhysicalOutputVerifier(jdbc).verify(
+        PhysicalOutputVerifier.VerificationResult result = DorisVerifierTestFactory.create(jdbc).verify(
                 new PhysicalOutputVerifier.VerificationRequest(
                         valid.taskId(), valid.attemptId(), valid.fencingToken(), valid.claimGeneration(),
                         valid.manifestId(), valid.manifestDigest(), tampered));
@@ -113,7 +113,7 @@ class DorisPhysicalOutputVerifierOdsPaymentTest {
         OdsPaymentPocRow row = row();
 
         PhysicalOutputVerifier.VerificationResult result =
-                new DorisPhysicalOutputVerifier(jdbc).verifyWorkerOutputV2(request(row));
+                DorisVerifierTestFactory.create(jdbc).verifyWorkerOutputV2(request(row));
 
         assertThat(result.status()).isEqualTo(PhysicalOutputVerifier.Status.MISMATCH);
         assertThat(result.diagnosticCode()).isEqualTo("WORKER_OUTPUT_V2_LOCATOR_UNSUPPORTED");
@@ -161,7 +161,7 @@ class DorisPhysicalOutputVerifierOdsPaymentTest {
         schema.put("raw_payload_sha256", new String[]{"raw_payload_sha256", "char(64)", "No", "false"});
         List<String[]> rows = new ArrayList<>(schema.values());
 
-        when(jdbc.query(eq(DorisPhysicalOutputVerifier.PAYMENT_DESCRIBE_SQL), any(RowMapper.class)))
+        when(jdbc.query(eq(OdsPaymentPocVerificationPlugin.DESCRIBE_SQL), any(RowMapper.class)))
                 .thenAnswer(invocation -> {
                     RowMapper<?> mapper = invocation.getArgument(1);
                     List<Object> mapped = new ArrayList<>();

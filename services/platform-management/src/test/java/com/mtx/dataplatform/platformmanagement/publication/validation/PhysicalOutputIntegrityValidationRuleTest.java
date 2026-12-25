@@ -1,10 +1,12 @@
 package com.mtx.dataplatform.platformmanagement.publication.validation;
 
 import com.mtx.dataplatform.contracts.poc.OdsOrderPocRow;
-import com.mtx.dataplatform.platformmanagement.publication.manifest.DorisPhysicalOutputVerifier;
+import com.mtx.dataplatform.platformmanagement.publication.manifest.DorisVerifierTestFactory;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.OutputManifest;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.PhysicalOutputVerifier;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+
 import javax.sql.DataSource;
 
 import java.util.List;
@@ -111,7 +113,7 @@ class PhysicalOutputIntegrityValidationRuleTest {
     @Test
     void shouldRejectOdsManifestWhenStorageEvidenceMissingFromSnapshot() {
         PhysicalOutputIntegrityValidationRule rule =
-                new PhysicalOutputIntegrityValidationRule(new DorisPhysicalOutputVerifier(mock(DataSource.class)));
+                new PhysicalOutputIntegrityValidationRule(DorisVerifierTestFactory.create(mock(JdbcTemplate.class)));
         ValidationRuleContext context = new ValidationRuleContext(
                 "run-1", "intent-1", "contract-v1", "manifest-1", "a".repeat(64),
                 "quality", "v1", List.of(odsMember(null, null)),

@@ -1,5 +1,6 @@
 package com.mtx.dataplatform.platformmanagement.publication.manifest;
 
+import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.DimMeituanOrderStatusVerificationPlugin;
 import com.mtx.dataplatform.contracts.example.DimMeituanOrderStatusRow;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -49,7 +50,7 @@ class DorisPhysicalOutputVerifierDimMeituanOrderStatusTest {
         stubRow(jdbc, List.of(row));
 
         PhysicalOutputVerifier.VerificationResult result =
-                new DorisPhysicalOutputVerifier(jdbc).verify(request(row));
+                DorisVerifierTestFactory.create(jdbc).verify(request(row));
 
         assertThat(result.status()).isEqualTo(PhysicalOutputVerifier.Status.VERIFIED);
         assertThat(result.observedSchemaDigest()).isEqualTo(DimMeituanOrderStatusRow.schemaDigest());
@@ -68,7 +69,7 @@ class DorisPhysicalOutputVerifierDimMeituanOrderStatusTest {
         stubRow(jdbc, List.of(row));
 
         PhysicalOutputVerifier.VerificationResult result =
-                new DorisPhysicalOutputVerifier(jdbc).verify(request(row));
+                DorisVerifierTestFactory.create(jdbc).verify(request(row));
 
         assertThat(result.status()).isEqualTo(PhysicalOutputVerifier.Status.MISMATCH);
         assertThat(result.diagnosticCode())
@@ -83,7 +84,7 @@ class DorisPhysicalOutputVerifierDimMeituanOrderStatusTest {
         stubRow(jdbc, List.of());
 
         PhysicalOutputVerifier.VerificationResult result =
-                new DorisPhysicalOutputVerifier(jdbc).verify(request(row));
+                DorisVerifierTestFactory.create(jdbc).verify(request(row));
 
         assertThat(result.status()).isEqualTo(PhysicalOutputVerifier.Status.NOT_FOUND);
         assertThat(result.diagnosticCode())
@@ -98,7 +99,7 @@ class DorisPhysicalOutputVerifierDimMeituanOrderStatusTest {
         stubRow(jdbc, List.of(row, row));
 
         PhysicalOutputVerifier.VerificationResult result =
-                new DorisPhysicalOutputVerifier(jdbc).verify(request(row));
+                DorisVerifierTestFactory.create(jdbc).verify(request(row));
 
         assertThat(result.status()).isEqualTo(PhysicalOutputVerifier.Status.INDETERMINATE);
         assertThat(result.diagnosticCode())
@@ -119,7 +120,7 @@ class DorisPhysicalOutputVerifierDimMeituanOrderStatusTest {
                 valid.member().rowCount(), valid.member().byteSize(),
                 "DORIS", "doris-example-dwd-meituan-order-v1");
 
-        PhysicalOutputVerifier.VerificationResult result = new DorisPhysicalOutputVerifier(jdbc).verify(
+        PhysicalOutputVerifier.VerificationResult result = DorisVerifierTestFactory.create(jdbc).verify(
                 new PhysicalOutputVerifier.VerificationRequest(
                         valid.taskId(), valid.attemptId(), valid.fencingToken(), valid.claimGeneration(),
                         valid.manifestId(), valid.manifestDigest(), tampered));
@@ -135,7 +136,7 @@ class DorisPhysicalOutputVerifierDimMeituanOrderStatusTest {
         DimMeituanOrderStatusRow row = row();
 
         PhysicalOutputVerifier.VerificationResult result =
-                new DorisPhysicalOutputVerifier(jdbc).verifyWorkerOutputV2(request(row));
+                DorisVerifierTestFactory.create(jdbc).verifyWorkerOutputV2(request(row));
 
         assertThat(result.status()).isEqualTo(PhysicalOutputVerifier.Status.MISMATCH);
         assertThat(result.diagnosticCode()).isEqualTo("WORKER_OUTPUT_V2_LOCATOR_UNSUPPORTED");
@@ -176,7 +177,7 @@ class DorisPhysicalOutputVerifierDimMeituanOrderStatusTest {
     }
 
     private static void stubRow(JdbcTemplate jdbc, List<DimMeituanOrderStatusRow> rows) {
-        when(jdbc.query(eq(DorisPhysicalOutputVerifier.DIM_MEITUAN_ORDER_STATUS_SELECT_SQL),
+        when(jdbc.query(eq(DimMeituanOrderStatusVerificationPlugin.SELECT_SQL),
                 anyDimRowMapper(), eq(TASK_ID), eq(ATTEMPT_ID), eq(FENCING_TOKEN), eq(CLAIM_GENERATION)))
                 .thenReturn(rows);
     }
@@ -206,7 +207,7 @@ class DorisPhysicalOutputVerifierDimMeituanOrderStatusTest {
                     ? new String[]{column[0], column[1], "Yes", column[3]} : column);
         }
 
-        when(jdbc.query(eq(DorisPhysicalOutputVerifier.DIM_MEITUAN_ORDER_STATUS_DESCRIBE_SQL),
+        when(jdbc.query(eq(DimMeituanOrderStatusVerificationPlugin.DESCRIBE_SQL),
                 any(RowMapper.class)))
                 .thenAnswer(invocation -> {
                     RowMapper<?> mapper = invocation.getArgument(1);

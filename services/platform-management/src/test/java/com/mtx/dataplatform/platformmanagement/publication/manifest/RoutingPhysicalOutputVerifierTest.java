@@ -1,7 +1,10 @@
 package com.mtx.dataplatform.platformmanagement.publication.manifest;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 
+import javax.sql.DataSource;
 import java.nio.file.Files;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -99,6 +102,61 @@ class RoutingPhysicalOutputVerifierTest {
                 eq("doris://data_platform_poc/poc_events/task-1/attempt-1/7/3"),
                 any(), any(), anyLong(), any()
         );
+    }
+
+    /**
+     * 路由构造的 Doris 核验器必须携带容器内的插件注册表。
+     *
+     * <p>这是 I-2 抽取后引入的回归点：若路由用无参插件集合构造核验器，
+     * 所有按表插件都会缺席，每张表都会静默退化为旧版 {@code poc_events} 回退核验，
+     * 等于绕过按表证据校验而不报错。此测试锁定该行为。</p>
+     */
+    @Test
+    void routesDorisLocatorThroughRegisteredPluginsRatherThanTheLegacyFallback() {
+        LocalFilePhysicalOutputVerifier local = mock(LocalFilePhysicalOutputVerifier.class);
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        PhysicalOutputVerifierPluginRegistry registry =
+                new PhysicalOutputVerifierPluginRegistry(DorisVerifierTestFactory.allPlugins(jdbc));
+        RoutingPhysicalOutputVerifier router = new RoutingPhysicalOutputVerifier(
+                local, providerOf(mock(DataSource.class)), providerOf(registry));
+
+        // poc_events 定位符 → 旧版核验，查询失败即 INDETERMINATE（证明真的执行了核验而非空转）。
+        when(jdbc.query(anyString(), any(RowMapper.class), any(), any(), any(), any()))
+                .thenThrow(new org.springframework.dao.DataRetrievalFailureException("doris down"));
+        PhysicalOutputVerifier.VerificationResult legacy = router.verify(request(
+                "doris://data_platform_poc/poc_events/task-1/attempt-1/7/3"));
+        assertThat(legacy.diagnosticCode()).isEqualTo("DORIS_QUERY_FAILED");
+
+        // ods_order_poc 定位符 → 必须是按表插件，而不是旧版回退。
+        // 旧版回退会返回 DORIS_QUERY_FAILED；按表插件先校验 Manifest 证据完整性，
+        // 因此返回自己的证据缺失码 —— 两者可区分，足以证明插件确实在场。
+        PhysicalOutputVerifier.VerificationResult table = router.verify(request(
+                "doris://data_platform_poc/ods_order_poc/task-1/attempt-1/7/3"));
+        assertThat(table.diagnosticCode()).isEqualTo("DORIS_ODS_ORDER_MANIFEST_EVIDENCE_INVALID");
+    }
+
+    private static <T> org.springframework.beans.factory.ObjectProvider<T> providerOf(T value) {
+        return new org.springframework.beans.factory.ObjectProvider<>() {
+            @Override
+            public T getObject() {
+                return value;
+            }
+
+            @Override
+            public T getObject(Object... args) {
+                return value;
+            }
+
+            @Override
+            public T getIfAvailable() {
+                return value;
+            }
+
+            @Override
+            public T getIfUnique() {
+                return value;
+            }
+        };
     }
 
     private static PhysicalOutputVerifier.VerificationRequest request(String locator) {

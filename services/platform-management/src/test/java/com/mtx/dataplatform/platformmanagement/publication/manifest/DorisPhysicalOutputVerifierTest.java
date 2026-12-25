@@ -30,7 +30,7 @@ class DorisPhysicalOutputVerifierTest {
             "doris://data_platform_poc/poc_events/task-1/attempt-1/7/3";
 
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
-    private final DorisPhysicalOutputVerifier verifier = new DorisPhysicalOutputVerifier(jdbc);
+    private final DorisPhysicalOutputVerifier verifier = DorisVerifierTestFactory.create(jdbc);
 
     @Test
     void verifiesWhenTheRowMatchesDeclaredContentMetadata() {
@@ -45,7 +45,7 @@ class DorisPhysicalOutputVerifierTest {
         assertThat(result.observedByteSize()).isEqualTo((long) content.getBytes(StandardCharsets.UTF_8).length);
         assertThat(result.observedRowCount()).isNull();
         verify(jdbc).query(
-                eq(DorisPhysicalOutputVerifier.SELECT_SQL),
+                eq(LegacyPocEventVerificationPlugin.SELECT_SQL),
                 anyRowMapper(),
                 eq(TASK_ID),
                 eq(ATTEMPT_ID),
@@ -162,7 +162,7 @@ class DorisPhysicalOutputVerifierTest {
     @SuppressWarnings("unchecked")
     private org.mockito.stubbing.OngoingStubbing<List<String>> query() {
         return when(jdbc.query(
-                eq(DorisPhysicalOutputVerifier.SELECT_SQL),
+                eq(LegacyPocEventVerificationPlugin.SELECT_SQL),
                 any(RowMapper.class),
                 eq(TASK_ID),
                 eq(ATTEMPT_ID),

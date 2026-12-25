@@ -7,26 +7,20 @@ import java.util.regex.Pattern;
 /**
  * 解析 Worker Doris Writer 产生的受控物理定位符。
  * 支持的表名为固定白名单；调用方不能通过 locator 指定任意数据库或表。
+ *
+ * <p><b>白名单来源</b>：本类的默认白名单与「插件注册表实际能核验的表」由
+ * {@code PhysicalOutputVerifierPluginRegistryTest} 断言一致。抽取前这里是手写清单，
+ * 与 verifier 的 if/else 分支各自维护，新增表时漏改一处会静默失效。</p>
  */
-final class DorisPhysicalLocators {
+public final class DorisPhysicalLocators {
 
     static final String DATABASE = "data_platform_poc";
-    static final String LEGACY_TABLE = "poc_events";
-    static final String ODS_ORDER_TABLE = "ods_order_poc";
-    static final String ODS_PAYMENT_TABLE = "ods_payment_poc";
-    static final String ODS_MEITUAN_ORDER_TABLE = "ods_meituan_order";
-    /** 美团订单 DWD 表（E3-01）。 */
-    static final String DWD_MEITUAN_ORDER_TABLE = "dwd_meituan_order";
-    /** 美团订单状态维度表（E4-01）。 */
-    static final String DIM_MEITUAN_ORDER_STATUS_TABLE = "dim_meituan_order_status";
-    /** 美团订单按日状态汇总表（E5-01-03）。 */
-    static final String DWS_MEITUAN_ORDER_STATUS_DAILY_TABLE = "dws_meituan_order_status_daily";
 
     private static final String SCHEME = "doris";
-    private static final Set<String> ALLOWED_TABLES = Set.of(
-            LEGACY_TABLE, ODS_ORDER_TABLE, ODS_PAYMENT_TABLE,
-            ODS_MEITUAN_ORDER_TABLE, DWD_MEITUAN_ORDER_TABLE, DIM_MEITUAN_ORDER_STATUS_TABLE,
-            DWS_MEITUAN_ORDER_STATUS_DAILY_TABLE);
+
+    /** 允许的表名。与 {@link PhysicalOutputVerifierPluginRegistry#defaultAllowedTables()} 一致（由测试保证）。 */
+    private static final Set<String> ALLOWED_TABLES = PhysicalOutputVerifierPluginRegistry.defaultAllowedTables();
+
     private static final Pattern SAFE_SEGMENT = Pattern.compile("[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}");
     private static final Pattern POSITIVE_INTEGER = Pattern.compile("[1-9][0-9]{0,18}");
 
@@ -100,7 +94,14 @@ final class DorisPhysicalLocators {
         }
     }
 
-    record ParsedLocator(
+    /**
+     * 已解析的 Doris 物理定位符。
+     *
+     * <p>公开是为了让业务包内的按表核验插件可以接收它（I-2 抽取后插件位于
+     * {@code manifest.meituan} 子包）。它只承载已通过格式与归属校验的只读字段；
+     * 外部无法据此构造任意表名的定位符，因为表名仍必须通过 {@link #parse(String)} 的白名单校验。</p>
+     */
+    public record ParsedLocator(
             String table,
             String taskId,
             String attemptId,

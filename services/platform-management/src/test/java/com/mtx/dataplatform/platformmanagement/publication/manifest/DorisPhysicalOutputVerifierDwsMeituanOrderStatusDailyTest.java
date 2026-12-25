@@ -1,5 +1,6 @@
 package com.mtx.dataplatform.platformmanagement.publication.manifest;
 
+import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.DwsMeituanOrderStatusDailyVerificationPlugin;
 import com.mtx.dataplatform.contracts.example.DwsMeituanOrderStatusDailyRow;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -50,7 +51,7 @@ class DorisPhysicalOutputVerifierDwsMeituanOrderStatusDailyTest {
         stubRow(jdbc, List.of(row));
 
         PhysicalOutputVerifier.VerificationResult result =
-                new DorisPhysicalOutputVerifier(jdbc).verify(request(row));
+                DorisVerifierTestFactory.create(jdbc).verify(request(row));
 
         assertThat(result.status()).isEqualTo(PhysicalOutputVerifier.Status.VERIFIED);
         assertThat(result.observedSchemaDigest())
@@ -70,7 +71,7 @@ class DorisPhysicalOutputVerifierDwsMeituanOrderStatusDailyTest {
         stubRow(jdbc, List.of(row));
 
         PhysicalOutputVerifier.VerificationResult result =
-                new DorisPhysicalOutputVerifier(jdbc).verify(request(row));
+                DorisVerifierTestFactory.create(jdbc).verify(request(row));
 
         assertThat(result.status()).isEqualTo(PhysicalOutputVerifier.Status.MISMATCH);
         assertThat(result.diagnosticCode())
@@ -86,7 +87,7 @@ class DorisPhysicalOutputVerifierDwsMeituanOrderStatusDailyTest {
         stubRow(jdbc, List.of(row));
 
         PhysicalOutputVerifier.VerificationResult result =
-                new DorisPhysicalOutputVerifier(jdbc).verify(request(row));
+                DorisVerifierTestFactory.create(jdbc).verify(request(row));
 
         assertThat(result.status()).isEqualTo(PhysicalOutputVerifier.Status.MISMATCH);
         assertThat(result.diagnosticCode())
@@ -101,7 +102,7 @@ class DorisPhysicalOutputVerifierDwsMeituanOrderStatusDailyTest {
         stubRow(jdbc, List.of());
 
         PhysicalOutputVerifier.VerificationResult result =
-                new DorisPhysicalOutputVerifier(jdbc).verify(request(row));
+                DorisVerifierTestFactory.create(jdbc).verify(request(row));
 
         assertThat(result.status()).isEqualTo(PhysicalOutputVerifier.Status.NOT_FOUND);
         assertThat(result.diagnosticCode())
@@ -116,7 +117,7 @@ class DorisPhysicalOutputVerifierDwsMeituanOrderStatusDailyTest {
         stubRow(jdbc, List.of(row, row));
 
         PhysicalOutputVerifier.VerificationResult result =
-                new DorisPhysicalOutputVerifier(jdbc).verify(request(row));
+                DorisVerifierTestFactory.create(jdbc).verify(request(row));
 
         assertThat(result.status()).isEqualTo(PhysicalOutputVerifier.Status.INDETERMINATE);
         assertThat(result.diagnosticCode())
@@ -131,7 +132,7 @@ class DorisPhysicalOutputVerifierDwsMeituanOrderStatusDailyTest {
         stubRow(jdbc, List.of(row));
 
         PhysicalOutputVerifier.VerificationRequest valid = request(row);
-        PhysicalOutputVerifier.VerificationResult tamperedDigest = new DorisPhysicalOutputVerifier(jdbc)
+        PhysicalOutputVerifier.VerificationResult tamperedDigest = DorisVerifierTestFactory.create(jdbc)
                 .verify(withMember(valid, new OutputManifest.Member(
                         DwsMeituanOrderStatusDailyRow.TABLE,
                         DwsMeituanOrderStatusDailyRow.LOGICAL_OBJECT_ID,
@@ -146,7 +147,7 @@ class DorisPhysicalOutputVerifierDwsMeituanOrderStatusDailyTest {
                         DwsMeituanOrderStatusDailyRow.STORAGE_PROFILE_ID)));
         assertThat(tamperedDigest.diagnosticCode()).isEqualTo("CONTENT_DIGEST_MISMATCH");
 
-        PhysicalOutputVerifier.VerificationResult tamperedSize = new DorisPhysicalOutputVerifier(jdbc)
+        PhysicalOutputVerifier.VerificationResult tamperedSize = DorisVerifierTestFactory.create(jdbc)
                 .verify(withMember(valid, new OutputManifest.Member(
                         DwsMeituanOrderStatusDailyRow.TABLE,
                         DwsMeituanOrderStatusDailyRow.LOGICAL_OBJECT_ID,
@@ -171,7 +172,7 @@ class DorisPhysicalOutputVerifierDwsMeituanOrderStatusDailyTest {
         stubRow(jdbc, List.of(row));
 
         PhysicalOutputVerifier.VerificationRequest valid = request(row);
-        PhysicalOutputVerifier.VerificationResult result = new DorisPhysicalOutputVerifier(jdbc)
+        PhysicalOutputVerifier.VerificationResult result = DorisVerifierTestFactory.create(jdbc)
                 .verify(withMember(valid, new OutputManifest.Member(
                         DwsMeituanOrderStatusDailyRow.TABLE,
                         DwsMeituanOrderStatusDailyRow.LOGICAL_OBJECT_ID,
@@ -203,7 +204,7 @@ class DorisPhysicalOutputVerifierDwsMeituanOrderStatusDailyTest {
                 "DORIS", "doris-example-dim-meituan-order-status-v1");
 
         PhysicalOutputVerifier.VerificationResult result =
-                new DorisPhysicalOutputVerifier(jdbc).verify(withMember(valid, tampered));
+                DorisVerifierTestFactory.create(jdbc).verify(withMember(valid, tampered));
 
         assertThat(result.status()).isEqualTo(PhysicalOutputVerifier.Status.MISMATCH);
         assertThat(result.diagnosticCode())
@@ -215,7 +216,7 @@ class DorisPhysicalOutputVerifierDwsMeituanOrderStatusDailyTest {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
 
         PhysicalOutputVerifier.VerificationResult result =
-                new DorisPhysicalOutputVerifier(jdbc).verifyWorkerOutputV2(request(row()));
+                DorisVerifierTestFactory.create(jdbc).verifyWorkerOutputV2(request(row()));
 
         assertThat(result.status()).isEqualTo(PhysicalOutputVerifier.Status.MISMATCH);
         assertThat(result.diagnosticCode()).isEqualTo("WORKER_OUTPUT_V2_LOCATOR_UNSUPPORTED");
@@ -275,7 +276,7 @@ class DorisPhysicalOutputVerifierDwsMeituanOrderStatusDailyTest {
     }
 
     private static void stubRow(JdbcTemplate jdbc, List<DwsMeituanOrderStatusDailyRow> rows) {
-        when(jdbc.query(eq(DorisPhysicalOutputVerifier.DWS_MEITUAN_ORDER_STATUS_DAILY_SELECT_SQL),
+        when(jdbc.query(eq(DwsMeituanOrderStatusDailyVerificationPlugin.SELECT_SQL),
                 anyDwsRowMapper(), eq(TASK_ID), eq(ATTEMPT_ID), eq(FENCING_TOKEN), eq(CLAIM_GENERATION)))
                 .thenReturn(rows);
     }
@@ -316,7 +317,7 @@ class DorisPhysicalOutputVerifierDwsMeituanOrderStatusDailyTest {
                     ? new String[]{candidate[0], candidate[1], "Yes", candidate[3]} : candidate);
         }
 
-        when(jdbc.query(eq(DorisPhysicalOutputVerifier.DWS_MEITUAN_ORDER_STATUS_DAILY_DESCRIBE_SQL),
+        when(jdbc.query(eq(DwsMeituanOrderStatusDailyVerificationPlugin.DESCRIBE_SQL),
                 any(RowMapper.class)))
                 .thenAnswer(invocation -> {
                     RowMapper<?> mapper = invocation.getArgument(1);
