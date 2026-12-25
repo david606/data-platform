@@ -72,7 +72,10 @@ public final class DorisPhysicalOutputVerifier implements PhysicalOutputVerifier
         Objects.requireNonNull(request, "request must not be null");
         final DorisPhysicalLocators.ParsedLocator location;
         try {
-            location = DorisPhysicalLocators.parse(request.member().physicalLocator());
+            // 白名单取自本次装配的注册表：已注册插件的表 + 旧版回退表。
+            // 这样「能解析的定位符」与「能核验的表」由同一份事实决定。
+            location = DorisPhysicalLocators.parse(
+                    request.member().physicalLocator(), pluginRegistry.allowedLocatorTables());
         } catch (RuntimeException exception) {
             return VerificationResult.mismatch("PHYSICAL_LOCATOR_INVALID", null, null, null, null, null);
         }

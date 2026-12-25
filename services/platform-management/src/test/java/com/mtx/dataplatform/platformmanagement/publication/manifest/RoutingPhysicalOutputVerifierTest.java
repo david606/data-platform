@@ -75,7 +75,8 @@ class RoutingPhysicalOutputVerifierTest {
         LocalFileOutputManifestStore store = new LocalFileOutputManifestStore(
                 Files.createTempDirectory("pm-locator-router").toString()
         );
-        RoutingAttemptPhysicalLocatorValidator validator = new RoutingAttemptPhysicalLocatorValidator(store);
+        RoutingAttemptPhysicalLocatorValidator validator = new RoutingAttemptPhysicalLocatorValidator(
+                store, DorisVerifierTestFactory.registry(mock(JdbcTemplate.class)));
         String localLocator = "localobject://task-1/attempt-1/7/3/objects/output.json";
         String dorisLocator = "doris://data_platform_poc/poc_events/task-1/attempt-1/7/3";
 
@@ -93,7 +94,8 @@ class RoutingPhysicalOutputVerifierTest {
     void sendsUnknownLocatorToTheLocalRuleAndKeepsDorisOffThatPath() {
         LocalFileOutputManifestStore store = mock(LocalFileOutputManifestStore.class);
         when(store.isAllowedForAttempt(anyString(), anyString(), anyString(), anyLong(), isNull())).thenReturn(false);
-        RoutingAttemptPhysicalLocatorValidator validator = new RoutingAttemptPhysicalLocatorValidator(store);
+        RoutingAttemptPhysicalLocatorValidator validator = new RoutingAttemptPhysicalLocatorValidator(
+                store, DorisVerifierTestFactory.registry(mock(JdbcTemplate.class)));
 
         assertThat(validator.isAllowedForAttempt("https://example.com/object", "task-1", "attempt-1", 7, null))
                 .isFalse();
@@ -102,6 +104,27 @@ class RoutingPhysicalOutputVerifierTest {
                 eq("doris://data_platform_poc/poc_events/task-1/attempt-1/7/3"),
                 any(), any(), anyLong(), any()
         );
+    }
+
+    /**
+     * 未注册表必须被定位符校验拒绝，而不是被放行。
+     *
+     * <p>白名单由插件注册表派生后，这条边界仍然成立：只有已注册插件的表与旧版回退表
+     * 才能通过 {@code doris://} 定位符校验。</p>
+     */
+    @Test
+    void rejectsDorisLocatorForATableThatHasNoRegisteredPlugin() {
+        LocalFileOutputManifestStore store = mock(LocalFileOutputManifestStore.class);
+        RoutingAttemptPhysicalLocatorValidator validator = new RoutingAttemptPhysicalLocatorValidator(
+                store, DorisVerifierTestFactory.registry(mock(JdbcTemplate.class)));
+
+        assertThat(validator.isAllowedForAttempt(
+                "doris://data_platform_poc/ads_not_registered/task-1/attempt-1/7/3",
+                "task-1", "attempt-1", 7, 3L)).isFalse();
+        // 已注册表仍然通过，证明上面的拒绝来自白名单而不是整体失效。
+        assertThat(validator.isAllowedForAttempt(
+                "doris://data_platform_poc/ods_order_poc/task-1/attempt-1/7/3",
+                "task-1", "attempt-1", 7, 3L)).isTrue();
     }
 
     /**

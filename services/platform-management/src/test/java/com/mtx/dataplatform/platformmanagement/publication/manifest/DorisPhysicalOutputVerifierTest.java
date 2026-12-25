@@ -10,6 +10,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -145,17 +146,18 @@ class DorisPhysicalOutputVerifierTest {
 
     @Test
     void rejectsLocatorThatOnlySharesTheDorisPrefix() {
+        Set<String> allowed = DorisVerifierTestFactory.registry(jdbc).allowedLocatorTables();
         assertThat(DorisPhysicalLocators.allowedForAttempt(
-                "doris://data_platform_poc", TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION
+                "doris://data_platform_poc", allowed, TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION
         )).isFalse();
         assertThat(DorisPhysicalLocators.allowedForAttempt(
-                LOCATOR, "other-task", ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION
+                LOCATOR, allowed, "other-task", ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION
         )).isFalse();
         assertThat(DorisPhysicalLocators.allowedForAttempt(
-                LOCATOR, TASK_ID, ATTEMPT_ID, FENCING_TOKEN, null
+                LOCATOR, allowed, TASK_ID, ATTEMPT_ID, FENCING_TOKEN, null
         )).isFalse();
         assertThat(DorisPhysicalLocators.allowedForAttempt(
-                LOCATOR, TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION
+                LOCATOR, allowed, TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION
         )).isTrue();
     }
 

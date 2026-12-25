@@ -9,6 +9,7 @@ import org.springframework.jdbc.core.RowMapper;
 import java.sql.ResultSet;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -225,26 +226,33 @@ class DorisPhysicalOutputVerifierDwsMeituanOrderStatusDailyTest {
     @Test
     void allowsTheDwsLocatorInTheSharedTableAllowList() {
         // 新表必须进入 locator 白名单，否则核验会以 PHYSICAL_LOCATOR_INVALID 失败。
-        assertThat(DorisPhysicalLocators.parse(LOCATOR).table())
+        // 白名单现在由插件注册表派生：注册了 DWS 插件，其表名即自动可解析。
+        Set<String> allowed = DorisVerifierTestFactory.registry(mock(JdbcTemplate.class))
+                .allowedLocatorTables();
+        assertThat(DorisPhysicalLocators.parse(LOCATOR, allowed).table())
                 .isEqualTo("dws_meituan_order_status_daily");
         assertThat(DorisPhysicalLocators.allowedForAttempt(
-                LOCATOR, TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION)).isTrue();
+                LOCATOR, allowed, TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION)).isTrue();
     }
 
     @Test
     void rejectsLocatorThatDoesNotMatchTheClaimIdentity() {
+        Set<String> allowed = DorisVerifierTestFactory.registry(mock(JdbcTemplate.class))
+                .allowedLocatorTables();
         assertThat(DorisPhysicalLocators.allowedForAttempt(
-                LOCATOR, TASK_ID, ATTEMPT_ID, FENCING_TOKEN + 1, CLAIM_GENERATION)).isFalse();
+                LOCATOR, allowed, TASK_ID, ATTEMPT_ID, FENCING_TOKEN + 1, CLAIM_GENERATION)).isFalse();
     }
 
     @Test
     void rejectsLocatorForAnotherTableOnTheSameClaimIdentity() {
+        Set<String> allowed = DorisVerifierTestFactory.registry(mock(JdbcTemplate.class))
+                .allowedLocatorTables();
         String otherTable = "doris://data_platform_poc/dwd_meituan_order/task-dws-1/attempt-dws-1/1/1";
         // 表名不在 DWS 分支的判定内，但必须仍属白名单；用非白名单表验证拒绝路径。
         assertThat(DorisPhysicalLocators.allowedForAttempt(
                 "doris://data_platform_poc/not_a_table/task-dws-1/attempt-dws-1/1/1",
-                TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION)).isFalse();
-        assertThat(DorisPhysicalLocators.parse(otherTable).table()).isEqualTo("dwd_meituan_order");
+                allowed, TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION)).isFalse();
+        assertThat(DorisPhysicalLocators.parse(otherTable, allowed).table()).isEqualTo("dwd_meituan_order");
     }
 
     // ---------------------------------------------------------------- fixtures

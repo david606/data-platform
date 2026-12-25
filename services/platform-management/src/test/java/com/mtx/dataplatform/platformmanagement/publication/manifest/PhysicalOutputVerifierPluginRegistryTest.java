@@ -94,24 +94,105 @@ class PhysicalOutputVerifierPluginRegistryTest {
     }
 
     /**
-     * 白名单必须由注册表派生：抽取前 {@code ALLOWED_TABLES} 与 if/else 分支是两份手写清单。
+     * 白名单必须由已注册插件派生，且注册一张新表就自动获得解析能力。
+     *
+     * <p><b>本测试断言的是「派生」而不是「等于某份固定清单」</b>：旧版测试把 7 张表写成
+     * 字面量集合，导致每新增一张表都必须改测试——那正是本次要消除的失效模式。
+     * 现在改为：白名单 == 全部已注册插件表 ∪ 旧版回退表，且对每个已注册表
+     * 都能真正解析成功。</p>
      */
     @Test
     void locatorWhitelistIsDerivedFromRegisteredPlugins() {
-        Set<String> expected = Set.of(
-                PhysicalOutputVerifierPluginRegistry.LEGACY_TABLE,
-                OdsOrderPocRow.TABLE,
-                OdsPaymentPocRow.TABLE,
-                OdsMeituanOrderRow.TABLE,
-                DwdMeituanOrderRow.TABLE,
-                DimMeituanOrderStatusRow.TABLE,
-                DwsMeituanOrderStatusDailyRow.TABLE);
+        PhysicalOutputVerifierPluginRegistry registry = new PhysicalOutputVerifierPluginRegistry(allPlugins());
+        Set<String> registered = allPlugins().stream()
+                .map(PhysicalOutputVerifierPlugin::table)
+                .collect(java.util.stream.Collectors.toSet());
 
-        assertThat(PhysicalOutputVerifierPluginRegistry.defaultAllowedTables()).isEqualTo(expected);
-        assertThat(allPlugins().stream().map(PhysicalOutputVerifierPlugin::table).toList())
-                .containsExactlyInAnyOrderElementsOf(expected.stream()
-                        .filter(table -> !PhysicalOutputVerifierPluginRegistry.LEGACY_TABLE.equals(table))
-                        .toList());
+        // 派生关系：白名单 = 已注册表 + 旧版回退表，不多不少。
+        assertThat(registry.allowedLocatorTables())
+                .isEqualTo(union(registered, PhysicalOutputVerifierPluginRegistry.LEGACY_TABLE));
+        // registeredTables() 只反映插件，不含回退表。
+        assertThat(registry.registeredTables()).isEqualTo(registered);
+        assertThat(registry.registeredTables())
+                .doesNotContain(PhysicalOutputVerifierPluginRegistry.LEGACY_TABLE);
+
+        // 每个已注册表都必须在白名单内，并且能真实解析出该表名。
+        for (String table : registered) {
+            assertThat(registry.allowedLocatorTables()).contains(table);
+            assertThat(DorisPhysicalLocators.parse(locatorOf(table), registry.allowedLocatorTables()).table())
+                    .isEqualTo(table);
+        }
+        // 旧版回退表同样可解析（回退路径依赖它）。
+        assertThat(DorisPhysicalLocators.parse(
+                locatorOf(PhysicalOutputVerifierPluginRegistry.LEGACY_TABLE),
+                registry.allowedLocatorTables()).table())
+                .isEqualTo(PhysicalOutputVerifierPluginRegistry.LEGACY_TABLE);
+    }
+
+    /**
+     * 新增一张表只需要注册一个插件，<b>不需要修改任何平台代码或测试清单</b>。
+     *
+     * <p>这是本次抽取的核心收益，必须由测试锁定：用一个此前不存在的表名注册插件，
+     * 断言它立刻进入白名单并可解析；再断言未注册的同形表名仍被拒绝。</p>
+     */
+    @Test
+    void registeringANewPluginTableExtendsTheWhitelistWithoutCodeChanges() {
+        String newTable = "ads_metric_probe";
+        PhysicalOutputVerifierPlugin extra = plugin(newTable, "probe");
+
+        PhysicalOutputVerifierPluginRegistry registry =
+                new PhysicalOutputVerifierPluginRegistry(concat(allPlugins(), extra));
+
+        assertThat(registry.allowedLocatorTables()).contains(newTable);
+        assertThat(DorisPhysicalLocators.parse(locatorOf(newTable), registry.allowedLocatorTables()).table())
+                .isEqualTo(newTable);
+        // 未注册的表仍被拒绝：白名单扩展不等于放开任意表名。
+        assertThatThrownBy(() -> DorisPhysicalLocators.parse(
+                locatorOf("ads_metric_probe_absent"), registry.allowedLocatorTables()))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    /** 空注册表时白名单只含旧版回退表，未注册表一律拒绝。 */
+    @Test
+    void emptyRegistryStillAllowsOnlyTheLegacyFallbackTable() {
+        PhysicalOutputVerifierPluginRegistry registry =
+                new PhysicalOutputVerifierPluginRegistry(List.of());
+
+        assertThat(registry.allowedLocatorTables())
+                .containsExactly(PhysicalOutputVerifierPluginRegistry.LEGACY_TABLE);
+        assertThat(DorisPhysicalLocators.parse(
+                locatorOf(PhysicalOutputVerifierPluginRegistry.LEGACY_TABLE),
+                registry.allowedLocatorTables()).table())
+                .isEqualTo(PhysicalOutputVerifierPluginRegistry.LEGACY_TABLE);
+        assertThatThrownBy(() -> DorisPhysicalLocators.parse(
+                locatorOf("ods_order_poc"), registry.allowedLocatorTables()))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    /** 缺失白名单必须失败关闭，不得退化为「放行任意表名」。 */
+    @Test
+    void nullOrEmptyAllowedTablesRejectEveryLocator() {
+        assertThatThrownBy(() -> DorisPhysicalLocators.parse(locatorOf("ods_order_poc"), null))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> DorisPhysicalLocators.parse(locatorOf("ods_order_poc"), Set.of()))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    private static String locatorOf(String table) {
+        return "doris://data_platform_poc/" + table + "/task-1/attempt-1/7/3";
+    }
+
+    private static Set<String> union(Set<String> tables, String extra) {
+        Set<String> all = new java.util.LinkedHashSet<>(tables);
+        all.add(extra);
+        return Set.copyOf(all);
+    }
+
+    private static List<PhysicalOutputVerifierPlugin> concat(
+            List<PhysicalOutputVerifierPlugin> base, PhysicalOutputVerifierPlugin extra) {
+        List<PhysicalOutputVerifierPlugin> all = new java.util.ArrayList<>(base);
+        all.add(extra);
+        return List.copyOf(all);
     }
 
     /**

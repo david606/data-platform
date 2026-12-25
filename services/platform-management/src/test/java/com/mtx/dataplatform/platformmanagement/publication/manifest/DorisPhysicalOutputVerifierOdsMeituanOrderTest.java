@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -144,9 +145,12 @@ class DorisPhysicalOutputVerifierOdsMeituanOrderTest {
     @Test
     void allowsTheMeituanLocatorInTheSharedTableAllowList() {
         // M1：新表必须进入 locator 白名单，否则核验会以 PHYSICAL_LOCATOR_INVALID 失败。
-        assertThat(DorisPhysicalLocators.parse(LOCATOR).table()).isEqualTo("ods_meituan_order");
+        // 白名单现在由插件注册表派生：注册了美团 ODS 插件，其表名即自动可解析。
+        Set<String> allowed = DorisVerifierTestFactory.registry(mock(JdbcTemplate.class))
+                .allowedLocatorTables();
+        assertThat(DorisPhysicalLocators.parse(LOCATOR, allowed).table()).isEqualTo("ods_meituan_order");
         assertThat(DorisPhysicalLocators.allowedForAttempt(
-                LOCATOR, TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION)).isTrue();
+                LOCATOR, allowed, TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION)).isTrue();
     }
 
     // ---------------------------------------------------------------- fixtures

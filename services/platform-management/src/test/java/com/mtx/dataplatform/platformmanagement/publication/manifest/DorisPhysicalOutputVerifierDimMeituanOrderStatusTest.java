@@ -9,6 +9,7 @@ import org.springframework.jdbc.core.RowMapper;
 import java.sql.ResultSet;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -145,15 +146,20 @@ class DorisPhysicalOutputVerifierDimMeituanOrderStatusTest {
     @Test
     void allowsTheDimLocatorInTheSharedTableAllowList() {
         // 新表必须进入 locator 白名单，否则核验会以 PHYSICAL_LOCATOR_INVALID 失败。
-        assertThat(DorisPhysicalLocators.parse(LOCATOR).table()).isEqualTo("dim_meituan_order_status");
+        // 白名单现在由插件注册表派生：注册了 Dim 插件，其表名即自动可解析。
+        Set<String> allowed = DorisVerifierTestFactory.registry(mock(JdbcTemplate.class))
+                .allowedLocatorTables();
+        assertThat(DorisPhysicalLocators.parse(LOCATOR, allowed).table()).isEqualTo("dim_meituan_order_status");
         assertThat(DorisPhysicalLocators.allowedForAttempt(
-                LOCATOR, TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION)).isTrue();
+                LOCATOR, allowed, TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION)).isTrue();
     }
 
     @Test
     void rejectsLocatorThatDoesNotMatchTheClaimIdentity() {
+        Set<String> allowed = DorisVerifierTestFactory.registry(mock(JdbcTemplate.class))
+                .allowedLocatorTables();
         assertThat(DorisPhysicalLocators.allowedForAttempt(
-                LOCATOR, TASK_ID, ATTEMPT_ID, FENCING_TOKEN + 1, CLAIM_GENERATION)).isFalse();
+                LOCATOR, allowed, TASK_ID, ATTEMPT_ID, FENCING_TOKEN + 1, CLAIM_GENERATION)).isFalse();
     }
 
     // ---------------------------------------------------------------- fixtures

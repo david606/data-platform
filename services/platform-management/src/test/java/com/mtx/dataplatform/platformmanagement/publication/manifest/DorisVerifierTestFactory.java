@@ -38,4 +38,14 @@ public final class DorisVerifierTestFactory {
     public static DorisPhysicalOutputVerifier create(JdbcTemplate jdbcTemplate) {
         return new DorisPhysicalOutputVerifier(jdbcTemplate, allPlugins(jdbcTemplate));
     }
+
+    /**
+     * 与生产等价的插件注册表。
+     *
+     * <p>定位符白名单现在由注册表派生（已注册插件的表 + 旧版回退表），
+     * 因此测试必须用同一份注册表取白名单，才能验证「注册即可解析」这一新语义。</p>
+     */
+    public static PhysicalOutputVerifierPluginRegistry registry(JdbcTemplate jdbcTemplate) {
+        return new PhysicalOutputVerifierPluginRegistry(allPlugins(jdbcTemplate));
+    }
 }
