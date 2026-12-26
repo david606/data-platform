@@ -35,14 +35,6 @@ public class DatasetPublicationController {
 
     /**
      * <pre>
-     * 提交指定 Publication
-     * 用途：调用发布服务提交指定 Publication，并返回控制面原子提交结果。
-     * 1. 只有预先完成校验并进入 PREPARED 的 Publication 才能进入最终提交事务。
-     * 2. 控制器不创建 Manifest、Validation 或 Dataset Version。
-     * </pre>
-     */
-    /**
-     * <pre>
      * 查询 Publication 提交事实
      * 用途：允许调用方在提交请求超时后按 publicationId 查询数据库中的持久化状态。
      * 该接口只读，不会自动重试发布或改变状态。
@@ -64,6 +56,14 @@ public class DatasetPublicationController {
         return publicationService.reconcile(publicationId);
     }
 
+    /**
+     * <pre>
+     * 提交指定 Publication
+     * 用途：调用发布服务提交指定 Publication，并返回控制面原子提交结果。
+     * 1. 只有预先完成校验并进入 PREPARED 的 Publication 才能进入最终提交事务。
+     * 2. 控制器不创建 Manifest、Validation 或 Dataset Version。
+     * </pre>
+     */
     @PostMapping("/{publicationId}/publish")
     public PublishResponse publish(@PathVariable String publicationId) {
         DatasetPublicationService.PublishResult result = publicationService.publish(publicationId);
