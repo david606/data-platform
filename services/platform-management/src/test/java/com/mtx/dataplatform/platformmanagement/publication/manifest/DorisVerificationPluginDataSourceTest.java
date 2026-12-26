@@ -1,6 +1,7 @@
 package com.mtx.dataplatform.platformmanagement.publication.manifest;
 
 import com.mtx.dataplatform.platformmanagement.doris.DorisDataSourceConfiguration;
+import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.AdsMeituanOrderDailyMetricVerificationPlugin;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.DimMeituanOrderStatusVerificationPlugin;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.DwdMeituanOrderVerificationPlugin;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.DwsMeituanOrderStatusDailyVerificationPlugin;
@@ -52,7 +53,8 @@ class DorisVerificationPluginDataSourceTest {
                     OdsMeituanOrderVerificationPlugin.class,
                     DwdMeituanOrderVerificationPlugin.class,
                     DimMeituanOrderStatusVerificationPlugin.class,
-                    DwsMeituanOrderStatusDailyVerificationPlugin.class)
+                    DwsMeituanOrderStatusDailyVerificationPlugin.class,
+                    AdsMeituanOrderDailyMetricVerificationPlugin.class)
             .withPropertyValues(
                     "spring.datasource.url=jdbc:mysql://127.0.0.1:3306/" + METADATA_MARKER,
                     "spring.datasource.username=platform_management_app",
@@ -83,6 +85,8 @@ class DorisVerificationPluginDataSourceTest {
                     context.getBean(DimMeituanOrderStatusVerificationPlugin.class));
             plugins.put("dws_meituan_order_status_daily",
                     context.getBean(DwsMeituanOrderStatusDailyVerificationPlugin.class));
+            plugins.put("ads_meituan_order_daily_metric",
+                    context.getBean(AdsMeituanOrderDailyMetricVerificationPlugin.class));
 
             for (Map.Entry<String, PhysicalOutputVerifierPlugin> entry : plugins.entrySet()) {
                 JdbcTemplate injected = (JdbcTemplate) ReflectionTestUtils.getField(

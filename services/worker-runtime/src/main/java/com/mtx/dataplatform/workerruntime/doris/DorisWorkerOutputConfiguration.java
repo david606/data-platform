@@ -2,7 +2,10 @@ package com.mtx.dataplatform.workerruntime.doris;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mtx.dataplatform.workerruntime.execution.ClaimOutputTypeWriter;
+import com.mtx.dataplatform.workerruntime.execution.ads.PublishedDatasetVersionClient;
+import com.mtx.dataplatform.workerruntime.execution.output.AdsMeituanOrderDailyMetricOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DimMeituanOrderStatusOutputTypeWriter;
+import com.mtx.dataplatform.workerruntime.execution.output.DorisAdsMeituanOrderDailyMetricWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisDimMeituanOrderStatusWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisDwdMeituanOrderWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisDwsMeituanOrderStatusDailyWriter;
@@ -195,6 +198,49 @@ public class DorisWorkerOutputConfiguration {
             dwdOrderDailyAggregateSource(@Qualifier("dorisDataSource") DataSource dorisDataSource) {
         return new com.mtx.dataplatform.workerruntime.execution.dws.DwdOrderDailyAggregateSource(
                 dorisDataSource);
+    }
+
+    /**
+     * 美团订单日订单量 ADS 指标写入器（P1-A3）。共用同一个 dorisDataSource，不创建第二套连接池。
+     *
+     * <p>与 DWS 写入器并列，物理表独立；{@code insert} 只做精确插入，不覆盖历史记录。</p>
+     */
+    @Bean
+    public DorisAdsMeituanOrderDailyMetricWriter dorisAdsMeituanOrderDailyMetricWriter(
+            @Qualifier("dorisDataSource") DataSource dorisDataSource
+    ) {
+        return new DorisAdsMeituanOrderDailyMetricWriter(dorisDataSource);
+    }
+
+    /**
+     * 美团订单日订单量 ADS 指标输出类型（P1-A3）。
+     *
+     * <p>与 ODS / DWD / DIM / DWS 输出类型完全隔离：独立输出类型、独立物理表、独立 Storage Profile。
+     * 本类型没有可空列（无可用输入时任务失败、不产出行），因此走严格解析入口。</p>
+     */
+    @Bean
+    public ClaimOutputTypeWriter adsMeituanOrderDailyMetricOutputTypeWriter(
+            DorisAdsMeituanOrderDailyMetricWriter dorisAdsMeituanOrderDailyMetricWriter
+    ) {
+        return new AdsMeituanOrderDailyMetricOutputTypeWriter(
+                dorisAdsMeituanOrderDailyMetricWriter, new ObjectMapper());
+    }
+
+    /**
+     * ADS 指标的只读取数服务（P1-A3）。
+     *
+     * <p>只读，不写任何表。共用同一个 {@code dorisDataSource}，不创建第二套连接池。
+     * 它通过 {@link PublishedDatasetVersionClient} 只消费<b>已发布</b>的 DWS Manifest 成员，
+     * 不扫描 DWS 整张物理表 —— 见该类注释的「读取边界」。</p>
+     */
+    @Bean
+    public com.mtx.dataplatform.workerruntime.execution.ads.AdsPublishedDwsOrderDailySource
+            adsPublishedDwsOrderDailySource(
+                    @Qualifier("dorisDataSource") DataSource dorisDataSource,
+                    PublishedDatasetVersionClient publishedDatasetVersionClient
+            ) {
+        return new com.mtx.dataplatform.workerruntime.execution.ads.AdsPublishedDwsOrderDailySource(
+                dorisDataSource, publishedDatasetVersionClient);
     }
 
     /**

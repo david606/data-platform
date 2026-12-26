@@ -1,5 +1,6 @@
 package com.mtx.dataplatform.platformmanagement.publication.manifest;
 
+import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.AdsMeituanOrderDailyMetricVerificationPlugin;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.DimMeituanOrderStatusVerificationPlugin;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.DwdMeituanOrderVerificationPlugin;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.DwsMeituanOrderStatusDailyVerificationPlugin;
@@ -32,7 +33,8 @@ public final class DorisVerifierTestFactory {
                 new OdsMeituanOrderVerificationPlugin(jdbcTemplate),
                 new DwdMeituanOrderVerificationPlugin(jdbcTemplate),
                 new DimMeituanOrderStatusVerificationPlugin(jdbcTemplate),
-                new DwsMeituanOrderStatusDailyVerificationPlugin(jdbcTemplate));
+                new DwsMeituanOrderStatusDailyVerificationPlugin(jdbcTemplate),
+                new AdsMeituanOrderDailyMetricVerificationPlugin(jdbcTemplate));
     }
 
     public static DorisPhysicalOutputVerifier create(JdbcTemplate jdbcTemplate) {

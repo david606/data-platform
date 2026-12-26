@@ -41,3 +41,7 @@ platform:
       # （DorisDwsMeituanOrderStatusDailyPhysicalReader），否则 Data Service 启动失败。
       - storage-engine: DORIS
         storage-profile-id: doris-example-dws-meituan-order-status-daily-v1
+      # 美团订单日订单量 ADS 指标示例（P1-A3）：独立 Profile，必须恰好对应一个 Reader
+      # （DorisAdsMeituanOrderDailyMetricPhysicalReader），否则 Data Service 启动失败。
+      - storage-engine: DORIS
+        storage-profile-id: doris-example-ads-meituan-order-daily-metric-v1

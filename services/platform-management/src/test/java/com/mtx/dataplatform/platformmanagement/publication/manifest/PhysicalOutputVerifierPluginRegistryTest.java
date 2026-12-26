@@ -1,11 +1,13 @@
 package com.mtx.dataplatform.platformmanagement.publication.manifest;
 
+import com.mtx.dataplatform.contracts.example.AdsMeituanOrderDailyMetricRow;
 import com.mtx.dataplatform.contracts.example.DimMeituanOrderStatusRow;
 import com.mtx.dataplatform.contracts.example.DwdMeituanOrderRow;
 import com.mtx.dataplatform.contracts.example.DwsMeituanOrderStatusDailyRow;
 import com.mtx.dataplatform.contracts.example.OdsMeituanOrderRow;
 import com.mtx.dataplatform.contracts.poc.OdsOrderPocRow;
 import com.mtx.dataplatform.contracts.poc.OdsPaymentPocRow;
+import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.AdsMeituanOrderDailyMetricVerificationPlugin;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.DimMeituanOrderStatusVerificationPlugin;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.DwdMeituanOrderVerificationPlugin;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.DwsMeituanOrderStatusDailyVerificationPlugin;
@@ -209,6 +211,8 @@ class PhysicalOutputVerifierPluginRegistryTest {
                 .isEqualTo(DimMeituanOrderStatusRow.TABLE);
         assertThat(new DwsMeituanOrderStatusDailyVerificationPlugin(jdbc).table())
                 .isEqualTo(DwsMeituanOrderStatusDailyRow.TABLE);
+        assertThat(new AdsMeituanOrderDailyMetricVerificationPlugin(jdbc).table())
+                .isEqualTo(AdsMeituanOrderDailyMetricRow.TABLE);
     }
 
     /** 平台通用插件与业务专属插件必须分处不同包：平台包不感知业务表。 */
@@ -223,7 +227,8 @@ class PhysicalOutputVerifierPluginRegistryTest {
                 OdsMeituanOrderVerificationPlugin.class,
                 DwdMeituanOrderVerificationPlugin.class,
                 DimMeituanOrderStatusVerificationPlugin.class,
-                DwsMeituanOrderStatusDailyVerificationPlugin.class);
+                DwsMeituanOrderStatusDailyVerificationPlugin.class,
+                AdsMeituanOrderDailyMetricVerificationPlugin.class);
         for (Class<?> plugin : businessPlugins) {
             assertThat(plugin.getPackageName())
                     .isEqualTo("com.mtx.dataplatform.platformmanagement.publication.manifest.meituan");
@@ -237,7 +242,8 @@ class PhysicalOutputVerifierPluginRegistryTest {
                 new OdsMeituanOrderVerificationPlugin(jdbc),
                 new DwdMeituanOrderVerificationPlugin(jdbc),
                 new DimMeituanOrderStatusVerificationPlugin(jdbc),
-                new DwsMeituanOrderStatusDailyVerificationPlugin(jdbc));
+                new DwsMeituanOrderStatusDailyVerificationPlugin(jdbc),
+                new AdsMeituanOrderDailyMetricVerificationPlugin(jdbc));
     }
 
     private static PhysicalOutputVerifierPlugin plugin(String table, String ignored) {
