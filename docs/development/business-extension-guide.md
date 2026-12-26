@@ -92,6 +92,19 @@ Data Service        解析 Pointer + 契约 → 规划 → Reader 读取 → 过
 - ✅ 物理 schema 未变化时，**不要求**同步提升 `schemaVersion`：`schemaVersion` 描述的是物理列结构，语义说明类变更不应牵连它。
 - 提示：`CompatibilityDeclaration.statement` 参与 Digest 计算，因此修正契约文字说明同样属于「必须提升 `contractVersion`」的情形。
 
+**QueryDefinition 版本号提升规则（必读）：**
+
+`QueryDefinition` 有**独立于契约的版本维度** `queryVersion`。凡参与 Query Definition 内容摘要计算的字段发生变化，**必须提升 `queryVersion`**，特别是：
+
+- 查询语句（`outputFieldIds` 与字段投影）。
+- 查询参数定义（`parameters`）。
+- 返回字段定义。
+- 查询能力声明（`filterTemplates`、`sortTemplates`、`pagePolicy`、`executionLimits`）。
+- **`contractIdentity` 引用变化**——这是最易遗漏的一项。
+
+- ❌ 禁止同一个 `queryVersion` 对应不同 `QueryDefinition` 内容。`QueryDefinitionRegistryRepository` 会把「同版本号不同摘要」判定为 `QueryDefinitionVersionConflictException`，并在启用 bootstrap 时导致 Data Service 启动失败。
+- ⚠️ `contractVersion` 与 `queryVersion` 是**两个独立的版本维度，不能混为一谈**：`QueryDefinition` 内嵌 `contractIdentity`，因此契约版本提升会连带改变 Query Definition 的内容摘要，此时 `queryVersion` 也必须一并提升。反之，只改查询语句而不改契约时，只需提升 `queryVersion`。
+
 ### 3.2 写物理行契约
 
 参照 `platform-contracts/src/main/java/com/mtx/dataplatform/contracts/poc/OdsPaymentPocRow.java`。
