@@ -54,4 +54,18 @@ data/worker-output/
 
 # 本地 Compose 密钥文件（本地生成，绝不提交）
 deploy/compose/secrets/
+
+# ---- deploy/dev/ 下的本机临时脚本（逐文件精确忽略，不使用通配规则）----
+# 这些都是本机验收/盘点用的一次性脚本，文件头自述「临时/不提交」。
+# 逐条列出而不写 /deploy/dev/*.sh 之类通配，避免将来把真正的正式脚本一起吞掉。
 /deploy/dev/verify-nine-services.sh
+/deploy/dev/e5-01-03-inject.py
+/deploy/dev/e5-01-03-ods-digest.py
+/deploy/dev/e5-01-03-run-services.sh
+/deploy/dev/e5-01-03-start-services.sh
+/deploy/dev/e5-05-acceptance.py
+/deploy/dev/e5-05-start-services.sh
+/deploy/dev/local-align-env.sh
+/deploy/dev/local-align-inventory.py
+/deploy/dev/local-align-reset.py
+/deploy/dev/local-align-verify.sh
