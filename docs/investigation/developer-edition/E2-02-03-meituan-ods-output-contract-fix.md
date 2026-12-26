@@ -2,7 +2,7 @@
 
 > 文档类型：**实施记录**（非权威，按需追溯）
 > 日期：2026-12-23
-> 关联：[E2-02-02 端到端验证](E2-02-02-meituan-ods-e2e-verification.md)
+> 关联：E2-02-02 端到端验证（原文链接 `E2-02-02-meituan-ods-e2e-verification.md` **不存在**，编号跳号；实际验证记录为 [E2-02-04](E2-02-04-meituan-ods-e2e-verification.md)，见 [E5-08 核验 N-2](E5-08-developer-guide-consistency-review.md)）
 > 状态：**已修复并验证（单元/契约层）**，未在 dev 环境重跑端到端
 
 ## 0. 执行前状态

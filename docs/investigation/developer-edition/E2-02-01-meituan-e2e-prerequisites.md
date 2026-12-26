@@ -214,7 +214,7 @@ services/worker-runtime/src/test/.../IngestionRawPayloadResolverTest.java:36
 | Publish | `DatasetPublicationController` | `POST /{publicationId}/publish` |
 | Data Service 查询 | `QueryExecutionController` | `POST /internal/datasets/{datasetId}/queries/{queryId}/versions/{queryVersion}/execute` |
 
-**重要**：据 [VERIFY-09](E2-01-VERIFY-09-raw-payload-evidence-audit.md) 与 [VERIFY-05](../E2-01-VERIFY-05.md) 结论，**美团数据集在 Validation / Publication / Pointer / Data Service 上零真实集成测试覆盖**。这些入口存在，但从未在美团数据集上端到端跑通。
+**重要**：据 [VERIFY-09](E2-01-VERIFY-09-raw-payload-evidence-audit.md) 与 VERIFY-05（原文链接指向的 `E2-01-VERIFY-05.md` **从未存在**，编号待原作者确认，见 [E5-08 核验 N-2](E5-08-developer-guide-consistency-review.md)）结论，**美团数据集在 Validation / Publication / Pointer / Data Service 上零真实集成测试覆盖**。这些入口存在，但从未在美团数据集上端到端跑通。
 
 ### 3.6 必要执行步骤（按依赖顺序）
 

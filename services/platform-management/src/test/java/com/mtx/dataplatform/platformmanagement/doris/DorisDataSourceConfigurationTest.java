@@ -34,6 +34,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class DorisDataSourceConfigurationTest {
 
     private static final String POC_URL = "jdbc:mysql://192.168.0.198:9030/data_platform_poc";
+    /** dev 集群的 Doris 地址；dev Profile 默认指向它，而不是 local 的开发机。 */
+    private static final String DEV_DORIS_URL = "jdbc:mysql://192.168.1.50:9030/data_platform_poc";
     private static final Path MAIN_RESOURCES = Path.of("src/main/resources");
     private static final Path TEST_RESOURCES = Path.of("src/test/resources");
 
@@ -138,8 +140,15 @@ class DorisDataSourceConfigurationTest {
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
+    /**
+     * local 与 dev 的 Doris 边界必须不同，且两个环境都不得回退到对方的地址。
+     *
+     * <p>local 默认关闭 Doris，地址指向开发机（{@code 192.168.0.198}）；
+     * dev 默认启用 Doris，地址指向共享 dev 集群（{@code 192.168.1.50}）。
+     * test / prod 不内置任何地址，启用后缺少 URL 或用户名即失败。</p>
+     */
     @Test
-    void profilesKeepDorisDisabledAndOnlyLocalHasTheAlienwareAddress() throws IOException {
+    void profilesKeepDorisScopedToTheirOwnEnvironment() throws IOException {
         assertThat(resolved("application-local.yml", "platform.doris.enabled")).isEqualTo("false");
         assertThat(resolved("application-local.yml", "platform.doris.datasource.url")).isEqualTo(POC_URL);
         assertThat(resolved("application-local.yml", "platform.doris.datasource.username")).isEqualTo("root");
@@ -147,7 +156,16 @@ class DorisDataSourceConfigurationTest {
         assertThat(Files.readString(MAIN_RESOURCES.resolve("application.yml"))).doesNotContain("192.168.0.198");
         assertThat(Files.readString(TEST_RESOURCES.resolve("application-test.yml"))).contains("enabled: false");
 
-        for (String profile : List.of("dev", "test", "prod")) {
+        // dev：显式启用，且只能指向 dev 集群。
+        String devFile = "application-dev.yml";
+        assertThat(resolved(devFile, "platform.doris.enabled")).isEqualTo("true");
+        assertThat(resolved(devFile, "platform.doris.datasource.url")).isEqualTo(DEV_DORIS_URL);
+        assertThat(resolved(devFile, "platform.doris.datasource.username")).isEqualTo("root");
+        assertThat(resolved(devFile, "platform.doris.datasource.password")).isEmpty();
+        assertThat(Files.readString(MAIN_RESOURCES.resolve(devFile))).doesNotContain("192.168.0.198");
+
+        // test / prod：不内置任何地址，启用即失败，不会退回任一开发环境。
+        for (String profile : List.of("test", "prod")) {
             String fileName = "application-" + profile + ".yml";
             assertThat(Files.readString(MAIN_RESOURCES.resolve(fileName))).doesNotContain("192.168.0.198");
             assertThat(resolved(fileName, "platform.doris.enabled")).isEqualTo("false");

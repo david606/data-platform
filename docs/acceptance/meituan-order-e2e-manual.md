@@ -1736,7 +1736,7 @@ q_pm "SELECT validation_run_id, write_intent_id, manifest_id, rule_set_id, rule_
 | 结果 | 含义 | 检查方向 |
 |---|---|---|
 | `FAILED` + `WORKER_OUTPUT_V2_LOCATOR_UNSUPPORTED` | 用了 `ruleSetVersion=2` | 改为 `1` 重试（同一 Intent 可重入） |
-| `FAILED` + `PHYSICAL_LOCATOR_INVALID` | Locator 格式或表不在白名单 | 对照 `DorisPhysicalLocators.ALLOWED_TABLES` |
+| `FAILED` + `PHYSICAL_LOCATOR_INVALID` | Locator 格式或表不在允许集合内 | 允许表名由 `PhysicalOutputVerifierPluginRegistry.allowedLocatorTables()` 派生（已注册插件 + 旧版回退表），不再有静态 `ALLOWED_TABLES` 常量 |
 | `FAILED` + `EXECUTION_IDENTITY_MISMATCH` | Locator 的 Claim 四元组与 Intent 不一致 | 检查是否用了别的 task 的 Manifest |
 | `FAILED` + schema 不一致 | Doris 表结构与代码期望不同 | 对目标表执行 `DESC`，与 `DorisPhysicalOutputVerifier` 的 expected schema 比对 |
 | `FAILED` + `contentDigest` 不一致 | 物理行内容与 Manifest 不符 | 检查是否有人改过 Doris 行 |
@@ -2018,21 +2018,28 @@ unset MTX_API_KEY
 
 ---
 
-## 14. ADS 层：当前未实现
+## 14. ADS 层：本手册基线时未实现，现已交付（本节需按新基线复核）
 
-**结论：ADS 层在当前代码库中不存在。** 证据：
+> **基线说明（2026-12-26 补记）**：本节结论针对本手册编制基线 HEAD `b85761f0`（2026-12-24）。
+> 在该基线上 ADS 层确实不存在。此后 `3e30441`（新增首个 ADS 指标）与 `P1-A4` 已交付 ADS，
+> 本节以下证据表**已过期**，保留原文仅作历史对照；当前 ADS 状态以
+> [P1-A4 关闭与美团示例复盘](../investigation/developer-edition/P1-A4-closeout-and-meituan-example-review.md) 为准。
+> **本手册尚未按新基线复核 ADS 的操作步骤**，因此仍不提供 ADS 查询命令。
 
-| 检查项 | 结果 |
+基线时的证据（历史）：
+
+| 检查项 | 基线结果 |
 |---|---|
 | `ads_*` Doris 表 | 无（`deploy/compose/doris/` 仅 `ods_*`/`dwd_*`/`dim_*`/`dws_*`/`poc_events`） |
 | `data_platform_poc` 实际表 | 7 张：`poc_events`、`ods_order_poc`、`ods_payment_poc`、`ods_meituan_order`、`dwd_meituan_order`、`dim_meituan_order_status`、`dws_meituan_order_status_daily` |
 | ADS Dataset 定义 | 无（`META-INF/services/...BusinessDatasetDefinition` 仅注册 8 个，无 ADS） |
 | ADS Executor / Writer / Reader | 无 |
-| `DorisPhysicalLocators.ALLOWED_TABLES` | 7 张表，无 ADS |
+| 物理定位符允许表名 | 7 张表，无 ADS |
 
-**因此本手册不提供任何 ADS SQL 或查询命令。** 任何"ADS 验收通过"的说法都是错误的。
-
-若需要 ADS，必须新增：Doris 表 + Dataset/Contract/QueryDefinition + Executor + OutputTypeWriter + PhysicalReader + Verifier 分支 + `storage-profiles` 声明。这是独立需求，不在本文范围。
+基线时 ADS 缺失的清单（现已全部补齐）：Doris 表 + Dataset/Contract/QueryDefinition + Executor +
+OutputTypeWriter + PhysicalReader + Verifier 插件 + `storage-profiles` 声明。
+当前 ADS 物理定位符允许表名由 `PhysicalOutputVerifierPluginRegistry.allowedLocatorTables()` 派生，
+新增 `ads_meituan_order_daily_metric` 只新增一个插件类，平台分派链零改动。
 
 ---
 
@@ -2185,7 +2192,7 @@ docs/README.md → ### 业务接入文档 之后新增：
 
 ### 验收操作手册
 
-- [美团订单端到端人工验收操作手册](acceptance/meituan-order-e2e-manual.md)：派生操作手册。按执行顺序给出
+- [美团订单端到端人工验收操作手册](meituan-order-e2e-manual.md)：派生操作手册。按执行顺序给出
   「回调 → Ingestion → Kafka → Task Control → Worker → Doris ODS/DWD/DIM/DWS →
   Manifest/Validation/Publication/Pointer → Data Service/Gateway」每一步的可复制命令、预期结果、
   失败处理与安全停止条件；含运行时配置核验方法（证据表探针）、合成回调签名脚本、分层 SQL、

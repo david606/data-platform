@@ -2243,15 +2243,15 @@ docs/README.md → ### 业务接入文档 之后新增：
 
 ### 验收操作手册
 
-- [美团订单端到端人工验收操作手册](acceptance/meituan-order-e2e-manual.md)：派生操作手册。按执行顺序给出
+- [美团订单端到端人工验收操作手册](meituan-order-e2e-manual.md)：派生操作手册。按执行顺序给出
   「回调 → Ingestion → Kafka → Task Control → Worker → Doris ODS/DWD/DIM/DWS →
   Manifest/Validation/Publication/Pointer → Data Service/Gateway」每一步的可复制命令、预期结果、
   失败处理与安全停止条件；含运行时配置核验方法（证据表探针）、合成回调签名脚本、分层 SQL、
   ADS 未实现声明与实测环境阻塞清单。不覆盖 ADS（未实现）与真实美团验签（UNVERIFIED）。
-- [美团订单 Dev 环境配置恢复清单（E5-10）](acceptance/meituan-order-dev-configuration-recovery.md)：派生操作清单。
+- [美团订单 Dev 环境配置恢复清单（E5-10）](meituan-order-dev-configuration-recovery.md)：派生操作清单。
   逐项给出 B1～B5 五项阻塞的配置键、所属服务、当前状态证据、推荐值、生成/注入命令、生效方式、
   验证方法与判定矩阵；含依赖关系图、推荐恢复顺序、C1～C8 确认清单、回滚与强制前置校验。
-- [美团订单 Dev 环境配置恢复与验收执行 Checklist（E5-11）](acceptance/meituan-order-dev-configuration-execution-checklist.md)：派生操作 Checklist。
+- [美团订单 Dev 环境配置恢复与验收执行 Checklist（E5-11）](meituan-order-dev-configuration-execution-checklist.md)：派生操作 Checklist。
   把 E5-10 的配置依据转成可由服务所有者逐项执行的操作步骤：C1～C8 授权门禁、恢复前只读检查、
   B1～B5 注入与验证、**按实际消费者核验出的 4 服务最小重启范围**（非九个）、分项验收矩阵、
   完整链路 19 环节检查点、失败处理与回滚、结果记录表（含 NOT_VERIFIED 纪律）。

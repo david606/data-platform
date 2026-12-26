@@ -362,7 +362,7 @@ Developer Edition 要求“Docker 只部署基础设施、九服务用 IDEA 启�
 | POC bootstrap | PM / Data Service | 默认关闭 | `PLATFORM_POC_BOOTSTRAP_ENABLED` |
 | `OdsPublicationOrchestrator` | `platform-management/.../publication/poc/` | CLI | 硬编码 ODS v1 |
 | `deploy/poc/*` | 编排脚本 | dry-run 默认 | POC 发布工具 |
-| `compose.worker-target.override.yaml` | Compose | 文件头写 `Do not commit`，但文件已被 Git 跟踪 | 临时钉任务 |
+| `compose.worker-target.override.yaml` | Compose | 文件头写 `Do not commit`，但文件已被 Git 跟踪 | 临时钉任务 — **已于 2026-12-26 删除（见下方处置说明）** |
 | `compose.doris-poc.override.yaml` | Compose | 默认把 `WORKER_RUNTIME_MOCK_EXECUTOR_ENABLED` 设为 `true` | 与“真实 ODS 需关闭 Mock”的 POC 文档不一致 |
 
 `MockPhysicalReader` 留在 `src/main` 是查询语义复用，不是测试类泄漏；但它把 POC 查询实现留在了正式 Reader 路径上。
@@ -479,7 +479,7 @@ P0-01 按本任务口径属于“完整链路运行”的前置：在未验证�
 | P2-12 | 个人 `.env.dev` 与 example 不完全同构 | 本机问题 | 当前 `.env.dev` 未列出链路开关，回落到应用默认 false |
 | P2-13 | 原始业务报文无字段级契约校验 | `PARTIALLY_IMPLEMENTED` | 接入只校验 JSON 对象和大小；当前生效 Schema 是 `ingestion.record.accepted`，不约束订单/支付/退款字段 |
 | P2-14 | 退款关联原支付 | `NOT_IMPLEMENTED` | 工程约束已写明，契约和表均无关联 |
-| P2-15 | 临时 Worker 钉任务 override 已入库 | 纯净度 | `compose.worker-target.override.yaml` 文件头要求不提交 |
+| P2-15 | 临时 Worker 钉任务 override 已入库 | 纯净度 | `compose.worker-target.override.yaml` 文件头要求不提交 — **已处置：2026-12-26 删除，见文末处置说明** |
 | P2-16 | Doris POC override 默认打开 Mock Executor | 纯净度 | 与真实 ODS 执行文档冲突 |
 | P2-17 | `compose.yaml` 不能单独启动 | 部署边界 | 必须与 `compose.infrastructure.yaml` 合并；单独 `config` 会因未定义 `mysql` 失败 |
 | P2-18 | Doris Compose 无 healthcheck | 基础设施 | `compose.doris-poc.yaml` 只暴露端口，就绪只能靠人工探测 |
@@ -643,3 +643,15 @@ P1-03 Scheduler、P1-04 真实来源、P1-05 正式模型，是业务开发前�
 - `DESIGN_ONLY`：文档或 ADR 有，代码无对应实现。
 - `NOT_IMPLEMENTED`：代码与配置均无。
 - `NOT_APPLICABLE`：当前闭环不依赖，例如 Redis。
+
+## 附录 C. 后续处置说明（2026-12-26 追加，不改写上文结论）
+
+本报告结论仅对审计基线 HEAD `44121f8` 有效。以下处置在本报告之后发生，**原文结论保留不动**，仅在此追加事实：
+
+| 本报告条目 | 后续处置 | 处置依据 |
+|---|---|---|
+| P2-15 / §临时脚本表 中的 `compose.worker-target.override.yaml` | **文件已删除**（2026-12-26 批次 1 清理） | 脚本 / 配置 / CI 引用均为 0；硬编码的 `TASK_ID=1e15f9e8…` / `ATTEMPT_ID=dd09a536…` 在全仓无其他出现，对应 POC 早已结束；其 6 个环境变量中，runner/mock 开关已由 `compose.local.override.yaml` 承载，定向执行已由 `worker-runtime.runner.target-*` 正式配置项承载。`idea-local-startup-guide.md` 已同步移除该表格行并给出替代方案 |
+| P2-16 `compose.doris-poc.override.yaml` 默认打开 Mock Executor | **未处置**，本报告结论仍成立 | 该文件保留，`WORKER_RUNTIME_MOCK_EXECUTOR_ENABLED: "true"` 仍在 |
+| 本报告"未执行启动/测试/连库"的边界 | 仍成立 | 本报告未补跑任何验证 |
+
+> 本附录不改变本报告作为「历史调查记录（非权威，默认不加载）」的性质。

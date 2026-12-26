@@ -268,7 +268,7 @@ Developer Edition 交付为正式、纯净、可运行的开发版本，满足�
 |---|---|
 | 所属阶段 | 0 |
 | 当前状态 | 部分实现 |
-| 实际代码位置 | `deploy/compose/compose.yaml`、`compose.infrastructure.yaml`、`compose.doris-poc.yaml`、`compose.doris-poc.override.yaml`、`compose.local.override.yaml`、`compose.worker-target.override.yaml`、`deploy/docker/Dockerfile.service`、`.github/workflows/ci.yml` |
+| 实际代码位置 | `deploy/compose/compose.yaml`、`compose.infrastructure.yaml`、`compose.doris-poc.yaml`、`compose.doris-poc.override.yaml`、`compose.local.override.yaml`、`deploy/docker/Dockerfile.service`、`.github/workflows/ci.yml`（`compose.worker-target.override.yaml` 已于 2026-12-26 删除） |
 | 必要性 | CI 当前 `COMPOSE_FILE=compose.infrastructure.yaml:compose.yaml`，并执行 `docker compose up -d --build` 启动九应用。这些文件仍被 CI 使用，不能先删 |
 | 前置依赖 | S0-01、S0-02 |
 | 修改范围 | 无。本任务只形成去留结论，供阶段 1 / 5 执行 |
@@ -875,7 +875,7 @@ Ingestion → Kafka → Task Control → Worker Runtime → Writer
 |---|---|
 | 所属阶段 | 5 |
 | 当前状态 | 部分实现 |
-| 实际代码位置 | `MockWorkerExecutor` 默认关闭；`compose.doris-poc.override.yaml` 默认 `WORKER_RUNTIME_MOCK_EXECUTOR_ENABLED=true`；`compose.worker-target.override.yaml` 文件头写 Do not commit 但已被跟踪 |
+| 实际代码位置 | `MockWorkerExecutor` 默认关闭；`compose.doris-poc.override.yaml` 默认 `WORKER_RUNTIME_MOCK_EXECUTOR_ENABLED=true`（`compose.worker-target.override.yaml` 已于 2026-12-26 删除） |
 | 必要性 | Developer Edition 要求临时实现不作为正式生产实现。删除前必须确认测试、CI、现有链路依赖 |
 | 前置依赖 | S5-01、S0-05 |
 | 修改范围 | 最小方案：保持 Mock 默认关闭；修正会默认打开 Mock 的 override 说明或默认值；将临时钉任务 override 标为非交付并评估是否移出默认路径。`MockPhysicalReader` 作为查询语义复用先保留 |
@@ -1284,5 +1284,5 @@ P2 任务：S6-01～S6-08。
 | `deploy/compose/compose.doris-poc.yaml` | 可选本地 Doris | 保留为独立基础设施 |
 | `deploy/compose/compose.doris-poc.override.yaml` | 给容器注入 Alienware Doris，默认打开 Mock | 不作为 DE 默认路径；阶段 5 处理默认 Mock |
 | `deploy/compose/compose.local.override.yaml` | 覆盖 Worker runner / mock 开关 | 仅 CI / 容器路径可能使用，DE 不依赖 |
-| `deploy/compose/compose.worker-target.override.yaml` | 临时钉任务，文件头要求不提交但已被跟踪 | 不作为交付入口；删除前先确认无引用 |
+| `deploy/compose/compose.worker-target.override.yaml` | 临时钉任务，文件头要求不提交但已被跟踪 | **已于 2026-12-26 删除**（引用为 0、Task/Attempt 已失效、定向执行改由 `worker-runtime.runner.target-*` 承载） |
 | `deploy/docker/Dockerfile.service` | CI 构建应用镜像 | 保留给 CI，不作为 DE 启动方式 |
