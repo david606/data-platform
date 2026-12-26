@@ -84,6 +84,14 @@ Data Service        解析 Pointer + 契约 → 规划 → Reader 读取 → 过
 
 这正是 `dataset.poc.ods-orders` 与 `dataset.poc.ods-orders-v2` 并存、以及 `dataset.poc.ods-payments` 独立存在的原因。
 
+**版本号提升规则（必读）：**
+
+凡参与 Contract Digest 计算的契约定义字段发生变化，包括 `statement`、`compatibility`、`capabilities` 等，**必须提升 `contractVersion`**。
+
+- ❌ 禁止在同一个 `contractVersion` 下修改契约内容。同一版本号对应两个不同 Digest 会让登记幂等校验判定为冲突（`ContractVersionConflictException`），并在启用 bootstrap 时导致 Platform Management 与 Data Service 启动失败。
+- ✅ 物理 schema 未变化时，**不要求**同步提升 `schemaVersion`：`schemaVersion` 描述的是物理列结构，语义说明类变更不应牵连它。
+- 提示：`CompatibilityDeclaration.statement` 参与 Digest 计算，因此修正契约文字说明同样属于「必须提升 `contractVersion`」的情形。
+
 ### 3.2 写物理行契约
 
 参照 `platform-contracts/src/main/java/com/mtx/dataplatform/contracts/poc/OdsPaymentPocRow.java`。

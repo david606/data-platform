@@ -34,7 +34,7 @@ public final class DwsMeituanOrderStatusDailyReadModel {
 
     public static final String DATASET_ID = "dataset.example.dws-meituan-order-status-daily";
     public static final String CONTRACT_ID = "example.dws-meituan-order-status-daily";
-    public static final String CONTRACT_VERSION = "v1";
+    public static final String CONTRACT_VERSION = "v2";
     public static final String SCHEMA_VERSION = "dws-meituan-order-status-daily-v1";
     public static final String LOGICAL_OBJECT_ID = DwsMeituanOrderStatusDailyRow.LOGICAL_OBJECT_ID;
     public static final String QUERY_ID = "dws-meituan-order-status-daily.search";
