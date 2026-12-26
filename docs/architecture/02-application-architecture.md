@@ -6,7 +6,7 @@
 > 维护责任：工程负责人  
 > 上位依据：[新工程总体架构设计 V1.0](01-overall-architecture.md)  
 > 用途：定义逻辑服务边界、数据所有权、服务通信、首期部署组合和端到端应用协作。  
-> 边界：本文不定义具体 REST 字段、Kafka Topic/Partition、数据库 DDL、资源配额和生产 HA 参数；这些由接口契约、数据架构、Kafka 专项及部署架构继续细化。数据集发布控制的逻辑接口和状态机见[Dataset Publication Control 接口与状态机契约](06-dataset-publication-control-contract.md)（Proposed）。
+> 边界：本文不定义具体 REST 字段、Kafka Topic/Partition、数据库 DDL、资源配额和生产 HA 参数；这些由接口契约、数据架构、Kafka 专项及部署架构继续细化。数据集发布控制的逻辑接口和状态机见 [Dataset Publication Control 接口与状态机契约](06-dataset-publication-control-contract.md)（Proposed）。
 
 ## 1. 设计结论
 
@@ -227,7 +227,7 @@ return !"GET".equalsIgnoreCase(request.getMethod());
 | Data Service | Doris | 数据库协议 | 执行授权查询 |
 | 各服务 | Observability 基础设施 | OTLP/日志/指标协议等 | 输出日志、指标和追踪 |
 
-协议选择应保持简单：REST 负责同步请求和控制操作，Kafka 负责异步事件、任务分发和执行结果报告。不要为了“全部异步”把简单查询事件化，也不要为了“实现简单”让 Worker 与控制面形成长时间同步调用链。Topic 名称、重试参数和 Schema 仍以[事件契约与 Kafka 消息规范 V1.0](04-event-contract-and-kafka.md)的提议为准，待 ADR 批准，本文不把该提议冻结为已批准决策。
+协议选择应保持简单：REST 负责同步请求和控制操作，Kafka 负责异步事件、任务分发和执行结果报告。不要为了“全部异步”把简单查询事件化，也不要为了“实现简单”让 Worker 与控制面形成长时间同步调用链。Topic 名称、重试参数和 Schema 仍以 [事件契约与 Kafka 消息规范 V1.0](04-event-contract-and-kafka.md) 的提议为准，待 ADR 批准，本文不把该提议冻结为已批准决策。
 
 ## 5. 首期订单、支付、退款数据链路
 
@@ -375,7 +375,7 @@ flowchart TB
 - 上位约束：[新工程总体架构设计 V1.0](01-overall-architecture.md)。
 - 本文是应用服务边界、数据所有权和通信模式的权威入口。
 - 下位专项包括：部署架构、工程结构与 Maven 模块、数据架构、API 契约、[事件契约与 Kafka 消息规范 V1.0](04-event-contract-and-kafka.md)、Task Control 状态机。Kafka 文档当前是提议，不是已批准决策。
-- Worker 输出如何成为正式可见数据集，由[数据写入与数据集发布架构专项 V1.0](05-data-write-and-publication.md)定义；该专项当前为 Proposed，Dataset Publication Control 的服务归属和 Doris 原子可见性仍待 ADR/验证。
+- Worker 输出如何成为正式可见数据集，由 [数据写入与数据集发布架构专项 V1.0](05-data-write-and-publication.md) 定义；该专项当前为 Proposed，Dataset Publication Control 的服务归属和 Doris 原子可见性仍待 ADR/验证。
 - 下位文档可以细化本文；如需改变已确认边界，必须先形成架构决策记录并同步更新本文和上位总体架构。
 
 ## 11. 版本记录

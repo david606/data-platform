@@ -555,7 +555,7 @@ TASKCONTROL_INGESTION_ROUTES_POS_TASKTYPE=PIPELINE_EXECUTION
 
 | 限制 | 影响 | 现状 |
 |---|---|---|
-| **Platform Management 物理核验按表硬编码** | 新增 ODS 表需要修改 `DorisPhysicalOutputVerifier`（加一个 `verifyXxx` 分支）和 `DorisPhysicalLocators`（加白名单表名） | **未抽象**。这是唯一仍需改平台逻辑的扩展点。**E5-08 实测当前为七处**：`verifyLegacyOutput`、`verifyOdsOrder`、`verifyOdsPayment`、`verifyOdsMeituanOrder`、`verifyDwdMeituanOrder`、`verifyDimMeituanOrderStatus`、`verifyDwsMeituanOrderStatusDaily`（`DorisPhysicalOutputVerifier` 共 7 个 verify 方法；`DorisPhysicalLocators.ALLOWED_TABLES` 为 7 张表）。**此前声明的抽象触发条件「出现第 7 张按表核验的表」已被满足**，但本任务只做文档核验，未实施抽象；是否立项由后续决策，不得因本文订正而认为抽象已完成 |
+| **Platform Management 物理核验：已改为插件注册表，不再是「按表硬编码」** | 新增一张按表核验的表，只需新增一个 `PhysicalOutputVerifierPlugin` 实现并注册为 Bean；**不需要**改 `DorisPhysicalOutputVerifier` 的分派链，也**不需要**改任何白名单常量 | **已抽象（2026-12-25 `0bc6092` 起）**。`PhysicalOutputVerifierPluginRegistry` 按 `plugin.table()` 索引插件，`DorisPhysicalLocators` 的表名白名单由 `allowedLocatorTables()` 派生，本类已**不持有**任何静态表名。**2026-12-26 P1-A4 实证**：新增 `ads_meituan_order_daily_metric` 只新增 `AdsMeituanOrderDailyMetricVerificationPlugin`（业务包 `manifest/meituan/`）一个类，`DorisPhysicalLocators` 与分派链零改动，Validation 真实通过（`PHYSICAL_OUTPUT_INTEGRITY` PASSED、`diagnostic_code` 为空）。E5-08 记录的「七处 verify 方法 / `ALLOWED_TABLES` 7 张表」描述的是 `0bc6092` **之前**的状态，已作废 |
 | **可空列需要平台层三处协同** | 声明 NULL 需要同时改 `ClaimOutputSchema`、DDL 与 Writer 的 `nullableColumns()`；Reader 还必须避免 `Map.copyOf` 与 `getLong` | 已有可用模板（§3.6），但没有编译期强制「三处一致」，只能靠 `DESC` 核验与测试兜住 |
 | Worker 结果 Topic 与执行请求 Topic 曾硬编码 | 无法做完全隔离的部署 | 本轮已改为可配置（`worker-runtime.outbox.publisher.succeeded-topic`、`task-control.kafka.execution-requested-topic`），默认值保持不变 |
 | 非 Doris 集成测试需要真实 MySQL + Kafka | 干净机器上 `./mvnw verify` 会失败 | 既有状况，未在本轮改变；运行方法见 §11 |
@@ -654,10 +654,10 @@ mysql -h <doris-fe-host> -P 9030 -u root -e "DESC data_platform_poc.ods_payment_
 
 `DESC` 结果必须与 `ClaimOutputSchema` 的列定义逐列一致（名称、类型、NULL、KEY），否则 Reader 与 Verifier 都会拒绝。
 
-**全量建表**：`deploy/dev/doris-poc-schema.sql` 当前包含 **7 张表**（`poc_events`、`ods_order_poc`、
+**全量建表**：`deploy/dev/doris-poc-schema.sql` 当前包含 **8 张表**（`poc_events`、`ods_order_poc`、
 `ods_payment_poc`、`ods_meituan_order`、`dwd_meituan_order`、`dim_meituan_order_status`、
-`dws_meituan_order_status_daily`），可一次性建全。注意 `deploy/dev/provision-doris.sh` 执行后
-**只校验前 3 张表存在**，其余 4 张虽会创建但脚本不做断言——缺表时脚本不会失败。
+`dws_meituan_order_status_daily`、`ads_meituan_order_daily_metric`），可一次性建全。注意 `deploy/dev/provision-doris.sh` 执行后
+**只校验前 3 张表存在**，其余 5 张虽会创建但脚本不做断言——缺表时脚本不会失败。
 
 ---
 
@@ -692,6 +692,6 @@ mysql -h <doris-fe-host> -P 9030 -u root -e "DESC data_platform_poc.ods_payment_
 
 - 新业务类型使用**独立 datasetId / 独立物理表 / 独立 Storage Profile / 独立 taskType**。
 - 不修改任何已发布契约的正文（会改变 Digest，导致已发布数据不可读）。
-- 接受 §9 的已知限制：新增 ODS 表仍需在 Platform Management 增加一个核验分支。
+- 新增按表核验的表时，**只需在业务包内新增一个 `PhysicalOutputVerifierPlugin` 实现**（`@Component` + `@ConditionalOnProperty(platform.doris.enabled)`），由 `PhysicalOutputVerifierPluginRegistry` 在启动期自动发现并索引；**不需要**改 `DorisPhysicalOutputVerifier` 的分派链，也**不需要**改任何表名白名单常量。详见 §9「Platform Management 物理核验」一行。
 
 如果只需要「新增一个查询能力」或「新增一个处理流程」，完全不需要改平台代码。

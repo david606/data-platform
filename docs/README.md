@@ -44,14 +44,17 @@
 | `architecture/` | 当前总体、应用、部署、数据与技术架构权威文档 | 仅架构相关任务 |
 | `decisions/` | 已批准及待决策的架构决策记录（ADR） | 涉及决策主题时 |
 | `development/` | 工程开发、构建、测试、编码规范 | 开发任务按需 |
-| `governance/` | 文档治理、工程协作、上下文加载规则 | 治理任务 |
-| `records/` | 必须保留的历史评审、调查和阶段记录 | 明确需要追溯时 |
+| `integration/` | 对外业务接入契约、报文核验记录与脱敏样本 | 接入相关任务 |
+| `acceptance/` | 端到端人工验收手册、配置恢复清单等派生操作材料 | 验收执行时 |
+| `investigation/` | 调查记录、评审过程、阶段证据（非权威，默认不加载） | 明确需要追溯时 |
 
-目录为目标分类；尚未建立或尚无内容的目录不代表相应规范已经完整落地。
+> `governance/` 与 `records/` 是**目标**分类，尚未建立；当前治理规则仍由本文件与 `../AGENTS.md` 承载。
+> 目录为目标分类；尚未建立或尚无内容的目录不代表相应规范已经完整落地。
 
 ## 当前权威入口
 
 ### 工程治理
+
 - [工程全局规则](../AGENTS.md)：全局工程约束与协作规则。
 - [工程概览](../README.md)：工程定位、架构方向和开发入口。
 - [文档治理规则](README.md)：文档索引、权威文档规则、准入流程和上下文加载方式。
@@ -63,12 +66,12 @@
 | [新工程总体架构设计 V1.0](architecture/01-overall-architecture.md) | 总体分层、Control Plane / Execution Plane、候选服务边界、技术方向、业务闭环和实施路线 | V1.0 基线 |
 | [应用架构设计 V1.0](architecture/02-application-architecture.md) | 逻辑服务职责、数据所有权、REST/Kafka 通信、首期部署单元建议和业务数据链路 | V1.0 基线（部署组合待验证） |
 | [部署架构设计 V1.0](architecture/03-deployment-architecture.md) | 首期部署单元、网络分区、持久化、安全、健康检查、扩缩容和演进路径 | V1.0 基线（生产参数待验证） |
-| [事件契约与 Kafka 消息规范 V1.0](architecture/04-event-contract-and-kafka.md) | 平台内部事件信封、Kafka Header、Topic 目录、投递语义和 Schema 兼容规则 | 提议 / 未实现，待 ADR |
-| [数据写入与数据集发布架构专项 V1.0](architecture/05-data-write-and-publication.md) | Worker 输出隔离、Output Manifest、Doris 暂存、数据集版本、发布可见性与回滚 | Proposed / 未实现，待 ADR 与 Doris 验证 |
-| [Dataset Publication Control 接口与状态机契约 V1.2](architecture/06-dataset-publication-control-contract.md) | 状态机、内部 REST、MySQL 逻辑持久化模型、发布事务、Doris 物理版本隔离候选与验证矩阵 | Proposed / 未实现；U03 MySQL 接入已提交，业务 DDL 与 Doris 验证待完成 |
-| [Dataset Publication Control MySQL 数据模型详细设计 V1.0](architecture/07-dataset-publication-control-mysql-data-model.md) | 九张逻辑表的字段、唯一约束、索引、幂等、事务/CAS、Flyway 迁移与验收矩阵 | Proposed / 待评审；未创建业务 DDL |
+| [事件契约与 Kafka 消息规范 V1.0](architecture/04-event-contract-and-kafka.md) | 平台内部事件信封、Kafka Header、Topic 目录、投递语义和 Schema 兼容规则 | ADR-0002 已批准；代码能力按 M1-02 分阶段交付，结果事件 Schema 尚未接线 |
+| [数据写入与数据集发布架构专项 V1.0](architecture/05-data-write-and-publication.md) | Worker 输出隔离、Output Manifest、数据集版本、发布可见性与回滚 | Proposed（ADR-0005 未批准）；§19 实现状态快照为 2026-12-11，已过期 |
+| [Dataset Publication Control 接口与状态机契约 V1.4](architecture/06-dataset-publication-control-contract.md) | 状态机、内部 REST、MySQL 逻辑持久化模型、发布事务、Doris 物理版本隔离候选与验证矩阵 | Proposed（ADR-0005 未批准）；控制面主链路已实现并有 MySQL 集成测试，Doris 物理链路与 PREPARED 恢复未完成 |
+| [Dataset Publication Control MySQL 数据模型详细设计 V1.3](architecture/07-dataset-publication-control-mysql-data-model.md) | 九张逻辑表的字段、唯一约束、索引、幂等、事务/CAS、Flyway 迁移与验收矩阵 | Proposed / 待评审；V1–V14 Flyway 迁移已提交（无 V3/V4，属历史重编号） |
 | [Worker Runner Work Item 与 Claim Repository 实施设计](architecture/08-worker-runner-claim-implementation-design.md) | Work Item 持久化、Claim Repository 与租约语义 | Draft（实施前设计，待评审） |
-| [Worker Executor SPI 最小实施说明](architecture/09-worker-executor-spi-implementation.md) | Executor SPI 边界、mock 实现与「Executor 不接触数据库」约束 | Implemented（仅 SPI 与 mock） |
+| [Worker Executor SPI 最小实施说明](architecture/09-worker-executor-spi-implementation.md) | Executor SPI 边界与「Executor 不接触数据库」约束 | Implemented；mock 已隔离到 `worker-runtime.executor.mock.enabled`（默认关闭） |
 | [Worker Runner Orchestrator 实施说明](architecture/10-worker-runner-orchestrator-implementation.md) | 单项编排流程；不含队列轮询 | Implemented（one-item orchestration） |
 | [Worker Runner Polling Loop 与生命周期实施说明](architecture/11-worker-runner-polling-loop-lifecycle.md) | 有界轮询循环、启停与生命周期；需显式开启 | Implemented（opt-in） |
 
@@ -89,9 +92,23 @@
 Proposed 表示待评审批准，不代表已经冻结或实现。ADR 状态变化时同步更新本表。
 
 ### 专题评审记录（非权威，按需加载）
+
+**ADR-0008 完整评审演进（第 1–10 轮）**：同一决策的连续评审过程，按轮次顺序阅读；第 8–10 轮为最新结论。
+
+- 第 1 轮 [架构审查](investigation/adr-0008-review-round-01.md)、第 2 轮 [复审](investigation/adr-0008-review-round-02.md)、第 3 轮 [复审](investigation/adr-0008-review-round-03.md)、第 4 轮 [复审](investigation/adr-0008-review-round-04.md)、第 5 轮 [复审](investigation/adr-0008-review-round-05.md)、第 6 轮 [复审](investigation/adr-0008-review-round-06.md)、第 7 轮 [复审](investigation/adr-0008-review-round-07.md)
 - [ADR-0008 第 8 轮 MySQL Schema 与 Migration 准入设计](investigation/adr-0008-review-round-08.md)：Candidate / Obligation / Evidence 的增量 Schema、复合约束和迁移验收草案。
 - [ADR-0008 第 9 轮 MySQL 复合约束可实现性审查](investigation/adr-0008-review-round-09.md)：复合外键 NULL 语义、Contract Digest 绑定、CHECK 三值逻辑及 DDL 失败恢复边界。
 - [ADR-0008 第 10 轮 Migration 实施设计包](investigation/adr-0008-review-round-10.md)：逐表字段规格、复合键/FK、CHECK discriminator、候选 Migration 拆分、部署回滚边界及隔离 MySQL 验收矩阵。
+- 前置调查：[查询分页排序稳定性审查](investigation/query-pagination-stability-review.md)、[分页稳定排序键契约方案比较](investigation/query-pagination-key-contract-options.md)。
+
+**Doris 适配专项调查（4 份，非权威）**
+
+- [流式装载与发布边界](investigation/doris-adapter/01-stream-load-and-publication-boundary.md)、[物理版本隔离方案比较](investigation/doris-adapter/02-physical-version-isolation-options.md)、[物理版本隔离 POC 规格](investigation/doris-adapter/03-physical-version-isolation-poc-spec.md)、[数据集版本快照语义](investigation/doris-adapter/04-dataset-version-snapshot-semantics.md)。
+
+**U03 与历史基线核验**
+
+- [U03 Platform Management MySQL 本地验证记录](investigation/round-01/U03-platform-management-mysql-local-verification.md)：首次 BLOCKED、第二次续跑实际执行的完整证据。
+- [b0-01 业务开发就绪度核验](investigation/b0-01-business-development-readiness.md)：2026-12-21 只读核验，含 `contracts.ApiError` 零使用等结构性缺口清单。
 
 ### 工程开发权威文档
 
@@ -105,12 +122,30 @@ Proposed 表示待评审批准，不代表已经冻结或实现。ADR 状态变�
 - [ODS v2 订单查询业务接入指南](integration/ods-v2-order-query-onboarding.md)：经 Gateway + API Key 查询已发布订单数据的接口契约、参数、错误码与 curl 示例，含 E5-04 历史版本查询（`datasetVersionId`）。对应当前代码实现，供业务开发人员直接使用。
 - [美团外卖首期接入契约与实施边界](integration/meituan-waimai-ingestion.md)：美团回调路径、字段、验签与幂等边界的接入基线（部分字段待真实报文核验）。
 - [美团外卖回调报文核验](integration/meituan-waimai-payload-analysis.md)：回调样本报文的逐字段核验记录。
+- 脱敏样本：[样本说明](integration/samples/meituan/README.md)、[样本清单与缺口](integration/samples/meituan/manifests/sample-inventory.md)、[支付样本说明](integration/samples/meituan/payment/README.md)。12 份 `.form` 被 5 个 ingestion 测试类直接读取，属测试证据，不得删除。
+
+### 端到端验收与派生操作材料
+
+- [美团订单端到端人工验收操作手册](acceptance/meituan-order-e2e-manual.md)：按执行顺序给出可复制的 macOS 命令、预期结果与失败排查方向。基线 HEAD `b85761f0`；§14 ADS 结论已过期，见文内基线说明。
+- [美团订单 Dev 环境配置恢复清单（E5-10）](acceptance/meituan-order-dev-configuration-recovery.md)：五项配置阻塞的性质、影响面与恢复顺序。
+- [美团订单 Dev 环境配置恢复与验收执行 Checklist（E5-11）](acceptance/meituan-order-dev-configuration-execution-checklist.md)：逐项命令 → 预期结果 → 通过标准。与 E5-10 内容部分重叠，以本文件的执行步骤为准。
+- [代码注释中文化最终验收报告](acceptance/code-comment-chinese-localization-final-report.md)：跨 5 批次、137 文件的批量注释治理验收证据与提交边界。
 
 ### 待建立的架构专项
-- 数据架构：业务概念模型、数据流、分层模型、物理模型和质量规则仍需建立；数据写入与数据集发布已有独立提议专项，见[数据写入与数据集发布架构专项 V1.0](architecture/05-data-write-and-publication.md)。
-- 技术契约专项：API 契约和 Task Control 状态机仍待建立。Kafka 消息规范已有提议稿，见[事件契约与 Kafka 消息规范 V1.0](architecture/04-event-contract-and-kafka.md)；该稿尚未批准，也尚未实现。
+
+- 数据架构：业务概念模型、数据流、分层模型、物理模型和质量规则仍需建立；数据写入与数据集发布已有独立提议专项，见 [数据写入与数据集发布架构专项 V1.0](architecture/05-data-write-and-publication.md)。
+- 技术契约专项：API 契约和 Task Control 状态机仍待建立。Kafka 消息规范已有提议稿，见 [事件契约与 Kafka 消息规范 V1.0](architecture/04-event-contract-and-kafka.md)；该稿尚未批准，也尚未实现。
 
 ### 调查记录（非权威，默认不加载）
+
+**Developer Edition 规划与阶段审计（DE-* 系列，按阶段顺序）**
+
+- [DE-AUDIT-02 最新基线完整功能差距审计](investigation/developer-edition/DE-AUDIT-02-latest-baseline-feature-gap-assessment.md)、[DE-AUDIT-03 正式业务开发与生产上线缺口审计](investigation/developer-edition/DE-AUDIT-03-business-and-production-gap-assessment.md)：两轮完整能力盘点与缺口分级。
+- [DE-S0-VERIFY-01 当前基线快速核验](investigation/developer-edition/DE-S0-VERIFY-01-current-baseline-verification.md)、[DE-P0-02 业务开发就绪度复核](investigation/developer-edition/DE-P0-02-business-development-readiness-assessment.md)、[DE-REVIEW-01 实施计划质量审查](investigation/developer-edition/DE-REVIEW-01-plan-quality-review.md)。
+- [DE-PLAN-01 纠偏与最小实施计划](investigation/developer-edition/DE-PLAN-01-corrected-minimal-implementation-plan.md)：状态 Draft，部分内容已被 DE-EXAMPLE-P1 取代。
+- [DE-EXAMPLE-01 美团端到端业务开发规划](investigation/developer-edition/DE-EXAMPLE-01-plan.md)：**部分内容已被取代**（`WAREHOUSE_TRANSFORM` 命名、Executor 直连数据库描述），当前落点为 DE-EXAMPLE-P1。
+- [DE-EXAMPLE-P1 Example 规格冻结](investigation/developer-edition/DE-EXAMPLE-P1-specification.md)：E1–E6 的可执行规格，是 DE-EXAMPLE 系列的当前权威记录（非架构权威）。
+- DE-P0-01 发布链路执行序列：[VERIFY](investigation/developer-edition/DE-P0-01-VERIFY.md) → [RESUME-01](investigation/developer-edition/DE-P0-01-RESUME-01.md) → [WORKER-01](investigation/developer-edition/DE-P0-01-WORKER-01.md) → [PUBLISH-01](investigation/developer-edition/DE-P0-01-PUBLISH-01.md) → [PUBLISH-02](investigation/developer-edition/DE-P0-01-PUBLISH-02.md) → [PUBLISH-03](investigation/developer-edition/DE-P0-01-PUBLISH-03.md)。
 
 - [E2-01 美团专属 ODS 示例执行记录](investigation/developer-edition/E2-01-meituan-ods-execution-record.md)：2026-12-22 E2-01 的实际交付范围、两个阻断决策、列集与规格的差异、真实测试结果与未验证环节。
 - [E2-01 VERIFY-09 原始报文证据链核验](investigation/developer-edition/E2-01-VERIFY-09-raw-payload-evidence-audit.md)：2026-12-23 只读核验美团原始报文留存与 ODS 追溯链。结论：留存机制正确，但从未在真实回调上端到端验证。
@@ -139,7 +174,13 @@ Proposed 表示待评审批准，不代表已经冻结或实现。ADR 状态变�
 - [E5-07 退款遗留链路可靠性核验](investigation/developer-edition/E5-07-refund-message-reliability-review.md)：2026-12-24 只读核验 `meituan-waimai-refund` 从接收到最终处置的完整链路。结论：**未发现静默丢失风险** —— ACK 严格晚于 `ingestion_record` + `ingestion_event_outbox` 同事务提交，所有失败路径返回 `{"data":"fail"}`；退款因 `sourceId=meituan-waimai-refund` 无路由而在 Task Control 确定性失败（`INGESTION_SOURCE_ROUTE_NOT_CONFIGURED`），经 5 次重试进入 DLT，`task_execution_consumer_retry`（`last_error_code`/`first_failed_at`/`DLT_PENDING`）与 `task_execution_dead_letter`（`CONFIRMED` + broker offset）三重可追踪。**订正 E5-02 G-1**：原文「业务事件丢失」不准确，应为「业务不可用但事件已可靠留存」，故其建议的「未支持类型不 ACK」并非必要。缺口（非静默丢失）：无退款路由/Executor、DLT Topic 无代码消费方、两个账本无 HTTP 查询入口、ACK 语义为「已接收」而非「已处理」。含 111 项真实 MySQL 测试全部通过，其中 3 项为本次新增的 `RefundRouteAbsenceReliabilityIntegrationTest`。零生产代码、零 DDL、零业务数据改动。**2026-12-25 后续变更**：美团退款接入实现已移除（退款路径现返回 `MEITUAN_CALLBACK_PATH_UNSUPPORTED`），该测试类随之删除；本文作为历史证据保留。
 - [E5-08 Developer Edition 开发手册一致性核验](investigation/developer-edition/E5-08-developer-guide-consistency-review.md)：2026-12-24 核验开发手册与真实实现的一致性（深度核验 10 份 + 结构核验约 110 份）。发现 12 处不一致，修正 9 处（全部为文档），3 处仅记录。**最严重发现是「已实现写成未实现」**：业务扩展指南 §8.4 曾声称「只接受 JSON」「没有验签」「美团 form 回调无法接入」，三项均已实现（`MeituanCallbackController`、`MeituanSignatureVerifier`、`MeituanNotifyType`）。其余修正：物理核验分支六→七且抽象触发条件**已满足**、失效 Doris 地址 `192.168.0.198` 改占位符、启动指南「Worker/Doris/发布链路未验证」订正、Doris 表数三→七、onboarding 补 E5-04 历史版本查询（含 5 已验/2 未验/Gateway 未验的边界）、根 README 补 CI 不含 Doris 且不覆盖当前分支、索引补 6 份遗漏文档、修 1 个断链。含已实现/部分实现/未实现的完整能力区分。零生产代码、零 DDL、零数据改动。
 - [E5-09 Developer Edition 阶段成果与剩余缺口盘点](investigation/developer-edition/E5-09-developer-edition-stage-assessment.md)：2026-12-24 基于代码、测试、只读环境探测与 E5-01..E5-08 结论的阶段性盘点。34 项能力总表（已实现 18 / 部分实现 5 / 未实现 10 / 未验证 1）；本次实际执行并取得 276 项测试通过证据（contracts 202 + worker 执行器 58 + 真实 Doris 闭环 16）；只读实测 MySQL 8.0.46、Nacos 2.5.1（默认口令返回 `globalAdmin`）、Doris `4.0.7-rc02`（`root@'%'` 空密码）、Kafka 匿名 Metadata 成功。**PhysicalOutputVerifierPlugin 决策为 C：等第二类业务出现后抽取，并以「再新增第 8 张按表核验表」作为强制前置门禁**。识别 9 项环境安全风险，其中 P0 四项（内部写端点免认证且服务绑定 `0.0.0.0`、Doris 空密码、Nacos 默认口令、Kafka 无 ACL）。下一阶段推荐 5 项任务，第一项为「内部端点认证边界 + 服务绑定收敛」。零生产代码、零 DDL、零数据、零配置、零凭据改动。
+- [P1-A4 正式关闭与美团业务示例阶段复盘](investigation/developer-edition/P1-A4-closeout-and-meituan-example-review.md)：2026-12-26 将 P1-A4（ADS Dataset 登记及真实端到端发布）状态登记为 **COMPLETED**，HEAD `dc84341a`，26 项自动化断言全 PASS，源码/DDL/数据库改动为零；三个未执行项（Gateway API、XXL-JOB 调度、同 Claim 重试幂等）如实标注 NOT EXECUTED。同时做只读架构复盘：订单主链路 ODS→DWD→DIM→DWS→ADS 五层真实闭环成立，退款/调度/多日趋势仍缺。识别 5 处侵入点，唯一必须分离项是 `OdsRowReference` 在平台契约模块硬编码 `ods_meituan_order` 表名（`DorisPhysicalLocators` 已改为插件注册表派生，不再构成侵入）；6 个 Executor 零数据库注入。**遗留问题独立登记 4 项**：G-1 Gateway 验收、G-2 XXL-JOB 调度、G-3 同 Claim 重试幂等、G-4 DWS QueryDefinition v2 与已发布 v1 Dataset Version 契约绑定冲突（v1 查询正常，ADS 不受影响，均不属 P1-A4 失败）。零代码、零 DDL、零配置、零 Git 提交。
 - [trade-flow 生产证据 V1](investigation/production-evidence/README.md)：2026-12-06 对旧系统的只读调查记录。结论带证据状态，不能当作 V2 架构基线。日常开发不要默认加载该目录。
+  - 分册（按主题）：[证据清单](investigation/production-evidence/01-existing-evidence-inventory.md)、[部署拓扑](investigation/production-evidence/02-production-deployment-topology.md)、[Nacos 现状](investigation/production-evidence/03-nacos-production-state.md)、[消息中间件](investigation/production-evidence/04-message-middleware-production-state.md)、[Flink CDC](investigation/production-evidence/05-flink-cdc-production-state.md)、[端到端血缘](investigation/production-evidence/06-end-to-end-data-lineage.md)、[订单规则](investigation/production-evidence/07-order-business-rules.md)、[支付规则](investigation/production-evidence/08-payment-business-rules.md)、[退款规则](investigation/production-evidence/09-refund-business-rules.md)、[优惠与金额](investigation/production-evidence/10-promotion-and-amount-rules.md)、[真实生命周期案例](investigation/production-evidence/11-real-business-lifecycle-cases.md)、[MySQL 数据盘点](investigation/production-evidence/12-mysql-production-data-inventory.md)、[Doris 数据盘点](investigation/production-evidence/13-doris-production-data-inventory.md)、[同步与质量](investigation/production-evidence/14-data-sync-and-quality.md)、[调度与恢复](investigation/production-evidence/15-scheduler-and-recovery.md)、[幂等与异常](investigation/production-evidence/16-idempotency-and-exception-handling.md)、[监控与性能](investigation/production-evidence/17-monitoring-and-performance.md)、[下游依赖](investigation/production-evidence/18-downstream-dependencies.md)、[运维与安全](investigation/production-evidence/19-production-operations-and-security.md)、[V2 能力差距](investigation/production-evidence/20-v2-capability-gap-analysis.md)、[V2 开发优先级](investigation/production-evidence/21-v2-development-priorities.md)、[最终报告](investigation/production-evidence/22-final-investigation-report.md)、[美团协议审计](investigation/production-evidence/38-meituan-protocol-and-payload-audit.md)、[京东外卖协议审计](investigation/production-evidence/39-jd-waimai-protocol-and-payload-audit.md)、[淘宝闪购协议审计](investigation/production-evidence/40-taobao-shangou-protocol-and-payload-audit.md)、[POS 堂食协议审计](investigation/production-evidence/41-pos-dine-in-protocol-and-payload-audit.md)、[渠道接入证据对比](investigation/production-evidence/42-channel-integration-evidence-comparison.md)、[总清单](investigation/production-evidence/manifest.md)。
+- [现存业务数据系统全景调研 R1–R6](investigation/legacy-system-survey/README.md)：2026-12-25 对 `trade-flow` + `ruoyi-ois` 与生产只读 MySQL / Doris 的现状调研，六份材料覆盖全景架构、四渠道接入、Doris 模型、业务规则与统一模型、指标字典与血缘、与 Developer Edition 的能力差距。只读，未改代码/DDL/数据；不代表业务架构分离方案。
+  - 分册：[R1 全景架构](investigation/legacy-system-survey/R1-existing-system-architecture.md)、[R2 四渠道接入](investigation/legacy-system-survey/R2-four-channel-ingestion-inventory.md)、[R3 Doris 数据模型](investigation/legacy-system-survey/R3-doris-data-model.md)、[R4 业务规则与统一模型](investigation/legacy-system-survey/R4-business-rules-and-unified-model.md)、[R5 指标字典与血缘](investigation/legacy-system-survey/R5-metric-dictionary-and-lineage.md)、[R6 能力差距](investigation/legacy-system-survey/R6-capability-gap-vs-developer-edition.md)。
+- [现存系统与 Developer Edition 架构分离评估](investigation/legacy-system-survey/architecture-separation-assessment.md)：2026-12-25 基于 R1–R6 与 DE 当前真实代码的架构对照。结论：**当前不具备业务架构分离条件**。识别 4 处业务侵入平台核心（I-1 业务 SQL 在 `worker-runtime`、I-2 按表核验分支、I-4 共享模块 46% 业务文件、I-6 平台配置类装配业务 Writer）、6 项硬前置、6 个已在用的 SPI。只做分析，未改任何代码/DDL/配置，未新建 SDK/SPI，不影响美团 Example 计划。**注：该报告 I-2/I-3/I-4 已于 2026-12-25～26 修复，ADS 已实现，详见下方清理审计 §0。**
+- [Developer Edition 全工程清理审计](investigation/legacy-system-survey/engineering-cleanup-audit.md)：2026-12-26 HEAD `dc84341` 的只读清理审计。A 可删 3 / B 需验证 13 / C 合并更新 8 / D 必须保留 22 / E 暂不处理 10；**300 个 main 类中真正死代码为 0**。识别 4 处文档硬矛盾（含 `business-extension-guide.md:558` 与 `:695` 自相矛盾）、68 份未索引文档、9 个被 10+ 份文档引用但未入库的临时脚本。含 5 批清理计划与每批验收命令。只读，未删改任何文件。
 - [S5-01 真实 Doris E2E CI 建设可行性评估](investigation/s5-01-doris-e2e-ci-feasibility.md)：2026-12-19 对「是否将真实 Doris E2E 纳入 CI」的只读评估。状态 Proposed，仅给出建议与前置风险，未实施 CI 改造，不代表已批准的 CI 方案。
 
 ## 文档新增检查

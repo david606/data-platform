@@ -88,7 +88,8 @@ java -version                   # 期望 21.x
 | `compose.doris-poc.yaml` | 独立 Doris all-in-one（`name: data-platform-doris-poc`，独立网络/卷） | 仅在需要真实 Doris 时 |
 | `compose.doris-poc.override.yaml` | 给 PM / Worker / DS 注入 Alienware Doris 与 `SPRING_APPLICATION_JSON` | 可选 |
 | `compose.local.override.yaml` | 仅覆盖 Worker runner/mock 开关 | 可选 |
-| `compose.worker-target.override.yaml` | 临时钉住某个 Task/Attempt（文件头标注 Do not commit） | 不建议 |
+
+> **`compose.worker-target.override.yaml` 已于 2026-12-26 删除**（批次 1 清理）。它曾把 Worker 钉到某次 POC 的 Task/Attempt，文件头自述「不要提交」，且硬编码的 Task/Attempt 早已失效。定向执行请改用正式配置：`worker-runtime.runner.target-task-id` / `target-attempt-id` / `max-claims`（见 `services/worker-runtime/src/main/resources/application.yml` 的 `worker-runtime.runner` 段）。
 
 ### 3.2 端口与账号（核查自配置文件，非推测）
 
@@ -172,7 +173,7 @@ Flyway 由**六个**服务启用（同时具备 `spring-boot-starter-flyway` + `
 
 **没有任何服务在配置文件中声明 `spring.profiles.active` 或 `spring.profiles.default`**，因此不指定 Profile 时运行的是 Spring 的 `default` 组。端口全部通过 `${SERVER_PORT:80xx}` 表达，默认值即上表。
 
-`application-dev.yml` 目前存在于 `platform-management`、`worker-runtime` 与 `data-service`。前两者默认启用共享 dev Doris；`data-service` 同时声明 LOCAL_FILE 与三条 Doris storage profile。`application-prod.yml` / `-test.yml` 仍只覆盖 Doris 开关，本地 `local` 启动不依赖这些 Profile。
+`application-dev.yml` 目前存在于 `platform-management`、`worker-runtime` 与 `data-service`。前两者默认启用共享 dev Doris；`data-service` 同时声明 LOCAL_FILE 与八条 Doris storage profile（共九条）。`application-prod.yml` / `-test.yml` 仍只覆盖 Doris 开关，本地 `local` 启动不依赖这些 Profile。
 
 ### 4.2 各服务依赖与默认关闭项
 
@@ -661,7 +662,7 @@ curl -s "http://127.0.0.1:8089/internal/datasets/dataset.poc.orders/resolved-rea
 | `RUNNER_TARGET_ATTEMPT_REQUIRES_TASK` | 只设了 `target-attempt-id` | 同时设 `target-task-id` |
 | Gateway 对所有 `/api/**` 返回 503 | `gateway.auth.gateway-token` 为空 → 不发起认证调用 | 设 `IDENTITY_GATEWAY_TOKEN`，并与 identity 同值 |
 | Gateway 返回 401 但 key 看起来正确 | identity 的 `api-keys` 为空，或哈希不匹配 | 按 `.env.example` 用 SHA-256 重新生成；确认 `enabled: true` 且未过期 |
-| Nacos `Client not connected, STARTING` | HTTP 8848 通但 gRPC **9848** 未映射 | `compose.yaml` 发布 `127.0.0.1:9848-9849`；勿用 dev 的 `nacos/nacos` 连无鉴权本机 Nacos |
+| Nacos `Client not connected, STARTING` | HTTP 8848 通但 gRPC **9848** 未映射 | `compose.yaml` 发布 `127.0.0.1:9848-9849`；勿用 dev 环境的凭据连无鉴权本机 Nacos（凭据见 `.env.dev`，风险见 E5-09 P0-3） |
 | Nacos 注册失败 / 启动卡住 | `NACOS_SERVER_ADDR` 不可达 | 确认 8848/9848；或 `NACOS_DISCOVERY_ENABLED=false` 离线启动 |
 | `lb://` 路由打到容器而非本地进程 | Nacos 中同名服务同时存在容器实例与宿主实例 | 停容器，或使用独立 `NACOS_NAMESPACE` |
 | Kafka 消费不到消息 | local 用了 `9092`（容器内 listener），或 dev 仍指向本机 `19092` | local 宿主机用 `127.0.0.1:19092`；dev 用 `192.168.1.51:9092` |
@@ -786,3 +787,171 @@ dev 下三个输出目录通常在 `.env.dev` 中指向 `~/.data-platform/dev` �
 2. **Kafka 完全开放**，无 SASL / ACL。
 3. **Nacos 控制台为默认口令 `nacos`/`nacos`**，`server.identity.key` 仍是默认占位串。
 4. **MySQL `max_connections=151`**：九服务共 6 个 Hikari 池（默认上限 10/池）+ Nacos 自身连接池，当前余量充足，但并发压测前需评估。
+
+---
+
+## 14. local 对齐 dev（dev 不可达时的替代方案）
+
+> **状态**：已落地并实测（2026-12-24）。适用于「dev 集群不可达，但需要继续做美团全链路开发验收」。
+> **能力边界**：代码、表结构、配置语义与 dev 等价；**dev 上的业务数据不回灌**，local 从零开始。
+
+### 14.1 为什么用 dev profile 而不是 local profile
+
+`local` profile 的 `data-service` 只声明 `LOCAL_FILE` 一条 `storage-profiles`，而
+`PhysicalReaderRegistry` 做**双向强校验**（声明了没 Reader → 启动失败；有 Reader 没声明 → 启动失败）。
+因此 local profile 一旦打开 `DORIS_ENABLED=true` 就无法启动。
+
+dev profile 声明了全部 8 条 profile（`LOCAL_FILE` + 7 条 `DORIS`），正是「Doris 与本地文件同时可用」的形态。
+所以对齐做法是：**沿用 dev 的 profile 与开关语义，只把地址换成本机可用的实例。**
+
+### 14.2 三层差异与对齐方式
+
+| 层 | dev | local 对齐后 | 是否等价 |
+|---|---|---|---|
+| 代码 | 同一分支 | 同一工作区 | 一致 |
+| MySQL | `192.168.1.50:3306` | 本机 Compose `127.0.0.1:3306` | 库/账号/表结构一致（同源 `provision-mysql.sh` + Flyway） |
+| Kafka | `192.168.1.51:9092` | 本机 `127.0.0.1:19092`（EXTERNAL listener） | 一致 |
+| Nacos | `192.168.1.50:8848`，鉴权使用 `.env.dev` 中配置的凭据，详见 E5-09 P0-3 安全风险登记 | 本机 `127.0.0.1:8848`，无鉴权 | 配置项不同，行为等价 |
+| Doris | `192.168.1.50:9030`，8 张表 | `192.168.0.198:9030`，7 张表 | **不完全一致**：local 的开发机 Doris 未建 ADS 表 |
+| 业务数据 | 美团全链路真实数据 | 空表 | **不一致**，需重新跑 E2E 生成 |
+
+### 14.3 Doris 补表
+
+`192.168.0.198` 原本只有 3 张 POC 表（`poc_events` / `ods_order_poc` / `ods_payment_poc`），
+缺 5 张美团示例表。补建命令（全部 `IF NOT EXISTS`，不触碰已有表）：
+
+```bash
+for f in ods_meituan_order dwd_meituan_order dim_meituan_order_status dws_meituan_order_status_daily ads_meituan_order_daily_metric; do
+  mysql --protocol=TCP -h192.168.0.198 -P9030 -uroot \
+    --default-character-set=utf8mb4 < "deploy/compose/doris/$f.sql"
+done
+```
+
+列数核对（与权威 DDL 一致）：`ods_meituan_order` 26、`dwd_meituan_order` 26、
+`dim_meituan_order_status` 14、`dws_meituan_order_status_daily` 17（零可空）、
+`ads_meituan_order_daily_metric` 见 `deploy/compose/doris/ads_meituan_order_daily_metric.sql`。
+
+### 14.4 两个必须覆盖的配置
+
+**① `.env.local` 里的 7 个 dev 专属变量**（`local` 模板原本没有）：
+
+```
+SPRING_PROFILES_ACTIVE=dev
+INGESTION_MEITUAN_CONSUMER_SECRET / INGESTION_MEITUAN_REQUEST_URL / INGESTION_MEITUAN_REQUIRE_SIGNATURE
+WORKER_INGESTION_TOKEN
+WORKER_RUNTIME_RUNNER_LEASE_DURATION / WORKER_RUNTIME_RUNNER_HEARTBEAT_INTERVAL / WORKER_RUNTIME_RUNNER_MAX_CONCURRENCY
+```
+
+`WORKER_RUNTIME_RUNNER_LEASE_DURATION` 与 `HEARTBEAT_INTERVAL` 在 `application.yml` 中**无默认值**，
+开启 Runner 后缺失会抛 `RUNNER_LEASE_DURATION_INVALID` 导致启动失败。
+
+**② task-control 的来源路由**
+
+`task-control/application-dev.yml` 把 `meituan-waimai-order` 硬编码到 dev 的 Pipeline
+`203cdb3f-0a84-430a-9973-c227736524e2 / v1`，本机不存在该 Pipeline，美团回调会在
+`PIPELINE_VERSION_NOT_FOUND` 处确定性失败。
+
+`sourceId` 含 `-`，无法用普通环境变量表达（relaxed binding 会吞掉分隔符），必须用
+`SPRING_APPLICATION_JSON` 覆盖：
+
+```bash
+SPRING_APPLICATION_JSON={"task-control":{"ingestion":{"routes":{"meituan-waimai-order":{"pipeline-id":"<本机已 PUBLISHED 的 UUID>","pipeline-version":"v1","task-type":"MEITUAN_ORDER_OBSERVATION"}}}}}
+```
+
+本机 Pipeline 的创建方式（pipeline 服务需先启动）：
+
+```bash
+# 1. 建定义，取回 pipelineId
+curl -X POST http://127.0.0.1:8085/internal/pipelines -H 'Content-Type: application/json' \
+  -d '{"name":"meituan-order-local-align","description":"local 对齐 dev"}'
+# 2. 建版本（snapshot 必须是合法 JSON）
+curl -X POST http://127.0.0.1:8085/internal/pipelines/<pipelineId>/versions \
+  -H 'Content-Type: application/json' \
+  -d '{"snapshot":"{\"name\":\"meituan-order-local-align\",\"version\":1,\"taskType\":\"MEITUAN_ORDER_OBSERVATION\"}"}'
+# 3. 发布（只有 PUBLISHED 才能被路由引用）
+curl -X POST http://127.0.0.1:8085/internal/pipelines/<pipelineId>/versions/v1/publish
+```
+
+> 重建本机库会改变 `pipelineId`，必须同步更新 `.env.local` 中的 `SPRING_APPLICATION_JSON`。
+
+### 14.5 验证结果（2026-12-24 实测）
+
+> **历史阶段性操作**：下列验证用 `deploy/dev/local-align-verify.sh` 完成。该脚本是**本机临时脚本，已被 `.gitignore` 精确忽略，不在新克隆的仓库中**，因此不能作为可复现工具使用；本节仅记录当时的实测结论。
+
+用 `deploy/dev/local-align-verify.sh` 在独立端口启动并验证（脚本不提交）：
+
+| 验证项 | 结果 |
+|---|---|
+| task-control 启动 | `health=200`，`Ingestion source routes configured: [meituan-waimai-order]`，无 `INGESTION_SOURCE_ROUTE_*` 错误 |
+| data-service 启动 | `health=200`，`dev` profile 生效，9 条 storage profile 双向强校验通过 |
+| Doris 连接池 | `Data Service Doris 连接池已创建，数据库=data_platform_poc` + `Start completed`（真实连上 dev 集群） |
+| 业务数据集发现 | 9 个：4 个 `dataset.poc.*` + 5 个 `dataset.example.*`（ODS/DWD/DIM/DWS/ADS 美团） |
+| Doris 7 张表 | 全部存在，4 张美团表均为 0 行（数据从零开始） |
+
+**未验证**：九服务在 IDEA 中按新 `.env.local` 完整重启后的全链路（美团回调 → ODS → DWD/DIM/DWS → 发布 → 查询）。
+这需要重启 IDEA 中的服务并重跑 E2E 验收脚本。
+
+### 14.6 切回 dev
+
+dev 恢复可达后：
+
+```bash
+./deploy/scripts/select-environment.sh dev
+```
+
+`.env.dev` 未被本次改动触碰，内容完好。切换后需重启 IDEA 中全部服务。
+
+### 14.7 数据清理（回到干净初始状态）
+
+local 环境反复做验收后会积累大量测试数据，其中早期测试任务的 `inputRefs` 形如
+`input/ack-uncertain` + `version="v1"`，不满足 `IngestionRawPayloadResolver` 的格式要求
+（`ref` 必须是 `ingestion-record/<uuid>/raw-payload`，`version` 必须是 64 位小写 hex）。
+
+一旦 Runner 被打开，这些脏 work item 会被领取、必然失败、租约到期后被重新领取，**无限循环**
+并占满 `max-concurrency`，导致真实任务永远排不上队。因此需要在验收前把环境清干净。
+
+**盘点（只读）**：
+
+> **历史阶段性操作**：`deploy/dev/local-align-inventory.py` 是**本机临时脚本，已被 `.gitignore` 精确忽略，不在新克隆的仓库中**。新环境请用 `mysql`/`docker exec` 手工盘点，或自行按本文列出的库表清单编写查询。
+
+```bash
+python3 deploy/dev/local-align-inventory.py
+```
+
+输出六个业务库每张表的精确行数、Doris 七张表的行数、`~/.data-platform` 各目录文件数。
+
+**清理**：
+
+> **历史阶段性操作**：`deploy/dev/local-align-reset.py` 是**本机临时脚本，已被 `.gitignore` 精确忽略，不在新克隆的仓库中**。该脚本含 `DELETE` 语句并默认指向 `192.168.0.198`，**新环境不得直接复用**；如需清库请按下方「清理范围与边界」自行执行等价 SQL。
+
+```bash
+python3 deploy/dev/local-align-reset.py            # 预演，只打印
+python3 deploy/dev/local-align-reset.py --apply    # 执行
+```
+
+清理范围与边界：
+
+| 处理 | 不处理 |
+|---|---|
+| 六个业务库的全部业务表数据 | `flyway_schema_history`（删了服务无法启动） |
+| Doris `data_platform_poc` 七张表 | 表结构、数据库、账号、授权 |
+| `~/.data-platform/dev` 下的输出与 Manifest 文件 | `deploy/environments/`、`deploy/compose/secrets/` |
+| — | `~/.data-platform/local-align-backup`（清理前备份） |
+
+两个实现要点（都是踩过的坑）：
+
+1. **`platform_management_db` 存在循环外键**（`dataset_write_intent` ↔ `dataset_validation_run` ↔
+   `dataset_version`），任何纯 DELETE 排序都无法满足约束，会报 `ERROR 1451`。
+   脚本在**同一事务内**临时 `SET FOREIGN_KEY_CHECKS=0`，提交后立刻恢复为 1；
+   该变量是会话级，不影响其他连接，也不改约束定义。已验证执行后 `@@FOREIGN_KEY_CHECKS=1`、
+   31 个外键约束完好。
+2. **Doris 的 `information_schema.table_rows` 是估算值且有延迟**，清理后可能仍显示旧数字。
+   盘点脚本对 Doris 改用精确 `SELECT COUNT(*)`。
+
+**清理后必须重建 Pipeline**：`pipeline_db` 被清空后，`.env.local` 中
+`SPRING_APPLICATION_JSON` 的 `pipeline-id` 会指向不存在的版本，美团回调将在
+`PIPELINE_VERSION_NOT_FOUND` 处失败。重建步骤见 14.4，然后把新的 `pipelineId` 写回
+`.env.local` 并重启 task-control。
+
+**清理前的备份**在 `~/.data-platform/local-align-backup/`：`all-databases.sql`（MySQL 全量 INSERT）
+与 `doris-<table>.tsv`（Doris 非空表的制表符导出）。需要回滚时按库导入即可。
