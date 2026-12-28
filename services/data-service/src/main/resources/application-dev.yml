@@ -35,6 +35,9 @@ platform:
       # 美团非接单配送 ODS 观察（独立 Profile，必须恰好对应一个 Reader）
       - storage-engine: DORIS
         storage-profile-id: doris-example-meituan-delivery-v1
+      # 美团出餐 ODS 观察（独立 Profile，必须恰好对应一个 Reader）
+      - storage-engine: DORIS
+        storage-profile-id: doris-example-meituan-meal-v1
       # 美团订单 DWD 示例（E3-01）：独立 Profile，必须恰好对应一个 Reader
       # （DorisDwdMeituanOrderPhysicalReader），否则 Data Service 启动失败。
       - storage-engine: DORIS

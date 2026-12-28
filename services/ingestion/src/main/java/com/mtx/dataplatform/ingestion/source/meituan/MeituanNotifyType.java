@@ -16,10 +16,10 @@ import java.util.Locale;
  *
  * <p><b>当前接入范围</b>：订单状态 441（{@code sourceId=meituan-waimai-order}）、
  * 非接单配送 440（独立 {@code sourceId=meituan-waimai-delivery}）、出餐 855 / 969
- * （仍走订单 sourceId，业务尚未消费），以及代运营部分退款 {@code refund} 路径
- * （独立 {@code sourceId=meituan-waimai-refund}，仅已有样本的 {@code part} / {@code agree}）。
- * 未出现在样本中的退款形态（{@code reject} / {@code cancelRefund} / 全额退款 / 接单 205）
- * 明确拒绝，不会被伪装成已支持的业务。</p>
+ * （独立 {@code sourceId=meituan-waimai-meal}，观察级 ODS），以及代运营部分退款
+ * {@code refund} 路径（独立 {@code sourceId=meituan-waimai-refund}，仅已有样本的
+ * {@code part} / {@code agree}）。未出现在样本中的退款形态（{@code reject} /
+ * {@code cancelRefund} / 全额退款 / 接单 205）明确拒绝，不会被伪装成已支持的业务。</p>
  *
  * <p><b>支付观察为何没有独立 sourceId</b>：官方没有独立支付回调（{@code NOT_AVAILABLE}），
  * 支付观察信息只能来自订单报文（{@code poiReceiveDetail.onlinePayment} 等）。
@@ -37,10 +37,18 @@ public enum MeituanNotifyType {
      * <p>独立 sourceId，才能路由到独立 taskType，避免进入订单 Executor 后必然失败。</p>
      */
     DELIVERY_STATUS("440", "delivery-status", MeituanSource.DELIVERY),
-    /** 出餐考核 855。 */
-    MEAL_ASSESSMENT("855", "meal-assessment", MeituanSource.ORDER),
-    /** 出餐完成 969。 */
-    MEAL_DONE("969", "meal-done", MeituanSource.ORDER),
+    /**
+     * 出餐考核 855。
+     *
+     * <p>独立 sourceId，才能路由到独立出餐 taskType，避免进入订单 Executor 后必然失败。</p>
+     */
+    MEAL_ASSESSMENT("855", "meal-assessment", MeituanSource.MEAL),
+    /**
+     * 出餐完成 969。
+     *
+     * <p>与 855 共用出餐 sourceId / taskType，但必须分别保存为独立观察记录。</p>
+     */
+    MEAL_DONE("969", "meal-done", MeituanSource.MEAL),
     /**
      * 代运营部分退款回调。
      *
@@ -144,6 +152,8 @@ public enum MeituanNotifyType {
                 requirePresent(form, "order_id");
                 requirePresent(form, "app_id");
                 requirePresent(form, "app_poi_code");
+                requirePresent(form, "source");
+                requirePresent(form, "wm_order_id_view");
                 requirePresent(form, "timestamp");
                 requireEpochSecond(form, "timestamp");
             }
@@ -238,10 +248,9 @@ public enum MeituanNotifyType {
     public enum MeituanSource {
 
         /**
-         * 订单族：441 / 855 / 969。
+         * 订单族：441。
          *
-         * <p>出餐仍属于订单履约附属事实，本阶段尚未独立消费，继续走订单 sourceId。
-         * 平台 {@code BusinessEventType} 只有 ORDER / PAYMENT / REFUND 三种
+         * <p>平台 {@code BusinessEventType} 只有 ORDER / PAYMENT / REFUND 三种
          * （且有数据库 CHECK 约束），本阶段不扩展该枚举。</p>
          */
         ORDER("meituan-waimai-order", "ORDER"),
@@ -252,6 +261,14 @@ public enum MeituanNotifyType {
          * 也不得为此扩展公共事件类型枚举。</p>
          */
         DELIVERY("meituan-waimai-delivery", "ORDER"),
+        /**
+         * 出餐 855 / 969。独立 sourceId，才能路由到独立 taskType。
+         *
+         * <p>业务事件类型仍是 {@code ORDER}：出餐是订单履约观察，不是支付或退款，
+         * 也不得为此扩展公共事件类型枚举。855 与 969 共用本 sourceId，
+         * 幂等键靠官方编号区分，不得合并为同一业务状态。</p>
+         */
+        MEAL("meituan-waimai-meal", "ORDER"),
         /**
          * 退款族：代运营部分退款。独立 sourceId，才能路由到独立 taskType。
          *

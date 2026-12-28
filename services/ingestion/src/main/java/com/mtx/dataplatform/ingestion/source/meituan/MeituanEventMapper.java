@@ -22,7 +22,7 @@ import java.util.TreeMap;
  * {@code OrderWorkerExecutor} 读的是<b>根层</b> {@code document.get("order_id")}，
  * 而不是嵌套结构里的同名值。因此本类在根层直接输出业务键：</p>
  * <ul>
- *   <li>订单族（441 / 440 / 855 / 969）：根层 {@code order_id}。</li>
+ *   <li>订单 / 配送 / 出餐族（441 / 440 / 855 / 969）：根层 {@code order_id}。</li>
  *   <li>退款族（代运营部分退款）：根层 {@code refund_id}；{@code order_id} 仍保留在 {@code fields}。</li>
  * </ul>
  * <p>业务键只从来源报文的同名原始字段读取，<b>不从无关字段推导、不伪造</b>；缺失即明确拒绝，

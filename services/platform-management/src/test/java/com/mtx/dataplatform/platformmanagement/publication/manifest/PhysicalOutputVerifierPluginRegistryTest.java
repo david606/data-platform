@@ -5,6 +5,7 @@ import com.mtx.dataplatform.contracts.example.DimMeituanOrderStatusRow;
 import com.mtx.dataplatform.contracts.example.DwdMeituanOrderRow;
 import com.mtx.dataplatform.contracts.example.DwsMeituanOrderStatusDailyRow;
 import com.mtx.dataplatform.contracts.example.OdsMeituanDeliveryRow;
+import com.mtx.dataplatform.contracts.example.OdsMeituanMealRow;
 import com.mtx.dataplatform.contracts.example.OdsMeituanOrderRow;
 import com.mtx.dataplatform.contracts.example.OdsMeituanRefundRow;
 import com.mtx.dataplatform.contracts.poc.OdsOrderPocRow;
@@ -14,6 +15,7 @@ import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.DimM
 import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.DwdMeituanOrderVerificationPlugin;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.DwsMeituanOrderStatusDailyVerificationPlugin;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.OdsMeituanDeliveryVerificationPlugin;
+import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.OdsMeituanMealVerificationPlugin;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.OdsMeituanOrderVerificationPlugin;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.OdsMeituanRefundVerificationPlugin;
 import org.junit.jupiter.api.Test;
@@ -212,6 +214,7 @@ class PhysicalOutputVerifierPluginRegistryTest {
         assertThat(new OdsMeituanOrderVerificationPlugin(jdbc).table()).isEqualTo(OdsMeituanOrderRow.TABLE);
         assertThat(new OdsMeituanRefundVerificationPlugin(jdbc).table()).isEqualTo(OdsMeituanRefundRow.TABLE);
         assertThat(new OdsMeituanDeliveryVerificationPlugin(jdbc).table()).isEqualTo(OdsMeituanDeliveryRow.TABLE);
+        assertThat(new OdsMeituanMealVerificationPlugin(jdbc).table()).isEqualTo(OdsMeituanMealRow.TABLE);
         assertThat(new DwdMeituanOrderVerificationPlugin(jdbc).table()).isEqualTo(DwdMeituanOrderRow.TABLE);
         assertThat(new DimMeituanOrderStatusVerificationPlugin(jdbc).table())
                 .isEqualTo(DimMeituanOrderStatusRow.TABLE);
@@ -233,6 +236,7 @@ class PhysicalOutputVerifierPluginRegistryTest {
                 OdsMeituanOrderVerificationPlugin.class,
                 OdsMeituanRefundVerificationPlugin.class,
                 OdsMeituanDeliveryVerificationPlugin.class,
+                OdsMeituanMealVerificationPlugin.class,
                 DwdMeituanOrderVerificationPlugin.class,
                 DimMeituanOrderStatusVerificationPlugin.class,
                 DwsMeituanOrderStatusDailyVerificationPlugin.class,
@@ -250,6 +254,7 @@ class PhysicalOutputVerifierPluginRegistryTest {
                 new OdsMeituanOrderVerificationPlugin(jdbc),
                 new OdsMeituanRefundVerificationPlugin(jdbc),
                 new OdsMeituanDeliveryVerificationPlugin(jdbc),
+                new OdsMeituanMealVerificationPlugin(jdbc),
                 new DwdMeituanOrderVerificationPlugin(jdbc),
                 new DimMeituanOrderStatusVerificationPlugin(jdbc),
                 new DwsMeituanOrderStatusDailyVerificationPlugin(jdbc),

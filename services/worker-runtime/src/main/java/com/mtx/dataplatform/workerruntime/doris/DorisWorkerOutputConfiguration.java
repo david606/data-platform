@@ -11,6 +11,7 @@ import com.mtx.dataplatform.workerruntime.execution.output.DorisDwdMeituanOrderW
 import com.mtx.dataplatform.workerruntime.execution.output.DorisDwsMeituanOrderStatusDailyWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisMeituanOrderWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisMeituanDeliveryWriter;
+import com.mtx.dataplatform.workerruntime.execution.output.DorisMeituanMealWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisMeituanRefundWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisOdsOrderWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisOdsPaymentWriter;
@@ -19,6 +20,7 @@ import com.mtx.dataplatform.workerruntime.execution.output.DwdMeituanOrderOutput
 import com.mtx.dataplatform.workerruntime.execution.output.DwsMeituanOrderStatusDailyOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.OdsMeituanOrderOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.OdsMeituanDeliveryOutputTypeWriter;
+import com.mtx.dataplatform.workerruntime.execution.output.OdsMeituanMealOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.OdsMeituanRefundOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.OdsOrderOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.OdsPaymentOutputTypeWriter;
@@ -170,6 +172,26 @@ public class DorisWorkerOutputConfiguration {
             DorisMeituanDeliveryWriter dorisMeituanDeliveryWriter
     ) {
         return new OdsMeituanDeliveryOutputTypeWriter(dorisMeituanDeliveryWriter, new ObjectMapper());
+    }
+
+    @Bean
+    public DorisMeituanMealWriter dorisMeituanMealWriter(
+            @Qualifier("dorisDataSource") DataSource dorisDataSource
+    ) {
+        return new DorisMeituanMealWriter(dorisDataSource);
+    }
+
+    /**
+     * 美团出餐 ODS 观察输出类型。
+     *
+     * <p>与订单 / 退款 / 配送 ODS 完全隔离：独立输出类型、独立物理表、独立 Storage Profile。
+     * 855 与 969 共用本类型，但分别保存为独立观察行。</p>
+     */
+    @Bean
+    public ClaimOutputTypeWriter odsMeituanMealOutputTypeWriter(
+            DorisMeituanMealWriter dorisMeituanMealWriter
+    ) {
+        return new OdsMeituanMealOutputTypeWriter(dorisMeituanMealWriter, new ObjectMapper());
     }
 
     /**

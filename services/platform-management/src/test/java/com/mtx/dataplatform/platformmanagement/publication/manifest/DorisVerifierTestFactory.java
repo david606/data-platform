@@ -5,6 +5,7 @@ import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.DimM
 import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.DwdMeituanOrderVerificationPlugin;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.DwsMeituanOrderStatusDailyVerificationPlugin;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.OdsMeituanDeliveryVerificationPlugin;
+import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.OdsMeituanMealVerificationPlugin;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.OdsMeituanOrderVerificationPlugin;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.OdsMeituanRefundVerificationPlugin;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -35,6 +36,7 @@ public final class DorisVerifierTestFactory {
                 new OdsMeituanOrderVerificationPlugin(jdbcTemplate),
                 new OdsMeituanRefundVerificationPlugin(jdbcTemplate),
                 new OdsMeituanDeliveryVerificationPlugin(jdbcTemplate),
+                new OdsMeituanMealVerificationPlugin(jdbcTemplate),
                 new DwdMeituanOrderVerificationPlugin(jdbcTemplate),
                 new DimMeituanOrderStatusVerificationPlugin(jdbcTemplate),
                 new DwsMeituanOrderStatusDailyVerificationPlugin(jdbcTemplate),

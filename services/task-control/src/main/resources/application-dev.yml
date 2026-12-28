@@ -26,3 +26,7 @@ task-control:
         pipeline-id: 203cdb3f-0a84-430a-9973-c227736524e2
         pipeline-version: v1
         task-type: MEITUAN_DELIVERY_OBSERVATION
+      meituan-waimai-meal:
+        pipeline-id: 203cdb3f-0a84-430a-9973-c227736524e2
+        pipeline-version: v1
+        task-type: MEITUAN_MEAL_OBSERVATION

@@ -360,24 +360,38 @@ class MeituanCallbackServiceIntegrationTest {
     }
 
     @Test
-    @DisplayName("VERIFIED_SAMPLE: 出餐与出餐完成回调仍进入订单族")
-    void mealCallbacksShareOrderSourceId() throws IOException {
-        String[] cases = {
-                "order/meal-assessment-food-done-1-on-time-2.form",
-                "order/meal-done.form"
-        };
-        String[] paths = {"meal-assessment", "meal-done"};
+    @DisplayName("VERIFIED_SAMPLE: 855/969 出餐回调进入独立 sourceId，business_event_type 仍是 ORDER")
+    void mealCallbacksUseIndependentSourceId() throws IOException {
+        byte[] assessmentBody = withSyntheticSignature(sample("order/meal-assessment-food-done-1-on-time-2.form"));
+        var assessment = service.handle("meal-assessment", FORM, assessmentBody);
+        track(assessment.ingestionId());
+        byte[] doneBody = withSyntheticSignature(sample("order/meal-done.form"));
+        var done = service.handle("meal-done", FORM, doneBody);
+        track(done.ingestionId());
 
-        for (int i = 0; i < cases.length; i++) {
-            byte[] body = withSyntheticSignature(sample(cases[i]));
-            var result = service.handle(paths[i], FORM, body);
-            track(result.ingestionId());
+        assertThat(assessment.acknowledged()).isTrue();
+        assertThat(done.acknowledged()).isTrue();
+        assertThat(jdbc.queryForObject(
+                "SELECT source_id FROM ingestion_record WHERE ingestion_id = ?",
+                String.class, assessment.ingestionId())).isEqualTo("meituan-waimai-meal");
+        assertThat(jdbc.queryForObject(
+                "SELECT business_event_type FROM ingestion_record WHERE ingestion_id = ?",
+                String.class, assessment.ingestionId())).isEqualTo("ORDER");
+        assertThat(jdbc.queryForObject(
+                "SELECT source_event_id FROM ingestion_record WHERE ingestion_id = ?",
+                String.class, assessment.ingestionId())).isEqualTo("9000000000000000007:855:1796539412");
+        assertThat(jdbc.queryForObject(
+                "SELECT source_id FROM ingestion_record WHERE ingestion_id = ?",
+                String.class, done.ingestionId())).isEqualTo("meituan-waimai-meal");
+        assertThat(jdbc.queryForObject(
+                "SELECT source_event_id FROM ingestion_record WHERE ingestion_id = ?",
+                String.class, done.ingestionId())).isEqualTo("9000000000000011:969:1796539408");
 
-            assertThat(result.acknowledged()).as(cases[i]).isTrue();
-            assertThat(jdbc.queryForObject(
-                    "SELECT source_id FROM ingestion_record WHERE ingestion_id = ?",
-                    String.class, result.ingestionId())).as(cases[i]).isEqualTo("meituan-waimai-order");
-        }
+        var evidence = rawCallbacks.find("9000000000000000007", "855");
+        assertThat(evidence).isNotNull();
+        assertThat(evidence.sourceId()).isEqualTo("meituan-waimai-meal");
+        assertThat(evidence.signatureStatus()).isEqualTo("VERIFIED");
+        assertThat(evidence.parseStatus()).isEqualTo("INGESTED");
     }
 
     // ------------------------------------------------------------ 验签失败路径

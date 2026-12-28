@@ -51,16 +51,18 @@ class MeituanEventMapperTest {
     }
 
     @Test
-    @DisplayName("sourceId 按业务族分离：440 独立，855/969 仍走订单族")
+    @DisplayName("sourceId 按业务族分离：440 配送独立，855/969 出餐独立")
     void sourceIdsAreSeparatedByBusinessFamily() {
         assertThat(MeituanNotifyType.ORDER_STATUS.source().sourceId()).isEqualTo("meituan-waimai-order");
         assertThat(MeituanNotifyType.DELIVERY_STATUS.source().sourceId()).isEqualTo("meituan-waimai-delivery");
-        assertThat(MeituanNotifyType.MEAL_ASSESSMENT.source().sourceId()).isEqualTo("meituan-waimai-order");
-        assertThat(MeituanNotifyType.MEAL_DONE.source().sourceId()).isEqualTo("meituan-waimai-order");
+        assertThat(MeituanNotifyType.MEAL_ASSESSMENT.source().sourceId()).isEqualTo("meituan-waimai-meal");
+        assertThat(MeituanNotifyType.MEAL_DONE.source().sourceId()).isEqualTo("meituan-waimai-meal");
 
         // 一个 sourceId 只能对应一个 taskType，因此事件族必须区分。
         assertThat(MeituanNotifyType.ORDER_STATUS.source().businessEventType()).isEqualTo("ORDER");
         assertThat(MeituanNotifyType.DELIVERY_STATUS.source().businessEventType()).isEqualTo("ORDER");
+        assertThat(MeituanNotifyType.MEAL_ASSESSMENT.source().businessEventType()).isEqualTo("ORDER");
+        assertThat(MeituanNotifyType.MEAL_DONE.source().businessEventType()).isEqualTo("ORDER");
         assertThat(MeituanNotifyType.PARTIAL_REFUND.source().sourceId()).isEqualTo("meituan-waimai-refund");
         assertThat(MeituanNotifyType.PARTIAL_REFUND.source().businessEventType()).isEqualTo("REFUND");
     }
@@ -73,6 +75,29 @@ class MeituanEventMapperTest {
         assertThat(MeituanNotifyType.DELIVERY_STATUS.source().sourceId())
                 .isNotEqualTo(MeituanNotifyType.ORDER_STATUS.source().sourceId());
         assertThat(MeituanNotifyType.DELIVERY_STATUS.source().businessEventType()).isEqualTo("ORDER");
+    }
+
+    @Test
+    @DisplayName("出餐回调路径识别为独立 sourceId，855 与 969 共用但官方编号进入幂等键")
+    void mealPathIsRecognizedAsIndependentSource() throws IOException {
+        assertThat(MeituanNotifyType.fromPathSegment("meal-assessment"))
+                .isEqualTo(MeituanNotifyType.MEAL_ASSESSMENT);
+        assertThat(MeituanNotifyType.fromPathSegment("meal-done"))
+                .isEqualTo(MeituanNotifyType.MEAL_DONE);
+        assertThat(MeituanNotifyType.MEAL_ASSESSMENT.source().sourceId())
+                .isEqualTo(MeituanNotifyType.MEAL_DONE.source().sourceId())
+                .isEqualTo("meituan-waimai-meal");
+        assertThat(MeituanNotifyType.MEAL_ASSESSMENT.source().sourceId())
+                .isNotEqualTo(MeituanNotifyType.ORDER_STATUS.source().sourceId());
+
+        String assessmentId = MeituanEventMapper.sourceEventId(
+                MeituanNotifyType.MEAL_ASSESSMENT, form("order/meal-assessment-food-done-1-on-time-2.form"));
+        String doneId = MeituanEventMapper.sourceEventId(
+                MeituanNotifyType.MEAL_DONE, form("order/meal-done.form"));
+        assertThat(assessmentId).isEqualTo("9000000000000000007:855:1796539412");
+        assertThat(doneId).isEqualTo("9000000000000011:969:1796539408");
+        assertThat(assessmentId).doesNotContain(":969:");
+        assertThat(doneId).doesNotContain(":855:");
     }
 
     @Test

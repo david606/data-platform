@@ -1,11 +1,13 @@
 package com.mtx.dataplatform.workerruntime.doris;
 
 import com.mtx.dataplatform.contracts.example.OdsMeituanDeliveryRow;
+import com.mtx.dataplatform.contracts.example.OdsMeituanMealRow;
 import com.mtx.dataplatform.contracts.example.OdsMeituanOrderRow;
 import com.mtx.dataplatform.contracts.example.OdsMeituanRefundRow;
 import com.mtx.dataplatform.workerruntime.execution.ads.PublishedDatasetVersionClient;
 import com.mtx.dataplatform.workerruntime.execution.ClaimOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.executor.MeituanDeliveryExecutor;
+import com.mtx.dataplatform.workerruntime.execution.executor.MeituanMealExecutor;
 import com.mtx.dataplatform.workerruntime.execution.executor.MeituanOrderExecutor;
 import com.mtx.dataplatform.workerruntime.execution.executor.MeituanRefundExecutor;
 import com.mtx.dataplatform.workerruntime.execution.executor.OrderWorkerExecutor;
@@ -57,7 +59,8 @@ class MeituanOrderRegistrationTest {
                     "ODS_PAYMENT_OBSERVATION_POC_V1",
                     OdsMeituanOrderRow.OUTPUT_TYPE,
                     OdsMeituanRefundRow.OUTPUT_TYPE,
-                    OdsMeituanDeliveryRow.OUTPUT_TYPE);
+                    OdsMeituanDeliveryRow.OUTPUT_TYPE,
+                    OdsMeituanMealRow.OUTPUT_TYPE);
 
             ClaimOutputTypeWriter meituan = registry.resolve(OdsMeituanOrderRow.OUTPUT_TYPE);
             // 可空声明必须经注册表可读，否则适配器会退回严格入口。
@@ -80,6 +83,13 @@ class MeituanOrderRegistrationTest {
             assertThat(delivery.schema().storageProfileId())
                     .isNotEqualTo(OdsMeituanOrderRow.STORAGE_PROFILE_ID)
                     .isNotEqualTo(OdsMeituanRefundRow.STORAGE_PROFILE_ID);
+            ClaimOutputTypeWriter meal = registry.resolve(OdsMeituanMealRow.OUTPUT_TYPE);
+            assertThat(meal.nullableColumns()).isEqualTo(OdsMeituanMealRow.NULLABLE_COLUMNS);
+            assertThat(meal.schema().storageProfileId()).isEqualTo("doris-example-meituan-meal-v1");
+            assertThat(meal.schema().table()).isEqualTo("ods_meituan_meal");
+            assertThat(meal.schema().storageProfileId())
+                    .isNotEqualTo(OdsMeituanOrderRow.STORAGE_PROFILE_ID)
+                    .isNotEqualTo(OdsMeituanDeliveryRow.STORAGE_PROFILE_ID);
 
             assertThat(registry.resolve("ODS_PAYMENT_OBSERVATION_POC_V1").nullableColumns()).isEmpty();
 
@@ -94,20 +104,24 @@ class MeituanOrderRegistrationTest {
                 new PaymentObservationExecutor(new com.fasterxml.jackson.databind.ObjectMapper()),
                 new MeituanOrderExecutor(new com.fasterxml.jackson.databind.ObjectMapper()),
                 new MeituanRefundExecutor(new com.fasterxml.jackson.databind.ObjectMapper()),
-                new MeituanDeliveryExecutor(new com.fasterxml.jackson.databind.ObjectMapper())));
+                new MeituanDeliveryExecutor(new com.fasterxml.jackson.databind.ObjectMapper()),
+                new MeituanMealExecutor(new com.fasterxml.jackson.databind.ObjectMapper())));
 
         assertThat(registry.taskTypes()).containsExactlyInAnyOrder(
                 "PIPELINE_EXECUTION", "PAYMENT_OBSERVATION",
                 MeituanOrderExecutor.TASK_TYPE, MeituanRefundExecutor.TASK_TYPE,
-                MeituanDeliveryExecutor.TASK_TYPE);
+                MeituanDeliveryExecutor.TASK_TYPE, MeituanMealExecutor.TASK_TYPE);
         assertThat(registry.resolve(MeituanOrderExecutor.TASK_TYPE))
                 .isInstanceOf(MeituanOrderExecutor.class);
         assertThat(registry.resolve(MeituanRefundExecutor.TASK_TYPE))
                 .isInstanceOf(MeituanRefundExecutor.class);
         assertThat(registry.resolve(MeituanDeliveryExecutor.TASK_TYPE))
                 .isInstanceOf(MeituanDeliveryExecutor.class);
+        assertThat(registry.resolve(MeituanMealExecutor.TASK_TYPE))
+                .isInstanceOf(MeituanMealExecutor.class);
         assertThat(MeituanRefundExecutor.TASK_TYPE).isNotEqualTo(MeituanOrderExecutor.TASK_TYPE);
         assertThat(MeituanDeliveryExecutor.TASK_TYPE).isNotEqualTo(MeituanOrderExecutor.TASK_TYPE);
+        assertThat(MeituanMealExecutor.TASK_TYPE).isNotEqualTo(MeituanOrderExecutor.TASK_TYPE);
     }
 
     @Test
