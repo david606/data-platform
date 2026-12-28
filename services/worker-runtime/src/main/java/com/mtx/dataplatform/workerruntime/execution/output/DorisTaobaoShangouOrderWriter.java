@@ -1,8 +1,12 @@
 package com.mtx.dataplatform.workerruntime.execution.output;
 
 import com.mtx.dataplatform.contracts.example.OdsTaobaoShangouOrderRow;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
+import org.springframework.stereotype.Component;
 
 import javax.sql.DataSource;
 import java.util.List;
@@ -13,6 +17,8 @@ import java.util.Objects;
  *
  * <p>表名与列名固定在代码中。物理身份由完整 Claim 四元组构成。</p>
  */
+@Component
+@ConditionalOnProperty(prefix = "platform.doris", name = "enabled", havingValue = "true")
 public final class DorisTaobaoShangouOrderWriter {
 
     static final String INSERT_SQL = """
@@ -36,7 +42,8 @@ public final class DorisTaobaoShangouOrderWriter {
 
     private final JdbcTemplate jdbc;
 
-    public DorisTaobaoShangouOrderWriter(DataSource dataSource) {
+    @Autowired
+    public DorisTaobaoShangouOrderWriter(@Qualifier("dorisDataSource") DataSource dataSource) {
         this(new JdbcTemplate(Objects.requireNonNull(dataSource, "dataSource")));
     }
 

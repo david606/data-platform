@@ -1,8 +1,12 @@
 package com.mtx.dataplatform.workerruntime.execution.output;
 
 import com.mtx.dataplatform.contracts.example.DimMeituanOrderStatusRow;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
+import org.springframework.stereotype.Component;
 
 import javax.sql.DataSource;
 import java.util.List;
@@ -17,6 +21,8 @@ import java.util.Objects;
  * <p><b>本表无空值列</b>，因此读写都用直接取值方法；{@code business_usable} 用
  * {@code getBoolean} 读回 Doris {@code BOOLEAN}，与规范化字节中的 {@code "true"} / {@code "false"} 一致。</p>
  */
+@Component
+@ConditionalOnProperty(prefix = "platform.doris", name = "enabled", havingValue = "true")
 public final class DorisDimMeituanOrderStatusWriter {
 
     static final String INSERT_SQL = """
@@ -42,7 +48,8 @@ public final class DorisDimMeituanOrderStatusWriter {
 
     private final JdbcTemplate jdbc;
 
-    public DorisDimMeituanOrderStatusWriter(DataSource dataSource) {
+    @Autowired
+    public DorisDimMeituanOrderStatusWriter(@Qualifier("dorisDataSource") DataSource dataSource) {
         this(new JdbcTemplate(Objects.requireNonNull(dataSource, "dataSource")));
     }
 

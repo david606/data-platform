@@ -7,6 +7,10 @@ import com.mtx.dataplatform.contracts.ClaimOutputSchema;
 import com.mtx.dataplatform.contracts.poc.OdsPaymentPocRow;
 import com.mtx.dataplatform.workerruntime.execution.ClaimOutputTypeWriter;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
+
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -18,6 +22,8 @@ import java.util.Objects;
  * 即可被 {@link WorkerOutputTypeRegistry} 自动发现。适配器、Manifest 写入和读回确认
  * 全部复用平台既有逻辑，本类只负责「正文 → 业务行」和「业务行 → 物理端口」的翻译。</p>
  */
+@Component
+@ConditionalOnProperty(prefix = "platform.doris", name = "enabled", havingValue = "true")
 public final class OdsPaymentOutputTypeWriter implements ClaimOutputTypeWriter {
 
     /** 业务列（不含 Claim 四元组），顺序必须与 {@link OdsPaymentPocRow} 的规范化字节顺序一致。 */
@@ -27,6 +33,15 @@ public final class OdsPaymentOutputTypeWriter implements ClaimOutputTypeWriter {
 
     private final DorisOdsPaymentWriter dorisWriter;
     private final ObjectMapper mapper;
+
+    /**
+     * Spring 装配入口。解析器使用独立 {@link ObjectMapper}，与改造前配置类行为一致，
+     * 不依赖宿主应用可能被改写的全局 Jackson 配置。
+     */
+    @Autowired
+    public OdsPaymentOutputTypeWriter(DorisOdsPaymentWriter dorisWriter) {
+        this(dorisWriter, new ObjectMapper());
+    }
 
     public OdsPaymentOutputTypeWriter(DorisOdsPaymentWriter dorisWriter, ObjectMapper mapper) {
         this.dorisWriter = Objects.requireNonNull(dorisWriter, "dorisWriter");

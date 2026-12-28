@@ -1,8 +1,12 @@
 package com.mtx.dataplatform.workerruntime.execution.output;
 
 import com.mtx.dataplatform.contracts.poc.OdsPaymentPocRow;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
+import org.springframework.stereotype.Component;
 
 import javax.sql.DataSource;
 import java.util.List;
@@ -18,6 +22,8 @@ import java.util.Objects;
  * <p>与 {@link DorisOdsOrderWriter} 的关系：两者结构对称但物理表、列集合与摘要口径不同。
  * 刻意不抽象成「通用表写入器」，因为表名和列必须保持编译期固定，避免出现可注入的 SQL 标识符。</p>
  */
+@Component
+@ConditionalOnProperty(prefix = "platform.doris", name = "enabled", havingValue = "true")
 public final class DorisOdsPaymentWriter {
 
     static final String INSERT_SQL = """
@@ -41,7 +47,8 @@ public final class DorisOdsPaymentWriter {
 
     private final JdbcTemplate jdbc;
 
-    public DorisOdsPaymentWriter(DataSource dataSource) {
+    @Autowired
+    public DorisOdsPaymentWriter(@Qualifier("dorisDataSource") DataSource dataSource) {
         this(new JdbcTemplate(Objects.requireNonNull(dataSource, "dataSource")));
     }
 

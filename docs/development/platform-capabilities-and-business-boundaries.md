@@ -388,7 +388,7 @@ V5 对照当前工作区代码与已有验收记录更新统计，**未启动服
 
 - **所属模块**：`services/worker-runtime`
 - **实现位置**：`ClaimOutputTypeWriter`（接口）、`WorkerOutputTypeRegistry`、`DorisWorkerOutputWriterAdapter`、`ClaimOutputSchema`、`ClaimRowCanonicalizer`
-- **程序员如何使用**：实现三件套 —— ① 物理行契约（`implements CanonicalRow`，含 `canonicalBytes()` + `contentDigest()` 与一个 `ClaimOutputSchema` 常量）；② 输出类型 Writer（`implements ClaimOutputTypeWriter`）；③ 在 `DorisWorkerOutputConfiguration` 加一个 `@Bean`。
+- **程序员如何使用**：实现三件套 —— ① 物理行契约（`implements CanonicalRow`，含 `canonicalBytes()` + `contentDigest()` 与一个 `ClaimOutputSchema` 常量）；② 物理写入端口与输出类型 Writer（`implements ClaimOutputTypeWriter`）；③ 将二者声明为 `@Component`，由 Spring 自动收集进 `WorkerOutputTypeRegistry`。
 - **关键机制**（`ClaimOutputTypeWriter` Javadoc 即契约，顺序不可颠倒）：
   1. `parse`：把 Executor 输出正文解析成业务行；非法必须抛 `IllegalArgumentException` 带稳定错误码，**不能返回 null 冒充成功**
   2. `read`：按完整 Claim 四元组读已存在行（用于重试幂等与冲突判定）
@@ -407,7 +407,7 @@ V5 对照当前工作区代码与已有验收记录更新统计，**未启动服
 - **证据**：**L1** + **L2**（`WorkerOutputTypeRegistryTest`、`NullableClaimOutputTest` 10、`ClaimOutputSchemaTest` 7、`ClaimOutputContentParserTest` 7、`ClaimRowCanonicalizer` 相关测试；业务侧 `OdsMeituanOrderOutputTypeWriterTest`、`DwdMeituanOrderOutputTypeWriterTest`、`DimMeituanOrderStatusOutputTypeWriterTest`、`DwsMeituanOrderStatusDailyOutputTypeWriterTest`、`AdsMeituanOrderDailyMetricOutputTypeWriterTest`）+ **L4-限**（报告 R-1 确认 Worker Runtime 有真实运行证据；6 个输出类型在 dev 真实写入 Doris 并读回确认。**本次未复现**）
   - **等级说明**：重试幂等与内容冲突判定的真实路径只有 `DorisOdsPaymentWriterAdapterIntegrationTest`（`DORIS_IT_ENABLED` 门控，E5-06 记录）与美团链路。**ADS 全链路重试幂等未验证**（P1-A4 遗留 G-3）。
 - **当前限制**：
-  1. **需要改平台文件（C-08 仍成立）**：新增输出类型要在 `DorisWorkerOutputConfiguration` 加 `@Bean`（当前文件约 27 个 `@Bean`）。只加注册不改分派逻辑，但文件属平台包（弱侵入）。淘宝 217 已按此方式登记。
+  1. **新增输出类型不再改平台配置类**：业务 Writer 以 `@Component` 自动注册；`DorisWorkerOutputConfiguration` 只保留平台通用 Bean。淘宝 217 与富友 Writer 已按自动收集装配。
   2. 可空列三处一致**无编译期强制**，只能靠 `DESC` 核验与测试兜住。
   3. `insert` 的幂等由适配器保证，业务 Writer 若自行实现 upsert 会破坏语义 —— 无机制阻止。
 
@@ -1012,7 +1012,7 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 | # | 薄弱点 | 位置 | 性质 |
 |---|---|---|---|
 | I-1 | 业务表名在平台契约 | `OdsRowReference.ALLOWED_TABLE` | **真实侵入** → G-1 |
-| I-2 | 新增输出类型需改平台配置类 | `DorisWorkerOutputConfiguration`（约 27 个 `@Bean`） | 弱侵入（C-08，只加注册） |
+| I-2 | 新增输出类型曾需改平台配置类 | `DorisWorkerOutputConfiguration` | 已改为 `@Component` 自动收集；配置类不再引用具体业务 Writer |
 | I-3 | 业务代码物理位于平台服务包内 | `worker-runtime/execution/*`、`data-service/queryexecution/reader`、`manifest/meituan` 与 `manifest/taobao` | 目录级耦合（依赖方向正确） |
 | I-4 | Reader 语义副本 | `queryexecution/reader/` 13 个 `Doris*`（1 公共 + 12 业务） | 重复实现 → G-10 |
 | I-5 | 业务契约与平台契约同模块 | `platform-contracts` 含 4 个 POC 数据集 | 已缓解（`platform-contracts-example` 已拆分业务数据集，ServiceLoader 按模块发现） |
@@ -1091,7 +1091,7 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 | 扩展点 | 美团使用量 | 是否需要改平台代码 |
 |---|---|---|
 | `WorkerExecutor` | 美团多层 + 观察切片（见代码 `TASK_TYPE`） | 否 |
-| `ClaimOutputTypeWriter` | 每表一套 | **是**（C-08：配置类加 `@Bean`） |
+| `ClaimOutputTypeWriter` | 每表一套 | 否（`@Component` 自动收集） |
 | `PhysicalOutputVerifierPlugin` | 美团 8 + 淘宝 1 + 富友 1 | **否**（注册表分派） |
 | `RoutedPhysicalReader` | 12 个业务 Reader | 否（+ YAML Profile） |
 | `BusinessDatasetDefinition` | 10 个业务数据集 | 否（+ services 一行） |

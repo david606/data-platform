@@ -1,8 +1,12 @@
 package com.mtx.dataplatform.workerruntime.execution.output;
 
 import com.mtx.dataplatform.contracts.example.OdsMeituanOrderRow;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
+import org.springframework.stereotype.Component;
 
 import javax.sql.DataSource;
 import java.util.List;
@@ -23,6 +27,8 @@ import java.util.Objects;
  * 读回用 {@code getObject(column, Long.class)}。这样「来源未提供」与「值为 0」在物理层可区分，
  * 不会因为 {@code getLong} 把 NULL 读成 0 而伪造业务事实。</p>
  */
+@Component
+@ConditionalOnProperty(prefix = "platform.doris", name = "enabled", havingValue = "true")
 public final class DorisMeituanOrderWriter {
 
     static final String INSERT_SQL = """
@@ -54,7 +60,8 @@ public final class DorisMeituanOrderWriter {
 
     private final JdbcTemplate jdbc;
 
-    public DorisMeituanOrderWriter(DataSource dataSource) {
+    @Autowired
+    public DorisMeituanOrderWriter(@Qualifier("dorisDataSource") DataSource dataSource) {
         this(new JdbcTemplate(Objects.requireNonNull(dataSource, "dataSource")));
     }
 

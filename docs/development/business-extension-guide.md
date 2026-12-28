@@ -37,7 +37,7 @@ Data Service        解析 Pointer + 契约 → 规划 → Reader 读取 → 过
 |---|---|---|
 | Dataset Contract + Query Definition | 新增一个 `BusinessDatasetDefinition` + `META-INF/services` 一行 | §3、§4 |
 | Executor | 实现 `WorkerExecutor`，用独立 taskType | §5 |
-| Writer | 实现 `ClaimOutputTypeWriter` 并注册 Bean | §6 |
+| Writer | 实现 `ClaimOutputTypeWriter` 并声明为 Spring Bean | §6 |
 | Reader | 实现 `RoutedPhysicalReader` 并配置 Storage Profile | §7 |
 | Ingestion 路由 | 在 YAML 里登记 sourceId → pipeline/taskType | §8 |
 
@@ -56,15 +56,15 @@ Data Service        解析 Pointer + 契约 → 规划 → Reader 读取 → 过
 | 5 | 实现 Executor | `services/worker-runtime/.../executor/XxxExecutor.java` | 否 |
 | 6 | 实现物理写入端口 | `services/worker-runtime/.../output/DorisXxxWriter.java` | 否 |
 | 7 | 实现输出类型 Writer | `services/worker-runtime/.../output/OdsXxxOutputTypeWriter.java` | 否 |
-| 8 | 注册 Writer Bean | `services/worker-runtime/.../doris/DorisWorkerOutputConfiguration.java` | 是（加一个 `@Bean`） |
+| 8 | 将物理写入端口与输出类型 Writer 声明为 `@Component` | `services/worker-runtime/.../output/DorisXxxWriter.java` 与 `OdsXxxOutputTypeWriter.java` | 否（Spring 自动收集） |
 | 9 | 实现物理 Reader | `services/data-service/.../reader/DorisXxxPhysicalReader.java` | 否 |
 | 10 | 配置 Storage Profile | `deploy/compose/compose.doris-poc.override.yaml` + `services/data-service/src/main/resources/application-dev.yml` | 否（配置） |
 | 11 | Platform Management 物理核验 | `services/platform-management/.../manifest/DorisPhysicalOutputVerifier.java` + `DorisPhysicalLocators.java` | **是（见 §9 重要说明）** |
 | 12 | Doris 物理表 DDL | `deploy/compose/doris/ods_xxx.sql` + `deploy/dev/doris-poc-schema.sql`（两处同名表必须一致） | 否 |
 | 13 | Ingestion 路由配置 | `services/task-control/src/main/resources/application.yml` 或环境变量 | 否（配置） |
 
-> **为什么第 8 步和第 11 步要改平台代码？**
-> 第 8 步只是「注册一个 Bean」，不涉及分派逻辑——分派由 `WorkerOutputTypeRegistry` 自动完成。
+> **为什么第 11 步要改平台代码？**
+> 第 8 步不再改平台配置类：物理写入端口与输出类型 Writer 声明为 `@Component` 后，由 Spring 自动收集，`WorkerOutputTypeRegistry` 负责分派与唯一性检查。
 > 第 11 步是目前唯一真正需要改平台逻辑的地方，原因见 §9「已知限制」。这是本轮交付后仍然存在的技术债，已如实记录，不做美化。
 >
 > **若输出类型含可选字段**，还需按 §3.6 声明真正的 NULL：覆盖 `nullableColumns()`、DDL 与 Schema 同步标 `NULL`、Reader 避免 `Map.copyOf` / `getLong`。这属于同一份实现的组成部分，不是额外第 14 项。
@@ -384,14 +384,27 @@ public final class OdsMyOutputTypeWriter implements ClaimOutputTypeWriter {
 }
 ```
 
-**③ 注册 Bean**（`DorisWorkerOutputConfiguration` 中加一个 `@Bean`）：
+**③ 声明为 Spring Bean**（物理写入端口与输出类型 Writer 都加 `@Component`，并限定仅在 Doris 启用时装配）：
 
 ```java
-@Bean
-public ClaimOutputTypeWriter odsMyOutputTypeWriter(DorisOdsMyWriter writer) {
-    return new OdsMyOutputTypeWriter(writer, new ObjectMapper());
+@Component
+@ConditionalOnProperty(prefix = "platform.doris", name = "enabled", havingValue = "true")
+public final class DorisOdsMyWriter {
+    @Autowired
+    public DorisOdsMyWriter(@Qualifier("dorisDataSource") DataSource dataSource) { ... }
+}
+
+@Component
+@ConditionalOnProperty(prefix = "platform.doris", name = "enabled", havingValue = "true")
+public final class OdsMyOutputTypeWriter implements ClaimOutputTypeWriter {
+    @Autowired
+    public OdsMyOutputTypeWriter(DorisOdsMyWriter writer) {
+        this(writer, new ObjectMapper());
+    }
 }
 ```
+
+`DorisWorkerOutputConfiguration` 只保留平台通用 Bean，并自动收集 `ClaimOutputTypeWriter`。新增输出类型不再修改该配置类。
 
 ### 6.2 适配器已经不需要你改
 

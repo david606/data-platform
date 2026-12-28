@@ -1,8 +1,12 @@
 package com.mtx.dataplatform.workerruntime.execution.output;
 
 import com.mtx.dataplatform.contracts.example.OdsFuiouOrderPushRow;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
+import org.springframework.stereotype.Component;
 
 import javax.sql.DataSource;
 import java.util.List;
@@ -11,6 +15,8 @@ import java.util.Objects;
 /**
  * 富友订单推送观察 ODS 的 Doris 物理写入端口。
  */
+@Component
+@ConditionalOnProperty(prefix = "platform.doris", name = "enabled", havingValue = "true")
 public final class DorisFuiouOrderPushWriter {
 
     static final String INSERT_SQL = """
@@ -34,7 +40,8 @@ public final class DorisFuiouOrderPushWriter {
 
     private final JdbcTemplate jdbc;
 
-    public DorisFuiouOrderPushWriter(DataSource dataSource) {
+    @Autowired
+    public DorisFuiouOrderPushWriter(@Qualifier("dorisDataSource") DataSource dataSource) {
         this(new JdbcTemplate(Objects.requireNonNull(dataSource, "dataSource")));
     }
 

@@ -7,6 +7,10 @@ import com.mtx.dataplatform.contracts.ClaimOutputSchema;
 import com.mtx.dataplatform.contracts.example.OdsMeituanOrderRow;
 import com.mtx.dataplatform.workerruntime.execution.ClaimOutputTypeWriter;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
+
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -24,6 +28,8 @@ import java.util.Set;
  * 在来源报文中可能整体缺失。若把缺失值写成 {@code "0"} 或空串，下游无法区分
  * 「来源未提供」与「来源给了 0」，会直接污染业务口径。</p>
  */
+@Component
+@ConditionalOnProperty(prefix = "platform.doris", name = "enabled", havingValue = "true")
 public final class OdsMeituanOrderOutputTypeWriter implements ClaimOutputTypeWriter {
 
     /** 业务列（不含 Claim 四元组），顺序必须与 {@link OdsMeituanOrderRow} 的规范化字节顺序一致。 */
@@ -38,6 +44,15 @@ public final class OdsMeituanOrderOutputTypeWriter implements ClaimOutputTypeWri
 
     private final DorisMeituanOrderWriter dorisWriter;
     private final ObjectMapper mapper;
+
+    /**
+     * Spring 装配入口。解析器使用独立 {@link ObjectMapper}，与改造前配置类行为一致，
+     * 不依赖宿主应用可能被改写的全局 Jackson 配置。
+     */
+    @Autowired
+    public OdsMeituanOrderOutputTypeWriter(DorisMeituanOrderWriter dorisWriter) {
+        this(dorisWriter, new ObjectMapper());
+    }
 
     public OdsMeituanOrderOutputTypeWriter(DorisMeituanOrderWriter dorisWriter, ObjectMapper mapper) {
         this.dorisWriter = Objects.requireNonNull(dorisWriter, "dorisWriter");

@@ -7,6 +7,10 @@ import com.mtx.dataplatform.contracts.ClaimOutputSchema;
 import com.mtx.dataplatform.contracts.example.OdsMeituanRefundRow;
 import com.mtx.dataplatform.workerruntime.execution.ClaimOutputTypeWriter;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
+
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -18,6 +22,8 @@ import java.util.Set;
  * <p>{@code refund_amount_yuan} 允许 JSON null（来源 money 空串）。agree 原文由行契约保存，
  * 本类不做到账状态转换。</p>
  */
+@Component
+@ConditionalOnProperty(prefix = "platform.doris", name = "enabled", havingValue = "true")
 public final class OdsMeituanRefundOutputTypeWriter implements ClaimOutputTypeWriter {
 
     private static final List<String> BUSINESS_COLUMNS = List.of(
@@ -28,6 +34,15 @@ public final class OdsMeituanRefundOutputTypeWriter implements ClaimOutputTypeWr
 
     private final DorisMeituanRefundWriter dorisWriter;
     private final ObjectMapper mapper;
+
+    /**
+     * Spring 装配入口。解析器使用独立 {@link ObjectMapper}，与改造前配置类行为一致，
+     * 不依赖宿主应用可能被改写的全局 Jackson 配置。
+     */
+    @Autowired
+    public OdsMeituanRefundOutputTypeWriter(DorisMeituanRefundWriter dorisWriter) {
+        this(dorisWriter, new ObjectMapper());
+    }
 
     public OdsMeituanRefundOutputTypeWriter(DorisMeituanRefundWriter dorisWriter, ObjectMapper mapper) {
         this.dorisWriter = Objects.requireNonNull(dorisWriter, "dorisWriter");

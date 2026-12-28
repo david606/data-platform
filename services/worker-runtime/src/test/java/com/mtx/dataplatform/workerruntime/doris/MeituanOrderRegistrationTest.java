@@ -1,10 +1,16 @@
 package com.mtx.dataplatform.workerruntime.doris;
 
+import com.mtx.dataplatform.contracts.CanonicalRow;
+import com.mtx.dataplatform.contracts.ClaimOutputSchema;
+import com.mtx.dataplatform.contracts.example.AdsMeituanOrderDailyMetricRow;
+import com.mtx.dataplatform.contracts.example.DimMeituanOrderStatusRow;
+import com.mtx.dataplatform.contracts.example.DwdMeituanOrderRow;
+import com.mtx.dataplatform.contracts.example.DwsMeituanOrderStatusDailyRow;
+import com.mtx.dataplatform.contracts.example.OdsFuiouOrderPushRow;
 import com.mtx.dataplatform.contracts.example.OdsMeituanDeliveryRow;
 import com.mtx.dataplatform.contracts.example.OdsMeituanMealRow;
 import com.mtx.dataplatform.contracts.example.OdsMeituanOrderRow;
 import com.mtx.dataplatform.contracts.example.OdsMeituanRefundRow;
-import com.mtx.dataplatform.contracts.example.OdsFuiouOrderPushRow;
 import com.mtx.dataplatform.contracts.example.OdsTaobaoShangouOrderRow;
 import com.mtx.dataplatform.workerruntime.execution.ads.PublishedDatasetVersionClient;
 import com.mtx.dataplatform.workerruntime.execution.ClaimOutputTypeWriter;
@@ -24,12 +30,14 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
 /**
- * 验证美团订单输出类型与 Executor 在真实装配下的注册结果。
+ * 验证美团、淘宝、富友输出类型与 Executor 在真实装配下的注册结果。
  *
- * <p>不连接 Doris：只启动配置类并检查注册表内容，因此不会创建连接池或访问数据库。</p>
+ * <p>不连接 Doris：只启动配置类并检查注册表内容，因此不会创建连接池或访问数据库。
+ * 业务 Writer 由 {@code @Component} 自动收集，不再依赖平台配置类逐个 {@code @Bean}。</p>
  *
  * <p>覆盖两条「失败关闭」契约：</p>
  * <ol>
@@ -65,6 +73,10 @@ class MeituanOrderRegistrationTest {
                     OdsMeituanRefundRow.OUTPUT_TYPE,
                     OdsMeituanDeliveryRow.OUTPUT_TYPE,
                     OdsMeituanMealRow.OUTPUT_TYPE,
+                    DwdMeituanOrderRow.OUTPUT_TYPE,
+                    DimMeituanOrderStatusRow.OUTPUT_TYPE,
+                    DwsMeituanOrderStatusDailyRow.OUTPUT_TYPE,
+                    AdsMeituanOrderDailyMetricRow.OUTPUT_TYPE,
                     OdsTaobaoShangouOrderRow.OUTPUT_TYPE,
                     OdsFuiouOrderPushRow.OUTPUT_TYPE);
 
@@ -96,6 +108,14 @@ class MeituanOrderRegistrationTest {
             assertThat(meal.schema().storageProfileId())
                     .isNotEqualTo(OdsMeituanOrderRow.STORAGE_PROFILE_ID)
                     .isNotEqualTo(OdsMeituanDeliveryRow.STORAGE_PROFILE_ID);
+            ClaimOutputTypeWriter dwd = registry.resolve(DwdMeituanOrderRow.OUTPUT_TYPE);
+            assertThat(dwd.schema().table()).isEqualTo("dwd_meituan_order");
+            ClaimOutputTypeWriter dim = registry.resolve(DimMeituanOrderStatusRow.OUTPUT_TYPE);
+            assertThat(dim.schema().table()).isEqualTo("dim_meituan_order_status");
+            ClaimOutputTypeWriter dws = registry.resolve(DwsMeituanOrderStatusDailyRow.OUTPUT_TYPE);
+            assertThat(dws.schema().table()).isEqualTo("dws_meituan_order_status_daily");
+            ClaimOutputTypeWriter ads = registry.resolve(AdsMeituanOrderDailyMetricRow.OUTPUT_TYPE);
+            assertThat(ads.schema().table()).isEqualTo("ads_meituan_order_daily_metric");
             ClaimOutputTypeWriter taobao = registry.resolve(OdsTaobaoShangouOrderRow.OUTPUT_TYPE);
             assertThat(taobao.nullableColumns()).isEqualTo(OdsTaobaoShangouOrderRow.NULLABLE_COLUMNS);
             assertThat(taobao.schema().storageProfileId()).isEqualTo("doris-example-taobao-shangou-order-v1");
@@ -115,6 +135,35 @@ class MeituanOrderRegistrationTest {
 
             context.close();
         });
+    }
+
+    @Test
+    void rejectsUnregisteredOutputTypeInsteadOfFallingBack() {
+        runner.run(context -> {
+            assertThat(context).hasNotFailed();
+            WorkerOutputTypeRegistry registry = context.getBean(WorkerOutputTypeRegistry.class);
+
+            assertThat(registry.supports("UNREGISTERED_OUTPUT_V1")).isFalse();
+            assertThatThrownBy(() -> registry.resolve("UNREGISTERED_OUTPUT_V1"))
+                    .isInstanceOf(WorkerOutputTypeRegistry.UnsupportedOutputTypeException.class)
+                    .hasMessage("UNSUPPORTED_WORKER_OUTPUT_TYPE:UNREGISTERED_OUTPUT_V1");
+            context.close();
+        });
+    }
+
+    @Test
+    void duplicateOutputTypeFailsStartup() {
+        runner.withBean(
+                        "duplicateOdsMeituanOrderWriter",
+                        ClaimOutputTypeWriter.class,
+                        () -> new DuplicateOutputTypeWriter(
+                                OdsMeituanOrderRow.OUTPUT_TYPE, "doris-duplicate-meituan-order-v1"))
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .hasStackTraceContaining(
+                                    "DUPLICATE_WORKER_OUTPUT_TYPE:" + OdsMeituanOrderRow.OUTPUT_TYPE);
+                });
     }
 
     @Test
@@ -162,5 +211,41 @@ class MeituanOrderRegistrationTest {
                         new MeituanOrderExecutor(new com.fasterxml.jackson.databind.ObjectMapper())))))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("DUPLICATE_WORKER_EXECUTOR_TASK_TYPE:" + MeituanOrderExecutor.TASK_TYPE);
+    }
+
+    /** 只用于制造重复 output_type 的启动失败；读写方法不会被调用。 */
+    private record DuplicateOutputTypeWriter(String outputType, String storageProfileId)
+            implements ClaimOutputTypeWriter {
+
+        @Override
+        public ClaimOutputSchema schema() {
+            return new ClaimOutputSchema(
+                    outputType,
+                    "duplicate_poc",
+                    "duplicate-poc",
+                    storageProfileId,
+                    "duplicate_poc/v1\ntask_id|VARCHAR(128)|NOT_NULL|KEY",
+                    List.of(new ClaimOutputSchema.Column("task_id", "VARCHAR(128)", true, false)));
+        }
+
+        @Override
+        public CanonicalRow parse(String outputContent, ClaimIdentity claimIdentity) {
+            throw new UnsupportedOperationException("not used");
+        }
+
+        @Override
+        public ReadResult read(ClaimIdentity claimIdentity) {
+            throw new UnsupportedOperationException("not used");
+        }
+
+        @Override
+        public void insert(CanonicalRow row) {
+            throw new UnsupportedOperationException("not used");
+        }
+
+        @Override
+        public String physicalLocator(ClaimIdentity claimIdentity) {
+            throw new UnsupportedOperationException("not used");
+        }
     }
 }

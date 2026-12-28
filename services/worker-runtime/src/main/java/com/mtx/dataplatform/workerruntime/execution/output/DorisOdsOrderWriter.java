@@ -1,8 +1,12 @@
 package com.mtx.dataplatform.workerruntime.execution.output;
 
 import com.mtx.dataplatform.contracts.poc.OdsOrderPocRow;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
+import org.springframework.stereotype.Component;
 
 import javax.sql.DataSource;
 import java.util.List;
@@ -15,6 +19,8 @@ import java.util.Objects;
  * 四元组构成；业务 order_id 不承担物理幂等职责。内容冲突由 Worker 的 MySQL
  * 不可变登记先行阻断，本类只负责精确写入和按身份读取确认。</p>
  */
+@Component
+@ConditionalOnProperty(prefix = "platform.doris", name = "enabled", havingValue = "true")
 public final class DorisOdsOrderWriter {
 
     static final String INSERT_SQL = """
@@ -36,7 +42,8 @@ public final class DorisOdsOrderWriter {
 
     private final JdbcTemplate jdbc;
 
-    public DorisOdsOrderWriter(DataSource dataSource) {
+    @Autowired
+    public DorisOdsOrderWriter(@Qualifier("dorisDataSource") DataSource dataSource) {
         this(new JdbcTemplate(Objects.requireNonNull(dataSource, "dataSource")));
     }
 

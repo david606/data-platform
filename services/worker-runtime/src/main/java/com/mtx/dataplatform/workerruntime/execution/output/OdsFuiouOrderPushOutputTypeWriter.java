@@ -7,6 +7,10 @@ import com.mtx.dataplatform.contracts.ClaimOutputSchema;
 import com.mtx.dataplatform.contracts.example.OdsFuiouOrderPushRow;
 import com.mtx.dataplatform.workerruntime.execution.ClaimOutputTypeWriter;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
+
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -15,6 +19,8 @@ import java.util.Set;
 /**
  * {@code ODS_FUIOU_ORDER_PUSH_V1} 输出类型的写入实现。
  */
+@Component
+@ConditionalOnProperty(prefix = "platform.doris", name = "enabled", havingValue = "true")
 public final class OdsFuiouOrderPushOutputTypeWriter implements ClaimOutputTypeWriter {
 
     private static final List<String> BUSINESS_COLUMNS = List.of(
@@ -23,6 +29,15 @@ public final class OdsFuiouOrderPushOutputTypeWriter implements ClaimOutputTypeW
 
     private final DorisFuiouOrderPushWriter dorisWriter;
     private final ObjectMapper mapper;
+
+    /**
+     * Spring 装配入口。解析器使用独立 {@link ObjectMapper}，与改造前配置类行为一致，
+     * 不依赖宿主应用可能被改写的全局 Jackson 配置。
+     */
+    @Autowired
+    public OdsFuiouOrderPushOutputTypeWriter(DorisFuiouOrderPushWriter dorisWriter) {
+        this(dorisWriter, new ObjectMapper());
+    }
 
     public OdsFuiouOrderPushOutputTypeWriter(
             DorisFuiouOrderPushWriter dorisWriter, ObjectMapper mapper) {

@@ -7,6 +7,10 @@ import com.mtx.dataplatform.contracts.ClaimOutputSchema;
 import com.mtx.dataplatform.contracts.example.OdsTaobaoShangouOrderRow;
 import com.mtx.dataplatform.workerruntime.execution.ClaimOutputTypeWriter;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
+
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -17,6 +21,8 @@ import java.util.Set;
  *
  * <p>{@code shop_id} 允许 JSON null。本类不推导订单状态。</p>
  */
+@Component
+@ConditionalOnProperty(prefix = "platform.doris", name = "enabled", havingValue = "true")
 public final class OdsTaobaoShangouOrderOutputTypeWriter implements ClaimOutputTypeWriter {
 
     private static final List<String> BUSINESS_COLUMNS = List.of(
@@ -25,6 +31,15 @@ public final class OdsTaobaoShangouOrderOutputTypeWriter implements ClaimOutputT
 
     private final DorisTaobaoShangouOrderWriter dorisWriter;
     private final ObjectMapper mapper;
+
+    /**
+     * Spring 装配入口。解析器使用独立 {@link ObjectMapper}，与改造前配置类行为一致，
+     * 不依赖宿主应用可能被改写的全局 Jackson 配置。
+     */
+    @Autowired
+    public OdsTaobaoShangouOrderOutputTypeWriter(DorisTaobaoShangouOrderWriter dorisWriter) {
+        this(dorisWriter, new ObjectMapper());
+    }
 
     public OdsTaobaoShangouOrderOutputTypeWriter(
             DorisTaobaoShangouOrderWriter dorisWriter, ObjectMapper mapper) {

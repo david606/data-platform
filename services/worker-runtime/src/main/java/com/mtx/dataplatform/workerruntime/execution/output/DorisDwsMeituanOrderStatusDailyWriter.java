@@ -1,8 +1,12 @@
 package com.mtx.dataplatform.workerruntime.execution.output;
 
 import com.mtx.dataplatform.contracts.example.DwsMeituanOrderStatusDailyRow;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
+import org.springframework.stereotype.Component;
 
 import javax.sql.DataSource;
 import java.util.List;
@@ -17,6 +21,8 @@ import java.util.Objects;
  * <p><b>本表零可空列</b>，因此读写都用严格入口：全部 {@code getLong} / {@code getString}，
  * 不需要 {@code getObject(..., Long.class)}，也不存在「NULL 被读成 0」的风险。</p>
  */
+@Component
+@ConditionalOnProperty(prefix = "platform.doris", name = "enabled", havingValue = "true")
 public final class DorisDwsMeituanOrderStatusDailyWriter {
 
     static final String INSERT_SQL = """
@@ -48,7 +54,8 @@ public final class DorisDwsMeituanOrderStatusDailyWriter {
 
     private final JdbcTemplate jdbc;
 
-    public DorisDwsMeituanOrderStatusDailyWriter(DataSource dataSource) {
+    @Autowired
+    public DorisDwsMeituanOrderStatusDailyWriter(@Qualifier("dorisDataSource") DataSource dataSource) {
         this(new JdbcTemplate(Objects.requireNonNull(dataSource, "dataSource")));
     }
 

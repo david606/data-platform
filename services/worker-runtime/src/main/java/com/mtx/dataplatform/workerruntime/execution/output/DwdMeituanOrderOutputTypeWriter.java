@@ -7,6 +7,10 @@ import com.mtx.dataplatform.contracts.ClaimOutputSchema;
 import com.mtx.dataplatform.contracts.example.DwdMeituanOrderRow;
 import com.mtx.dataplatform.workerruntime.execution.ClaimOutputTypeWriter;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
+
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -21,6 +25,8 @@ import java.util.Set;
  * <p><b>所有业务列在正文中必须是 JSON 字符串</b>（含 {@code item_count}）。
  * {@code ClaimOutputContentParser} 只接受 {@code isTextual()} 的值，非文本值会被判为字段缺失。</p>
  */
+@Component
+@ConditionalOnProperty(prefix = "platform.doris", name = "enabled", havingValue = "true")
 public final class DwdMeituanOrderOutputTypeWriter implements ClaimOutputTypeWriter {
 
     /** 业务列（不含 Claim 四元组），顺序必须与 {@link DwdMeituanOrderRow} 的规范化字节顺序一致。 */
@@ -35,6 +41,15 @@ public final class DwdMeituanOrderOutputTypeWriter implements ClaimOutputTypeWri
 
     private final DorisDwdMeituanOrderWriter dorisWriter;
     private final ObjectMapper mapper;
+
+    /**
+     * Spring 装配入口。解析器使用独立 {@link ObjectMapper}，与改造前配置类行为一致，
+     * 不依赖宿主应用可能被改写的全局 Jackson 配置。
+     */
+    @Autowired
+    public DwdMeituanOrderOutputTypeWriter(DorisDwdMeituanOrderWriter dorisWriter) {
+        this(dorisWriter, new ObjectMapper());
+    }
 
     public DwdMeituanOrderOutputTypeWriter(DorisDwdMeituanOrderWriter dorisWriter, ObjectMapper mapper) {
         this.dorisWriter = Objects.requireNonNull(dorisWriter, "dorisWriter");
