@@ -2,14 +2,14 @@
 
 > 文档类型：**工程开发派生文档**（能力清单与边界说明）。不是架构权威文档，不冻结架构决策，不替代 `docs/architecture/`、`docs/decisions/` 中的权威内容。
 > 状态：**Draft（待人工验收）**。本文只记录核验到的事实与边界判断，不含新决策。
-> 版本：**V3（2026-12-28 A 阶段三项修正版）**。V1 初版、V2 校准版的修订点见 §11 变更记录；本次仅做 A1/A2/A3 三项修正，未改任何代码 / DDL / 配置。
-> **配套文档**：[旧系统业务迁移矩阵](legacy-business-migration-matrix.md)（V3 新增，本文 §3.4 的纪律在其落地）。
-> 核验基线：分支 `feature/developer-edition-example`，HEAD `7f0f0cc7e0360dbbe86a613cf7670ce91cedb964`，工作区仅有本文件为未跟踪新增。核验时间 2026-12-28。
-> 运行环境：**dev**（`192.168.1.50` 的 MySQL / Nacos / Doris，`192.168.1.51` 的 Kafka），以 `application-dev.yml` 与 `docs/acceptance/` 中的 dev 记录为准。
+> 版本：**V4（2026-12-28）**。对照 HEAD `9ce9834639bb56b21b0f2a9b5714bb212e30efd9` 的代码、配置与已有验收记录，纠正 V3 中已过期的美团/淘宝承接范围、平台复用证据与 G-2 抽取建议。V1–V3 修订点见 §11。
+> **配套文档**：[旧系统业务迁移矩阵](legacy-business-migration-matrix.md)（规划对照，其中「淘宝未接入」等表述以本文 V4 为准）。
+> 核验基线：分支 `feature/developer-edition-example`，HEAD `9ce9834639bb56b21b0f2a9b5714bb212e30efd9`。V4 只改本文件，未改代码 / DDL / 配置。
+> 运行环境：**dev**（`192.168.1.50` 的 MySQL / Nacos / Doris，`192.168.1.51` 的 Kafka），以 `application-dev.yml` 与 `docs/acceptance/`、`docs/integration/` 中的记录为准。
 > 上位依据：[业务扩展开发指南](business-extension-guide.md)（权威）、[应用架构](../architecture/02-application-architecture.md)、[工程结构](01-engineering-structure.md)。
-> **业务事实首要依据**：《美团订单业务闭环现状核验报告》（由任务提供，**仓库中无同名文件**，见 §0.3）。
+> **业务事实**：美团 441 五层链路以 P1-A4 / E2–E5 记录为准；美团退款/440/855/969 与淘宝 217 以当前代码、[美团接入契约](../integration/meituan-waimai-ingestion.md)、[淘宝闪购 217 接入契约](../integration/taobao-shangou-ingestion.md) 及根 [README.md](../../README.md) 为准。《美团订单业务闭环现状核验报告》（仓库无同名文件）中与后续提交冲突的条目（仅 441、退款未实现、淘宝未接入）**不再作为当前事实**。
 > 补充来源（非权威）：[P1-A4 关闭与美团示例复盘](../investigation/developer-edition/P1-A4-closeout-and-meituan-example-review.md)、[E5-02 架构复盘](../investigation/developer-edition/E5-02-meituan-order-example-architecture-review.md)、[R2 四渠道接入清单](../investigation/legacy-system-survey/R2-four-channel-ingestion-inventory.md)、[41 POS 堂食协议审查](../investigation/production-evidence/41-pos-dine-in-protocol-and-payload-audit.md)。
-> 维护责任：工程负责人。更新触发条件：新增/移除平台扩展点、新增业务数据集、平台模块边界变化、本清单任一条证据路径失效、核验报告更新。
+> 维护责任：工程负责人。更新触发条件：新增/移除平台扩展点、新增业务数据集、平台模块边界变化、本清单任一条证据路径失效。
 
 ---
 
@@ -32,11 +32,11 @@
 1. **SPI 存在 ≠ 能力完整。** 一个扩展点接口存在（L1），只能证明「有地方可以挂实现」，**不能**证明该能力对多业务可用。判定能力完整需同时满足：扩展点存在 + 至少一个真实实现 + 该实现有多业务复用证据。
 2. **历史运行证据 ≠ 当前持续可用。** 按报告 R-9，历史测试报告不能替代本次真实运行验证。所有 L3/L4 一律标注记录日期，并注明「本次未复现」。
 3. **链路跑通 ≠ 自动编排可用。** 按报告 R-3/R-5，五层数据链路曾真实跑通，但**逐层手工触发**，不能据此认定自动编排已实现。此类证据一律标 L4-限。
-4. **单来源实现 ≠ 多业务通用。** 只有一个业务来源的实现（当前美团），只能证明「该来源可行」，不能证明「换业务零改动」。涉及多业务判断时必须显式标注「待第二类业务验证」。
+4. **单来源实现 ≠ 任意业务通用。** 美团示范只能证明美团可行。淘宝闪购 217 观察级 ODS 已作为**第二个来源**复用同一条平台骨架（见 §0.4），证明「换来源、观察级 ODS、不改控制面状态机」成立；仍不能证明任意协议、任意数仓层、任意语义都零改动。涉及尚未接入的来源（京东、富友全量、团购）必须单独标注。
 
-### 0.2 本次实际执行的验证（可复核）
+### 0.2 V3 当时执行的验证（历史快照，V4 未重跑）
 
-本次仅执行单元测试（不启动服务、不连 dev 基础设施、不写数据库）：
+V3（HEAD `7f0f0cc`）当时仅执行单元测试（不启动服务、不连 dev 基础设施、不写数据库）。**V4 未重跑该命令**，下表保留为当时 L2 快照，不得写成 V4 新证据：
 
 ```bash
 ./mvnw -o -B -ntp \
@@ -76,7 +76,8 @@
 
 | 优先级 | 来源 | 性质 | 本文使用方式 |
 |---|---|---|---|
-| **① 首要** | **《美团订单业务闭环现状核验报告》** | 任务提供的完整核验报告。**仓库中不存在同名文件**（已全仓 `rg` 检索确认） | 美团业务事实的**第一依据**。凡本文涉及「美团已实现到什么程度」的判断，以该报告为准 |
+| **① 当前代码与契约** | 当前 HEAD 源码、`application-dev.yml`、[美团接入契约](../integration/meituan-waimai-ingestion.md)、[淘宝闪购 217 接入契约](../integration/taobao-shangou-ingestion.md)、根 [README.md](../../README.md) | 权威现状 | **V4 起**凡「已实现到什么程度」以代码与这些契约为准 |
+| **①b 历史报告** | **《美团订单业务闭环现状核验报告》** | 任务提供。**仓库中不存在同名文件** | **仅**作为 441 五层手工链路当时口径。与后续提交冲突的条目（仅 441、退款未实现、淘宝未接入）已过期 |
 | ② 补充 | [P1-A4 关闭与美团示例复盘](../investigation/developer-edition/P1-A4-closeout-and-meituan-example-review.md)（2026-12-26） | 阶段记录，非权威 | 补充关键 ID、验收项明细、遗留问题 G-1..G-4 登记 |
 | ③ 补充 | [E5-02 架构复盘](../investigation/developer-edition/E5-02-meituan-order-example-architecture-review.md)（2026-12-23） | 阶段记录，非权威 | 补充通用能力盘点、侵入点 I-1..I-4 识别 |
 | ④ 参考 | [R2 四渠道接入清单](../investigation/legacy-system-survey/R2-four-channel-ingestion-inventory.md)（2026-12-25） | 旧系统只读调查，非权威 | **仅**用于说明各来源协议客观差异，**不**代表新平台能力 |
@@ -91,13 +92,13 @@
 | # | 报告关键事实 | 对本文的影响 |
 |---|---|---|
 | R-1 | 回调、原始报文留存、Outbox/Kafka、Task Control、Worker Runtime **已有真实运行证据** | C-01/C-02/C-04/C-05 可维持 L4，但须标注「证据来自报告，非本次执行」 |
-| R-2 | 订单解析与标准化**仅部分实现**，当前**不能认为所有订单类型都已接入** | §5 美团示例必须明确「只覆盖 441 非接单订单回调」；不得表述为「订单已完整接入」 |
+| R-2 | 订单解析与标准化**仅部分实现**，当时**不能认为所有订单类型都已接入** | **V4 仍成立「订单未全覆盖」**；但已不能写成「只有 441」。当前另有 440/855/969/退款 part·agree **观察级 ODS**（非统一订单状态、非全仓层） |
 | R-3 | ODS/DWD/DIM/DWS/ADS **有过真实 dev 链路证据**，但**不能据此认定自动编排已经实现** | 五层闭环标注为「**手工触发的链路验证**」，非「自动编排」 |
 | R-4 | **Scheduler 尚无实际调度实现** | C-18 / G-7 结论不变，但提升为「已被报告确认」而非「代码推断」 |
 | R-5 | **ODS 到 ADS 的完整自动触发链路尚未实现** | §5.3「五层端到端闭环成立」必须限定为「**逐层手工触发**下成立」 |
 | R-6 | **Publication 编排仍有业务专用限制** | C-09 限制项需补充「发布编排存在业务专用耦合」（`OdsPublicationOrchestrator` 硬编码 ODS v1） |
 | R-7 | **DWS 输入发布边界、跨运行仲裁、多日版本管理存在限制** | G-8 维持；C-13 限制项补充「跨运行仲裁缺失」 |
-| R-8 | **支付与退款业务不能认定为完整实现** | §5 必须明确支付观察 ≠ 支付流水、退款未实现 |
+| R-8 | **支付与退款业务不能认定为完整实现** | **V4**：支付仍是观察、非流水；退款已有 **代运营部分退款 part/agree 观察级 ODS**，仍**不能**认定为完整退款业务 |
 | R-9 | **历史测试报告不能替代本次真实运行验证** | §0.2 的 L3/L4 结论必须标注「引用历史记录，本次未复现」 |
 
 #### 0.3.3 报告与阶段记录的差异标注
@@ -107,9 +108,9 @@
 | # | 议题 | 核验报告口径 | 阶段记录口径 | 本文采用 | 差异性质 |
 |---|---|---|---|---|---|
 | D-1 | 五层闭环完成度 | 有真实 dev 链路证据，**但自动编排未实现** | P1-A4 表述为「五层端到端真实闭环已成立」 | **报告口径**：链路成立但**需手工逐层触发** | **表述差异**。P1-A4 的「闭环」指数据链路可走通，不含自动编排。本文明确区分二者 |
-| D-2 | 订单接入完整度 | 解析与标准化**仅部分实现**，不能认为所有订单类型已接入 | P1-A4 表格逐层标「已实现」，未强调覆盖范围 | **报告口径** | **范围差异**。P1-A4 的「已实现」指该层链路存在，不指订单类型全覆盖。本文补充覆盖边界（仅 441） |
+| D-2 | 订单接入完整度 | 解析与标准化**仅部分实现**，不能认为所有订单类型已接入 | P1-A4 表格逐层标「已实现」，未强调覆盖范围 | **报告口径 + V4 代码** | **范围差异**。P1-A4「已实现」= 该层链路存在。V4：441 有五层；440/855/969 为独立观察 ODS，**不得合并成统一订单状态** |
 | D-3 | 支付业务 | **不能认定为完整实现** | P1-A4 标「支付观察（非支付流水）已实现」 | **一致**（措辞不同） | 无实质冲突。二者都否定「支付完整实现」。本文统一表述为「支付观察，非支付流水」 |
-| D-4 | 退款业务 | **不能认定为完整实现** | P1-A4 标「未实现」，E5-07 补充「可靠失败非静默丢失」 | **一致** | 无冲突。本文保留 E5-07 的「可靠失败」补充 |
+| D-4 | 退款业务 | **不能认定为完整实现** | P1-A4 标「未实现」；E5-07 核验的旧接入已移除 | **V4 代码** | **已过期「退款未实现」**。当前是新的观察级切片（part/agree），不是完整退款业务，也不是 E5-07 那套实现 |
 | D-5 | Publication 编排 | **仍有业务专用限制** | P1-A4 未单列此项为遗留问题 | **报告口径**（补充为 C-09 限制） | **遗漏差异**。P1-A4 未登记，本文补入 |
 | D-6 | DWS 跨运行仲裁 / 多日版本 | **存在限制** | E5-02/E5-03 已识别「`claim_generation` 不可跨 work_item 比较」；P1-A4 登记「多日趋势未实现」 | **一致** | 无冲突。本文已在 C-13 / G-8 记录 |
 | D-7 | 证据时效 | **历史测试报告不能替代本次真实运行验证** | 阶段记录以当时执行为准 | **报告口径** | 本文所有 L3/L4 一律标注「历史记录，本次未复现」 |
@@ -122,6 +123,21 @@
 - 未启动或重启任何服务，未使用 Docker，未写数据库，未提交 Git，未修改任何 Java / DDL / 配置 / 其他文档。
 - **本次未取得任何新的 L3 / L4 证据**。所有 L3/L4 结论均引用核验报告或历史记录，并标注来源与日期。按报告 R-9，历史记录**不能替代**本次真实运行验证。
 - 未重新核验堂食 / 团购 / 抖音协议。§6.4–6.6 相关结论标注为待核实。
+
+### 0.4 V4 当前能力基线（2026-12-28，HEAD `9ce9834`）
+
+V4 对照当前代码与已有验收记录更新事实，**未启动服务、未重跑集成测试、未连生产平台**。证据分层如下，全文不得混用：
+
+| 层级 | 含义 | 当前适用 |
+|---|---|---|
+| **代码已实现** | `main` 源码与配置存在 | 美团 441/退款 part·agree/440/855/969、淘宝 217、平台骨架 C-01..C-18 |
+| **自动化测试存在** | 对应单测/集成测类在仓库中 | 两来源均有 Controller/Service/Writer/Reader 测试；本版未重跑 |
+| **Dev 合成数据端到端** | 九服务 + 测试密钥重算验签 + 合成/脱敏样本 | 美团 441 五层（P1-A4）；美团 440/855/969/退款观察 ODS（根 README）；淘宝 217 观察级 ODS（2026-12-28，[淘宝接入契约](../integration/taobao-shangou-ingestion.md)） |
+| **真实平台验签** | 用生产密钥与真实回调验签 | **尚未验证**。美团与淘宝现有 e2e **都不是**真实平台验签 |
+
+**已被两个来源共同验证的平台能力**（调用链与配置，不是类名）：原始回调表 `ingestion_source_raw_callback`；`IngestionEventService` 同事务 Outbox；`sourceId` → `taskType` 路由（dev 已登记 5 条美团 + 1 条淘宝）；Task Control；Worker Claim / Executor 注册表；`WorkerOutputTypeRegistry`；独立 Doris Storage Profile；Manifest / 按表核验插件 / Publication / Pointer；Data Service Dataset + Reader。
+
+**必须保持来源专属的部分**：回调协议与入口、验签算法、ACK 文本、字段与业务语义、ODS 表与 Executor。平台**没有**统一回调模板（G-2 **暂不抽取**，见 §3）。
 
 ---
 
@@ -147,16 +163,17 @@
 
 | 业务大类 | 具体来源 | 旧系统（trade-flow）状态 | 新平台（data-platform）状态 | **三态归类** |
 |---|---|---|---|---|
-| **外卖订单** | 美团 | **已接入，生产运行** | 已有示范实现（仅 441 回调，部分承接） | **新平台已承接业务**（示范范围，见 §5.4） |
-| **外卖订单** | 淘宝闪购 | **已接入，生产运行** | 未接入 | **存量业务迁移** |
-| **外卖订单** | 京东 | **已接入，生产运行** | 未接入 | **存量业务迁移** |
-| **堂食订单** | 富友 / 富智云 | **已接入，生产运行**（`orderType=01` 堂食） | 未接入 | **存量业务迁移** |
+| **外卖订单** | 美团 | **已接入，生产运行** | **部分承接**：441 订单头 + 后续 DWD/DIM/DWS/ADS；440 配送观察 ODS；855/969 出餐观察 ODS；代运营退款 part/agree 观察 ODS。均非统一订单状态机 | **新平台已承接业务**（范围见 §5.4，不等于美团全量） |
+| **外卖订单** | 淘宝闪购 | **已接入，生产运行** | **仅 217 观察级 ODS**（独立 sourceId/taskType/表；验签/ACK/幂等/Worker/Doris/Manifest/Validation/Publish/Data Service 已用合成样本跑通）。**不代表**淘宝闪购全量迁移完成 | **存量业务迁移（部分承接）** |
+| **外卖订单** | 京东 | **已接入，生产运行** | **未接入**；**暂缓迁移** | **存量业务迁移（暂缓）** |
+| **堂食订单** | 富友 / 富智云 | **已接入，生产运行** | **第三个候选迁移来源**。已完成旧 `trade-flow` 代码核验；入口为 `POST /order/store-push`。**缺少真实生产脱敏订单推送报文**；`orderType` 生产语义**未确认**。**暂停 ODS 设计与开发** | **存量业务迁移（暂停，等待真实样本）** |
 | **团购数据** | 美团团购 | 未接入（旧系统美团仅外卖回调） | 未接入 | **未来新增业务** |
 | **团购数据** | 抖音团购 | 未接入 | 未接入 | **未来新增业务** |
 
 > **A1 关键纪律（不得违反）**：
 > 1. **淘宝闪购、京东、富友是「存量业务迁移」，不是「尚未存在的新业务」。** 三者在旧系统均已接入并有生产数据（旧系统证据见 [R2](../investigation/legacy-system-survey/R2-four-channel-ingestion-inventory.md) §7.1：美团 3872 万、淘宝 1961 万、京东 662 万条来源事件；富智云订单 2110 万 + 支付 2128 万条）。把它们描述为「新业务」会低估迁移工作量与业务影响面。
-> 2. **美团是「新平台已承接业务」，但承接范围有限** —— 仅 441 非接单订单回调，不含 440/855/969 的业务处理，不含支付流水与退款。不得因为美团已跑通就认定其他三家的迁移能力已具备。
+> 2. **美团是「新平台已承接业务」，但承接范围仍有限** —— 441 有数仓后续层；440、855、969、退款 part/agree 只到**观察级 ODS**。支付仍无流水。不得把多种通知合成一个订单状态。不得因为美团已跑通就认定京东/富友已具备同等承接。
+> 2b. **淘宝闪购已部分承接 217**，仍属存量迁移未完成；**不得**写成「未接入」，也**不得**写成「淘宝已迁移完成」。
 > 3. **团购数据是「未来新增业务」** —— 旧系统与新平台都没有，不属迁移范围。
 
 **接入形态（引自 R2 / 41 号记录，非本文核验）：**
@@ -177,6 +194,7 @@
 > **历史修正记录**：
 > - V1 将富友标为「富友 / 富智云外卖」，并把「堂食订单（POS）」单列为来源未知的一类 → **V2 修正**为「富友 = 堂食订单」。
 > - V2 仅区分「已接入 / 未接入」，未区分旧系统状态 → **V3（A1）修正**为三态，明确淘宝闪购/京东/富友是存量迁移而非新业务。
+> - V3 仍写淘宝未接入、美团仅 441、富友未接入 → **V4 修正**为淘宝仅 217、美团观察切片已扩、富友暂停等真实样本、京东暂缓。
 >
 > 上表「接入形态」列引用旧系统记录，用于说明差异客观存在，**不代表**新平台已具备对应适配能力。
 
@@ -200,13 +218,13 @@
 |---|---|---|---|
 | `platform-common-core` | 共享模块 | 1 | 零业务引用 |
 | `platform-contracts` | 共享契约 | 40 | 仅 1 处业务硬编码（`OdsRowReference`），见 §3 G-1 |
-| `platform-contracts-example` | 业务契约（示例） | 17 | 100% 业务 |
+| `platform-contracts-example` | 业务契约（示例） | 29 | 100% 业务（美团五层 + 退款/配送/出餐 ODS + 淘宝 217 ODS） |
 | `platform-observability-starter` | 共享模块 | 2 | 零业务引用 |
-| `ingestion` | 执行面 | 23 | 通用入口 + `source/meituan/` 9 个业务类 |
-| `task-control` | 控制面 | 19 | Java 层零美团引用 |
-| `worker-runtime` | 执行面 | 64 | 框架 + 6 Executor / 6 Writer / 6 Doris Writer（业务） |
-| `platform-management` | 控制面 | 76 | 状态机 + `manifest/meituan/` 5 个业务插件 |
-| `data-service` | 数据服务 | 41 | 框架 + 5 个美团 Reader |
+| `ingestion` | 执行面 | 31 | 通用入口 + `source/meituan/` 9 个类 + `source/taobao/` 8 个类 |
+| `task-control` | 控制面 | 19 | Java 层零来源名引用 |
+| `worker-runtime` | 执行面 | 76 | 框架 + 美团五层/退款/配送/出餐/支付观察 Executor + 淘宝 217 Executor 及对应 Writer |
+| `platform-management` | 控制面 | 80 | 状态机 + `manifest/meituan/` 8 个插件 + `manifest/taobao/` 1 个插件 + POC 插件 |
+| `data-service` | 数据服务 | 45 | 框架 + 11 个业务 `Doris*PhysicalReader`（含淘宝 217） |
 | `gateway` | 入口 | 5 | 零业务引用 |
 | `identity` | 控制面 | 6 | 零业务引用 |
 | `pipeline` | 执行面 | 5 | 零业务引用 |
@@ -231,7 +249,7 @@
   - 正文强制 JSON 对象：`PAYLOAD_JSON_OBJECT_REQUIRED`（`IngestionEventService:75`）
   - 单条上限 `ingestion.event.max-payload-bytes`，默认 1 MiB
 - **证据**：**L1** + **L2**（`IngestionEventControllerTest`、`IngestionEventServiceTest` 等在 `services/ingestion` 本次 59 用例中通过）+ **L4-限**（报告 R-1 确认「回调、原始报文留存、Outbox/Kafka 已有真实运行证据」；E2-02-04 2026-12-23 真实回调全链路 PASS，**本次未复现**）
-  - **等级说明**：能力**完整度**为「通用机制成立」。但 `business_event_type` 仅 3 类、通用入口仅 JSON，故「对任意来源通用」**待第二类业务验证**。
+  - **等级说明**：能力**完整度**为「通用机制成立」。美团与淘宝 217 均调用同一 `ingest()`。`business_event_type` 仍仅 3 类、通用入口仍仅 JSON；外部回调仍必须走专用 Controller。
 - **当前限制**：
   1. `business_event_type` 被 DDL CHECK 约束固定为 `('ORDER','PAYMENT','REFUND')`（`V1:20`）。新增事件族必须同时改枚举、CHECK 与 Gateway 路由。
   2. 通用入口 `consumes=application/json` **且**要求 5 个 `X-*` 头。非 JSON、无自定义头的外部回调**无法**走此入口，必须像美团那样另建专用 Controller。
@@ -242,16 +260,16 @@
 #### C-02 外部回调专用入口模式（协议适配隔离）
 
 - **所属模块**：`services/ingestion`
-- **实现位置**：`source/meituan/MeituanCallbackController`（`POST /internal/ingestion/meituan/callbacks/{notifyType}`，`consumes=application/x-www-form-urlencoded`）
-- **程序员如何使用**：为每种外部协议新建**独立 Controller**，保持原始 `byte[]` 接收（不交给框架做 form 绑定），自行完成验签 → 类型识别 → 字段校验 → 映射为平台内部 JSON → 调用 `IngestionEventService`。**不修改** `IngestionEventController`。
-- **关键机制**（`MeituanCallbackService` 的顺序约束）：原始留存 → 验签 → 类型识别 → 字段校验 → 映射 → Ingestion → **只有 Ingestion 提交成功后才 ACK**。所有失败路径返回 `{"data":"fail"}` 且不产生 Ingestion 记录。
-- **证据**：**L1** + **L2**（`MeituanCallbackControllerTest`、`MeituanSignatureVerifierTest`、`MeituanFormDecoderTest`、`MeituanEventMapperTest`、`MeituanNotifyTypeTest`）+ **L4-限**（[E2-02-04](../investigation/developer-edition/E2-02-04-meituan-ods-e2e-verification.md) 2026-12-23 真实回调全链路 PASS；报告 R-1 确认回调与原始留存有真实运行证据。**本次未复现**）
-  - **等级说明（L4-限 的限制范围）**：真实运行证据**仅覆盖美团 441 非接单订单回调**。报告 R-2 明确「订单解析与标准化仅部分实现，不能认为所有订单类型都已接入」。440/855/969 只接入未消费。
+- **实现位置**：`source/meituan/MeituanCallbackController`（form，`POST /internal/ingestion/meituan/callbacks/{notifyType}`）；`source/taobao/TaobaoCallbackController`（JSON，`POST /internal/ingestion/taobao/callbacks/order-effective`）
+- **程序员如何使用**：为每种外部协议新建**独立 Controller**，保持原始 `byte[]` 接收，自行完成验签 → 类型识别 → 字段校验 → 映射为平台内部 JSON → 调用 `IngestionEventService`。**不修改** `IngestionEventController`。
+- **关键机制**：两条来源都遵守「原始留存 → 验签 → 识别 → 校验 → 映射 → Ingestion → **只有 Ingestion 提交成功后才 ACK**」。**ACK 文本来源专属**：美团 `{"data":"ok"|"fail"}`；淘宝 `{"message":"ok"}` / `400` / `fail.`。
+- **证据**：**L1** + 自动化测试类存在 + **Dev 合成 e2e**（美团 441/440/855/969/退款 part·agree 与淘宝 217，见根 README 与接入契约）。**真实平台验签尚未验证**。
+  - **等级说明**：这是两个来源各自实现的**模式复用**，不是平台 SPI。不得把两种协议合成一套回调模板（G-2 暂不抽取）。
 - **当前限制**：
-  1. **这是「模式」而非「抽象」**：平台没有 `CallbackAdapter` SPI。每个来源需自建 Controller + Service + 验签 + 解码，**美团实现为 9 个类**。这是当前唯一先例的规模，**不等于**每个新来源必然需要 9 个类（见 §6.7 类数口径说明）。
-  2. 美团实现是唯一先例，其可复用部分是**代码结构约定**，不是平台契约。
-  3. 真实验签未与美团平台比对（仓库无真实 `consumer_secret`），证据等级只能到「实现自洽 + 合成密钥测试」。
-  4. **覆盖范围受限**：仅 441 一种回调有完整解析与标准化；报告 R-2 明确不能据此认为所有订单类型已接入。
+  1. **这是「模式」而非「抽象」**：平台没有 `CallbackAdapter` SPI。美团 9 个类、淘宝 8 个类，结构相似但验签/解码/ACK **不同构**。
+  2. 可复用部分是**调用 `IngestionEventService` 与留存表**，不是统一 adapter 契约。
+  3. 两端 e2e 均使用**测试密钥重算验签**，不等于生产验签。
+  4. 美团订单头完整解析仍主要在 441；440/855/969/退款是**独立观察**，不是 441 的状态补丁。淘宝只实现 217。
 
 ---
 
@@ -259,18 +277,18 @@
 
 - **所属模块**：`services/task-control`
 - **实现位置**：`IngestionSourceRoutes`（`task-control.ingestion.routes`）、`IngestionSourceRouteValidator`、`IngestionRecordAcceptedService`
-- **程序员如何使用**：在 `application-dev.yml` 的 `task-control.ingestion.routes` 下登记 `sourceId → {pipeline-id, pipeline-version, task-type}`。dev 环境当前只登记了 `meituan-waimai-order`（`services/task-control/src/main/resources/application-dev.yml:16`）。
+- **程序员如何使用**：在 `application-dev.yml` 的 `task-control.ingestion.routes` 下登记 `sourceId → {pipeline-id, pipeline-version, task-type}`。dev 当前 **5 条**（`application-dev.yml`）：`meituan-waimai-order` → `MEITUAN_ORDER_OBSERVATION`；`meituan-waimai-refund` → `MEITUAN_REFUND_OBSERVATION`；`meituan-waimai-delivery` → `MEITUAN_DELIVERY_OBSERVATION`；`meituan-waimai-meal` → `MEITUAN_MEAL_OBSERVATION`；`taobao-shangou-order` → `TAOBAO_SHANGOU_ORDER_OBSERVATION`。
 - **关键机制**（已实现的强校验，均启动期失败关闭）：
   - `sourceId` 精确匹配、大小写敏感，不做前缀/通配
   - YAML key 含 `.` / `:` 必须方括号转义，否则 `INGESTION_SOURCE_ROUTE_KEY_MISBOUND`（比对配置源原始 key 与绑定结果）
   - `pipelineId` 必须 UUID、版本形如 `v1`、`taskType` 与 `sourceId` 合法
   - `SOURCE_ID_PATTERN` 单点定义（`[A-Za-z0-9][A-Za-z0-9._:-]{0,127}`），启动期与运行期共用
 - **证据**：**L1** + **L2**（`IngestionSourceRoutesTest`、`IngestionSourceRouteValidatorTest`、`IngestionSourceRoutesBindingTest`）+ **L4-限**（dev 真实路由生效，见 E2-02-04；**本次未复现**）
-  - **等级说明**：真实运行证据只覆盖**单条路由**（`meituan-waimai-order` → `MEITUAN_ORDER_OBSERVATION`）。「多来源并行路由」**待第二类业务验证**。
+  - **等级说明**：多 `sourceId` 并行路由已在 **dev 配置与合成 e2e** 上验证（美团拆分 4 条 + 淘宝 1 条）。仍不是运行时动态路由。
 - **当前限制**：
-  1. **一个 `sourceId` 只能映射到一个 `taskType`**。`business_event_type` 入库但**不参与路由**。因此美团 441/440/855/969 共用 `meituan-waimai-order` → 同一 `MEITUAN_ORDER_OBSERVATION`，回调类型只能靠 payload 的 `notifyType` 区分。
+  1. **一个 `sourceId` 只能映射到一个 `taskType`**。`business_event_type` 入库但**不参与路由**。当前做法是**拆 sourceId**（订单 / 退款 / 配送 / 出餐 / 淘宝），而不是在同一 sourceId 上按 notifyType 二级分派。855 与 969 **共用** `meituan-waimai-meal`。
   2. 路由是**静态配置**，没有运行时管理 API。新增来源需要改 YAML 并重启。
-  3. 路由只解决「事件 → 任务类型」，不解决「同一来源的多业务语义分流」。这是 §3 G-3 缺口的根因。
+  3. 拆 sourceId 可避开「多语义压进一个 Executor」，但 G-3 在「单入口多族且不愿拆 sourceId」时仍适用。
 
 ---
 
@@ -285,11 +303,11 @@
   - 重试分类记录在 `task_execution_consumer_retry`（`last_error_code` / `first_failed_at` / `DLT_PENDING`）
   - DLT 转发只有 **Broker 确认 + 本地 Ledger 记录成功** 后才提交源 Offset（`TaskExecutionDeadLetterService`）
 - **证据**：**L1** + **L2**（`TaskExecutionServiceTest` 等，`services/task-control` 本次 44 用例）+ **L4-限**（报告 R-1 确认 Task Control 有真实运行证据；E2-02-04 真实链路中 Task Control 建任务并发布执行请求。**本次未复现**）
-  - **等级说明**：真实运行证据覆盖「单来源 → 单 taskType」的常规路径。**重试分类与 DLT 的真实触发**只有 [E5-07](../investigation/developer-edition/E5-07-refund-message-reliability-review.md)（2026-12-24）的记录，且该文核验的退款接入实现已于 2026-12-25 移除，故 DLT 路径的当前可用性属 **L4-限 + 待复核**。
+  - **等级说明**：主路径已覆盖美团多 sourceId 与淘宝 217。**重试分类与 DLT** 的历史证据见 [E5-07](../investigation/developer-edition/E5-07-refund-message-reliability-review.md)（当时退款**无路由**）；该文核验的接入已移除。**当前退款有独立路由与 Executor**，E5-07 的「无路由进 DLT」**不再描述当前退款主路径**。
 - **当前限制**：
   1. **DLT Topic 无代码消费方**。消息可靠进入 DLT 并可查询 Ledger，但没有自动重放/告警消费者。
   2. 两个 Ledger（`task_execution_consumer_retry`、`task_execution_dead_letter`）**无 HTTP 查询入口**，只能查库。
-  3. 退款因无路由会确定性失败并进 DLT —— 这是**可靠失败**，不是静默丢失（[E5-07 结论](../investigation/developer-edition/E5-07-refund-message-reliability-review.md)，该文核验的退款接入实现已于 2026-12-25 移除）。
+  3. 未知退款形态仍显式失败（`MEITUAN_REFUND_NOTIFY_TYPE_UNSUPPORTED`），不是静默丢失。
 
 ---
 
@@ -332,12 +350,12 @@
   - **拿不到** Claim 凭据、仓储、数据库连接、输出 Writer、发布控制权
   - `WorkerExecutorRegistry` 启动期校验：`taskType` 必须匹配 `[A-Z][A-Z0-9_]{0,63}`；重复 `taskType` **直接启动失败**（不任选一个）
   - 冲突诊断会同时给出冲突 Bean 名与相关配置开关
-- **证据**：**L1** + **L2**（`WorkerExecutorRegistryTest`、`WorkerExecutorSelectionConfigurationTest`，以及 6 个业务 Executor 各自单测共 65 用例：`MeituanOrderExecutorTest` 16、`MeituanOrderDwdExecutorTest` 9、`MeituanOrderStatusDimExecutorTest` 9、`MeituanOrderDwsDailyAggregateExecutorTest` 10、`MeituanOrderAdsDailyMetricExecutorTest` 12、`PaymentObservationExecutorTest` 9）+ **L4-限**（报告 R-1 确认 Worker Runtime 有真实运行证据；6 个 Executor 在 dev 真实执行过。**本次未复现**）
-  - **等级说明（SPI 存在 ≠ 能力完整）**：SPI 本身只证明「有地方可挂实现」（L1）。「多业务零改动复用」只有**单一来源（美团）**证据，**待第二类业务验证**。按 §0.1 纪律 4，不得据此认定该扩展点对京东/淘宝/富友同样零改动可用。
+- **证据**：**L1** + 自动化测试存在 + **Dev 合成 e2e**（美团 441 五层 Executor、退款/配送/出餐观察 Executor、淘宝 `TaobaoShangouOrderExecutor`）。**本次未重跑**。
+  - **等级说明**：Executor **注册表**已被美团与淘宝两个来源使用（不改控制面状态机）。具体 map 逻辑仍来源专属。不得据此认定京东/富友零改动可用。
 - **当前限制**：
   1. **`PIPELINE_EXECUTION` 陷阱**：`MockWorkerExecutor` 与 `OrderWorkerExecutor` 共用该 taskType，靠 `worker-runtime.executor.mock.enabled` 互斥。新业务必须用独立 taskType。
   2. Executor 允许注入「无状态领域服务」，该服务可持有 `JdbcTemplate`（先例 `DwdOrderDailyAggregateSource`）。**这条边界靠约定与代码评审维持，无编译期强制**。
-  3. 6 个业务 Executor 已核验**零** `DataSource` / `JdbcTemplate` 真实注入（P1-A4 §5）。
+  3. P1-A4 核验当时 6 个美团 Executor **零** `DataSource` / `JdbcTemplate` 真实注入。后续观察 Executor / 淘宝 Executor **V4 未逐个重核注入**，以代码评审约定为准。
 
 ---
 
@@ -358,7 +376,7 @@
   - `OdsRowReader` 的 SELECT 表名与列名在代码中固定，Claim 四元组只作绑定参数，**不存在拼接**；0 行 → `ODS_ROW_NOT_FOUND`，多行 → `ODS_ROW_AMBIGUOUS`（不静默取第一行）
   - `DwsWindowReference` 刻意**不含表名、不含规则版本、不含业务标识**，只认识 `windowType=STAT_DATE`
 - **证据**：**L1** + **L2**（`OdsRowReferenceTest` 7、`DwsWindowReferenceTest` 8、`DwsWindowInputResolverTest`、`IngestionRawPayloadResolverTest` 10）+ **L4-限**（`ods-row://` 与 `dws-window://` 在 dev DWD/DWS 真实执行中使用过；报告 R-1 确认 Worker Runtime 有真实运行证据。**本次未复现**）
-  - **等级说明**：三个 scheme 都只有**美团一种业务**的真实使用证据。`dws-window://` 只被 DWS 一个 Executor 使用。**多业务复用待验证**。
+  - **等级说明**：`ingestion-record/.../raw-payload` 已被美团与淘宝 217 使用。`ods-row://` 与 `dws-window://` 仍主要服务美团订单后续层。淘宝 217 **不使用** `ods-row://`（故不撞 G-1）。
 - **当前限制**：
   1. **`OdsRowReference` 的 `ALLOWED_TABLE` 是静态常量** `^(ods_meituan_order)$`（`OdsRowReference.java:33`）。**第二类业务做 ODS→DWD 必须修改 `platform-contracts`** —— 这是唯一「业务进入平台契约」的硬编码（P1-A4 §5 I-1）。
   2. `OdsRowReader` 的列清单硬编码为 `ods_meituan_order` 的 26 列（`OdsRowReader.SELECT_SQL`）。表名可变，**列集不可变**。新业务的 ODS 列结构不同则无法复用。
@@ -389,7 +407,7 @@
 - **证据**：**L1** + **L2**（`WorkerOutputTypeRegistryTest`、`NullableClaimOutputTest` 10、`ClaimOutputSchemaTest` 7、`ClaimOutputContentParserTest` 7、`ClaimRowCanonicalizer` 相关测试；业务侧 `OdsMeituanOrderOutputTypeWriterTest`、`DwdMeituanOrderOutputTypeWriterTest`、`DimMeituanOrderStatusOutputTypeWriterTest`、`DwsMeituanOrderStatusDailyOutputTypeWriterTest`、`AdsMeituanOrderDailyMetricOutputTypeWriterTest`）+ **L4-限**（报告 R-1 确认 Worker Runtime 有真实运行证据；6 个输出类型在 dev 真实写入 Doris 并读回确认。**本次未复现**）
   - **等级说明**：重试幂等与内容冲突判定的真实路径只有 `DorisOdsPaymentWriterAdapterIntegrationTest`（`DORIS_IT_ENABLED` 门控，E5-06 记录）与美团链路。**ADS 全链路重试幂等未验证**（P1-A4 遗留 G-3）。
 - **当前限制**：
-  1. **需要改平台文件**：新增输出类型要在 `DorisWorkerOutputConfiguration` 加 `@Bean`（19 个既有 `@Bean`）。只加注册不改分派逻辑，但文件属平台包（P1-A4 §5 I-2，弱侵入）。
+  1. **需要改平台文件（C-08 仍成立）**：新增输出类型要在 `DorisWorkerOutputConfiguration` 加 `@Bean`（当前文件约 27 个 `@Bean`）。只加注册不改分派逻辑，但文件属平台包（弱侵入）。淘宝 217 已按此方式登记。
   2. 可空列三处一致**无编译期强制**，只能靠 `DESC` 核验与测试兜住。
   3. `insert` 的幂等由适配器保证，业务 Writer 若自行实现 upsert 会破坏语义 —— 无机制阻止。
 
@@ -427,7 +445,7 @@
 #### C-10 按表物理核验插件（`PhysicalOutputVerifierPlugin` SPI）
 
 - **所属模块**：`services/platform-management`
-- **实现位置**：`PhysicalOutputVerifierPlugin`（接口）、`PhysicalOutputVerifierPluginRegistry`、`DorisPhysicalLocators`、`manifest/meituan/` 下 5 个插件
+- **实现位置**：`PhysicalOutputVerifierPlugin`（接口）、`PhysicalOutputVerifierPluginRegistry`、`DorisPhysicalLocators`、`manifest/meituan/` 8 个插件、`manifest/taobao/` 1 个插件，另有 POC 插件
 - **程序员如何使用**：在业务包内新增一个 `implements PhysicalOutputVerifierPlugin` 的 `@Component`（`@ConditionalOnProperty(platform.doris.enabled)`），`table()` 返回物理表名。**不改** `DorisPhysicalOutputVerifier` 分派链，**不改**任何白名单常量。
 - **关键机制**（这是本仓库最干净的一处抽象，值得作为其他缺口的模板）：
   - `PhysicalOutputVerifierPluginRegistry` 按 `plugin.table()` 索引；重复注册**直接启动失败**
@@ -436,10 +454,10 @@
   - `DorisPhysicalLocators` 已**不持有**任何静态表名；白名单作为参数传入，`null` 视为空集合（全拒），**不退化为放行任意表名**
   - 未注册表仍走旧版 `poc_events` 回退，保持抽取前行为不变
 - **证据**：**L1** + **L2**（`PhysicalOutputVerifierPluginRegistryTest`、`PhysicalOutputVerifierContractTest`、5 个业务插件测试：`DorisPhysicalOutputVerifierOdsMeituanOrderTest`、`DorisPhysicalOutputVerifierDimMeituanOrderStatusTest`、`DorisPhysicalOutputVerifierDwsMeituanOrderStatusDailyTest`、`DorisPhysicalOutputVerifierAdsMeituanOrderDailyMetricTest`）+ **L4-限**（P1-A4 实证：新增 `ads_meituan_order_daily_metric` 只加一个插件类，`DorisPhysicalLocators` 与分派链**零改动**，Validation 真实 PASSED。**本次未复现**）
-  - **等级说明**：这是本仓库**唯一**有「新增业务零平台改动」真实证据的扩展点，但其证据来自**同一业务（美团）内新增一张表**，不是跨业务来源。按 §0.1 纪律 4，跨业务复用仍**待第二类业务验证**。
+  - **等级说明**：注册与分派已被美团多表与淘宝 217 使用（**不改** `DorisPhysicalLocators` 白名单常量）。这证明跨来源挂插件可行；核验逻辑仍按表复制。
 - **当前限制**：
-  1. 每个插件仍是一份**按表定制的核验实现**（读 `DESC`、比对摘要、判断单行性）。抽象的是**注册与分派**，不是**核验逻辑**。
-  2. 新增第 8 张表时仍要写第 8 份插件（约 80–150 行）。E5-09 已把「再新增第 8 张按表核验表」定为抽取公共基类的强制前置门禁。
+  1. 每个插件仍是一份**按表定制的核验实现**。抽象的是**注册与分派**，不是**核验逻辑**。
+  2. 业务侧按表核验插件数量已超过当年「第 8 张表」门禁，**仍未抽取**公共基类。这是效率债，**不阻塞**新表接入。
 
 ---
 
@@ -471,9 +489,9 @@
   5. 契约 digest 与自身内容不符
   6. Query 未绑定本定义声明的契约，或超出契约字段能力（复用 `QueryDefinitionContractValidator`）
   7. 定义没有任何契约
-- **模块拆分已落地**：`platform-contracts` 注册 4 个 POC 数据集，`platform-contracts-example` 注册 5 个美团示例数据集。ServiceLoader 会发现 classpath 上同名文件的**全部副本**，两者内容不重叠，故为「按模块拆分」而非重复声明。只有依赖 `platform-contracts-example` 的服务（worker-runtime / platform-management / data-service）才能发现业务数据集。
+- **模块拆分已落地**：`platform-contracts` 注册 4 个 POC 数据集，`platform-contracts-example` 注册 **9** 个业务数据集（美团订单五层 + 退款/配送/出餐 ODS + 淘宝 217 ODS）。ServiceLoader 会发现 classpath 上同名文件的**全部副本**。只有依赖 `platform-contracts-example` 的服务才能发现业务数据集。
 - **证据**：**L1** + **L2**（`DatasetCatalogTest` 8、`OdsPaymentPocReadModelTest` 6、`OdsOrderPocReadModelTest` 3、`OdsMeituanOrderReadModelTest` 10 等）+ **L4-限**（`platform.poc.bootstrap.enabled=true` 时两个服务启动期自动登记并发布契约与查询，dev 环境已实际发生。**本次未复现**）
-  - **等级说明**：真实运行证据覆盖「同一业务内 5 个数据集」与「POC 4 个数据集」，**未覆盖跨业务来源**。
+  - **等级说明**：POC 4 个 + 业务 9 个数据集声明已在 classpath。跨来源（美团 + 淘宝）已通过 ServiceLoader 共存；**不**等于任意新来源自动具备查询契约。
 - **当前限制**：
   1. **Contract Digest 不可原地升级**：字段集合、物理映射、`queryCapabilities` 全部参与 Digest；`dataset_version` 发布时已 pin 当时 Digest；`QueryExecutionService` 要求「已发布快照身份 == Query 绑定契约身份」**严格相等**。因此**不能**给已发布数据集加字段或加过滤算子，必须新建独立 datasetId。
   2. **`contractVersion` 与 `queryVersion` 是两个独立版本维度**，且 `QueryDefinition` 内嵌 `contractIdentity` —— 契约版本提升会连带改变 Query 内容摘要，`queryVersion` 必须一并提升。这是**最易遗漏**的一项（已导致 P1-A4 遗留 G-4）。
@@ -517,11 +535,11 @@
   - 有 Reader 但没配 Profile → `PhysicalReader is registered for an undeclared Storage Profile`
   - 重复 Profile 或重复 Reader → 启动失败
   - 路由身份**只有**引擎 + Profile，**不含 locator**，不根据 locator 选连接或凭据，Deadline 不属于路由输入
-- **dev 环境当前声明 9 条 Profile**（`services/data-service/src/main/resources/application-dev.yml`）：`local-worker-output-v1`、`doris-poc-events-v1`、`doris-ods-order-poc-v1`、`doris-ods-payment-poc-v1`、`doris-example-meituan-order-v1`、`doris-example-dwd-meituan-order-v1`、`doris-example-dim-meituan-order-status-v1`、`doris-example-dws-meituan-order-status-daily-v1`、`doris-example-ads-meituan-order-daily-metric-v1`
+- **dev 环境当前声明多条 Storage Profile**（`services/data-service/src/main/resources/application-dev.yml`）：既有 POC / 美团五层，以及退款、配送、出餐、淘宝 217 等独立 Doris Profile。精确列表以该 YAML 为准。
 - **证据**：**L1** + **L2**（`PhysicalReaderRegistryTest`、`PhysicalReaderRoutingSpringConfigurationTest`、`StorageProfileSpringConfigurationTest`、`MockPhysicalReaderTest`、`PhysicalReadResultTest`）+ **L4-限**（E5-05 真实 HTTP 查询经 `RoutedPhysicalReader` 读取；P1-A4 五层查询均经 Reader。**本次未复现**）
   - **等级说明**：真实运行证据覆盖 Doris 与 LOCAL_FILE 两条路由，**未覆盖跨存储引擎或第三类存储**。
 - **当前限制**：
-  1. **Reader 存在大量语义副本**：`queryexecution/reader/` 下 8 个 `Doris*PhysicalReader` 文件共 **3058 行**。其中 `DorisPhysicalReader`（356 行，`public final class`）是被复用的公共实现，其余 **7 个业务 Reader**（347–424 行）各自独立实现 `RoutedPhysicalReader`，各自含 `DESC` 核验 + 摘要比对 + 单行性判定。新增 Reader 需复制约 **380 行**（P1-A4 §5 I-4）。
+  1. **Reader 存在大量语义副本（G-10）**：`queryexecution/reader/` 下 **12** 个 `Doris*.java`（1 个公共 `DorisPhysicalReader` + **11** 个业务 Reader）。当年「第 8 个 Reader 前抽取基类」的门禁**已被超过，仍未抽取**。这是重复实现，**不阻塞**新表接入。
   2. `SPRING_APPLICATION_JSON` 会**整体替换**列表而非追加，新增 Profile 必须列全已有项。
   3. 投影值类型必须与契约声明一致（契约 `DECIMAL` 则投影必须 `BigDecimal`），否则数值过滤永远匹配不上 —— 无编译期检查。
 
@@ -598,17 +616,17 @@
 | 能力 | 扩展点类型 | 新增业务改动量 | 最高证据等级 | 能力完整度 | 完整度依据 |
 |---|---|---|---|---|---|
 | C-01 事件接入 + Outbox | 调用 API | 调用 `ingest()` | **L4-限** | 通用机制成立；仅 3 类事件、仅 JSON | 报告 R-1 + 代码约束 |
-| C-02 回调专用入口 | **模式（非 SPI）** | 美团先例 9 个类 | **L4-限** | **仅 441 一种回调有完整解析** | 报告 R-2 |
-| C-03 来源路由 | 配置 | 1 段 YAML | **L4-限** | 单条路由已验证；多来源并行未验证 | dev 配置 + 报告 R-1 |
+| C-02 回调专用入口 | **模式（非 SPI）** | 每来源一套 Controller（美团 9 / 淘宝 8） | **L4-限** | 美团多通知 + 淘宝 217；**非统一模板**；合成密钥 e2e ≠ 生产验签 | §0.4 + 接入契约 |
+| C-03 来源路由 | 配置 | 1 段 YAML / sourceId | **L4-限** | dev **5 条**路由（4 美团 + 1 淘宝）；一个 sourceId 仍单 taskType | `application-dev.yml` |
 | C-04 任务权威状态 | 零改动 | 0 | **L4-限** | 主路径已验证；DLT 路径待复核 | 报告 R-1 + E5-07 实现已移除 |
 | C-05 Worker 框架 | 零改动 | 0 | **L4-限** | 主路径已验证；**轮询 opt-in 默认关闭** | 报告 R-1 + 代码 |
-| C-06 Executor | **SPI** | 1 个类 | **L4-限** | 单来源 6 个实现；**跨业务零改动待验证** | §0.1 纪律 4 |
+| C-06 Executor | **SPI** | 1 个类 | **L4-限** | 注册表已被美团与淘宝使用；map 逻辑来源专属 | §0.4 |
 | C-07 输入 scheme | **SPI + 平台改动** | 1 个类 +（新 ODS 表需改平台） | **L4-限** | 3 个 scheme 均单来源使用 | §0.1 纪律 4 |
-| C-08 输出类型 Writer | **SPI + 平台 @Bean** | 3 个类 + 1 行 @Bean | **L4-限** | 6 个类型真实写入；ADS 重试幂等未验证 | 报告 R-1 + P1-A4 G-3 |
+| C-08 输出类型 Writer | **SPI + 平台 @Bean** | 3 个类 + 1 行 @Bean | **L4-限** | 美团多层 + 淘宝 217 已登记；**仍须改配置类 Bean**；ADS 重试幂等未验证 | C-08 + P1-A4 G-3 |
 | C-09 发布状态机 | 调用 API | 6 次 HTTP | **L4-限** | 单数据集单成员手工逐层；**自动编排未实现** | 报告 R-3/R-5/R-6 |
-| C-10 按表核验插件 | **SPI（最干净）** | 1 个类，**零平台改动** | **L4-限** | 同业务内新增表零改动；**跨业务待验证** | P1-A4 实证 |
+| C-10 按表核验插件 | **SPI（最干净）** | 1 个类，**零平台改动** | **L4-限** | 美团多表 + 淘宝 217 已挂插件；核验逻辑仍复制 | 代码 + 合成 e2e |
 | C-11 质量规则 | **SPI + 规则集登记** | 1 个类 + 登记 | **L2** | **零业务规则实现** | 代码核验 |
-| C-12 数据集声明 | **SPI + services 一行** | 1–3 个类 + 1 行 | **L4-限** | 9 个数据集（4 POC + 5 美团） | dev bootstrap |
+| C-12 数据集声明 | **SPI + services 一行** | 1–3 个类 + 1 行 | **L4-限** | 4 POC + 9 业务数据集 | `platform-contracts-example` |
 | C-13 受治理查询 | 声明式 | 声明 QueryDefinition | **L4-限** | 6/8 场景通过；2 场景未验证；Gateway 未验证 | E5-05 + P1-A4 G-1 |
 | C-14 读取路由 | **SPI + 配置** | 1 个类（约 380 行）+ 1 段 YAML | **L4-限** | Doris + LOCAL_FILE 两条路由 | E5-05 + P1-A4 |
 | C-15 Gateway | 零改动 | 0（新数据集自动可达） | **L4-待核实** | **公网入口从未真实跑通** | P1-A4 G-1 NOT EXECUTED |
@@ -626,7 +644,7 @@
 | L2（仅单元测试，零真实实现或零业务实现） | 1 | C-11 |
 | L1（仅代码） | 1 | C-18 |
 
-> **关键校准结论**：V1 曾把 8 项标为 L4、6 项标为 L3。V2 按报告 R-3/R-5/R-9 与 §0.1 四条纪律重新判级后，**没有任何一项可以无保留地标为 L4** —— 全部真实运行证据都带适用范围限制（仅美团、仅 441、仅手工触发、本次未复现）。这不是能力退化，而是 V1 的证据标注过于乐观。
+> **关键校准结论**：V2 起没有任何一项可无保留标为 L4。V4 限制从「仅美团、仅 441」改为「合成密钥 / 手工编排 / 观察级范围 / 真实平台验签未做」。这不是能力退化，而是证据边界必须写清。
 
 ---
 
@@ -638,7 +656,7 @@
 2. **属于平台应提供的通用机制**（不含来源名、业务域名词、业务字段名）；
 3. **第二类业务接入时一定会撞上**（不是「可能有用」，而是「不做就得改平台或被阻塞」）。
 
-**明确排除**：某一业务尚未实现（如退款未实现）、某一业务的数据模型缺失、未来业务才需要的出站查询能力 —— 这些归入 §4 业务边界或 §6 未来需求，**不计入当前平台缺口**。
+**明确排除**：某一业务尚未实现或只做到观察级（如完整退款流水、淘宝非 217 事件）、某一业务的数据模型缺失、未来业务才需要的出站查询 —— 这些归入 §4 / §5 / §6，**不计入当前平台缺口**。
 
 按「是否阻塞第二类业务接入」排序。
 
@@ -664,7 +682,7 @@
 |---|---|---|---|---|
 | **美团**（已承接） | 已建 `ods_meituan_order` | 是（`MeituanOrderDwdExecutor`） | **否**（已在白名单内） | 代码 |
 | **京东外卖** | **取决于迁移策略**（见下） | 取决于策略 | **条件性**：若走 ODS→DWD 则**是**；若直接从 Storage 原文→DWD 则**否** | 策略选择 |
-| **淘宝闪购** | 同上 | 同上 | **条件性** | 策略选择 |
+| **淘宝闪购 217** | 已建 `ods_taobao_shangou_order` | **否**（观察级 ODS，走 raw-payload，无 ODS→DWD） | **当前不阻塞** | 代码。若将来做 ODS→DWD 则立刻阻塞 |
 | **富友堂食** | 同上 | 同上 | **条件性** | 策略选择 |
 | **美团团购 / 抖音团购**（未来新增） | 大概率是 | 大概率是 | **是**（但属未来业务，非当前迁移） | 推断 |
 
@@ -679,10 +697,10 @@
 | 业务 | 实际影响 | 是否必须改平台核心代码 |
 |---|---|---|
 | 京东外卖 | **待核实**。旧系统京东走「双查询（详情 + 金额拆分）+ AFS 售后原包」，事实产出路径与美团不同。若迁移时采用「原文 → DWD 直转」，G-1 不阻塞；若采用「原文 → ODS → DWD」，则阻塞 | **取决于迁移策略，未定** |
-| 淘宝闪购 | **待核实**。同上，且淘宝 51 个事件类型、4 个语义族，ODS 表设计未定 | **取决于迁移策略，未定** |
+| 淘宝闪购 | **217 观察 ODS 已绕过 G-1**（raw-payload）。全量 51 类型 / 四族 / ODS→DWD **未做**；一旦做 DWD 读该 ODS 则必须改 `platform-contracts` | **当前不必须改；做 DWD 时必须改** |
 | 富友堂食 | **待核实**。富友有逐笔支付流水 + 充值 + 团购核销 + 会员，事实类型最多（6 类 Mapper），ODS 设计未定 | **取决于迁移策略，未定** |
 
-> **A2 结论**：G-1 是**真实的平台硬编码缺口**（这一点不变），但**不能认定它阻塞所有第二类业务**。它的阻塞性取决于每个业务迁移时是否选择「新建 ODS 表 + 走 ODS→DWD」这条路径。该路径选择**尚未决策**，因此对京东/淘宝/富友的实际阻塞性标记为**待核实**。
+> **A2 + V4 结论**：G-1 是**真实的平台硬编码缺口**（`ALLOWED_TABLE` 仍仅为 `ods_meituan_order`）。淘宝 217 证明：**只做观察级 ODS、用 raw-payload，可以不改 `OdsRowReference`**。它**不是**当前淘宝切片的阻塞项，也**不是**所有第二类业务的无条件硬阻塞。一旦某业务要用 `ods-row://` 读非美团订单表，则必须改 `platform-contracts`。
 >
 > **可以确定的是**：一旦决定为某个业务新建 ODS 表，且需要 `ods-row://` 读取，则**必须**修改 `platform-contracts`（平台核心模块）。这是唯一确定的硬阻塞场景。
 
@@ -696,18 +714,17 @@
 
 ---
 
-### G-2 外部回调接入没有适配器抽象
+### G-2 外部回调接入没有适配器抽象（**V4：暂不抽取**）
 
 | 项 | 内容 |
 |---|---|
-| **五问复核** | ① **影响多个业务？是** —— 3 类外卖 + 1 类堂食 + 2 类团购，共 6 个来源。② **属平台通用机制？是** —— 「原始字节留存 → 验签 → 类型识别 → 字段校验 → 映射 → 调 Ingestion → ACK」是协议无关骨架。③ **只是某业务未实现？否** —— 机制层缺契约，非某来源缺实现。④ **第二类业务一定需要？是** —— 但**不是硬阻塞**：可以照抄美团 9 个类绕过。⑤ **最小方案？** 最小 SPI + 模板方法（见下）。 |
-| **结论** | **确认属平台缺口，但优先级 P1 而非 P0。** 理由：第二类业务可用复制方式绕过，不构成硬阻塞；只有到第三、四个来源时复制成本才不可接受。 |
-| **为什么属于平台能力** | 六类外部来源的接入骨架**结构相同**：原始字节留存 → 验签 → 类型识别 → 字段校验 → 映射为平台 JSON → 调用 `IngestionEventService` → 按来源语义 ACK。当前只有美团一份实现，平台没有 `CallbackAdapter` 契约。 |
-| **影响哪些业务** | 外卖订单：京东、淘宝闪购；堂食订单：富友；团购数据：美团团购、抖音团购 —— **共 5 个待接入来源**。 |
-| **最小实现方案** | 不建插件平台，只抽一个**最小 SPI**：`ExternalCallbackAdapter`，含 `verify(rawBytes, contentType, requestUrl)` → `identify(rawBytes)` → `requireFields(form)` → `toPlatformPayload(...)` 四个纯函数 + 一个 `ackSuccess()` / `ackFailure(code)` 声明。平台侧提供一个**模板方法**（复用美团已验证的 8 步顺序），业务侧只实现 adapter。**关键：不要抽象 ACK 语义** —— 各家 ACK 体与失败策略根本不同（京东验签失败刻意返回成功 ACK，美团返回 `{"data":"fail"}`），必须由 adapter 自行决定。 |
-| **反例警示** | 美团 `MeituanCallbackService` 已把「顺序约束」「失败不 ACK」「签名值不入库」写进 Javadoc，这些是**可复用知识**，应成为模板的一部分而非每个 adapter 重新发现。 |
-| **优先级** | **P1 —— 第二个来源接入时抽取**。只有一个实现时抽取是猜测；两个实现时可验证。这与 E5-09 对 `PhysicalOutputVerifierPlugin` 的决策口径一致。 |
-| **证据** | L1（`MeituanCallbackController` / `MeituanCallbackService` / `MeituanSignatureVerifier` / `MeituanFormDecoder` / `MeituanEventMapper` / `MeituanNotifyType` / `MeituanRawCallbackRepository` / `MeituanProtocolException` / `MeituanAdapterConfiguration` = **9 个类**）+ L4-限（E2-02-04，仅 441）。各家差异来自 [R2](../investigation/legacy-system-survey/R2-four-channel-ingestion-inventory.md) 与 [41](../investigation/production-evidence/41-pos-dine-in-protocol-and-payload-audit.md)（旧系统记录，非本平台核验）。 |
+| **五问复核** | ① 影响多个业务？是。② 属平台通用机制？部分 —— 留存与 `ingest()` 已通用；验签/ACK/字段仍来源专属。③ 只是某业务未实现？否。④ 第二类业务一定需要抽象？**否** —— 淘宝已用平行实现接入。⑤ 现在抽模板？**否**。 |
+| **结论** | **识别为效率债，当前不抽取统一回调模板。** 淘宝 217 已证明：复制「专用 Controller + 调 Ingestion」即可接入第二来源，**不阻塞**。美团（form、二次 URL 解码、MD5 小写、`{"data":ok\|fail}`）与淘宝（JSON、`message` 嵌套、MD5 大写、`{"message":ok\|400\|fail.}`）**不同构**，此时抽模板会把差异藏进伪通用接口。 |
+| **为什么仍记录** | 第三个来源（富友候选）若再复制一套，再评估是否抽**最小顺序约束**；**不要抽象 ACK**。 |
+| **影响哪些业务** | 京东（暂缓）、富友（暂停等样本）、团购（未开始）。淘宝 **217 已绕过**。 |
+| **最小实现方案** | **现在不做。** 若将来抽取：只固定「留存 → 验签 → 识别 → 校验 → 映射 → ingest → ACK」顺序；验签、字段、ACK 仍由 adapter 决定。 |
+| **优先级** | **不排期。** 第二个来源已接入且未抽取；与当年「两个实现时抽取」的设想相反，以协议差异为准。 |
+| **证据** | L1：美团 9 类 + 淘宝 8 类，无共享 adapter 基类。 |
 
 ---
 
@@ -716,12 +733,13 @@
 | 项 | 内容 |
 |---|---|
 | **五问复核** | ① **影响多个业务？是** —— 京东三族、淘宝四族、富友三入口。② **属平台通用机制？是** —— 路由是平台的路由，不是业务规则。③ **只是某业务未实现？否** —— 路由模型本身缺二级分派。④ **第二类业务一定需要？** **不一定** —— 若第二类业务的事件族单一，单 taskType 够用。⑤ **最小方案？** 可选二级分派键（见下）。 |
-| **结论** | **确认属平台缺口，但优先级 P1 且为「条件触发」** —— 只有接入「单来源多语义族」的业务（京东/淘宝）时才必然需要。美团单来源单族场景下现状可用。 |
-| **为什么属于平台能力** | `IngestionSourceRoutes.Route` 只有 `(pipelineId, pipelineVersion, taskType)` 三个字段，`sourceId` 精确匹配到一个 `taskType`。`business_event_type` 入库但**不参与路由**。美团 441/440/855/969 因此只能共用一个 `MEITUAN_ORDER_OBSERVATION`，回调类型靠 payload 的 `notifyType` 区分。 |
-| **影响哪些业务** | 美团（配送/出餐无法独立处理）；京东外卖（订单/配送/售后三族，其中售后走**独立的 AFS 原包**，与订单查询不同源）；淘宝闪购（51 个事件类型，订单/取消/退单/配送四族语义完全不同）；富友堂食（订单/支付/会员三入口，且支付是唯一有真实逐笔流水的渠道）。 |
-| **最小实现方案** | 在 `Route` 上增加一个**可选的二级分派键**，例如 `routeKey: {header|payload-field}` + `routes-by-value` 映射。保持「调用方不能通过事件正文指定 pipelineId/taskType」这一安全约束不变 —— 分派键由**服务端配置**声明，只允许在服务端已登记的取值集合内选择，未登记取值显式失败。**不引入表达式引擎或脚本**。 |
-| **优先级** | **P1 —— 第二个「多语义族」来源接入时评估**。接入京东/淘宝时若不解决，会把「多族语义」压进单个 Executor 的 if/else，重现旧系统的复杂度。 |
-| **证据** | L1（`IngestionSourceRoutes`、`IngestionRecordAcceptedService`）+ L2（`IngestionSourceRoutesTest`、`IngestionSourceRoutesBindingTest`）+ L4-限（dev 路由仅 1 条）。 |
+| **结论** | **模型限制仍在**（一个 sourceId → 一个 taskType），但**当前已用拆 sourceId 绕过美团多通知**。不是当前淘宝 217 的阻塞项。 |
+| **为什么属于平台能力** | `IngestionSourceRoutes.Route` 只有 `(pipelineId, pipelineVersion, taskType)`。`business_event_type` 不参与路由。 |
+| **当前实际配置** | 美团订单 / 退款 / 配送 / 出餐 **四个 sourceId**；855 与 969 **共用** `meituan-waimai-meal`（两行独立观察，Pointer 只暴露最新一行）。淘宝 217 独立 `taobao-shangou-order`。 |
+| **影响哪些业务** | 若京东三族、淘宝其余 50 类、富友三入口不愿拆 sourceId，才会把多族压进一个 Executor。 |
+| **最小实现方案** | 可选二级分派键（仍不引入表达式引擎）。**当前不实施**。 |
+| **优先级** | **条件触发**，非当前阻塞。 |
+| **证据** | L1：`application-dev.yml` 5 条路由。 |
 
 ---
 
@@ -786,9 +804,9 @@
 | 项 | 内容 |
 |---|---|
 | **五问复核** | ① **影响多个业务？是** —— 所有按日/按周期产出的数据集。② **属平台通用机制？是** —— Pointer 是平台控制面模型。③ **只是某业务未实现？否** —— 模型层单值限制。④ **第二类业务一定需要？** 若第二类业务也是按日增量，**是**。⑤ **最小方案？** 需架构决策（见下）。 |
-| **结论** | **确认属平台缺口，P1，但需架构决策后才能实施。** 报告 R-7 已确认「多日版本管理存在限制」。 |
-| **为什么属于平台能力** | `dataset_published_pointer` 是单值行。按日数据集每次发布覆盖前一天。历史版本**可查**（`datasetVersionId`，E5-04/E5-05 已验证），但「当前版本」只有一个。 |
-| **影响哪些业务** | 全部按日/按周期产出的数据集：美团 DWS/ADS、未来的京东/淘宝日报、富友堂食日报、团购核销日报。 |
+| **结论** | **确认属平台模型限制，当前版本成员受限。** 不是接入阻塞。855/969 合成 e2e 已实证：Pointer 推进后当前快照只暴露最新成员，历史行需钉 `datasetVersionId`。 |
+| **为什么属于平台能力** | `dataset_published_pointer` 是单值行。「当前版本」一个；成员列表存在但当前发布实践常为**一版本一成员**。 |
+| **影响哪些业务** | 按日 DWS/ADS；同一 ODS 上连续发布多行观察（出餐 855 后 969）。 |
 | **最小实现方案** | 两条路径，**需决策**：(a) 保持 Pointer 单值，改为「一个数据集包含多成员」—— 每次发布追加当日成员，Pointer 指向包含全部历史的版本；(b) 引入「当前版本集合」语义。方案 (a) 与既有 Manifest 多成员设计更契合（`PublishedDatasetSnapshot.members()` 已是列表），但会改变「一版本一成员」的当前约束。**本项属架构决策，不在本文冻结。** |
 | **优先级** | **P1 —— 多日趋势能力的前置**。P1-A4 §2 已登记「多日趋势未实现」；报告 R-7 确认限制存在。 |
 | **证据** | L1（`PublishedPointerRepository`、`PublishedDatasetSnapshot` 的 `List<Member> members`）+ L4-限（E5-04/E5-05 历史版本可查；P1-A4 明确「一版本一成员；按日发布覆盖前一日」）+ **报告依据 R-7**。 |
@@ -812,12 +830,12 @@
 | 项 | 内容 |
 |---|---|
 | **五问复核** | ① **影响多个业务？是** —— 每类业务的每层转换都受影响。② **属平台通用机制？是** —— 骨架属平台，具体 map 属业务。③ **只是某业务未实现？否** —— 是平台缺少可复用结构。④ **第二类业务一定需要？不一定** —— 可以照抄美团逐层实现（虽然成本高）。⑤ **最小方案？** 两件小事（见下）。 |
-| **结论（V2 校准）** | **确认属平台缺口，但优先级明确为「P2 且非当前必须」。** 按任务要求复核「是否构成当前必须补齐的平台能力」—— **答案是否**：第二类业务可用复制方式推进，不构成硬阻塞。真正的强制触发条件是「新增第 8 个 Reader」这一已登记门禁。 |
-| **为什么属于平台能力** | 当前每次转换都是「新 taskType + 新 Executor + 新 OutputTypeWriter + 新 Doris Writer + 新按表核验插件 + 新 Reader + 新数据集声明」。美团五层共 6 个 taskType、6 Executor、6 Writer、5 插件、5 Reader、5 数据集。**没有任何两个业务能共用一条转换链**。平台提供的是**零件**，不是**骨架**。 |
-| **影响哪些业务** | 全部。但**影响的是「实现效率」而非「能否接入」** —— 这是它与 G-1 的本质区别（G-1 是不改平台就做不了，G-10 是能做但重复劳动）。 |
-| **最小实现方案** | **不建议**引入通用 `DATA_TRANSFORM` 任务类型（会带来「谁都能执行任意转换」的权限面，P1-A4 §6.4 已否决）。**建议**做两件更小的事：① 抽 `AbstractDorisSnapshotReader`（消除 7 个业务 Reader 的 3058 行重复实现，触发条件：**新增第 8 个 Reader 前**）；② 抽「单行转换」骨架：`readOne(claim) → map(row) → writeOne(row)`，业务只提供 `map` 纯函数。 |
-| **优先级** | **P2 —— 非当前必须。** 当前 7 个业务 Reader 共 3058 行是真实技术债，但抽基类属重构，不应与业务接入混做。强制触发条件：新增第 8 个 Reader。 |
-| **证据** | L1（`wc -l` 实测：`queryexecution/reader/` 下 8 个 `Doris*` 文件共 3058 行，其中 `DorisPhysicalReader` 为公共实现、7 个业务 Reader 各 347–424 行；6 个 taskType 见 `rg "TASK_TYPE ="`；6 个 Executor；6 个 OutputTypeWriter；5 个 `manifest/meituan/` 插件）。 |
+| **结论（V4）** | **确认属效率债，非接入阻塞。** 「第 8 个 Reader 前抽取」门禁**已被超过**（当前 11 个业务 `Doris*PhysicalReader`），**仍未抽取**。淘宝 217 继续复制 Reader/Writer/插件完成接入。 |
+| **为什么属于平台能力** | 每次新表仍是「新 taskType + Executor + Writer + 插件 + Reader + 数据集」。平台提供零件，不是转换骨架。 |
+| **影响哪些业务** | 全部的**实现效率**，不决定能否接入。 |
+| **最小实现方案** | 仍不建议通用 `DATA_TRANSFORM`。抽 `AbstractDorisSnapshotReader` 属重构，**不与业务接入混做**。 |
+| **优先级** | **P2，非当前必须。** 门禁过期不等于现在必须抽。 |
+| **证据** | L1：`queryexecution/reader/` 12 个 `Doris*.java`（1 公共 + 11 业务）。 |
 
 > **关于「每类业务约 30 个新类」的说明**：V1 曾在「影响哪些业务」中写「每个来源约 30 个新类」。该数字**已删除**，理由与替代口径见 §6.7。此处只保留「无骨架导致重复劳动」这一**定性结论**，不再给出未经证实的确定数字。
 
@@ -849,24 +867,25 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 
 | 编号 | 缺口 | 复核结论 | 优先级 | 阻塞第二类业务接入 | 阻塞生产上线 |
 |---|---|---|---|---|---|
-| **G-1** | ODS→DWD 表名锁死 | **确认平台缺口，但阻塞范围限于「新建 ODS 表 + 走 ODS→DWD」**（A2） | **P1**（确定新建 ODS 表时升 P0） | **条件性**（取决于迁移策略，待核实） | 否 |
+| **G-1** | ODS→DWD 表名仍锁 `ods_meituan_order` | **真实限制**；观察级 ODS + raw-payload **不撞**；做 ODS→DWD 才阻塞 | **P1**（确定用 `ods-row://` 读新表时升 P0） | **条件性** | 否 |
 | **G-5** | 内部写端点无认证 | **确认平台缺口** | **P0** | 否 | **是** |
 | **G-6** | PII 明文与生命周期 | **确认平台缺口** | **P0** | 否 | **是** |
-| **G-2** | 回调无适配器抽象 | **确认平台缺口**（可复制绕过） | P1 | 否 | 否 |
-| **G-3** | sourceId 单 taskType | **确认平台缺口**（条件触发） | P1 | 否 | 否 |
-| **G-7** | 无调度 | **确认平台缺口** | P1（被 G-5 阻塞） | 否 | **是** |
-| **G-8** | Pointer 单值 | **确认平台缺口**（需决策） | P1 | 否 | 否 |
+| **G-2** | 回调无统一模板 | **暂不抽取**（两来源已平行实现） | 不排期 | 否 | 否 |
+| **G-3** | sourceId 单 taskType | **模型限制仍在**；美团已拆 sourceId 绕过 | 条件触发 | 否 | 否 |
+| **G-7** | Scheduler 无实际调度 | **确认**；手工触发可绕过 | P1（被 G-5 阻塞） | 否 | **是**（自动化产品） |
+| **G-8** | Published Pointer 当前版本成员受限 | **真实限制**（855/969 已实证）；非接入阻塞 | P1（需决策） | 否 | 否 |
 | **G-4** | 业务质量规则为空 | **拆分：平台机制已完整 + 业务零实现** | P2 | 否 | 否 |
-| **G-10** | 转换链路无骨架 | **确认平台缺口，但非当前必须** | P2 | 否 | 否 |
+| **G-10** | Physical Reader 重复实现 | **效率债**；第 8 个 Reader 门禁已超过仍未抽 | P2 | 否 | 否 |
 | ~~G-9~~ | 聚合查询缺失 | **移出缺口清单** → §8 N-5 | — | — | — |
 | ~~G-11~~ | 出站查询/限流/Token | **降级为未来业务需求** → §6.7 | — | 否（取决于接入方式） | 否 |
 
 **汇总**：V1 的 11 项缺口经复核后为 **9 项确认平台缺口**（G-1..G-8、G-10）+ **1 项拆分**（G-4）+ **2 项移出**（G-9、G-11）。
 
-**A2 修正后的关键变化**：
-- **V2 曾称「真正的第二类业务接入硬阻塞只有 1 项：G-1」**。V3 修正为：**G-1 是条件性阻塞，不是无条件硬阻塞**。当前**没有任何一项被确认为「所有第二类业务必然阻塞」**。
-- 唯一确定会阻塞的是**生产上线**（G-5、G-6、G-7），与业务数量无关。
-- G-1 在「某业务确定新建 ODS 表 + 使用 `ods-row://`」时立即升为 P0 硬阻塞。
+**V4 关键变化**：
+- 淘宝 217 已作为第二来源验证平台骨架；**G-2 暂不抽取**。
+- **没有任何一项是「所有第二类业务必然阻塞」**。G-1 只在 ODS→DWD 读非白名单表时硬阻塞。
+- 生产上线仍被 G-5、G-6、以及自动化产品所需的 G-7 阻塞。
+- C-08 Writer Bean 注册、ODS v1 `OdsPublicationOrchestrator` 硬编码、Scheduler 空壳：**适用条件见各节，不要写成当前业务接入的总阻塞。**
 
 ---
 
@@ -876,9 +895,10 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 
 | 现象 | 归类 | 判定理由 | 本文位置 |
 |---|---|---|---|
-| 美团退款未实现 | **业务缺口** | 平台有 `BusinessEventType.REFUND`、有 DLT 可靠失败机制；缺的是退款回调适配与 Executor | §5.4 |
+| 美团完整退款业务未实现 | **业务缺口** | 已有 part/agree **观察级 ODS**；缺全额/`reject`/到账/与原支付关联/退款 DWD | §5.4 |
 | 美团支付只有「观察」无流水 | **业务缺口** | 美团报文本身无支付交易号，属来源事实限制，非平台能力缺失 | §5.4 |
-| 441/440/855/969 只有 441 有完整解析 | **业务缺口** | 平台 Executor 机制可承载；缺的是业务解析实现 | §5.4 |
+| 440/855/969 无订单头级标准化 | **业务边界** | 已有独立观察 ODS；**不得**并入 441 订单状态 | §5.4 |
+| 淘宝仅 217 | **业务边界** | 平台骨架已复用；其余事件族未迁 | §6.2 |
 | 恒等式校验写在 Executor 里 | **业务缺口**（位置问题） | 平台 `ValidationRule` 机制已就绪；业务未使用 | G-4 |
 | `OdsRowReference` 硬编码美团表名 | **平台缺口** | 平台契约模块含业务表名 | G-1 |
 | 内部写端点无认证 | **平台缺口** | 平台安全基础能力 | G-5 |
@@ -915,15 +935,18 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 | **L-A 旧系统实际实现** | 旧系统该业务做了什么、做到什么程度 | 读旧系统代码 + 生产数据（R1–R5 已覆盖） | **已验证**（R2 记录美团 3872 万事件） |
 | **L-B 新平台已有承接能力** | 新平台是否具备承载该业务所需的平台机制 | 读新平台代码 + 平台能力清单 | **部分**（骨架具备，见 §2） |
 | **L-C 尚未迁移的内容** | 明确列出「旧系统有、新平台无」的清单 | 逐项对比（见迁移矩阵） | **大量**（支付、退款、补查、调度、指标） |
-| **L-D 新平台真实迁移验收结果** | 新平台是否**真实跑通**该业务 | 真实 dev 运行 + 验收记录 | **仅美团 441 链路**（P1-A4） |
+| **L-D 新平台真实迁移验收结果** | 新平台是否**真实跑通**该业务 | 真实 dev 运行 + 验收记录 | **美团 441 五层**（P1-A4）；**440/855/969/退款观察 ODS**（README，测试密钥）；**淘宝 217 观察 ODS**（2026-12-28，合成密钥）。**均非**真实平台验签 |
 
 #### 3.4.3 禁止的表述
 
 | 禁止表述 | 为什么禁止 | 正确表述 |
 |---|---|---|
-| 「淘宝闪购是待接入的新业务」 | 旧系统已接入并生产运行 | 「淘宝闪购是**存量业务迁移**，旧系统已接入」 |
-| 「美团已迁移完成」 | 仅 441 回调链路，支付/退款/调度/指标均缺 | 「美团已完成**441 订单链路的示范承接**」 |
-| 「平台已具备多业务能力」 | 只有单一来源证据 | 「平台骨架具备，**多业务复用待第二类业务验证**」 |
+| 「淘宝闪购是待接入的新业务」或「淘宝未接入」 | 旧系统已生产；新平台已有 217 | 「淘宝是**存量迁移**；新平台**仅 217 观察级 ODS**」 |
+| 「淘宝闪购已迁移完成」 | 只实现 217 | 「仅订单生效通知 217，不是全量业务」 |
+| 「美团已迁移完成」 | 441 五层 + 若干观察 ODS，支付流水/全量退款/调度仍缺 | 「美团已完成 **441 数仓示范** 与 **440/855/969/退款观察切片**」 |
+| 「平台已具备任意业务零改动能力」 | 只有美团+淘宝 217 观察级证据 | 「骨架已被两来源验证；协议/字段/ACK/语义仍来源专属」 |
+| 「富友已接入」或「富友样本已核验」 | 仅旧代码核验，无生产脱敏推送报文 | 「富友是第三候选；**暂停 ODS**，等待真实样本与 orderType 确认」 |
+| 「Dev 合成 e2e = 真实平台验签」 | 测试密钥重算 | 「代码/单测/合成 e2e 与真实验签必须分列」 |
 | 「旧系统有该能力，新平台很快能补」 | 旧系统代码不能直接搬（架构不同） | 「旧系统有该能力，新平台需**重新实现**」 |
 | 「迁移矩阵已确认」 | 矩阵是基于旧系统调查的**推导**，未经新平台验收 | 「迁移矩阵为**规划依据**，每项需独立验收」 |
 
@@ -932,7 +955,7 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 本节是 §0.1 四条判级纪律在**迁移场景**下的具体化：
 
 - §0.1 纪律 2「历史运行证据 ≠ 当前持续可用」→ 旧系统证据不能替代新平台验证（本 §3.4.2 L-A vs L-D）。
-- §0.1 纪律 4「单来源实现 ≠ 多业务通用」→ 美团跑通不能推断其他三家可迁移。
+- §0.1 纪律 4「单来源实现 ≠ 任意业务通用」→ 美团 + 淘宝 217 不能推断京东/富友/团购可无改动迁移。
 
 **迁移矩阵文档**（[legacy-business-migration-matrix.md](legacy-business-migration-matrix.md)）严格按本节四层结构组织，每项业务独立标注 L-A..L-D 的证据状态。
 
@@ -960,23 +983,23 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 
 | # | 业务职责 | 平台扩展点 | 美团示例实现 | 归属模块 |
 |---|---|---|---|---|
-| B-01 | **来源 API / 回调 / 协议适配** | 无 SPI（C-02 模式） | `source/meituan/` 9 个类 | `ingestion` |
-| B-02 | **原始报文解析** | 无（业务自定） | `MeituanFormDecoder`（二次 URL 解码）、`MeituanEventMapper` | `ingestion` |
-| B-03 | **验签算法** | 无（业务自定） | `MeituanSignatureVerifier`（MD5(URL?排序参数+secret)） | `ingestion` |
-| B-04 | **回调类型识别与必要字段校验** | 无（业务自定） | `MeituanNotifyType`（441/440/855/969 + 172 变体拒绝） | `ingestion` |
+| B-01 | **来源 API / 回调 / 协议适配** | 无 SPI（C-02 模式） | 美团 9 类；淘宝 8 类 | `ingestion` |
+| B-02 | **原始报文解析** | 无（业务自定） | 美团 form 二次解码；淘宝 JSON + `message` 嵌套 | `ingestion` |
+| B-03 | **验签算法** | 无（业务自定） | 美团 MD5 小写；淘宝 MD5 大写 | `ingestion` |
+| B-04 | **回调类型识别与必要字段校验** | 无（业务自定） | 美团 `MeituanNotifyType`；淘宝仅接受 217 | `ingestion` |
 | B-05 | **业务字段映射（来源 → 平台内部 JSON）** | `IngestionEventService.ingest` | `MeituanEventMapper.map` | `ingestion` |
 | B-06 | **业务数据模型与物理行契约** | `CanonicalRow` + `ClaimOutputSchema` | `OdsMeituanOrderRow`、`DwdMeituanOrderRow`、`DimMeituanOrderStatusRow`、`DwsMeituanOrderStatusDailyRow`、`AdsMeituanOrderDailyMetricRow` | `platform-contracts-example` |
 | B-07 | **业务 DDL** | 无（业务自定） | `deploy/compose/doris/*.sql` + `deploy/dev/doris-poc-schema.sql`（8 张表，两处必须一致） | 部署 |
-| B-08 | **ODS / DWD / DIM / DWS / ADS 转换逻辑** | `WorkerExecutor` | 6 个 Executor | `worker-runtime` |
+| B-08 | **ODS / DWD / DIM / DWS / ADS 转换逻辑** | `WorkerExecutor` | 美团五层 + 退款/配送/出餐观察 + 淘宝 217 + 支付观察 | `worker-runtime` |
 | B-09 | **转换所需的只读领域服务** | 允许注入（C-06 边界） | `DwdOrderDailyAggregateSource`、`AdsPublishedDwsOrderDailySource` | `worker-runtime` |
 | B-10 | **物理写入端口** | `ClaimOutputTypeWriter` | 6 个 OutputTypeWriter + 6 个 Doris Writer | `worker-runtime` |
 | B-11 | **业务质量规则** | `ValidationRule`（C-11，**当前为空**） | 目前内联在 Executor 中，**未**上移为规则 | — |
-| B-12 | **按表物理核验** | `PhysicalOutputVerifierPlugin` | `manifest/meituan/` 5 个插件 | `platform-management` |
-| B-13 | **物理读取** | `RoutedPhysicalReader` | 5 个美团 Reader | `data-service` |
-| B-14 | **Dataset Contract + Query Definition** | `BusinessDatasetDefinition` | 5 个 `*ReadModel` + 5 个 `*DatasetDefinition` | `platform-contracts-example` |
+| B-12 | **按表物理核验** | `PhysicalOutputVerifierPlugin` | 美团 8 个插件 + 淘宝 1 个 | `platform-management` |
+| B-13 | **物理读取** | `RoutedPhysicalReader` | 11 个业务 Reader（含淘宝） | `data-service` |
+| B-14 | **Dataset Contract + Query Definition** | `BusinessDatasetDefinition` | 9 个业务 `*DatasetDefinition` | `platform-contracts-example` |
 | B-15 | **业务指标定义** | 声明式（QueryDefinition 投影） | `AdsMeituanOrderDailyMetricReadModel` | `platform-contracts-example` |
 | B-16 | **状态语义映射** | 无（业务自定） | `MeituanOrderStatusMapping`（封闭 5 值 + 证据等级） | `platform-contracts-example` |
-| B-17 | **来源路由登记** | 配置 | `application-dev.yml` 1 条 | `task-control` |
+| B-17 | **来源路由登记** | 配置 | `application-dev.yml` 5 条 | `task-control` |
 
 ### 4.3 平台侧禁止出现的内容
 
@@ -989,9 +1012,9 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 | # | 薄弱点 | 位置 | 性质 |
 |---|---|---|---|
 | I-1 | 业务表名在平台契约 | `OdsRowReference.ALLOWED_TABLE` | **真实侵入** → G-1 |
-| I-2 | 新增输出类型需改平台配置类 | `DorisWorkerOutputConfiguration`（19 个 `@Bean`） | 弱侵入（只加注册） |
-| I-3 | 业务代码物理位于平台服务包内 | `worker-runtime/execution/*`、`data-service/queryexecution/reader`、`platform-management/manifest/meituan` | 目录级耦合（依赖方向正确） |
-| I-4 | Reader 语义副本 3058 行 | `queryexecution/reader/` 下 8 个 `Doris*` 文件（1 个公共 + 7 个业务） | 重复实现 → G-10 |
+| I-2 | 新增输出类型需改平台配置类 | `DorisWorkerOutputConfiguration`（约 27 个 `@Bean`） | 弱侵入（C-08，只加注册） |
+| I-3 | 业务代码物理位于平台服务包内 | `worker-runtime/execution/*`、`data-service/queryexecution/reader`、`manifest/meituan` 与 `manifest/taobao` | 目录级耦合（依赖方向正确） |
+| I-4 | Reader 语义副本 | `queryexecution/reader/` 12 个 `Doris*`（1 公共 + 11 业务） | 重复实现 → G-10 |
 | I-5 | 业务契约与平台契约同模块 | `platform-contracts` 含 4 个 POC 数据集 | 已缓解（`platform-contracts-example` 已拆分业务数据集，ServiceLoader 按模块发现） |
 
 ---
@@ -1000,10 +1023,11 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 
 本节说明**现有代码如何用平台扩展点实现一个业务示例**，作为后续业务的参照。所有路径均已核验。
 
-> **V2 重要限定（依据核验报告）**：本节描述的是**链路如何被平台扩展点承载**，**不是**「美团业务已完整实现」。按报告 R-2/R-5/R-8，以下三点必须同时记住：
-> 1. **订单解析与标准化仅部分实现** —— 只有 441 非接单订单回调有完整解析；440/855/969 只接入未消费；172 接单回调显式拒绝。
-> 2. **五层链路成立但自动编排未实现** —— 需逐层手工触发（报告 R-3/R-5）。
-> 3. **支付与退款不能认定为完整实现** —— 支付只有「观察」无流水；退款未实现（报告 R-8）。
+> **V4 限定**：本节描述**链路如何被平台扩展点承载**，不是「美团全量已迁移」。必须同时记住：
+> 1. **441** 有订单头解析及后续 DWD/DIM/DWS/ADS。**440 / 855 / 969 / 退款 part·agree** 是**独立观察级 ODS**，字段与语义不同，**不得合成统一订单状态**。172 接单仍拒绝。
+> 2. **五层链路可走通但自动编排未实现** —— 需逐层手工触发；`OdsPublicationOrchestrator` 仍硬编码 ODS v1。
+> 3. **支付仍是观察不是流水**。退款**不是「未实现」**，而是**仅代运营部分退款观察**；完整退款业务未交付。
+> 4. 现有端到端使用**测试密钥与合成/脱敏样本**，**不是**真实美团平台验签。
 
 ### 5.1 六条业务链路的扩展点使用
 
@@ -1014,11 +1038,11 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
         └─ MeituanEventMapper.map ──→ 内部 JSON
              └─ IngestionEventService.ingest ──→ ingestion_record + ingestion_event_outbox（同事务）
    扩展点使用：C-02（专用入口模式）+ C-01（Outbox）
-   覆盖边界：四种路径都可接收并 ACK，但只有 order-status(441) 的报文能被 ODS 完整解析（报告 R-2）
+   覆盖边界：order-status(441)→订单 ODS 及后续层；delivery-status(440)→配送观察 ODS；meal-assessment(855)/meal-done(969)→出餐观察 ODS（两行独立）；refund part/agree→退款观察 ODS。ACK 成功不等于写入同一张订单状态表。
 
 ② Kafka → Task Control
    ingestion.record.accepted ──→ IngestionRecordAcceptedService
-        └─ 按 sourceId=meituan-waimai-order 查路由 ──→ task-type=MEITUAN_ORDER_OBSERVATION
+        └─ 按 sourceId 查路由（订单/退款/配送/出餐各一条）──→ 对应 taskType
              └─ 建 Task + execution_request_outbox
    扩展点使用：C-03（配置驱动路由，1 段 YAML，零代码）
 
@@ -1031,7 +1055,7 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
                             └─ OdsMeituanOrderOutputTypeWriter.parse（ClaimIdentity 注入四元组）
                                  └─ DorisMeituanOrderWriter.insert → 读回确认 → Manifest
    扩展点使用：C-05（框架）+ C-06（Executor）+ C-07（scheme ①）+ C-08（Writer）
-   覆盖边界：Executor 显式拒绝非 441 回调（440/855/969 不携带 status/payType/total/ctime，补默认值即伪造事实）
+   覆盖边界：`MeituanOrderExecutor` 只消化 441 订单观察。440/855/969/退款走**各自 Executor 与 ODS 表**，禁止补默认值伪装成订单头。
 
 ④ DWD 转换（读 ODS 一行）
    inputRef scheme = ods-row://ods_meituan_order/{taskId}/{attemptId}/{fencing}/{gen}
@@ -1056,8 +1080,8 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 
 ⑥ 发布与查询
    Write Intent → Manifest 登记 → Validation（PhysicalOutputIntegrity + 按表插件）→ Publication → Pointer
-        └─ manifest/meituan/{Ods,Dwd,Dim,Dws,Ads}*VerificationPlugin（5 个，C-10）
-   Data Service：Doris*PhysicalReader（5 个，C-14）+ QueryDefinition（C-13）
+        └─ manifest/meituan 与 taobao 按表插件（C-10）
+   Data Service：Doris*PhysicalReader（C-14）+ QueryDefinition（C-13）
    Gateway：POST /api/datasets/{id}/queries/{q}/versions/{v}/execute（C-15，新数据集自动可达）
    覆盖边界：发布编排硬编码 ODS v1（报告 R-6）；Gateway 公网入口未验证（P1-A4 G-1）
 ```
@@ -1066,22 +1090,22 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 
 | 扩展点 | 美团使用量 | 是否需要改平台代码 |
 |---|---|---|
-| `WorkerExecutor` | 6 个 taskType | 否 |
-| `ClaimOutputTypeWriter` | 6 个 | **是**（`DorisWorkerOutputConfiguration` 加 6 个 `@Bean`） |
-| `PhysicalOutputVerifierPlugin` | 5 个 | **否**（P1-A4 实证零改动） |
-| `RoutedPhysicalReader` | 5 个 | 否（+ YAML 5 条 Profile） |
-| `BusinessDatasetDefinition` | 5 个 | 否（+ services 文件 5 行） |
+| `WorkerExecutor` | 美团多层 + 观察切片（见代码 `TASK_TYPE`） | 否 |
+| `ClaimOutputTypeWriter` | 每表一套 | **是**（C-08：配置类加 `@Bean`） |
+| `PhysicalOutputVerifierPlugin` | 美团 8 + 淘宝 1 | **否**（注册表分派） |
+| `RoutedPhysicalReader` | 11 个业务 Reader | 否（+ YAML Profile） |
+| `BusinessDatasetDefinition` | 9 个业务数据集 | 否（+ services 一行） |
 | `ValidationRule` | **0 个业务规则** | — |
-| 来源路由 | 1 条 YAML | 否 |
-| `OdsRowReference` 白名单 | 1 张表 | **是**（表名硬编码在平台契约）← G-1 |
+| 来源路由 | 5 条 YAML | 否 |
+| `OdsRowReference` 白名单 | 仍仅 `ods_meituan_order` | **是**（G-1；观察 ODS 不走该通道） |
 
 ### 5.3 美团示例已证明的平台价值（**V2 校准：区分「证明了什么」与「没证明什么」**）
 
 | 结论 | 证据 | V2 限定 |
 |---|---|---|
-| 控制面（Write Intent → Pointer）**数据集无关**，新增业务不改控制面 | 5 个数据集全部复用同一状态机，零控制面代码改动 | **状态机**数据集无关成立；但**发布编排**仍有业务专用耦合（报告 R-6） |
-| `PhysicalOutputVerifierPlugin` 抽象**成立** | ADS 新增只加 1 个类，`DorisPhysicalLocators` 与分派链零改动，Validation 真实 PASSED | 证据来自**同一业务内新增表**，跨业务复用**待验证** |
-| Executor 不接触数据库的约束**可遵守** | 6 个 Executor 零 `DataSource` / `JdbcTemplate` 真实注入 | 靠约定维持，无编译期强制 |
+| 控制面（Write Intent → Pointer）**数据集无关**，新增业务不改控制面 | 美团多层 + 观察切片 + 淘宝 217 复用同一状态机 | **状态机**数据集无关成立；**发布编排脚本**仍硬编码 ODS v1（C-09 / R-6） |
+| `PhysicalOutputVerifierPlugin` 抽象**成立** | 新表只加插件类，分派链零改动 | 美团多表 + 淘宝 217 已挂插件；核验逻辑仍复制 |
+| Executor 不接触数据库的约束**可遵守** | 业务 Executor 约定不注入 `DataSource` | 靠约定维持，无编译期强制 |
 | 五层（ODS→DWD→DIM→DWS→ADS）**链路可走通** | P1-A4：26 项断言全 PASS，含真实 Doris 写入、Manifest、Validation、Publication、Pointer、Data Service 查询 | **V1 曾写「端到端真实闭环成立」，V2 按报告 R-3/R-5 改为「链路可走通」** —— 全部为**手工逐层触发**，自动编排未实现 |
 | 业务代码可集中在 `platform-contracts-example` | 17 个业务契约类已迁出 `platform-contracts` | 成立 |
 
@@ -1091,21 +1115,23 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 
 | 层/能力 | 代码 | 测试 | 真实 dev 证据 | 覆盖范围与限制 |
 |---|---|---|---|---|
-| 回调接收 + 验签 + 幂等 | 有 | 有 | **有**（报告 R-1） | 仅 441 有完整解析；440/855/969 接入未消费 |
-| 原始报文留存 | 有 | 有 | **有**（报告 R-1） | PII 明文，无 TTL（G-6） |
-| Outbox / Kafka | 有 | 有 | **有**（报告 R-1） | — |
-| Task Control | 有 | 有 | **有**（报告 R-1） | 单来源单 taskType |
-| Worker Runtime | 有 | 有 | **有**（报告 R-1） | 轮询 opt-in 默认关闭 |
-| 订单解析与标准化 | 部分 | 有 | 部分 | **仅 441**；报告 R-2 明确不能认为所有订单类型已接入 |
-| ODS | 有 | 有 | **有**（报告 R-3） | 3 行真实数据（P1-A4） |
-| DWD | 有 | 有 | **有**（报告 R-3） | 1 行；status=2 → UNVERIFIED |
+| 回调接收 + 验签 + 幂等 | 有 | 有 | **Dev 合成 e2e** | 测试密钥；**非**真实美团验签。441/440/855/969/refund 路径均可 ACK |
+| 原始报文留存 | 有 | 有 | **有**（报告 R-1 + 后续切片） | PII 明文，无 TTL（G-6） |
+| Outbox / Kafka | 有 | 有 | **有** | — |
+| Task Control | 有 | 有 | **有** | 美团 4 个 sourceId（855/969 共用 meal） |
+| Worker Runtime | 有 | 有 | **有** | 轮询 opt-in 默认关闭 |
+| 订单头解析与标准化 | 部分 | 有 | 部分 | **仅 441** 进入订单 ODS/DWD；不能认为所有订单类型已接入 |
+| 441 ODS 及后续层 | 有 | 有 | **有**（P1-A4） | 手工逐层；自动编排无 |
+| 440 配送观察 ODS | 有 | 有 | Dev 合成 e2e（README，测试密钥） | 独立 sourceId/表；`logistics_status` 原样；**非**订单状态 |
+| 855/969 出餐观察 ODS | 有 | 有 | Dev 合成 e2e（README，测试密钥） | 共用 meal sourceId；Doris 两行独立；Pointer 只暴露最新一行；**不得**把 969 当 855 完成态 |
+| DWD | 有 | 有 | **有**（报告 R-3） | **仅 441 订单 ODS→DWD**；1 行；status=2 → UNVERIFIED |
 | DIM | 有 | 有 | **有**（报告 R-3） | 2 行；门店维被真实数据否决 |
 | DWS | 有 | 有 | **有**（报告 R-3） | 2 行；单版本单成员；跨运行仲裁缺失（R-7） |
 | ADS | 有 | 有 | **有**（报告 R-3） | 1 行；仅「日订单量」一个指标 |
 | **自动编排（ODS→ADS）** | **无** | — | **无** | 报告 R-5：需逐层手工触发 |
-| 查询（Data Service） | 有 | 有 | **有** | Gateway 公网入口未验证（G-1） |
+| 查询（Data Service） | 有 | 有 | **有** | Gateway 公网入口未验证（P1-A4 遗留 G-1，不是本文 ODS 表名 G-1） |
 | **支付业务** | 观察 | 有 | 有（观察） | **报告 R-8：不能认定为完整实现**。只有「支付观察」，非支付流水；美团报文无支付交易号 |
-| **退款业务** | **无** | — | — | **报告 R-8：不能认定为完整实现**。回调路径已移除，返回 `MEITUAN_CALLBACK_PATH_UNSUPPORTED` |
+| **退款业务** | 观察 ODS | 有 | Dev 合成 e2e（README） | **仅**代运营 `part`/`agree`；`agree`≠到账；无全额/`reject`/与原支付关联。E5-07 旧实现已移除 |
 | 调度 | **无** | — | — | 报告 R-4：Scheduler 无实际调度实现 |
 
 ### 5.5 美团示例暴露的平台不足（已在 §3 登记）
@@ -1113,13 +1139,13 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 | 暴露点 | 对应缺口 | 归类 |
 |---|---|---|
 | 第二类业务做 DWD 必须改 `platform-contracts` | G-1 | 平台缺口 |
-| 回调适配只有一份实现，无抽象 | G-2 | 平台缺口 |
-| 441/440/855/969 只能共用 taskType | G-3 | 平台缺口 |
-| 无业务质量规则，恒等式写在 Executor 里 | G-4 | 平台缺口（机制）+ 业务缺口（实现） |
-| 无可复用转换骨架 | G-10 | 平台缺口（效率类） |
-| 按日发布覆盖前一天 | G-8 | 平台缺口 |
-| **441 之外的回调无解析** | — | **业务缺口** |
-| **退款未实现** | — | **业务缺口** |
+| 回调无统一模板 | G-2 | **暂不抽取**（淘宝已平行实现） |
+| 一个 sourceId 仍只能一个 taskType | G-3 | 平台模型限制（美团已拆 sourceId） |
+| 无业务质量规则，恒等式写在 Executor 里 | G-4 | 平台机制 + 业务未用 |
+| Reader 重复实现 | G-10 | 效率债 |
+| Pointer 当前成员受限 | G-8 | 平台限制（855/969 已碰到） |
+| **440/855/969 无订单头 DWD** | — | **有意的观察边界**，不是漏做状态机 |
+| **完整退款未实现** | — | **业务缺口**（观察切片已有） |
 | **支付只有观察无流水** | — | **业务缺口**（来源事实限制） |
 
 ---
@@ -1133,8 +1159,8 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 | 业务大类 | 具体来源 | 小节 |
 |---|---|---|
 | **外卖订单** | 京东 | §6.1 |
-| **外卖订单** | 淘宝闪购 | §6.2 |
-| **堂食订单** | 富友 | §6.3 |
+| **外卖订单** | 淘宝闪购（仅 217 已部分承接，其余为存量未迁） | §6.2 |
+| **堂食订单** | 富友（第三候选，暂停 ODS） | §6.3 |
 | **团购数据** | 美团团购 | §6.5 |
 | **团购数据** | 抖音团购 | §6.6 |
 | （外卖订单补充说明） | 美团 / 京东 / 淘宝闪购横向对比 | §6.4 |
@@ -1154,15 +1180,17 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 | **不可假设相同的语义** | 京东「每笔新订单固定发**两次**查询（详情 + 金额拆分）」，任何「一次查询出一份事实」的抽象**不成立**；支付只有订单级收款一条 `PRIMARY` 行，**无逐笔支付流水** |
 | **额外平台需求（非当前缺口）** | **出站查询能力**：京东需调官方 API 补查订单/金额/结算/售后。平台**没有任何出站 HTTP 查询、限流、Token 管理的通用能力**（本次核验：`services/*/main` 中的 HTTP 客户端只有平台内部调用，无限流、无 Token 存储）。旧系统有两套独立限流（Redis 60s 冷却 + RPM 许可）。**V2 归入 §6.7.1 未来需求，不列为当前平台缺口** —— 取决于该业务是否真需主动补查。 |
 
-### 6.2 淘宝闪购
+### 6.2 淘宝闪购（**V4：仅 217 已部分承接**）
 
 | 维度 | 判断 |
 |---|---|
-| **可复用的平台能力** | 同 6.1 的通用部分（C-01/C-03/C-04/C-05/C-09/C-12/C-15/C-17 零改动或声明式复用） |
-| **必须新增的业务实现** | 回调入口（JSON，`message` 字段是**内嵌 JSON 字符串**，须二次解析）；验签（`MD5(TreeMap 排序后 key=value 无分隔符 + secret)` **大写**）；事件类型识别（**51 个类型 + UNKNOWN**，分订单/取消/退单/配送四族）；消息版本（`timestamp*1000 + rank`，rank 1..6 用于配送阶段序） |
-| **暴露的平台缺口** | **G-3 最严重**：51 个事件类型、4 个语义族，单 sourceId→单 taskType 完全无法表达；**G-2**（回调抽象）；**G-7**（Token 定时刷新需调度，旧系统 12 小时刷新 + Redis 锁） |
-| **不可假设相同的语义** | 淘宝 **217（订单生效）是唯一的订单生效锚点**，无 217 的退款事件无法独立成立；取消流程有 7 个状态（20–26）、退单流程有 10 个（30–39），与美团的「状态值」语义完全不同构；配送有 26 个状态码 |
-| **额外平台需求（非当前缺口）** | 出站查询（饿了么 OpenAPI SDK 形态，**旧系统无限流**，只有 Token 缓存）→ §6.7.1 |
+| **新平台已实现** | **仅 217 订单生效观察级 ODS**。独立 `sourceId=taobao-shangou-order`、`taskType=TAOBAO_SHANGOU_ORDER_OBSERVATION`、表 `ods_taobao_shangou_order`。入口 `POST /internal/ingestion/taobao/callbacks/order-effective`。验签 MD5 大写、`message` 二次解析、ACK `{"message":ok\|400\|fail.}`、幂等、Worker、Doris、Manifest、Validation、Publish、Data Service 按 `orderId` 查询。证据：[淘宝接入契约](../integration/taobao-shangou-ingestion.md)（2026-12-28 **合成样本 + 测试密钥**）。 |
+| **已共同验证的平台能力** | 与美团共用：原始回调留存、Ingestion+Outbox、sourceId→taskType、Task Control、Worker Claim/Executor、Output Writer、Doris Storage Profile、Manifest/Validation/Publish、Pointer、Data Service。 |
+| **来源专属（不可平台化）** | JSON 协议、验签算法、ACK 文本、`message.id` 作订单号、217 语义。 |
+| **明确未实现** | 取消/退单/配送等其余事件、Token 刷新、OpenAPI 补查、DWD 及后续层。**不得**表述为淘宝闪购全量迁移完成。 |
+| **G-1 / G-2 / G-3** | 217 观察 ODS **不撞 G-1**。G-2 **未抽取**（平行 8 类）。全量四族才会重新碰到 G-3。 |
+| **不可假设相同的语义** | 217 是旧系统唯一订单生效锚点；无 217 的退款事件无法独立成立。不得把 217 当成完整订单或支付事实。 |
+| **证据边界** | 代码已实现 + 自动化测试存在 + Dev 合成 e2e。**真实淘宝平台验签未验证**。仓库无脱敏真实 217 JSON。 |
 
 ### 6.3 富友堂食（**V2 校准：富友是堂食订单，不是外卖订单**）
 
@@ -1174,7 +1202,8 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 | **暴露的平台缺口** | **G-2 最严重**：旧系统中富友是**唯一不实现统一 Adapter** 的渠道，三处入口手写同一套步骤 —— 这正是「无适配器抽象」的代价实证；**G-3**（订单/支付/会员三族）；**G-8**（富友是唯一有**真实逐笔支付流水**的渠道，一笔订单多笔支付，与外卖「订单级收款」模型不同构） |
 | **不可假设相同的语义** | ① 支付幂等键 `(source_system, third_event_key)` **不含版本**，同键不同报文 → 硬失败 `PAYMENT_PAYLOAD_CONFLICT`；这与订单幂等键 `(source_system, third_event_key, message_version)` 不同。**平台 C-01 的幂等键是 `(source_id, business_event_type, source_event_id)`**，能否承载富友「同键不同版本」的语义**需验证，属待核实**。② **堂食无配送、无平台佣金、无外卖补贴**；金额构成与外卖完全不同构，不得套用外卖的 `shippingFee` / `platformServiceFee` 模型。 |
 | **额外平台需求（非当前缺口）** | 出站查询（HMAC-SHA256 + `X-Token-Secret` 两套签名、Redis 租约限流、**整点定时恢复推送**）→ 见 §6.7 未来需求 |
-| **证据状态** | **协议细节待核实**。41 号记录明确：`orderType` 文案来自仓库内接口副本，**未向富友复核**，不是 `VERIFIED_OFFICIAL`；生产行上没有 `orderType`，不能分成堂食/外卖/收银机支付；堂食样本 `NOT_FOUND`。因此**本文不对富友堂食报文结构做任何断言**，只确认其业务归属为堂食。 |
+| **迁移状态（V4，必须遵守）** | 富友是**第三个候选迁移来源**（京东**暂缓**）。已完成旧 `trade-flow` **代码核验**：订单入口为 `POST /order/store-push`（`OrderController.storePush`）。**当前缺少真实生产脱敏订单推送报文**，因此**不得**根据代码或接口副本发明 JSON 样本。`orderType`（文档称 01 堂食 / 02 外卖 / 03 收银）**生产语义尚未确认**。**暂停 ODS 设计与开发**，等待真实样本及业务确认。 |
+| **证据状态** | **不能**将富友描述为已接入或已完成样本核验。41 号记录：`orderType` 非 `VERIFIED_OFFICIAL`；生产行上没有 `orderType`；堂食样本 `NOT_FOUND`。本文不对富友堂食报文结构做断言。 |
 
 ### 6.4 外卖订单补充说明（美团 / 京东 / 淘宝闪购）
 
@@ -1224,7 +1253,7 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 |---|---|
 | **现状** | 平台只有**内部**服务间 HTTP 调用（`JdkPublicationHttpTransport`、`PlatformManagementPublishedDatasetClient`、`CallerAuthenticationClient` 等），**没有任何**「外部来源出站查询」能力：无限流、无 Token 存储/刷新、无失败重试、无请求审计。 |
 | **谁需要** | 京东（双查询 + AFS）、淘宝（订单/退款/门店/商品/账单/余额流水）、富友堂食（资金账户/入金/会员/券核销）、抖音团购（几乎必然）。**美团当前不需要** —— 订单信息全部来自回调报文。 |
-| **为何不计入当前平台缺口** | ① 当前唯一在跑的业务（美团）不需要；② 「主动补查」是**各来源的业务需求**，不是平台固有职责；③ 若第二类业务只做「回调推送」不做「主动补查」，则完全不需要；④ 提前建设违反 AGENTS.md「SPI/Adapter/Plugin 只在存在真实扩展点时引入」。 |
+| **为何不计入当前平台缺口** | ① 当前已跑的美团切片与淘宝 217 **都不做**出站补查；② 「主动补查」是各来源业务需求；③ 提前建设违反 AGENTS.md 扩展点纪律。 |
 | **触发条件（何时升级为平台缺口）** | 当**第二个业务确实需要主动补查**且确认无法在业务模块内局部实现时，升级为平台缺口并按 P1 处理。 |
 | **最小实现方案（届时）** | 受控出站 HTTP 封装（复用 ADR-0001 已批准客户端选型）+ 按 `sourceId + endpoint` 限流（Redis）+ Token 存储与刷新（Redis + 调度触发）。**不引入 SDK 生成、不做协议适配层。** |
 | **证据** | L1（`rg -il "ratelimit|RateLimiter|TokenStore|access_token" services/*/src/main/java` **零命中**；出站 HTTP 客户端仅内部调用）+ R2（旧系统四渠道出站查询与限流清单，证明需求真实存在）。 |
@@ -1279,10 +1308,10 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 
 | 业务分类 | 具体来源 | 平台零改动可复用 | 需新增业务实现（定性） | 暴露的平台缺口 | 未来需求 |
 |---|---|---|---|---|---|
-| **外卖订单** | 美团 | 骨架 18 项 | 已实现（部分：仅 441） | G-1..G-4, G-8, G-10 | — |
-| **外卖订单** | 京东 | C-01/03/04/05/09/12/15/17 | 回调 + AES + 验签(大写) + 22 类型 + 3 族 + 双查询 | **G-2, G-3, G-10** | 出站查询/限流/Token |
-| **外卖订单** | 淘宝闪购 | 同上 | 回调 + 验签(大写) + 51 类型 + 4 族 + 内嵌 JSON | **G-2, G-3（最严重）** | 出站查询 + Token 刷新 |
-| **堂食订单** | 富友 | C-01/04/05/09/12/15/17 | 3 入口 + 文本级验签 + 堂食模型 | **G-2（最严重）, G-3, G-8** | 出站查询 + 定时恢复 |
+| **外卖订单** | 美团 | 骨架已跑 | 441 五层 + 440/855/969/退款观察 ODS | G-1（仅 ODS→DWD 新表）、G-8、G-10、C-08 | — |
+| **外卖订单** | 京东 | C-01/03/04/05/09/12/15/17 | **暂缓迁移**；若启动需回调+AES+验签+三族 | G-3（若不愿拆 sourceId） | 出站查询/限流/Token |
+| **外卖订单** | 淘宝闪购 | 骨架已跑（217） | **仅 217**；其余 50 类未迁 | G-2 暂不抽；全量时再看 G-3 | 出站查询 + Token 刷新 |
+| **堂食订单** | 富友 | 骨架可复用（未接） | **暂停 ODS**；入口 `POST /order/store-push`；无真实推送样本 | 等样本后再评估 | 出站查询 + 定时恢复 |
 | **团购数据** | 美团团购 | C-01/03/04/05/06/08/09/10/12/13/14/15/17 | 团购回调 + 券核销模型 | **G-2, G-3, G-4, G-8** | 待核实 |
 | **团购数据** | 抖音团购 | 同上 | 抖音回调 + 券核销模型 | **G-2（必需）, G-3** | 出站查询 + Token |
 
@@ -1298,7 +1327,7 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 
 | 顺序 | 事项 | 类型 | 规模 | 前置 | 验收标准 |
 |---|---|---|---|---|---|
-| 1 | **G-1 `OdsRowReference` 白名单参数化** + `OdsRowReader` 列集下沉 | 重构（必须分离项） | 1–2 类 + 调用点 | 无 | 新增第二张 ODS 表时 `platform-contracts` **零改动**；既有 `OdsRowReferenceTest` 7 项仍通过 |
+| 1 | **G-1 `OdsRowReference` 白名单参数化** + `OdsRowReader` 列集下沉 | 重构（确定走 ODS→DWD 读新表时必须） | 1–2 类 + 调用点 | 无 | 新增 ODS 表走 `ods-row://` 时 `platform-contracts` **零改动**；观察级 raw-payload **当前可不改** |
 | 2 | **G-5 内部写端点认证** + 服务绑定收敛 | 安全实现 | 4 个服务 + 共享组件 | 无 | 未携带令牌的 `/internal/write-intents`、`/internal/tasks`、`/internal/publications/*` 返回 401；`ingestion` 既有认证行为不变 |
 | 3 | **G-6 PII 最小治理（A 级）** | 安全 + 生命周期 | 配置 + 保留期声明 | 与 2 同批 | 原始报文保留期明确；DB 权限收敛；无新增明文副本 |
 
@@ -1306,7 +1335,7 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 
 | 顺序 | 事项 | 类型 | 规模 | 前置 | 验收标准 |
 |---|---|---|---|---|---|
-| 4 | **G-2 回调适配器最小 SPI 抽取** | 抽象 | 1 接口 + 1 模板 + 2 adapter | 出现第二个来源 | 第二个来源 adapter 与美团 adapter 共用同一模板；**ACK 语义由 adapter 决定**（京东验签失败返回成功） |
+| 4 | **G-2 统一回调模板** | **暂不抽取** | — | 第三个来源且协议仍可对齐时再评估 | 当前美团与淘宝平行实现已够用；**不要抽象 ACK** |
 | 5 | **G-3 路由二级分派键** | 能力扩展 | 1 配置模型 + 1 解析点 | 接入「多语义族」来源时 | 同一 sourceId 下 3 个语义族可路由到 3 个 taskType；未登记取值显式失败；「调用方不能指定 taskType」约束不变 |
 | 6 | **G-7 XXL-JOB 单 JobHandler** | 实现 | 1 Handler + 1 配置 | **G-5 必须先完成** | 指定时刻自动产出；重复触发不产生第二行 |
 | 7 | **G-8 多统计日共存** | **架构决策** | 0 代码（先决策） | 需产品/架构确认 | 明确选 (a) 多成员单版本 还是 (b) 版本集合语义；决策后更新 ADR-0005 |
@@ -1316,7 +1345,7 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 
 | 顺序 | 事项 | 类型 | 规模 | 前置 | 验收标准 |
 |---|---|---|---|---|---|
-| 9 | **G-10a `AbstractDorisSnapshotReader` 抽取** | 重构 | 1 基类 + 8 改造 | **新增第 8 个 Reader 前必须完成** | 8 个 Reader 行为逐字节不变；既有 Doris IT 全通过 |
+| 9 | **G-10a `AbstractDorisSnapshotReader` 抽取** | 重构 | 1 基类 + 现有 Reader 改造 | **已超过第 8 个 Reader，仍未抽**；不与接入混做 | 抽取后行为不变；既有 Doris IT 全通过 |
 | 10 | **G-4 业务质量规则上移** | 规则实现 | 3–4 个 Rule + 1 RuleSet 版本 | 无 | 金额非负、状态封闭集、恒等式、时间戳格式由 Validation 层校验；Executor 内联断言不重复 |
 | 11 | **G-10b 单行转换骨架** | 抽象 | 1 骨架 + 试点 | 第二个来源接入后 | 新转换只需提供 `map` 纯函数 |
 | 12 | **G-1 附带：`OdsRowReader` 列集完全下沉** | 重构 | 1 类 | 阶段 0 第 1 项 | 新业务 ODS 列结构不同时零平台改动 |
@@ -1327,7 +1356,7 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 |---|---|
 | **通用聚合查询（GROUP BY / 窗口函数）** —— 原 G-9 | 会打开「谁都能执行任意聚合」的权限面；与 ADR-0008 稳定分页语义冲突；聚合应在 DWS/ADS 物化层完成。**V2：已从缺口清单移出，见 §8 N-5** |
 | 通用 `DATA_TRANSFORM` 任务类型 | 同上，权限面问题；当前 6 个独立 taskType 已满足 |
-| 业务 SDK / 独立业务模块拆分 | 只有一类业务时拆出去只是搬文件；触发条件：第二类业务且需独立部署 |
+| 业务 SDK / 独立业务模块拆分 | 美团与淘宝代码仍同仓同服务；拆模块成本高于收益 |
 | Plugin / SPI 平台体系（动态类加载、生命周期） | 已有 5 个真实扩展点（Executor / OutputTypeWriter / VerifierPlugin / PhysicalReader / ValidationRule），够用；再加会引入不必要的复杂度 |
 | Flink / Spark | 单日数据量远未到阈值 |
 | DolphinScheduler / DAG 引擎 | 当前链路是线性的，无 DAG 需求 |
@@ -1341,15 +1370,15 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 
 | # | 不做的事项 | 为什么现在不做 | 何时重新评估（触发条件） |
 |---|---|---|---|
-| N-1 | **业务 SDK** | 只有一类业务（美团）；SDK 的价值在于「多个业务消费同一套 API」，当前无消费者 | 出现第二类业务**且**有 2 个以上业务模块需要共用客户端代码 |
-| N-2 | **独立业务模块 / 独立部署单元** | 业务代码依赖方向正确（业务依赖平台），但拆模块成本远高于收益；当前无法独立部署不构成阻塞 | 第二类业务出现**且**业务代码需要独立扩容或独立发布节奏 |
+| N-1 | **业务 SDK** | 美团与淘宝 217 仍共用同一套内部 API；尚无多业务模块消费方 | 出现 2 个以上**独立业务模块**需要共用客户端 |
+| N-2 | **独立业务模块 / 独立部署单元** | 淘宝代码仍放在 ingestion/worker/data-service 包内；依赖方向正确 | 需要独立扩容或独立发布节奏时 |
 | N-3 | **插件平台（Plugin 生命周期 / 动态类加载 / 独立配置文件）** | 已有 5 个「按标识查表 + 启动期唯一性校验 + 重复即失败」的注册表，形态统一、无需生命周期管理 | 出现「运行时热插拔」真实需求（当前所有扩展点都是启动期装配） |
 | N-4 | **通用 `DATA_TRANSFORM` 任务类型** | 会让任意调用方执行任意转换，权限面不可控；6 个独立 taskType 已满足 | 出现「同一转换逻辑需被多个业务以不同参数复用」且无法用独立 taskType 表达 |
 | N-5 | **`QueryDefinition` 聚合算子（GROUP BY / SUM / 窗口）** | 权限面 + 与 ADR-0008 稳定分页语义冲突；聚合应在物化层完成 | 出现「无法预先物化、必须查询时聚合」的真实场景，**且** ADR-0008 已实现 |
 | N-6 | **Flink / Spark** | 单日数据量远未到阈值；DWS 当前用「一次查询 + Java 聚合」，示例规模为个位数行 | 单日单表行数达到 Java 聚合不可承受的量级（需先测量，不预设阈值） |
 | N-7 | **DolphinScheduler / DAG 引擎** | 当前链路是线性 ODS→DWD→DIM→DWS→ADS，无分支、无并行、无依赖图 | 出现真实 DAG 需求（多分支、条件依赖、跨数据集编排） |
 | N-8 | **通用「业务语义统一模型」** | 四渠道语义客观不同构（支付：富友逐笔 vs 其余订单级；退款：京东 AFS 独立源；订单锚点：淘宝 217 唯一）。强行统一会制造错误语义 | **不建议**在任何阶段做。统一模型应在 ADS/指标层通过明确口径实现，而非在 ODS/DWD 层假装同构 |
-| N-9 | **`PhysicalOutputVerifierPlugin` 公共基类** | 当前 5 个插件是 5 份实现，但抽取基类属重构；E5-09 已设门禁 | **新增第 8 张按表核验表前必须先抽**（这是硬门禁，不是建议） |
+| N-9 | **`PhysicalOutputVerifierPlugin` 公共基类** | 按表插件已超过当年「第 8 张」门禁，**仍未抽**；属效率债 | 与业务接入解耦后再评估；不是当前阻塞 |
 | N-10 | **回调 ACK 语义抽象** | 四家 ACK 体与失败策略**根本不同**（京东验签失败刻意返回成功 ACK）。抽象 ACK 会隐藏关键差异 | **不建议**做。ACK 必须由每个 adapter 自行决定 |
 | N-11 | **原始报文加密存储 / 字段级加密** | 需先有 G-5 认证与 G-6 生命周期；无认证的加密收益有限 | G-5、G-6 A 级完成后，按 E2-01-VERIFY-11 的 B/C 级评估 |
 | N-12 | **多租户 / 多品牌隔离** | 当前无租户概念；旧系统品牌绑定在 `dim_brand_thirdparty`，不属首期 | 出现真实多品牌隔离需求 |
@@ -1358,14 +1387,14 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 
 ## 9. 本文档的已知限制
 
-1. **本次未取得任何新的 L3 / L4 证据**：未运行集成测试（本机无 MySQL/Kafka/Doris），未启动服务。所有 L3/L4 结论引用核验报告或历史记录，并标注来源与日期。按报告 R-9，**历史记录不能替代本次真实运行验证**。
-2. **美团业务事实以核验报告为准，报告本次未复现**：报告为任务提供，仓库中无同名文件。若报告版本更新，本文 §0.3.2 与 §5.4 需重新比对。
-3. **Gateway 公网入口从未真实跑通**（P1-A4 遗留 G-1）：C-15 标为 L4-待核实，不得描述为「已可用」。
-4. **PII 字段清单未复核**：G-6 引用 E2-01-VERIFY-10（2026-12-23）的「13 个字段」，本次未重新核对，属待核实。
-5. **堂食 / 美团团购 / 抖音团购协议未核验**：§6.3–6.6 的协议细节标注为待核实。富友的**业务归属**（堂食）有 41 号记录支撑，但**报文结构**无真实样本。
-6. **各来源协议差异引自旧系统记录**：§6 中关于京东/淘宝/富友报文结构的描述引自 R2 与 41 号记录（对旧系统 `trade-flow` 的只读核验），**不代表新平台已具备或应按此实现**。
-7. **「美团示例业务专属类约 58 个」为实测值，非估算基准**：该数字统计口径见 §6.7.2，只描述美团当前实现，**不得外推为其他业务的预估**。
-8. **§3 的优先级为建议，未冻结**：所有 P0/P1/P2 判定需经评审确认。G-8 明确属架构决策，本文不冻结。
+1. **V4 未重跑测试、未启动服务**：未取得新的 L3/L4。美团 440/855/969/退款与淘宝 217 的 Dev e2e 引用 README 与接入契约，**本文件编写时未复现**。
+2. **真实平台验签尚未验证**：美团与淘宝现有 e2e 均为测试密钥。不得写成生产验签已通过。
+3. **Gateway 公网入口从未真实跑通**（P1-A4 遗留 G-1）：C-15 标为 L4-待核实。
+4. **PII 字段清单未复核**：G-6 引用 E2-01-VERIFY-10，属待核实。
+5. **富友无真实订单推送样本**：已核验旧代码入口，**暂停 ODS**。京东暂缓。团购协议未核验。
+6. **各来源未迁部分的协议差异仍引自旧系统记录**（R2 / 41），不代表新平台已实现。
+7. **§6.7.2 美团类数**未在 V4 重计；以 §2.1 当前 `find \| wc -l` 为准描述模块规模。
+8. **§3 优先级为建议，未冻结**。G-8 属架构决策。无法确认的差异：历史核验报告与当前代码冲突处以代码为准；`OdsPublicationOrchestrator` 硬编码的 datasetId 是否仍指向 POC ODS v1，以该类常量为准，V4 未逐步核对每次手工发布是否都绕过该编排器。
 
 ---
 
@@ -1391,3 +1420,4 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 | 2026-12-28 | V1 | 初版。基于 HEAD `7f0f0cc` 建立四类清单，执行 1120 个单元测试取得 L2 证据 | §0.2 实测 + 代码核验 |
 | 2026-12-28 | **V2** | **校准版**：① 纳入《美团订单业务闭环现状核验报告》为首要业务事实依据，保留「仓库无同名文件」事实，补充 9 条关键事实与 7 条差异标注；② 新增 `L4-限` / `报告依据` 证据等级与四条判级纪律，18 项能力全部重新判级（无一项可无保留标 L4）；③ 11 项缺口逐项五问复核（9 项确认 + 1 项拆分 + 2 项移出），新增平台/业务缺口判定表；④ 业务分类统一为「外卖=美团/京东/淘宝闪购、堂食=富友、团购=美团/抖音」，修正 V1 把富友错归外卖；⑤ 删除「每类业务约 30 个类」的无依据数字，改为实测口径 | 核验报告 + 41 号 POS 记录 + 代码实测 |
 | 2026-12-28 | **V3** | **A 阶段三项修正**：**A1** §1.2 改为「存量业务迁移 / 新平台已承接业务 / 未来新增业务」三态分类，明确淘宝闪购·京东·富友是存量迁移而非新业务；**A2** §3 G-1 限定阻塞范围（新增逐业务影响表，确认旧系统无 ODS 层、存在绕过路径、优先级 P0→P1 条件触发），§3.2 汇总同步修正；**A3** 新增 §3.4 迁移证据纪律（四层验证 L-A..L-D + 禁止表述表） | 旧系统 R1–R6 调查 + 代码核验 |
+| 2026-12-28 | **V4** | 对照 HEAD `9ce9834` 纠正过期结论：美团 441 五层 + 440/855/969/退款观察 ODS；淘宝仅 217；两来源共同验证平台骨架；G-2 暂不抽取；G-1/G-8/G-10/C-08/编排器/Scheduler 写清适用条件；富友为第三候选且暂停 ODS；京东暂缓；合成 e2e ≠ 真实验签 | 当前代码、`application-dev.yml`、接入契约、根 README |
