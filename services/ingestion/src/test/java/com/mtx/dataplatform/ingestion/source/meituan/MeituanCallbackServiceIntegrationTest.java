@@ -334,14 +334,39 @@ class MeituanCallbackServiceIntegrationTest {
     }
 
     @Test
-    @DisplayName("VERIFIED_SAMPLE: 配送、出餐、出餐完成回调都进入订单族")
-    void fulfillmentCallbacksShareOrderSourceId() throws IOException {
+    @DisplayName("VERIFIED_SAMPLE: 440 配送回调进入独立 sourceId，business_event_type 仍是 ORDER")
+    void deliveryCallbackUsesIndependentSourceId() throws IOException {
+        byte[] body = withSyntheticSignature(sample("order/non-accepting-delivery-status.form"));
+        var result = service.handle("delivery-status", FORM, body);
+        track(result.ingestionId());
+
+        assertThat(result.acknowledged()).isTrue();
+        assertThat(result.ackBody()).isEqualTo("{\"data\":\"ok\"}");
+        assertThat(jdbc.queryForObject(
+                "SELECT source_id FROM ingestion_record WHERE ingestion_id = ?",
+                String.class, result.ingestionId())).isEqualTo("meituan-waimai-delivery");
+        assertThat(jdbc.queryForObject(
+                "SELECT business_event_type FROM ingestion_record WHERE ingestion_id = ?",
+                String.class, result.ingestionId())).isEqualTo("ORDER");
+        assertThat(jdbc.queryForObject(
+                "SELECT source_event_id FROM ingestion_record WHERE ingestion_id = ?",
+                String.class, result.ingestionId())).isEqualTo("9000000000000000006:440:1796539410");
+
+        var evidence = rawCallbacks.find("9000000000000000006", "440");
+        assertThat(evidence).isNotNull();
+        assertThat(evidence.sourceId()).isEqualTo("meituan-waimai-delivery");
+        assertThat(evidence.signatureStatus()).isEqualTo("VERIFIED");
+        assertThat(evidence.parseStatus()).isEqualTo("INGESTED");
+    }
+
+    @Test
+    @DisplayName("VERIFIED_SAMPLE: 出餐与出餐完成回调仍进入订单族")
+    void mealCallbacksShareOrderSourceId() throws IOException {
         String[] cases = {
-                "order/non-accepting-delivery-status.form",
                 "order/meal-assessment-food-done-1-on-time-2.form",
                 "order/meal-done.form"
         };
-        String[] paths = {"delivery-status", "meal-assessment", "meal-done"};
+        String[] paths = {"meal-assessment", "meal-done"};
 
         for (int i = 0; i < cases.length; i++) {
             byte[] body = withSyntheticSignature(sample(cases[i]));

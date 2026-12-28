@@ -6,7 +6,8 @@
 - 首期范围：订单、支付信息、退款信息的接收、原始留存、标准化和查询
 - 明确不做：替代美团或商家交易系统执行接单、取消、支付、退款等交易操作
 - 2026-12-06 报文核验记录：[美团外卖回调报文核验](meituan-waimai-payload-analysis.md)，脱敏样本在 [samples/meituan](samples/meituan/README.md)。该记录不是已冻结契约。
-- **2026-12-28 实现状态说明（必须与下文区分）**：本文是**接入契约与实施边界**，描述官方约束与目标范围，不代表全部已实现。当前代码实现订单族回调（441 / 440 / 855 / 969）以及**代运营部分退款观察级 ODS**（独立 `sourceId=meituan-waimai-refund`，仅已有样本的 `part` / `agree`）。`agree` 只表示来源同意，不是到账成功；本切片不发明支付交易号、到账状态或退款与原支付的关联。全额退款、`reject` / `cancelRefund`、接单 205 仍明确拒绝。当前实现状态以 [业务扩展开发指南](../development/business-extension-guide.md) §8.4 为准。
+- **2026-12-28 实现状态说明（必须与下文区分）**：本文是**接入契约与实施边界**，描述官方约束与目标范围，不代表全部已实现。当前代码实现订单状态 441、**非接单配送观察级 ODS**（独立 `sourceId=meituan-waimai-delivery`，`taskType=MEITUAN_DELIVERY_OBSERVATION`，表 `ods_meituan_delivery`）、出餐 855 / 969 的可靠接收，以及**代运营部分退款观察级 ODS**（独立 `sourceId=meituan-waimai-refund`，仅已有样本的 `part` / `agree`）。440 的 `business_event_type` 仍是 `ORDER`，`logistics_status` 原样保存。`agree` 只表示来源同意，不是到账成功；本切片不发明支付交易号、到账状态或退款与原支付的关联。全额退款、`reject` / `cancelRefund`、接单 205、855/969 消费仍明确拒绝或不消费。当前实现状态以 [业务扩展开发指南](../development/business-extension-guide.md) §8.4 为准。
+- **2026-12-28 440 dev 端到端（测试密钥）**：脱敏样本 `samples/meituan/order/non-accepting-delivery-status.form` POST `/delivery-status` 得到 `{"data":"ok"}`；`ingestion_record.source_id=meituan-waimai-delivery`；Worker `task_type=MEITUAN_DELIVERY_OBSERVATION` 且 `SUCCEEDED`，未出现 `MEITUAN_ORDER_CALLBACK_TYPE_UNSUPPORTED_440`；Doris `ods_meituan_delivery.raw_logistics_status=20`（样本原值）；Manifest / Validation / Publication / Pointer revision=1；Data Service 按 `orderId` 精确查询成功。验签使用 `.env.dev` 测试密钥重算 `sig`，**不是**真实美团平台验签。441 与退款已发布 Pointer 未变。
 
 ## 1. 实施目标
 

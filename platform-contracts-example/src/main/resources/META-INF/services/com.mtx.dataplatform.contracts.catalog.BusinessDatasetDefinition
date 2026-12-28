@@ -8,6 +8,7 @@
 # 才能发现下列数据集；其余服务不依赖本模块，因此不会加载任何业务契约。
 com.mtx.dataplatform.contracts.example.OdsMeituanOrderDatasetDefinition
 com.mtx.dataplatform.contracts.example.OdsMeituanRefundDatasetDefinition
+com.mtx.dataplatform.contracts.example.OdsMeituanDeliveryDatasetDefinition
 com.mtx.dataplatform.contracts.example.DwdMeituanOrderDatasetDefinition
 com.mtx.dataplatform.contracts.example.DimMeituanOrderStatusDatasetDefinition
 com.mtx.dataplatform.contracts.example.DwsMeituanOrderStatusDailyDatasetDefinition

@@ -540,12 +540,13 @@ TASKCONTROL_INGESTION_ROUTES_POS_TASKTYPE=PIPELINE_EXECUTION
 | 只接受 `application/json` | 通用入口 `IngestionEventController` 仍只接受 JSON；美团回调走**独立入口** `MeituanCallbackController`（`consumes=application/x-www-form-urlencoded`） | `MeituanCallbackController:49` |
 | 没有验签扩展点 | 已有 `MeituanSignatureVerifier`，MD5 验签在生产路径默认开启（`require-signature: true`），未配置密钥时**失败关闭**并拒绝所有回调 | `MeituanSignatureVerifier`、`application.yml:67` |
 | 美团 form 回调无法接入 | 已接入：`/internal/ingestion/meituan/callbacks/{notifyType}`，支持订单族 `order-status`/`delivery-status`/`meal-assessment`/`meal-done`，以及代运营部分退款 `refund`（仅样本已证实的 `part`/`agree`） | `MeituanNotifyType`、`MeituanCallbackService` |
+| 440 配送只接入、未消费 | 已改为独立观察链路：`sourceId=meituan-waimai-delivery`、`taskType=MEITUAN_DELIVERY_OBSERVATION`、表 `ods_meituan_delivery`。`business_event_type` 仍是 `ORDER`。`logistics_status` 原样保存；不保存配送员个人信息 | `MeituanDeliveryExecutor`、`OdsMeituanDeliveryRow` |
 
 **当前真实缺口**：
 
 - **美团退款只交付代运营部分退款观察级 ODS**。`refund` 路径已接入独立 `sourceId=meituan-waimai-refund`、独立 `taskType=MEITUAN_REFUND_OBSERVATION`，ODS 表为 `ods_meituan_refund`。首期只接受已有样本的 `part` / `agree`；`agree` 只表示来源同意，不是到账成功。未实现：全额退款、`reject`/`cancelRefund`、接单 205、退款 DWD/指标、退款商品拆行、退款与原支付关联、支付交易号或到账状态。未知形态返回 `MEITUAN_REFUND_NOTIFY_TYPE_UNSUPPORTED`。历史调查见 [E5-07 退款链路可靠性核验](../investigation/developer-edition/E5-07-refund-message-reliability-review.md)（该文核验的旧实现已移除，当前实现是新的观察级切片）。
 - **真实验签未与美团平台比对**。验签实现与官方条文自洽，且用合成密钥有 10 项测试；但仓库无真实 `consumer_secret`，因此「与美团平台一致」**未验证**。
-- **440/855/969 回调只接入、未消费**。这些回调能接收并 ACK（进订单族），但 ODS 表没有对应列、也没有 Executor 消费，属「可靠接收但不支持业务处理」。
+- **855/969 回调只接入、未消费**。这些回调能接收并 ACK（仍进订单族），但 ODS 表没有对应列、也没有 Executor 消费，属「可靠接收但不支持业务处理」。
 
 ---
 
@@ -652,10 +653,10 @@ mysql -h <doris-fe-host> -P 9030 -u root -e "DESC data_platform_poc.ods_payment_
 
 `DESC` 结果必须与 `ClaimOutputSchema` 的列定义逐列一致（名称、类型、NULL、KEY），否则 Reader 与 Verifier 都会拒绝。
 
-**全量建表**：`deploy/dev/doris-poc-schema.sql` 当前包含 **8 张表**（`poc_events`、`ods_order_poc`、
-`ods_payment_poc`、`ods_meituan_order`、`dwd_meituan_order`、`dim_meituan_order_status`、
-`dws_meituan_order_status_daily`、`ads_meituan_order_daily_metric`），可一次性建全。注意 `deploy/dev/provision-doris.sh` 执行后
-**只校验前 3 张表存在**，其余 5 张虽会创建但脚本不做断言——缺表时脚本不会失败。
+**全量建表**：`deploy/dev/doris-poc-schema.sql` 当前包含 **10 张表**（`poc_events`、`ods_order_poc`、
+`ods_payment_poc`、`ods_meituan_order`、`ods_meituan_refund`、`ods_meituan_delivery`、`dwd_meituan_order`、
+`dim_meituan_order_status`、`dws_meituan_order_status_daily`、`ads_meituan_order_daily_metric`），可一次性建全。
+注意 `deploy/dev/provision-doris.sh` 执行后 **只校验前 3 张表存在**，其余表虽会创建但脚本不做断言——缺表时脚本不会失败。
 
 ---
 

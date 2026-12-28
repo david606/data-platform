@@ -173,7 +173,7 @@ class MeituanOrderExecutorTest {
 
     @Test
     void shouldRejectDeliveryCallbackBecauseItCarriesNoOrderFacts() {
-        // 440 与 441 共用 sourceId，因此必然到达本 Executor；它没有 status/payType/total/ctime。
+        // 440 正常路径已改走独立 sourceId；若误配路由到本 Executor，仍必须显式拒绝。
         String delivery = """
                 {
                   "notifyType": "440",

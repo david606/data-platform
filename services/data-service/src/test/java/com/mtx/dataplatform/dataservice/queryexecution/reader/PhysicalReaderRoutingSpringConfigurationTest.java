@@ -64,7 +64,9 @@ class PhysicalReaderRoutingSpringConfigurationTest {
                         "platform.data-service.storage-profiles[4].storage-engine=DORIS",
                         "platform.data-service.storage-profiles[4].storage-profile-id=doris-example-meituan-order-v1",
                         "platform.data-service.storage-profiles[5].storage-engine=DORIS",
-                        "platform.data-service.storage-profiles[5].storage-profile-id=doris-example-meituan-refund-v1");
+                        "platform.data-service.storage-profiles[5].storage-profile-id=doris-example-meituan-refund-v1",
+                        "platform.data-service.storage-profiles[6].storage-engine=DORIS",
+                        "platform.data-service.storage-profiles[6].storage-profile-id=doris-example-meituan-delivery-v1");
     }
 
     @Test
@@ -91,7 +93,7 @@ class PhysicalReaderRoutingSpringConfigurationTest {
     void registersLocalFileAndDorisReadersAndRoutesByProfile() {
         dualReaderRunner().run(context -> {
             assertThat(context).hasNotFailed();
-            assertThat(context.getBeansOfType(RoutedPhysicalReader.class)).hasSize(6);
+            assertThat(context.getBeansOfType(RoutedPhysicalReader.class)).hasSize(7);
 
             LocalFilePhysicalReader localReader = context.getBean(LocalFilePhysicalReader.class);
             DorisPhysicalReader dorisReader = context.getBean(DorisPhysicalReader.class);
@@ -102,12 +104,15 @@ class PhysicalReaderRoutingSpringConfigurationTest {
                     context.getBean(DorisMeituanOrderPhysicalReader.class);
             DorisMeituanRefundPhysicalReader meituanRefundReader =
                     context.getBean(DorisMeituanRefundPhysicalReader.class);
+            DorisMeituanDeliveryPhysicalReader meituanDeliveryReader =
+                    context.getBean(DorisMeituanDeliveryPhysicalReader.class);
             HikariDataSource dorisPool = context.getBean("dorisDataSource", HikariDataSource.class);
             assertThat(ReflectionTestUtils.getField(dorisReader, "dataSource")).isSameAs(dorisPool);
             assertThat(ReflectionTestUtils.getField(odsOrderReader, "dataSource")).isSameAs(dorisPool);
             assertThat(ReflectionTestUtils.getField(odsPaymentReader, "dataSource")).isSameAs(dorisPool);
             assertThat(ReflectionTestUtils.getField(meituanOrderReader, "dataSource")).isSameAs(dorisPool);
             assertThat(ReflectionTestUtils.getField(meituanRefundReader, "dataSource")).isSameAs(dorisPool);
+            assertThat(ReflectionTestUtils.getField(meituanDeliveryReader, "dataSource")).isSameAs(dorisPool);
 
             PhysicalReaderRegistry registry = context.getBean(PhysicalReaderRegistry.class);
             assertThat(registry.resolve(plan(member("LOCAL_FILE", "local-worker-output-v1"))))
@@ -124,6 +129,8 @@ class PhysicalReaderRoutingSpringConfigurationTest {
                     .isSameAs(meituanOrderReader);
             assertThat(registry.resolve(plan(member("DORIS", "doris-example-meituan-refund-v1"))))
                     .isSameAs(meituanRefundReader);
+            assertThat(registry.resolve(plan(member("DORIS", "doris-example-meituan-delivery-v1"))))
+                    .isSameAs(meituanDeliveryReader);
 
             context.close();
             assertThat(dorisPool.isClosed()).isTrue();
@@ -163,7 +170,8 @@ class PhysicalReaderRoutingSpringConfigurationTest {
     @Import({PhysicalReaderRegistry.class, LocalFilePhysicalReader.class,
             DorisPhysicalReader.class, DorisOdsOrderPhysicalReader.class,
             DorisOdsPaymentPhysicalReader.class, DorisMeituanOrderPhysicalReader.class,
-            DorisMeituanRefundPhysicalReader.class})
+            DorisMeituanRefundPhysicalReader.class,
+            DorisMeituanDeliveryPhysicalReader.class})
     static class ReaderAssemblyConfiguration {
         @Bean
         ObjectMapper objectMapper() {

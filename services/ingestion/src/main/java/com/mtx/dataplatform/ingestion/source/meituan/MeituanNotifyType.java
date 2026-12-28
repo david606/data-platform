@@ -14,11 +14,12 @@ import java.util.Locale;
  * 精确路由到一个 {@code taskType}，{@code business_event_type} 入库但不参与路由。
  * 本类不修改任何路由语义，只负责选出正确的 sourceId。</p>
  *
- * <p><b>当前接入范围</b>：订单族回调（441 / 440 / 855 / 969）与代运营部分退款
- * {@code refund} 路径（仅已有样本的 {@code part} / {@code agree}）。
- * 退款使用独立 {@code sourceId=meituan-waimai-refund}。未出现在样本中的退款形态
- * （{@code reject} / {@code cancelRefund} / 全额退款 / 接单 205）明确拒绝，
- * 不会被伪装成已支持的业务。</p>
+ * <p><b>当前接入范围</b>：订单状态 441（{@code sourceId=meituan-waimai-order}）、
+ * 非接单配送 440（独立 {@code sourceId=meituan-waimai-delivery}）、出餐 855 / 969
+ * （仍走订单 sourceId，业务尚未消费），以及代运营部分退款 {@code refund} 路径
+ * （独立 {@code sourceId=meituan-waimai-refund}，仅已有样本的 {@code part} / {@code agree}）。
+ * 未出现在样本中的退款形态（{@code reject} / {@code cancelRefund} / 全额退款 / 接单 205）
+ * 明确拒绝，不会被伪装成已支持的业务。</p>
  *
  * <p><b>支付观察为何没有独立 sourceId</b>：官方没有独立支付回调（{@code NOT_AVAILABLE}），
  * 支付观察信息只能来自订单报文（{@code poiReceiveDetail.onlinePayment} 等）。
@@ -30,8 +31,12 @@ public enum MeituanNotifyType {
 
     /** 非接单订单状态 441。 */
     ORDER_STATUS("441", "order-status", MeituanSource.ORDER),
-    /** 非接单配送状态 440。 */
-    DELIVERY_STATUS("440", "delivery-status", MeituanSource.ORDER),
+    /**
+     * 非接单配送状态 440。
+     *
+     * <p>独立 sourceId，才能路由到独立 taskType，避免进入订单 Executor 后必然失败。</p>
+     */
+    DELIVERY_STATUS("440", "delivery-status", MeituanSource.DELIVERY),
     /** 出餐考核 855。 */
     MEAL_ASSESSMENT("855", "meal-assessment", MeituanSource.ORDER),
     /** 出餐完成 969。 */
@@ -118,8 +123,10 @@ public enum MeituanNotifyType {
                 requirePresent(form, "app_id");
                 requirePresent(form, "app_poi_code");
                 requirePresent(form, "logistics_status");
+                requirePresent(form, "time");
                 requirePresent(form, "timestamp");
                 requireInteger(form, "logistics_status");
+                requireEpochSecond(form, "time");
                 requireEpochSecond(form, "timestamp");
             }
             case MEAL_ASSESSMENT -> {
@@ -231,13 +238,20 @@ public enum MeituanNotifyType {
     public enum MeituanSource {
 
         /**
-         * 订单族：441 / 440 / 855 / 969。
+         * 订单族：441 / 855 / 969。
          *
-         * <p>配送与出餐属于订单履约附属事实。平台 {@code BusinessEventType} 只有
-         * ORDER / PAYMENT / REFUND 三种（且有数据库 CHECK 约束），本阶段不扩展该枚举，
-         * 因此统一以 {@code ORDER} 事件族接入，回调类型由 payload 的 {@code notifyType} 区分。</p>
+         * <p>出餐仍属于订单履约附属事实，本阶段尚未独立消费，继续走订单 sourceId。
+         * 平台 {@code BusinessEventType} 只有 ORDER / PAYMENT / REFUND 三种
+         * （且有数据库 CHECK 约束），本阶段不扩展该枚举。</p>
          */
         ORDER("meituan-waimai-order", "ORDER"),
+        /**
+         * 非接单配送 440。独立 sourceId，才能路由到独立 taskType。
+         *
+         * <p>业务事件类型仍是 {@code ORDER}：配送是订单履约观察，不是支付或退款，
+         * 也不得为此扩展公共事件类型枚举。</p>
+         */
+        DELIVERY("meituan-waimai-delivery", "ORDER"),
         /**
          * 退款族：代运营部分退款。独立 sourceId，才能路由到独立 taskType。
          *

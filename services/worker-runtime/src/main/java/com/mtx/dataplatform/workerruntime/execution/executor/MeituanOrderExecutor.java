@@ -27,11 +27,11 @@ import java.util.Locale;
  * {@code MockWorkerExecutor} 与 {@link OrderWorkerExecutor} 已共用 {@code PIPELINE_EXECUTION}
  * 并靠布尔开关互斥；独立 taskType 完全避开该开关，也不会把美团订单写进 POC 表。</p>
  *
- * <p><b>只接受 441（非接单订单状态回调），其余回调显式拒绝</b>：美团订单族 441 / 440 / 855 / 969
- * 共用同一个 {@code sourceId}（平台按 {@code sourceId} 精确路由，一个 sourceId 只能对应一个
- * taskType），因此 440（配送）/ 855（出餐考核）/ 969（出餐完成）<b>也会到达本 Executor</b>。
- * 这三类报文实测<b>不含</b> {@code status} / {@code payType} / {@code total} / {@code ctime}，
- * 把它们补成默认值就是伪造业务事实，所以本类返回 {@code MEITUAN_ORDER_CALLBACK_TYPE_UNSUPPORTED}
+ * <p><b>只接受 441（非接单订单状态回调），其余回调显式拒绝</b>：440 已改用独立
+ * {@code sourceId=meituan-waimai-delivery}，正常路径不会再到达本 Executor；855 / 969
+ * 仍与 441 共用订单 sourceId，因此仍会到达这里。这三类报文实测<b>不含</b>
+ * {@code status} / {@code payType} / {@code total} / {@code ctime}，把它们补成默认值
+ * 就是伪造业务事实，所以本类返回 {@code MEITUAN_ORDER_CALLBACK_TYPE_UNSUPPORTED}
  * 明确失败，而不是静默成功或写入残缺行。这与 E1 对 172 变体的既有拒绝方式一致。</p>
  *
  * <p><b>输入契约（来源：{@code MeituanEventMapper} 产出的平台 JSON）</b>：</p>

@@ -1,0 +1,168 @@
+package com.mtx.dataplatform.workerruntime.execution.executor;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mtx.dataplatform.contracts.example.OdsMeituanDeliveryRow;
+import com.mtx.dataplatform.workerruntime.execution.ExecutionRegistrationSnapshotLoader.ExecutionSnapshot;
+import org.junit.jupiter.api.Test;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Instant;
+import java.util.HexFormat;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * 验证美团配送 Executor 只产出观察行：logistics_status 原文保留，空 logistics_code 为 JSON null。
+ */
+class MeituanDeliveryExecutorTest {
+
+    private static final String INPUT_REF =
+            "ingestion-record/00000000-0000-0000-0000-000000000001/raw-payload";
+    private static final String INPUT_VERSION = "a".repeat(64);
+
+    private final ObjectMapper mapper = new ObjectMapper();
+    private final MeituanDeliveryExecutor executor = new MeituanDeliveryExecutor(mapper);
+
+    private static String deliveryPayload(String logisticsCodeJson) {
+        return """
+                {
+                  "notifyType": "440",
+                  "order_id": "9000000000000000006",
+                  "fields": {
+                    "order_id": "9000000000000000006",
+                    "app_id": "10001",
+                    "app_poi_code": "2000005",
+                    "logistics_status": "20",
+                    "logistics_code": %s,
+                    "time": "1796539410",
+                    "timestamp": "1796539410"
+                  },
+                  "structured": {}
+                }
+                """.formatted(logisticsCodeJson);
+    }
+
+    @Test
+    void shouldUseDedicatedTaskType() {
+        assertThat(executor.taskType()).isEqualTo("MEITUAN_DELIVERY_OBSERVATION");
+        assertThat(executor.taskType()).isNotEqualTo("MEITUAN_ORDER_OBSERVATION");
+        assertThat(executor.taskType()).isNotEqualTo("MEITUAN_REFUND_OBSERVATION");
+        assertThat(executor.taskType()).isNotEqualTo("PIPELINE_EXECUTION");
+    }
+
+    @Test
+    void shouldEmitObservationWithOriginalLogisticsStatus() throws Exception {
+        String payload = deliveryPayload("\"2002\"");
+        WorkerExecutionResult result = execute("application/json; charset=utf-8", payload);
+
+        assertThat(result.outcome()).isEqualTo(WorkerExecutionResult.Outcome.SUCCEEDED);
+        JsonNode output = mapper.readTree(result.outputContent());
+        JsonNode row = output.path("rows").get(0);
+
+        assertThat(output.path("output_type").asText()).isEqualTo(OdsMeituanDeliveryRow.OUTPUT_TYPE);
+        assertThat(output.path("rows")).hasSize(1);
+        assertThat(row.path("callback_type").asText()).isEqualTo("440");
+        assertThat(row.path("order_id").asText()).isEqualTo("9000000000000000006");
+        assertThat(row.path("raw_logistics_status").asText()).isEqualTo("20");
+        assertThat(row.path("raw_logistics_status").asText()).isNotEqualTo("DELIVERING");
+        assertThat(row.path("logistics_code").asText()).isEqualTo("2002");
+        assertThat(row.path("logistics_status_at").asText()).isEqualTo("2026-12-06T06:43:30Z");
+        assertThat(row.path("source_event_at").asText()).isEqualTo("2026-12-06T06:43:30Z");
+        assertThat(row.has("dispatcher_name")).isFalse();
+        assertThat(row.has("dispatcher_mobile")).isFalse();
+        assertThat(row.has("fulfillment_status")).isFalse();
+        assertThat(row.path("raw_payload_sha256").asText())
+                .isEqualTo(sha256(payload.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    @Test
+    void shouldEmitJsonNullWhenLogisticsCodeIsMissingInsteadOfDefault() throws Exception {
+        JsonNode row = mapper.readTree(execute("application/json", deliveryPayload("null"))
+                .outputContent()).path("rows").get(0);
+        assertThat(row.path("logistics_code").isNull()).isTrue();
+    }
+
+    @Test
+    void shouldRejectOrderCallbackInsteadOfDisguisingItAsDelivery() {
+        assertFailure("""
+                {"notifyType":"441","order_id":"9000000000000000001",
+                 "fields":{"app_id":"10001","app_poi_code":"2000001","status":"2","payType":"2",
+                           "total":"1.00","originalPrice":"1.00","shippingFee":"0.00",
+                           "ctime":"1","timestamp":"1"},"structured":{}}
+                """, "MEITUAN_DELIVERY_CALLBACK_TYPE_UNSUPPORTED_441");
+    }
+
+    @Test
+    void shouldRejectMealAndRefundCallbackTypes() {
+        assertFailure("""
+                {"notifyType":"855","order_id":"9000000000000000007",
+                 "fields":{"app_id":"10001","app_poi_code":"2000007","food_done_status":"1",
+                           "on_time_status":"2","timestamp":"1"},"structured":{}}
+                """, "MEITUAN_DELIVERY_CALLBACK_TYPE_UNSUPPORTED_855");
+        assertFailure("""
+                {"notifyType":"refund","refund_id":"80000000001",
+                 "fields":{"order_id":"9000000000000000012","app_id":"10001","app_poi_code":"2000011",
+                           "notify_type":"part","res_type":"2","money":"7.17","ctime":"1","timestamp":"1"}}
+                """, "MEITUAN_DELIVERY_CALLBACK_TYPE_UNSUPPORTED_REFUND");
+    }
+
+    @Test
+    void shouldRejectMissingOrderId() {
+        assertFailure("""
+                {"notifyType":"440","fields":{"app_id":"10001","app_poi_code":"2000005",
+                 "logistics_status":"20","time":"1","timestamp":"1"}}
+                """, "MEITUAN_DELIVERY_ORDER_ID_INVALID");
+    }
+
+    @Test
+    void shouldRejectMissingLogisticsStatus() {
+        assertFailure("""
+                {"notifyType":"440","order_id":"9000000000000000006",
+                 "fields":{"app_id":"10001","app_poi_code":"2000005","time":"1","timestamp":"1"}}
+                """, "MEITUAN_DELIVERY_LOGISTICS_STATUS_INVALID");
+    }
+
+    @Test
+    void shouldRejectAnotherTaskTypeAndMissingContextAsProgrammingErrors() {
+        ExecutionSnapshot wrongType = new ExecutionSnapshot(1, "event-1",
+                Instant.parse("2026-12-22T00:00:00Z"), "task-1", "attempt-1", 1,
+                "MEITUAN_ORDER_OBSERVATION", "pipeline-1", "v1", List.of(), List.of());
+
+        assertThatThrownBy(() -> executor.execute(new WorkerExecutionContext(wrongType, List.of())))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("MEITUAN_DELIVERY_EXECUTOR_TASK_TYPE_MISMATCH");
+        assertThatThrownBy(() -> executor.execute(null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("EXECUTION_SNAPSHOT_REQUIRED");
+    }
+
+    private void assertFailure(String json, String code) {
+        assertThat(execute("application/json", json))
+                .isEqualTo(WorkerExecutionResult.failed("INPUT_VALIDATION", code));
+    }
+
+    private WorkerExecutionResult execute(String contentType, String json) {
+        return executor.execute(new WorkerExecutionContext(
+                snapshot(), List.of(input(contentType, json))));
+    }
+
+    private static ResolvedExecutionInput input(String contentType, String json) {
+        return new ResolvedExecutionInput(
+                INPUT_REF, INPUT_VERSION, contentType, json.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static String sha256(byte[] content) throws Exception {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
+    }
+
+    private static ExecutionSnapshot snapshot() {
+        return new ExecutionSnapshot(1, "event-1", Instant.parse("2026-12-22T00:00:00Z"),
+                "task-1", "attempt-1", 1, MeituanDeliveryExecutor.TASK_TYPE, "pipeline-1", "v1",
+                List.of(new com.mtx.dataplatform.contracts.TaskExecutionRequestedPayload.ImmutableReference(
+                        INPUT_REF, INPUT_VERSION)), List.of());
+    }
+}

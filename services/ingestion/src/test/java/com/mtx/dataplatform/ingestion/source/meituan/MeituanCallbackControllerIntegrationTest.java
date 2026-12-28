@@ -84,6 +84,22 @@ class MeituanCallbackControllerIntegrationTest {
     }
 
     @Test
+    @DisplayName("配送回调路径返回 HTTP 200 + {\"data\":\"ok\"}")
+    void deliveryCallbackReturnsOkAck() throws Exception {
+        byte[] body = Files.readAllBytes(SAMPLES.resolve("order/non-accepting-delivery-status.form"));
+        String text = new String(body, StandardCharsets.UTF_8);
+        String signature = new MeituanSignatureVerifier(SECRET)
+                .sign(URL, MeituanFormDecoder.decode(body));
+        byte[] signed = text.replace("sig=REDACTED", "sig=" + signature).getBytes(StandardCharsets.UTF_8);
+
+        mockMvc.perform(post("/internal/ingestion/meituan/callbacks/delivery-status")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .content(signed))
+                .andExpect(status().isOk())
+                .andExpect(content().string("{\"data\":\"ok\"}"));
+    }
+
+    @Test
     @DisplayName("退款回调路径返回 HTTP 200 + {\"data\":\"ok\"}")
     void refundCallbackReturnsOkAck() throws Exception {
         byte[] body = Files.readAllBytes(SAMPLES.resolve("refund/partial-refund-notify-part.form"));

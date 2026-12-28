@@ -51,17 +51,28 @@ class MeituanEventMapperTest {
     }
 
     @Test
-    @DisplayName("sourceId 按业务族分离：订单族各回调共用一个 sourceId")
+    @DisplayName("sourceId 按业务族分离：440 独立，855/969 仍走订单族")
     void sourceIdsAreSeparatedByBusinessFamily() {
         assertThat(MeituanNotifyType.ORDER_STATUS.source().sourceId()).isEqualTo("meituan-waimai-order");
-        assertThat(MeituanNotifyType.DELIVERY_STATUS.source().sourceId()).isEqualTo("meituan-waimai-order");
+        assertThat(MeituanNotifyType.DELIVERY_STATUS.source().sourceId()).isEqualTo("meituan-waimai-delivery");
         assertThat(MeituanNotifyType.MEAL_ASSESSMENT.source().sourceId()).isEqualTo("meituan-waimai-order");
         assertThat(MeituanNotifyType.MEAL_DONE.source().sourceId()).isEqualTo("meituan-waimai-order");
 
         // 一个 sourceId 只能对应一个 taskType，因此事件族必须区分。
         assertThat(MeituanNotifyType.ORDER_STATUS.source().businessEventType()).isEqualTo("ORDER");
+        assertThat(MeituanNotifyType.DELIVERY_STATUS.source().businessEventType()).isEqualTo("ORDER");
         assertThat(MeituanNotifyType.PARTIAL_REFUND.source().sourceId()).isEqualTo("meituan-waimai-refund");
         assertThat(MeituanNotifyType.PARTIAL_REFUND.source().businessEventType()).isEqualTo("REFUND");
+    }
+
+    @Test
+    @DisplayName("配送回调路径识别为独立 sourceId，不并入订单族")
+    void deliveryPathIsRecognizedAsIndependentSource() {
+        assertThat(MeituanNotifyType.fromPathSegment("delivery-status"))
+                .isEqualTo(MeituanNotifyType.DELIVERY_STATUS);
+        assertThat(MeituanNotifyType.DELIVERY_STATUS.source().sourceId())
+                .isNotEqualTo(MeituanNotifyType.ORDER_STATUS.source().sourceId());
+        assertThat(MeituanNotifyType.DELIVERY_STATUS.source().businessEventType()).isEqualTo("ORDER");
     }
 
     @Test
@@ -135,6 +146,17 @@ class MeituanEventMapperTest {
     }
 
     @Test
+    @DisplayName("SYNTHETIC_TEST: 配送回调缺失 time 明确失败")
+    void deliveryMissingTimeIsRejected() {
+        var missing = MeituanFormDecoder.decode(
+                ("order_id=1&app_id=10001&app_poi_code=2&logistics_status=20&timestamp=1")
+                        .getBytes(StandardCharsets.UTF_8));
+        assertThatThrownBy(() -> MeituanNotifyType.DELIVERY_STATUS.requireFields(missing))
+                .isInstanceOf(MeituanProtocolException.class)
+                .hasMessage("MEITUAN_FIELD_MISSING:time");
+    }
+
+    @Test
     @DisplayName("SYNTHETIC_TEST: 类型不匹配报出具体字段名")
     void typeMismatchNamesTheField() {
         var badStatus = MeituanFormDecoder.decode((
@@ -190,6 +212,15 @@ class MeituanEventMapperTest {
         String id1 = MeituanEventMapper.sourceEventId(MeituanNotifyType.ORDER_STATUS, first);
         String id2 = MeituanEventMapper.sourceEventId(MeituanNotifyType.ORDER_STATUS, second);
         assertThat(id1).isEqualTo(id2).isEqualTo("9000000000000000001:441:1796539415");
+    }
+
+    @Test
+    @DisplayName("配送 sourceEventId 使用独立 440 官方编号，不与 441 冲突")
+    void deliverySourceEventIdUsesOfficialCode() throws IOException {
+        String id = MeituanEventMapper.sourceEventId(
+                MeituanNotifyType.DELIVERY_STATUS, form("order/non-accepting-delivery-status.form"));
+        assertThat(id).isEqualTo("9000000000000000006:440:1796539410");
+        assertThat(id).doesNotContain(":441:");
     }
 
     @Test
