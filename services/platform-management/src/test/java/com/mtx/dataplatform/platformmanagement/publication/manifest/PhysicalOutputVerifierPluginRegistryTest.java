@@ -5,6 +5,7 @@ import com.mtx.dataplatform.contracts.example.DimMeituanOrderStatusRow;
 import com.mtx.dataplatform.contracts.example.DwdMeituanOrderRow;
 import com.mtx.dataplatform.contracts.example.DwsMeituanOrderStatusDailyRow;
 import com.mtx.dataplatform.contracts.example.OdsMeituanOrderRow;
+import com.mtx.dataplatform.contracts.example.OdsMeituanRefundRow;
 import com.mtx.dataplatform.contracts.poc.OdsOrderPocRow;
 import com.mtx.dataplatform.contracts.poc.OdsPaymentPocRow;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.AdsMeituanOrderDailyMetricVerificationPlugin;
@@ -12,6 +13,7 @@ import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.DimM
 import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.DwdMeituanOrderVerificationPlugin;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.DwsMeituanOrderStatusDailyVerificationPlugin;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.OdsMeituanOrderVerificationPlugin;
+import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.OdsMeituanRefundVerificationPlugin;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -206,6 +208,7 @@ class PhysicalOutputVerifierPluginRegistryTest {
         assertThat(new OdsOrderPocVerificationPlugin(jdbc).table()).isEqualTo(OdsOrderPocRow.TABLE);
         assertThat(new OdsPaymentPocVerificationPlugin(jdbc).table()).isEqualTo(OdsPaymentPocRow.TABLE);
         assertThat(new OdsMeituanOrderVerificationPlugin(jdbc).table()).isEqualTo(OdsMeituanOrderRow.TABLE);
+        assertThat(new OdsMeituanRefundVerificationPlugin(jdbc).table()).isEqualTo(OdsMeituanRefundRow.TABLE);
         assertThat(new DwdMeituanOrderVerificationPlugin(jdbc).table()).isEqualTo(DwdMeituanOrderRow.TABLE);
         assertThat(new DimMeituanOrderStatusVerificationPlugin(jdbc).table())
                 .isEqualTo(DimMeituanOrderStatusRow.TABLE);
@@ -225,6 +228,7 @@ class PhysicalOutputVerifierPluginRegistryTest {
 
         List<Class<?>> businessPlugins = List.of(
                 OdsMeituanOrderVerificationPlugin.class,
+                OdsMeituanRefundVerificationPlugin.class,
                 DwdMeituanOrderVerificationPlugin.class,
                 DimMeituanOrderStatusVerificationPlugin.class,
                 DwsMeituanOrderStatusDailyVerificationPlugin.class,
@@ -240,6 +244,7 @@ class PhysicalOutputVerifierPluginRegistryTest {
                 new OdsOrderPocVerificationPlugin(jdbc),
                 new OdsPaymentPocVerificationPlugin(jdbc),
                 new OdsMeituanOrderVerificationPlugin(jdbc),
+                new OdsMeituanRefundVerificationPlugin(jdbc),
                 new DwdMeituanOrderVerificationPlugin(jdbc),
                 new DimMeituanOrderStatusVerificationPlugin(jdbc),
                 new DwsMeituanOrderStatusDailyVerificationPlugin(jdbc),

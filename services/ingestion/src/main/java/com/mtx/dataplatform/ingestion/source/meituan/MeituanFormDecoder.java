@@ -54,7 +54,9 @@ public final class MeituanFormDecoder {
             "wmAppOrderFoods",
             "activity",
             "fetch_pictures",
-            "delivery_pictures");
+            "delivery_pictures",
+            // 代运营部分退款样本的商品数组；ODS 不拆商品行，只把解码后的 JSON 留在 structured 证据里。
+            "food");
 
     private MeituanFormDecoder() {
     }

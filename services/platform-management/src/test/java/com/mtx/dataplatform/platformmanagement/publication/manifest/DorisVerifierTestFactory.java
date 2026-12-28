@@ -5,6 +5,7 @@ import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.DimM
 import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.DwdMeituanOrderVerificationPlugin;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.DwsMeituanOrderStatusDailyVerificationPlugin;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.OdsMeituanOrderVerificationPlugin;
+import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.OdsMeituanRefundVerificationPlugin;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.List;
@@ -14,7 +15,7 @@ import java.util.List;
  *
  * <p><b>为什么放在测试代码里</b>：I-2 抽取后，业务专属插件位于 {@code manifest.meituan} 子包，
  * 平台主代码刻意<b>不再引用任何业务实现类名</b>——生产环境由容器自动发现全部插件。
- * 但既有测试需要「6 张按表插件全部在场」的装配，因此把这份清单放在测试侧：
+ * 但既有测试需要「全部按表插件在场」的装配，因此把这份清单放在测试侧：
  * 测试本来就需要知道业务表，平台代码则不需要。</p>
  *
  * <p>清单顺序与抽取前 {@code DorisPhysicalOutputVerifier} 内 if/else 的分支顺序一致，
@@ -31,6 +32,7 @@ public final class DorisVerifierTestFactory {
                 new OdsOrderPocVerificationPlugin(jdbcTemplate),
                 new OdsPaymentPocVerificationPlugin(jdbcTemplate),
                 new OdsMeituanOrderVerificationPlugin(jdbcTemplate),
+                new OdsMeituanRefundVerificationPlugin(jdbcTemplate),
                 new DwdMeituanOrderVerificationPlugin(jdbcTemplate),
                 new DimMeituanOrderStatusVerificationPlugin(jdbcTemplate),
                 new DwsMeituanOrderStatusDailyVerificationPlugin(jdbcTemplate),

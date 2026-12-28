@@ -23,6 +23,7 @@ import java.util.TreeMap;
  * 而不是嵌套结构里的同名值。因此本类在根层直接输出业务键：</p>
  * <ul>
  *   <li>订单族（441 / 440 / 855 / 969）：根层 {@code order_id}。</li>
+ *   <li>退款族（代运营部分退款）：根层 {@code refund_id}；{@code order_id} 仍保留在 {@code fields}。</li>
  * </ul>
  * <p>业务键只从来源报文的同名原始字段读取，<b>不从无关字段推导、不伪造</b>；缺失即明确拒绝，
  * 不生成无效业务事件。</p>
@@ -62,8 +63,11 @@ public final class MeituanEventMapper {
     /** 平台内部 JSON 的结构版本，便于后续演进时区分。 */
     static final int MAPPING_VERSION = 1;
 
-    /** 订单族的业务键字段名。下游 {@code OrderWorkerExecutor} 从根层按此名读取。 */
+    /** 订单族的业务键字段名。下游订单 Executor 从根层按此名读取。 */
     static final String ORDER_BUSINESS_KEY_FIELD = "order_id";
+
+    /** 退款族的业务键字段名。下游退款 Executor 从根层按此名读取。缺失即拒绝。 */
+    static final String REFUND_BUSINESS_KEY_FIELD = "refund_id";
 
     /** 内层仍需再次 JSON 解析的字段（位于 poiReceiveDetail 内）。 */
     static final String RECONCILIATION_EXTRAS = "reconciliationExtras";
@@ -77,7 +81,7 @@ public final class MeituanEventMapper {
     /**
      * 生成平台内部 JSON object。
      *
-     * <p>业务键在根层输出：订单族为 {@code order_id}。
+     * <p>业务键在根层输出：订单族为 {@code order_id}，退款族为 {@code refund_id}。
      * 缺失时抛 {@link MeituanProtocolException}，由调用方明确拒绝，<b>不生成</b>无业务键的事件。</p>
      *
      * @param type         回调类型
@@ -99,7 +103,7 @@ public final class MeituanEventMapper {
 
         // 根层业务键：下游 Executor 读的是根层，不是嵌套结构里的同名值。
         // businessKey() 在缺失时抛异常，因此不会产出无业务键的事件。
-        root.put(businessKeyField(), businessKey(type, form));
+        root.put(businessKeyField(type), businessKey(type, form));
 
         ObjectNode fields = root.putObject("fields");
         // TreeMap 保证同一输入产生字节稳定的输出，从而让 payload_sha256 与幂等判定可复现。
@@ -190,27 +194,38 @@ public final class MeituanEventMapper {
     static String sourceEventId(MeituanNotifyType type, MeituanFormDecoder.DecodedForm form) {
         String businessKey = businessKey(type, form);
         String timestamp = form.text("timestamp");
+        if (type.source() == MeituanNotifyType.MeituanSource.REFUND) {
+            // 同一 refund_id 的 part 与 agree 是两次观察；幂等键必须带上来源 notify_type。
+            String notifyType = form.text("notify_type");
+            if (notifyType == null || notifyType.isBlank()) {
+                throw new MeituanProtocolException("MEITUAN_FIELD_MISSING:notify_type");
+            }
+            return businessKey + ":" + notifyType.trim() + ":" + timestamp;
+        }
         return businessKey + ":" + type.officialCode() + ":" + timestamp;
     }
 
     /**
-     * 业务键字段名：当前只接入订单族，因此固定为 {@code order_id}。
+     * 业务键字段名：订单族 {@code order_id}，退款族 {@code refund_id}。
      *
      * <p>根层字段名与 {@link #businessKey} 的取值来源共用本方法，避免「字段名」与
      * 「取哪个字段」两处定义漂移。</p>
      */
-    static String businessKeyField() {
+    static String businessKeyField(MeituanNotifyType type) {
+        if (type != null && type.source() == MeituanNotifyType.MeituanSource.REFUND) {
+            return REFUND_BUSINESS_KEY_FIELD;
+        }
         return ORDER_BUSINESS_KEY_FIELD;
     }
 
     /**
-     * 业务自然键：订单类取 {@code order_id}。
+     * 业务自然键：订单类取 {@code order_id}，退款类取 {@code refund_id}。
      *
      * <p>只读取来源报文中的同名原始字段，<b>不从无关字段推导、不伪造</b>。缺失或空白即拒绝，
      * 保证不会产出「有事件但无业务键」的无效记录。</p>
      */
     static String businessKey(MeituanNotifyType type, MeituanFormDecoder.DecodedForm form) {
-        String key = form.text(businessKeyField());
+        String key = form.text(businessKeyField(type));
         if (key == null || key.isBlank()) {
             throw new MeituanProtocolException("MEITUAN_BUSINESS_KEY_MISSING");
         }
@@ -225,7 +240,7 @@ public final class MeituanEventMapper {
      * {@code REJECTED}，不得据此产生任何业务事实。</p>
      */
     static String bestEffortBusinessKey(MeituanNotifyType type, MeituanFormDecoder.DecodedForm form) {
-        String key = form.text(businessKeyField());
+        String key = form.text(businessKeyField(type));
         return key == null || key.isBlank() ? null : key.trim();
     }
 

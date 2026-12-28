@@ -211,20 +211,126 @@ class MeituanCallbackServiceIntegrationTest {
     }
 
     @Test
-    @DisplayName("退款回调路径当前未支持：明确拒绝且不产生 Ingestion 记录")
-    void refundCallbackPathIsRejectedAsUnsupported() throws IOException {
-        // 退款业务未实现，因此该路径不再登记为可接入类型。必须显式失败，不得 ACK 成功。
+    @DisplayName("VERIFIED_SAMPLE: 代运营部分退款 part 接入独立 sourceId 并 ACK")
+    void partialRefundPartCallbackIsAccepted() throws IOException {
         byte[] body = withSyntheticSignature(sample("refund/partial-refund-notify-part.form"));
+
+        var result = service.handle("refund", FORM, body);
+        track(result.ingestionId());
+
+        assertThat(result.acknowledged()).isTrue();
+        assertThat(result.ackBody()).isEqualTo("{\"data\":\"ok\"}");
+        assertThat(result.code()).isNull();
+        assertThat(result.ingestionId()).isNotBlank();
+
+        assertThat(jdbc.queryForObject(
+                "SELECT source_id FROM ingestion_record WHERE ingestion_id = ?",
+                String.class, result.ingestionId())).isEqualTo("meituan-waimai-refund");
+        assertThat(jdbc.queryForObject(
+                "SELECT business_event_type FROM ingestion_record WHERE ingestion_id = ?",
+                String.class, result.ingestionId())).isEqualTo("REFUND");
+        assertThat(jdbc.queryForObject(
+                "SELECT source_event_id FROM ingestion_record WHERE ingestion_id = ?",
+                String.class, result.ingestionId())).isEqualTo("80000000001:part:1796538931");
+
+        var evidence = rawCallbacks.find("80000000001", "refund");
+        assertThat(evidence).isNotNull();
+        assertThat(evidence.sourceId()).isEqualTo("meituan-waimai-refund");
+        assertThat(evidence.signatureStatus()).isEqualTo("VERIFIED");
+        assertThat(evidence.parseStatus()).isEqualTo("INGESTED");
+    }
+
+    @Test
+    @DisplayName("VERIFIED_SAMPLE: agree 原文保留，同一 refund_id 的 part 与 agree 是两次独立观察")
+    void agreeKeepsOriginalNotifyTypeAndDoesNotCollideWithPart() throws IOException {
+        var part = service.handle("refund", FORM,
+                withSyntheticSignature(sample("refund/partial-refund-notify-part.form")));
+        var agree = service.handle("refund", FORM,
+                withSyntheticSignature(sample("refund/partial-refund-notify-agree.form")));
+        track(part.ingestionId());
+        track(agree.ingestionId());
+
+        assertThat(part.acknowledged()).isTrue();
+        assertThat(agree.acknowledged()).isTrue();
+        assertThat(agree.ingestionId()).isNotEqualTo(part.ingestionId());
+
+        byte[] agreePayload = jdbc.queryForObject(
+                "SELECT raw_payload FROM ingestion_record WHERE ingestion_id = ?",
+                byte[].class, agree.ingestionId());
+        var node = objectMapper.readTree(agreePayload);
+        assertThat(node.path("refund_id").asText()).isEqualTo("80000000001");
+        assertThat(node.path("fields").path("notify_type").asText()).isEqualTo("agree");
+        assertThat(node.path("fields").path("notify_type").asText()).isNotEqualTo("arrived");
+        assertThat(node.toString()).doesNotContain("ARRIVED");
+        assertThat(node.path("fields").has("payment_transaction_id")).isFalse();
+
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM ingestion_record WHERE source_id = ? AND source_event_id LIKE ?",
+                Integer.class, "meituan-waimai-refund", "80000000001:%")).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("SYNTHETIC_TEST: 退款验签失败不产生 Ingestion 记录")
+    void refundTamperedSignatureIsRejectedWithoutIngestionRecord() throws IOException {
+        byte[] body = withTamperedSignature(sample("refund/partial-refund-notify-part.form"));
         long before = countIngestionRecords();
 
         var result = service.handle("refund", FORM, body);
 
         assertThat(result.acknowledged()).isFalse();
-        assertThat(result.ackBody()).isEqualTo("{\"data\":\"fail\"}");
-        assertThat(result.code()).isEqualTo("MEITUAN_CALLBACK_PATH_UNSUPPORTED");
+        assertThat(result.code()).isEqualTo("MEITUAN_SIGNATURE_INVALID");
         assertThat(result.ingestionId()).isNull();
-        assertThat(result.rawCallbackId()).isNull();
         assertThat(countIngestionRecords()).isEqualTo(before);
+
+        var evidence = rawCallbacks.find("80000000001", "refund");
+        assertThat(evidence).isNotNull();
+        assertThat(evidence.signatureStatus()).isEqualTo("REJECTED");
+        assertThat(evidence.failureCode()).isEqualTo("MEITUAN_SIGNATURE_INVALID");
+        assertThat(evidence.ingestionId()).isNull();
+    }
+
+    @Test
+    @DisplayName("SYNTHETIC_TEST: 缺失 refund_id 明确失败")
+    void refundMissingRefundIdIsRejected() {
+        byte[] body = signed("order_id=9000000000000000012&app_id=10001&app_poi_code=2000011"
+                + "&notify_type=part&res_type=2&money=7.17&ctime=1796538930&timestamp=1796538931");
+        var result = service.handle("refund", FORM, body);
+
+        assertThat(result.acknowledged()).isFalse();
+        assertThat(result.code()).isEqualTo("MEITUAN_FIELD_MISSING:refund_id");
+        assertThat(result.ingestionId()).isNull();
+    }
+
+    @Test
+    @DisplayName("SYNTHETIC_TEST: 未知退款形态明确失败")
+    void unknownRefundFormIsRejected() {
+        byte[] body = signed("refund_id=80000000001&order_id=9000000000000000012&app_id=10001"
+                + "&app_poi_code=2000011&notify_type=reject&res_type=2&money=7.17"
+                + "&ctime=1796538930&timestamp=1796538931");
+        var result = service.handle("refund", FORM, body);
+
+        assertThat(result.acknowledged()).isFalse();
+        assertThat(result.code()).isEqualTo("MEITUAN_REFUND_NOTIFY_TYPE_UNSUPPORTED");
+        assertThat(result.ingestionId()).isNull();
+    }
+
+    @Test
+    @DisplayName("退款业务键幂等：同一 part 重复提交只产生 1 条 ingestion_record")
+    void refundCallbackIsIdempotentByBusinessKeyAndNotifyType() throws IOException {
+        byte[] body = withSyntheticSignature(sample("refund/partial-refund-notify-part.form"));
+        var first = service.handle("refund", FORM, body);
+        track(first.ingestionId());
+        var second = service.handle("refund", FORM, body);
+        track(second.ingestionId());
+
+        assertThat(first.acknowledged()).isTrue();
+        assertThat(second.acknowledged()).isTrue();
+        assertThat(second.duplicate()).isTrue();
+        assertThat(second.ingestionId()).isEqualTo(first.ingestionId());
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM ingestion_record WHERE source_id = ? AND source_event_id = ?",
+                Integer.class, "meituan-waimai-refund", "80000000001:part:1796538931"))
+                .isEqualTo(1);
     }
 
     @Test
@@ -473,9 +579,9 @@ class MeituanCallbackServiceIntegrationTest {
     @DisplayName("BusinessEventType 未被扩展：适配器只使用既有三个事件族")
     void businessEventTypeEnumIsNotExtended() {
         // 平台 CHECK 约束只允许 ORDER / PAYMENT / REFUND，本阶段不扩展枚举。
-        // 美团适配器当前只产出 ORDER 事件族；平台通用的 REFUND 能力保持不变。
         assertThat(BusinessEventType.values()).hasSize(3);
         assertThat(MeituanNotifyType.MeituanSource.ORDER.businessEventType()).isEqualTo("ORDER");
+        assertThat(MeituanNotifyType.MeituanSource.REFUND.businessEventType()).isEqualTo("REFUND");
     }
 
     @Test

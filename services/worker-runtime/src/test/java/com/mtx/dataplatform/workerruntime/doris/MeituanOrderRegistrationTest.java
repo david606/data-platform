@@ -1,8 +1,11 @@
 package com.mtx.dataplatform.workerruntime.doris;
 
 import com.mtx.dataplatform.contracts.example.OdsMeituanOrderRow;
+import com.mtx.dataplatform.contracts.example.OdsMeituanRefundRow;
+import com.mtx.dataplatform.workerruntime.execution.ads.PublishedDatasetVersionClient;
 import com.mtx.dataplatform.workerruntime.execution.ClaimOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.executor.MeituanOrderExecutor;
+import com.mtx.dataplatform.workerruntime.execution.executor.MeituanRefundExecutor;
 import com.mtx.dataplatform.workerruntime.execution.executor.OrderWorkerExecutor;
 import com.mtx.dataplatform.workerruntime.execution.executor.PaymentObservationExecutor;
 import com.mtx.dataplatform.workerruntime.execution.executor.WorkerExecutorRegistry;
@@ -13,6 +16,7 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 
 /**
  * 验证美团订单输出类型与 Executor 在真实装配下的注册结果。
@@ -29,6 +33,7 @@ class MeituanOrderRegistrationTest {
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withUserConfiguration(DorisDataSourceConfiguration.class, DorisWorkerOutputConfiguration.class)
+            .withBean(PublishedDatasetVersionClient.class, () -> mock(PublishedDatasetVersionClient.class))
             .withPropertyValues(
                     "spring.datasource.url=jdbc:mysql://127.0.0.1:3306/worker_runtime_marker",
                     "spring.datasource.username=worker_runtime_app",
@@ -48,7 +53,8 @@ class MeituanOrderRegistrationTest {
             assertThat(registry.outputTypes()).contains(
                     "ODS_ORDER_POC_V1",
                     "ODS_PAYMENT_OBSERVATION_POC_V1",
-                    OdsMeituanOrderRow.OUTPUT_TYPE);
+                    OdsMeituanOrderRow.OUTPUT_TYPE,
+                    OdsMeituanRefundRow.OUTPUT_TYPE);
 
             ClaimOutputTypeWriter meituan = registry.resolve(OdsMeituanOrderRow.OUTPUT_TYPE);
             // 可空声明必须经注册表可读，否则适配器会退回严格入口。
@@ -58,6 +64,13 @@ class MeituanOrderRegistrationTest {
 
             // 两条 POC 输出类型不得被改动：它们仍声明零可空列。
             assertThat(registry.resolve("ODS_ORDER_POC_V1").nullableColumns()).isEmpty();
+            ClaimOutputTypeWriter refund = registry.resolve(OdsMeituanRefundRow.OUTPUT_TYPE);
+            assertThat(refund.nullableColumns()).isEqualTo(OdsMeituanRefundRow.NULLABLE_COLUMNS);
+            assertThat(refund.schema().storageProfileId()).isEqualTo("doris-example-meituan-refund-v1");
+            assertThat(refund.schema().table()).isEqualTo("ods_meituan_refund");
+            assertThat(refund.schema().storageProfileId())
+                    .isNotEqualTo(OdsMeituanOrderRow.STORAGE_PROFILE_ID);
+
             assertThat(registry.resolve("ODS_PAYMENT_OBSERVATION_POC_V1").nullableColumns()).isEmpty();
 
             context.close();
@@ -69,12 +82,17 @@ class MeituanOrderRegistrationTest {
         WorkerExecutorRegistry registry = new WorkerExecutorRegistry(List.of(
                 new OrderWorkerExecutor(new com.fasterxml.jackson.databind.ObjectMapper()),
                 new PaymentObservationExecutor(new com.fasterxml.jackson.databind.ObjectMapper()),
-                new MeituanOrderExecutor(new com.fasterxml.jackson.databind.ObjectMapper())));
+                new MeituanOrderExecutor(new com.fasterxml.jackson.databind.ObjectMapper()),
+                new MeituanRefundExecutor(new com.fasterxml.jackson.databind.ObjectMapper())));
 
         assertThat(registry.taskTypes()).containsExactlyInAnyOrder(
-                "PIPELINE_EXECUTION", "PAYMENT_OBSERVATION", MeituanOrderExecutor.TASK_TYPE);
+                "PIPELINE_EXECUTION", "PAYMENT_OBSERVATION",
+                MeituanOrderExecutor.TASK_TYPE, MeituanRefundExecutor.TASK_TYPE);
         assertThat(registry.resolve(MeituanOrderExecutor.TASK_TYPE))
                 .isInstanceOf(MeituanOrderExecutor.class);
+        assertThat(registry.resolve(MeituanRefundExecutor.TASK_TYPE))
+                .isInstanceOf(MeituanRefundExecutor.class);
+        assertThat(MeituanRefundExecutor.TASK_TYPE).isNotEqualTo(MeituanOrderExecutor.TASK_TYPE);
     }
 
     @Test

@@ -539,13 +539,11 @@ TASKCONTROL_INGESTION_ROUTES_POS_TASKTYPE=PIPELINE_EXECUTION
 |---|---|---|
 | 只接受 `application/json` | 通用入口 `IngestionEventController` 仍只接受 JSON；美团回调走**独立入口** `MeituanCallbackController`（`consumes=application/x-www-form-urlencoded`） | `MeituanCallbackController:49` |
 | 没有验签扩展点 | 已有 `MeituanSignatureVerifier`，MD5 验签在生产路径默认开启（`require-signature: true`），未配置密钥时**失败关闭**并拒绝所有回调 | `MeituanSignatureVerifier`、`application.yml:67` |
-| 美团 form 回调无法接入 | 已接入：`/internal/ingestion/meituan/callbacks/{notifyType}`，支持 `order-status`/`delivery-status`/`meal-assessment`/`meal-done` 四种订单族路径 | `MeituanNotifyType`、`MeituanCallbackService` |
+| 美团 form 回调无法接入 | 已接入：`/internal/ingestion/meituan/callbacks/{notifyType}`，支持订单族 `order-status`/`delivery-status`/`meal-assessment`/`meal-done`，以及代运营部分退款 `refund`（仅样本已证实的 `part`/`agree`） | `MeituanNotifyType`、`MeituanCallbackService` |
 
 **当前真实缺口**：
 
-- **美团退款回调当前不接入**。退款业务实现已从代码中移除（不再登记 `refund` 路径），因此 `POST .../callbacks/refund` 会得到 `MEITUAN_CALLBACK_PATH_UNSUPPORTED` 并返回 `{"data":"fail"}`，不落库、不产生 Ingestion 记录。这是**明确的未支持**，不是静默丢弃。平台通用的 `BusinessEventType.REFUND`、`ingestion.refund.received` Schema 与 Gateway `REFUND` 入口仍然保留，用于其它来源或后续实现；届时需要重新引入退款回调类型、独立 `sourceId`（`meituan-waimai-refund`）与对应 Executor/路由，并补齐原始报文解析与测试。历史调查与证据见 [E5-07 退款链路可靠性核验](../investigation/developer-edition/E5-07-refund-message-reliability-review.md)（历史记录：该文核验的退款接入实现已移除）。
-- **真实验签未与美团平台比对**。验签实现与官方条文自洽，且用合成密钥有 10 项测试；但仓库无真实 `consumer_secret`，因此「与美团平台一致」**未验证**。
-- **440/855/969 回调只接入、未消费**。这些回调能接收并 ACK（进订单族），但 ODS 表没有对应列、也没有 Executor 消费，属「可靠接收但不支持业务处理」。
+- **美团退款只交付代运营部分退款观察级 ODS**。`refund` 路径已接入独立 `sourceId=meituan-waimai-refund`、独立 `taskType=MEITUAN_REFUND_OBSERVATION`，ODS 表为 `ods_meituan_refund`。首期只接受已有样本的 `part` / `agree`；`agree` 只表示来源同意，不是到账成功。未实现：全额退款、`reject`/`cancelRefund`、接单 205、退款 DWD/指标、退款商品拆行、退款与原支付关联、支付交易号或到账状态。未知形态返回 `MEITUAN_REFUND_NOTIFY_TYPE_UNSUPPORTED`。历史调查见 [E5-07 退款链路可靠性核验](../investigation/developer-edition/E5-07-refund-message-reliability-review.md)（该文核验的旧实现已移除，当前实现是新的观察级切片）。
 - **真实验签未与美团平台比对**。验签实现与官方条文自洽，且用合成密钥有 10 项测试；但仓库无真实 `consumer_secret`，因此「与美团平台一致」**未验证**。
 - **440/855/969 回调只接入、未消费**。这些回调能接收并 ACK（进订单族），但 ODS 表没有对应列、也没有 Executor 消费，属「可靠接收但不支持业务处理」。
 

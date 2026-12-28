@@ -60,15 +60,16 @@ class MeituanEventMapperTest {
 
         // 一个 sourceId 只能对应一个 taskType，因此事件族必须区分。
         assertThat(MeituanNotifyType.ORDER_STATUS.source().businessEventType()).isEqualTo("ORDER");
+        assertThat(MeituanNotifyType.PARTIAL_REFUND.source().sourceId()).isEqualTo("meituan-waimai-refund");
+        assertThat(MeituanNotifyType.PARTIAL_REFUND.source().businessEventType()).isEqualTo("REFUND");
     }
 
     @Test
-    @DisplayName("退款回调路径不再被识别：不把未实现的业务暴露为已支持")
-    void refundPathIsNoLongerRecognized() {
-        // 退款业务当前未实现，因此不登记 refund 路径；它必须走未知路径的明确拒绝分支。
-        assertThatThrownBy(() -> MeituanNotifyType.fromPathSegment("refund"))
-                .isInstanceOf(MeituanProtocolException.class)
-                .hasMessage("MEITUAN_CALLBACK_PATH_UNSUPPORTED");
+    @DisplayName("退款回调路径识别为独立 sourceId，不并入订单族")
+    void refundPathIsRecognizedAsIndependentSource() {
+        assertThat(MeituanNotifyType.fromPathSegment("refund")).isEqualTo(MeituanNotifyType.PARTIAL_REFUND);
+        assertThat(MeituanNotifyType.PARTIAL_REFUND.source().sourceId())
+                .isNotEqualTo(MeituanNotifyType.ORDER_STATUS.source().sourceId());
     }
 
     // ---------------------------------------------------------------- 字段校验
@@ -86,6 +87,40 @@ class MeituanEventMapperTest {
         MeituanNotifyType.fromPathSegment("meal-assessment").requireFields(form("order/meal-assessment-food-done-2-on-time-1.form"));
         MeituanNotifyType.fromPathSegment("meal-assessment").requireFields(form("order/meal-assessment-food-done-3-on-time-2.form"));
         MeituanNotifyType.fromPathSegment("meal-done").requireFields(form("order/meal-done.form"));
+        MeituanNotifyType.fromPathSegment("refund").requireFields(form("refund/partial-refund-notify-part.form"));
+        MeituanNotifyType.fromPathSegment("refund").requireFields(form("refund/partial-refund-notify-agree.form"));
+    }
+
+    @Test
+    @DisplayName("SYNTHETIC_TEST: 未知退款形态明确失败，不映射成 agree 或到账")
+    void unknownRefundNotifyTypeIsRejected() {
+        var reject = MeituanFormDecoder.decode(
+                ("refund_id=80000000001&order_id=1&app_id=10001&app_poi_code=2"
+                        + "&notify_type=reject&res_type=2&money=1.00&ctime=1&timestamp=2")
+                        .getBytes(StandardCharsets.UTF_8));
+        assertThatThrownBy(() -> MeituanNotifyType.PARTIAL_REFUND.requireFields(reject))
+                .isInstanceOf(MeituanProtocolException.class)
+                .hasMessage("MEITUAN_REFUND_NOTIFY_TYPE_UNSUPPORTED");
+
+        var cancel = MeituanFormDecoder.decode(
+                ("refund_id=80000000001&order_id=1&app_id=10001&app_poi_code=2"
+                        + "&notify_type=cancelRefund&res_type=2&money=1.00&ctime=1&timestamp=2")
+                        .getBytes(StandardCharsets.UTF_8));
+        assertThatThrownBy(() -> MeituanNotifyType.PARTIAL_REFUND.requireFields(cancel))
+                .isInstanceOf(MeituanProtocolException.class)
+                .hasMessage("MEITUAN_REFUND_NOTIFY_TYPE_UNSUPPORTED");
+    }
+
+    @Test
+    @DisplayName("SYNTHETIC_TEST: 缺失 refund_id 明确失败")
+    void missingRefundIdIsRejected() {
+        var missing = MeituanFormDecoder.decode(
+                ("order_id=1&app_id=10001&app_poi_code=2&notify_type=part"
+                        + "&res_type=2&money=1.00&ctime=1&timestamp=2")
+                        .getBytes(StandardCharsets.UTF_8));
+        assertThatThrownBy(() -> MeituanNotifyType.PARTIAL_REFUND.requireFields(missing))
+                .isInstanceOf(MeituanProtocolException.class)
+                .hasMessage("MEITUAN_FIELD_MISSING:refund_id");
     }
 
     @Test
@@ -133,6 +168,8 @@ class MeituanEventMapperTest {
     void businessKeyFollowsBusinessFamily() throws IOException {
         assertThat(MeituanEventMapper.businessKey(MeituanNotifyType.ORDER_STATUS,
                 form("order/non-accepting-order-status-2.form"))).isEqualTo("9000000000000000001");
+        assertThat(MeituanEventMapper.businessKey(MeituanNotifyType.PARTIAL_REFUND,
+                form("refund/partial-refund-notify-part.form"))).isEqualTo("80000000001");
     }
 
     @Test
@@ -153,6 +190,19 @@ class MeituanEventMapperTest {
         String id1 = MeituanEventMapper.sourceEventId(MeituanNotifyType.ORDER_STATUS, first);
         String id2 = MeituanEventMapper.sourceEventId(MeituanNotifyType.ORDER_STATUS, second);
         assertThat(id1).isEqualTo(id2).isEqualTo("9000000000000000001:441:1796539415");
+    }
+
+    @Test
+    @DisplayName("退款 sourceEventId 带上来源 notify_type，part 与 agree 互不覆盖")
+    void refundSourceEventIdKeepsOriginalNotifyType() throws IOException {
+        String part = MeituanEventMapper.sourceEventId(
+                MeituanNotifyType.PARTIAL_REFUND, form("refund/partial-refund-notify-part.form"));
+        String agree = MeituanEventMapper.sourceEventId(
+                MeituanNotifyType.PARTIAL_REFUND, form("refund/partial-refund-notify-agree.form"));
+
+        assertThat(part).isEqualTo("80000000001:part:1796538931");
+        assertThat(agree).isEqualTo("80000000001:agree:1796538930");
+        assertThat(part).isNotEqualTo(agree);
     }
 
     @Test
@@ -308,5 +358,34 @@ class MeituanEventMapperTest {
         // 业务事实：样本中没有支付交易号，映射也不得凭空生成。
         assertThat(fields.has("payment_transaction_id")).isFalse();
         assertThat(fields.has("transaction_id")).isFalse();
+    }
+
+    @Test
+    @DisplayName("VERIFIED_SAMPLE: 退款映射根层是 refund_id，agree 原文保留，不生成支付交易号或到账状态")
+    void refundMappingKeepsOriginalNotifyTypeAndDoesNotInventPaymentFacts() throws IOException {
+        ObjectNode part = MAPPER.map(MeituanNotifyType.PARTIAL_REFUND,
+                form("refund/partial-refund-notify-part.form"),
+                "80000000001:part:1796538931", Instant.ofEpochSecond(1796538931),
+                MeituanSignatureVerifier.Outcome.VERIFIED);
+        ObjectNode agree = MAPPER.map(MeituanNotifyType.PARTIAL_REFUND,
+                form("refund/partial-refund-notify-agree.form"),
+                "80000000001:agree:1796538930", Instant.ofEpochSecond(1796538930),
+                MeituanSignatureVerifier.Outcome.VERIFIED);
+
+        assertThat(part.path("notifyType").asText()).isEqualTo("refund");
+        assertThat(part.path("callbackPath").asText()).isEqualTo("refund");
+        assertThat(part.path("refund_id").asText()).isEqualTo("80000000001");
+        assertThat(part.has("order_id")).isFalse();
+        assertThat(part.path("fields").path("order_id").asText()).isEqualTo("9000000000000000012");
+        assertThat(part.path("fields").path("notify_type").asText()).isEqualTo("part");
+        assertThat(part.path("fields").path("money").asText()).isEqualTo("7.17");
+        assertThat(part.path("structured").path("food").isArray()).isTrue();
+
+        assertThat(agree.path("fields").path("notify_type").asText()).isEqualTo("agree");
+        assertThat(agree.path("fields").path("notify_type").asText()).isNotEqualTo("arrived");
+        assertThat(agree.path("fields").has("refund_status")).isFalse();
+        assertThat(agree.path("fields").has("payment_transaction_id")).isFalse();
+        assertThat(agree.path("fields").has("original_payment_transaction_id")).isFalse();
+        assertThat(agree.toString()).doesNotContain("ARRIVED");
     }
 }

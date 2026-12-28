@@ -257,9 +257,9 @@ class MeituanOrderExecutorContractTest {
     // ---------------------------------------------------------------- 边界声明
 
     @Test
-    @DisplayName("适配器只产出订单族业务键：根层业务键字段固定为 order_id")
-    void businessKeyFieldIsAlwaysOrderId() {
-        // 当前只接入订单族，根层业务键固定为 order_id。
-        assertThat(MeituanEventMapper.businessKeyField()).isEqualTo("order_id");
+    @DisplayName("业务键字段名按来源族区分：订单 order_id，退款 refund_id")
+    void businessKeyFieldFollowsSourceFamily() {
+        assertThat(MeituanEventMapper.businessKeyField(MeituanNotifyType.ORDER_STATUS)).isEqualTo("order_id");
+        assertThat(MeituanEventMapper.businessKeyField(MeituanNotifyType.PARTIAL_REFUND)).isEqualTo("refund_id");
     }
 }

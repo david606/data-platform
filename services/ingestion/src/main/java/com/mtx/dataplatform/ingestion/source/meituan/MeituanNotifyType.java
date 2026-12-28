@@ -14,9 +14,11 @@ import java.util.Locale;
  * 精确路由到一个 {@code taskType}，{@code business_event_type} 入库但不参与路由。
  * 本类不修改任何路由语义，只负责选出正确的 sourceId。</p>
  *
- * <p><b>当前接入范围（如实记录）</b>：本阶段只实现订单族回调（441 / 440 / 855 / 969）。
- * 美团退款回调（205 部分退款）<b>尚未实现</b>，因此不登记 {@code refund} 路径；
- * 该路径会被 {@link #fromPathSegment} 判为未知路径并明确拒绝，不会被伪装成已支持的业务。</p>
+ * <p><b>当前接入范围</b>：订单族回调（441 / 440 / 855 / 969）与代运营部分退款
+ * {@code refund} 路径（仅已有样本的 {@code part} / {@code agree}）。
+ * 退款使用独立 {@code sourceId=meituan-waimai-refund}。未出现在样本中的退款形态
+ * （{@code reject} / {@code cancelRefund} / 全额退款 / 接单 205）明确拒绝，
+ * 不会被伪装成已支持的业务。</p>
  *
  * <p><b>支付观察为何没有独立 sourceId</b>：官方没有独立支付回调（{@code NOT_AVAILABLE}），
  * 支付观察信息只能来自订单报文（{@code poiReceiveDetail.onlinePayment} 等）。
@@ -33,7 +35,14 @@ public enum MeituanNotifyType {
     /** 出餐考核 855。 */
     MEAL_ASSESSMENT("855", "meal-assessment", MeituanSource.ORDER),
     /** 出餐完成 969。 */
-    MEAL_DONE("969", "meal-done", MeituanSource.ORDER);
+    MEAL_DONE("969", "meal-done", MeituanSource.ORDER),
+    /**
+     * 代运营部分退款回调。
+     *
+     * <p>路径段 {@code refund} 是本工程的回调入口标识，不是官方 205 必接接口的已证实样本。
+     * 官方编号不写入 {@code officialCode}，以免把代运营样本伪装成接单 205。</p>
+     */
+    PARTIAL_REFUND("refund", "refund", MeituanSource.REFUND);
 
     private final String officialCode;
     private final String pathSegment;
@@ -131,7 +140,51 @@ public enum MeituanNotifyType {
                 requirePresent(form, "timestamp");
                 requireEpochSecond(form, "timestamp");
             }
+            case PARTIAL_REFUND -> {
+                requirePresent(form, "refund_id");
+                requirePresent(form, "order_id");
+                requirePresent(form, "app_id");
+                requirePresent(form, "app_poi_code");
+                requirePresent(form, "notify_type");
+                requireSupportedRefundNotifyType(form);
+                requirePresent(form, "res_type");
+                requireInteger(form, "res_type");
+                requirePresent(form, "money");
+                requireRefundMoney(form);
+                requirePresent(form, "ctime");
+                requirePresent(form, "timestamp");
+                requireEpochSecond(form, "ctime");
+                requireEpochSecond(form, "timestamp");
+            }
         }
+    }
+
+    /**
+     * 首期只接受样本已证实的 {@code part} / {@code agree}。
+     *
+     * <p>{@code reject}、{@code cancelRefund} 以及其它取值属于未知退款形态，必须明确失败，
+     * 不得映射成同意或到账。</p>
+     */
+    private static void requireSupportedRefundNotifyType(MeituanFormDecoder.DecodedForm form) {
+        String notifyType = form.text("notify_type");
+        if (!"part".equals(notifyType) && !"agree".equals(notifyType)) {
+            throw new MeituanProtocolException("MEITUAN_REFUND_NOTIFY_TYPE_UNSUPPORTED");
+        }
+    }
+
+    /**
+     * {@code money} 字段必须出现；空串表示来源未提供金额，留给 ODS 落 NULL。
+     * 非空值必须是十进制金额文本，拒绝在这里补 0。
+     */
+    private static void requireRefundMoney(MeituanFormDecoder.DecodedForm form) {
+        String value = form.text("money");
+        if (value == null) {
+            throw new MeituanProtocolException("MEITUAN_FIELD_MISSING:money");
+        }
+        if (value.isBlank()) {
+            return;
+        }
+        requireDecimal(form, "money");
     }
 
     /**
@@ -184,7 +237,14 @@ public enum MeituanNotifyType {
          * ORDER / PAYMENT / REFUND 三种（且有数据库 CHECK 约束），本阶段不扩展该枚举，
          * 因此统一以 {@code ORDER} 事件族接入，回调类型由 payload 的 {@code notifyType} 区分。</p>
          */
-        ORDER("meituan-waimai-order", "ORDER");
+        ORDER("meituan-waimai-order", "ORDER"),
+        /**
+         * 退款族：代运营部分退款。独立 sourceId，才能路由到独立 taskType。
+         *
+         * <p>{@code agree} 只表示来源同意，业务事件类型仍是 {@code REFUND}，
+         * 不得改写成支付或到账事件。</p>
+         */
+        REFUND("meituan-waimai-refund", "REFUND");
 
         private final String sourceId;
         private final String businessEventType;

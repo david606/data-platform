@@ -10,12 +10,14 @@ import com.mtx.dataplatform.workerruntime.execution.output.DorisDimMeituanOrderS
 import com.mtx.dataplatform.workerruntime.execution.output.DorisDwdMeituanOrderWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisDwsMeituanOrderStatusDailyWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisMeituanOrderWriter;
+import com.mtx.dataplatform.workerruntime.execution.output.DorisMeituanRefundWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisOdsOrderWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisOdsPaymentWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisWorkerOutputWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DwdMeituanOrderOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DwsMeituanOrderStatusDailyOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.OdsMeituanOrderOutputTypeWriter;
+import com.mtx.dataplatform.workerruntime.execution.output.OdsMeituanRefundOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.OdsOrderOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.OdsPaymentOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.WorkerOutputTypeRegistry;
@@ -128,6 +130,25 @@ public class DorisWorkerOutputConfiguration {
             DorisMeituanOrderWriter dorisMeituanOrderWriter
     ) {
         return new OdsMeituanOrderOutputTypeWriter(dorisMeituanOrderWriter, new ObjectMapper());
+    }
+
+    @Bean
+    public DorisMeituanRefundWriter dorisMeituanRefundWriter(
+            @Qualifier("dorisDataSource") DataSource dorisDataSource
+    ) {
+        return new DorisMeituanRefundWriter(dorisDataSource);
+    }
+
+    /**
+     * 美团代运营部分退款 ODS 观察输出类型。
+     *
+     * <p>与订单 ODS 完全隔离：独立输出类型、独立物理表、独立 Storage Profile。</p>
+     */
+    @Bean
+    public ClaimOutputTypeWriter odsMeituanRefundOutputTypeWriter(
+            DorisMeituanRefundWriter dorisMeituanRefundWriter
+    ) {
+        return new OdsMeituanRefundOutputTypeWriter(dorisMeituanRefundWriter, new ObjectMapper());
     }
 
     /**
