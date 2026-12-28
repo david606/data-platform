@@ -65,6 +65,12 @@ ingestion:
     # 失败关闭开关。仅在明确接受「不验签」的本地联调中设为 false，
     # 此时原始证据 signature_status 记为 SKIPPED，不得作为真实平台验签证据。
     require-signature: ${INGESTION_MEITUAN_REQUIRE_SIGNATURE:true}
+  taobao:
+    # 淘宝闪购回调 MD5 验签密钥。仓库内没有合法真实密钥，
+    # 未配置时所有回调都会被拒绝，避免把「未验证」伪装成「已验证」。
+    app-secret: ${INGESTION_TAOBAO_APP_SECRET:}
+    request-url: ${INGESTION_TAOBAO_REQUEST_URL:}
+    require-signature: ${INGESTION_TAOBAO_REQUIRE_SIGNATURE:true}
   kafka:
     record-accepted-topic: dp.ingestion.record-accepted.v1
     legacy-business-event-topic: dp.ingestion.business-event.v1

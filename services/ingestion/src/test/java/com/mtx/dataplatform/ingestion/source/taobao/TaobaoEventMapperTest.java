@@ -1,0 +1,40 @@
+package com.mtx.dataplatform.ingestion.source.taobao;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import java.nio.charset.StandardCharsets;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * 验证 217 映射结果能被下游 Executor 读取，且不写入签名值。
+ */
+class TaobaoEventMapperTest {
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private final TaobaoCallbackParser parser = new TaobaoCallbackParser(JSON);
+    private final TaobaoEventMapper mapper = new TaobaoEventMapper(JSON);
+
+    @Test
+    @DisplayName("SYNTHETIC_TEST: 映射输出根层 order_id，并保留 message 原文与二次解析对象")
+    void mapsVerifiedFieldsWithoutSignature() throws Exception {
+        var parsed = parser.parse(TaobaoCallbackParserTest.unsigned217()
+                .getBytes(StandardCharsets.UTF_8));
+        var mapped = mapper.map(
+                parsed, parsed.sourceEventId(), parsed.occurredAt(),
+                TaobaoSignatureVerifier.Outcome.VERIFIED);
+
+        assertThat(mapped.path("notifyType").asText()).isEqualTo("217");
+        assertThat(mapped.path("order_id").asText()).isEqualTo("8097180360010136914");
+        assertThat(mapped.path("signatureStatus").asText()).isEqualTo("VERIFIED");
+        assertThat(mapped.path("fields").path("appId").asText()).isEqualTo("10001");
+        assertThat(mapped.path("fields").path("requestId").asText()).isEqualTo("third-217");
+        assertThat(mapped.path("fields").path("message").asText()).contains("\"id\"");
+        assertThat(mapped.path("structured").path("message").path("id").asText())
+                .isEqualTo("8097180360010136914");
+        assertThat(mapped.has("signature")).isFalse();
+        assertThat(JSON.writeValueAsString(mapped)).doesNotContain("synthetic-secret");
+    }
+}

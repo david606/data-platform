@@ -4,12 +4,14 @@ import com.mtx.dataplatform.contracts.example.OdsMeituanDeliveryRow;
 import com.mtx.dataplatform.contracts.example.OdsMeituanMealRow;
 import com.mtx.dataplatform.contracts.example.OdsMeituanOrderRow;
 import com.mtx.dataplatform.contracts.example.OdsMeituanRefundRow;
+import com.mtx.dataplatform.contracts.example.OdsTaobaoShangouOrderRow;
 import com.mtx.dataplatform.workerruntime.execution.ads.PublishedDatasetVersionClient;
 import com.mtx.dataplatform.workerruntime.execution.ClaimOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.executor.MeituanDeliveryExecutor;
 import com.mtx.dataplatform.workerruntime.execution.executor.MeituanMealExecutor;
 import com.mtx.dataplatform.workerruntime.execution.executor.MeituanOrderExecutor;
 import com.mtx.dataplatform.workerruntime.execution.executor.MeituanRefundExecutor;
+import com.mtx.dataplatform.workerruntime.execution.executor.TaobaoShangouOrderExecutor;
 import com.mtx.dataplatform.workerruntime.execution.executor.OrderWorkerExecutor;
 import com.mtx.dataplatform.workerruntime.execution.executor.PaymentObservationExecutor;
 import com.mtx.dataplatform.workerruntime.execution.executor.WorkerExecutorRegistry;
@@ -60,7 +62,8 @@ class MeituanOrderRegistrationTest {
                     OdsMeituanOrderRow.OUTPUT_TYPE,
                     OdsMeituanRefundRow.OUTPUT_TYPE,
                     OdsMeituanDeliveryRow.OUTPUT_TYPE,
-                    OdsMeituanMealRow.OUTPUT_TYPE);
+                    OdsMeituanMealRow.OUTPUT_TYPE,
+                    OdsTaobaoShangouOrderRow.OUTPUT_TYPE);
 
             ClaimOutputTypeWriter meituan = registry.resolve(OdsMeituanOrderRow.OUTPUT_TYPE);
             // 可空声明必须经注册表可读，否则适配器会退回严格入口。
@@ -90,6 +93,13 @@ class MeituanOrderRegistrationTest {
             assertThat(meal.schema().storageProfileId())
                     .isNotEqualTo(OdsMeituanOrderRow.STORAGE_PROFILE_ID)
                     .isNotEqualTo(OdsMeituanDeliveryRow.STORAGE_PROFILE_ID);
+            ClaimOutputTypeWriter taobao = registry.resolve(OdsTaobaoShangouOrderRow.OUTPUT_TYPE);
+            assertThat(taobao.nullableColumns()).isEqualTo(OdsTaobaoShangouOrderRow.NULLABLE_COLUMNS);
+            assertThat(taobao.schema().storageProfileId()).isEqualTo("doris-example-taobao-shangou-order-v1");
+            assertThat(taobao.schema().table()).isEqualTo("ods_taobao_shangou_order");
+            assertThat(taobao.schema().storageProfileId())
+                    .isNotEqualTo(OdsMeituanOrderRow.STORAGE_PROFILE_ID)
+                    .isNotEqualTo(OdsMeituanMealRow.STORAGE_PROFILE_ID);
 
             assertThat(registry.resolve("ODS_PAYMENT_OBSERVATION_POC_V1").nullableColumns()).isEmpty();
 
@@ -105,12 +115,14 @@ class MeituanOrderRegistrationTest {
                 new MeituanOrderExecutor(new com.fasterxml.jackson.databind.ObjectMapper()),
                 new MeituanRefundExecutor(new com.fasterxml.jackson.databind.ObjectMapper()),
                 new MeituanDeliveryExecutor(new com.fasterxml.jackson.databind.ObjectMapper()),
-                new MeituanMealExecutor(new com.fasterxml.jackson.databind.ObjectMapper())));
+                new MeituanMealExecutor(new com.fasterxml.jackson.databind.ObjectMapper()),
+                new TaobaoShangouOrderExecutor(new com.fasterxml.jackson.databind.ObjectMapper())));
 
         assertThat(registry.taskTypes()).containsExactlyInAnyOrder(
                 "PIPELINE_EXECUTION", "PAYMENT_OBSERVATION",
                 MeituanOrderExecutor.TASK_TYPE, MeituanRefundExecutor.TASK_TYPE,
-                MeituanDeliveryExecutor.TASK_TYPE, MeituanMealExecutor.TASK_TYPE);
+                MeituanDeliveryExecutor.TASK_TYPE, MeituanMealExecutor.TASK_TYPE,
+                TaobaoShangouOrderExecutor.TASK_TYPE);
         assertThat(registry.resolve(MeituanOrderExecutor.TASK_TYPE))
                 .isInstanceOf(MeituanOrderExecutor.class);
         assertThat(registry.resolve(MeituanRefundExecutor.TASK_TYPE))
@@ -119,9 +131,12 @@ class MeituanOrderRegistrationTest {
                 .isInstanceOf(MeituanDeliveryExecutor.class);
         assertThat(registry.resolve(MeituanMealExecutor.TASK_TYPE))
                 .isInstanceOf(MeituanMealExecutor.class);
+        assertThat(registry.resolve(TaobaoShangouOrderExecutor.TASK_TYPE))
+                .isInstanceOf(TaobaoShangouOrderExecutor.class);
         assertThat(MeituanRefundExecutor.TASK_TYPE).isNotEqualTo(MeituanOrderExecutor.TASK_TYPE);
         assertThat(MeituanDeliveryExecutor.TASK_TYPE).isNotEqualTo(MeituanOrderExecutor.TASK_TYPE);
         assertThat(MeituanMealExecutor.TASK_TYPE).isNotEqualTo(MeituanOrderExecutor.TASK_TYPE);
+        assertThat(TaobaoShangouOrderExecutor.TASK_TYPE).isNotEqualTo(MeituanOrderExecutor.TASK_TYPE);
     }
 
     @Test

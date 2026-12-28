@@ -13,6 +13,7 @@ import com.mtx.dataplatform.workerruntime.execution.output.DorisMeituanOrderWrit
 import com.mtx.dataplatform.workerruntime.execution.output.DorisMeituanDeliveryWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisMeituanMealWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisMeituanRefundWriter;
+import com.mtx.dataplatform.workerruntime.execution.output.DorisTaobaoShangouOrderWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisOdsOrderWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisOdsPaymentWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisWorkerOutputWriter;
@@ -22,6 +23,7 @@ import com.mtx.dataplatform.workerruntime.execution.output.OdsMeituanOrderOutput
 import com.mtx.dataplatform.workerruntime.execution.output.OdsMeituanDeliveryOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.OdsMeituanMealOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.OdsMeituanRefundOutputTypeWriter;
+import com.mtx.dataplatform.workerruntime.execution.output.OdsTaobaoShangouOrderOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.OdsOrderOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.OdsPaymentOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.WorkerOutputTypeRegistry;
@@ -192,6 +194,25 @@ public class DorisWorkerOutputConfiguration {
             DorisMeituanMealWriter dorisMeituanMealWriter
     ) {
         return new OdsMeituanMealOutputTypeWriter(dorisMeituanMealWriter, new ObjectMapper());
+    }
+
+    @Bean
+    public DorisTaobaoShangouOrderWriter dorisTaobaoShangouOrderWriter(
+            @Qualifier("dorisDataSource") DataSource dorisDataSource
+    ) {
+        return new DorisTaobaoShangouOrderWriter(dorisDataSource);
+    }
+
+    /**
+     * 淘宝闪购 217 ODS 观察输出类型。
+     *
+     * <p>与美团各 ODS 完全隔离：独立输出类型、独立物理表、独立 Storage Profile。</p>
+     */
+    @Bean
+    public ClaimOutputTypeWriter odsTaobaoShangouOrderOutputTypeWriter(
+            DorisTaobaoShangouOrderWriter dorisTaobaoShangouOrderWriter
+    ) {
+        return new OdsTaobaoShangouOrderOutputTypeWriter(dorisTaobaoShangouOrderWriter, new ObjectMapper());
     }
 
     /**
