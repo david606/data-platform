@@ -2,10 +2,11 @@
 
 > 文档类型：**工程开发派生文档**（迁移规划依据）。不是架构权威文档，不冻结架构决策，不替代 `docs/architecture/`、`docs/decisions/` 中的权威内容，也不构成已批准的迁移方案。
 > 状态：**Draft（待人工验收）**。所有「待核实」项均未取得证据，不得推断为已确认。
-> 版本：V1（2026-12-28）。
-> 核验基线：`data-platform` 分支 `feature/developer-edition-example`，HEAD `7f0f0cc7e0360dbbe86a613cf7670ce91cedb964`。
+> 版本：V2（2026-12-28）。V1 规划对照保留；V2 只校正新平台富友承接口径：订单推送观察级接入，**不按堂食标准化业务归类**。
+> 核验基线：`data-platform` 分支 `feature/developer-edition-example`，HEAD `e31f2d7`（工作区含未提交 P5 代码）。
 > 上位/配套依据：
-> - [平台能力与业务扩展边界清单](platform-capabilities-and-business-boundaries.md)（V3，含 §3.4 迁移证据纪律）
+> - [平台能力与业务扩展边界清单](platform-capabilities-and-business-boundaries.md)（V5，含 §3.4 迁移证据纪律）
+> - [富友订单推送接入契约](../integration/fuiou-order-push-ingestion.md)（新平台观察级 ODS 权威）
 > - [业务扩展开发指南](business-extension-guide.md)（权威）
 > 旧系统调查依据（非权威，本次复用不重复调查）：
 > - [R1 现存系统全景架构](../investigation/legacy-system-survey/R1-existing-system-architecture.md)
@@ -42,7 +43,7 @@
 | **L-A** | 旧系统实际实现（代码 + 生产数据） | R1–R5 已覆盖，本文引用 |
 | **L-B** | 新平台已有承接能力（平台机制） | 平台清单 §2，本文引用 |
 | **L-C** | 尚未迁移的内容（差异清单） | 本文逐项列出 |
-| **L-D** | 新平台真实迁移验收结果 | 仅美团 441 链路有 |
+| **L-D** | 新平台真实迁移验收结果 | 美团 441 五层；美团若干观察 ODS；淘宝 217 观察；富友订单推送观察（均非真实验签，富友不是堂食标准化） |
 
 ### 0.3 状态词（沿用 R1–R6 口径）
 
@@ -69,7 +70,7 @@
 | [R5](../investigation/legacy-system-survey/R5-metric-dictionary-and-lineage.md) | 指标字典、公式、血缘、**口径不一致清单** | 2026-12-25 | §3 指标计算职责、§4 指标现状 |
 | [R6](../investigation/legacy-system-survey/R6-capability-gap-vs-developer-edition.md) | 新旧能力差距、四类整体缺失、值得继承的规则与指标 | 2026-12-25 | §5 待迁移内容、§6 平台补齐 |
 | [架构分离评估](../investigation/legacy-system-survey/architecture-separation-assessment.md) | 侵入点 I-1..I-7、目标边界、不建议的边界 | 2026-12-25 | §2.4 边界结论复用 |
-| [41 POS 堂食协议审查](../investigation/production-evidence/41-pos-dine-in-protocol-and-payload-audit.md) | 富友 `orderType` 语义、堂食归属、样本缺口 | 2026-12-06 | §4.4 富友堂食现状 |
+| [41 POS 堂食协议审查](../investigation/production-evidence/41-pos-dine-in-protocol-and-payload-audit.md) | 旧系统富友 `orderType` 文案与堂食讨论；不代表新平台已标准化 | 2026-12-06 | §3.5 / §4.5 |
 
 ### 1.2 旧系统仓库与 Git 历史（本次只读核验）
 
@@ -243,9 +244,9 @@ e6c97506 fix(query): 日报 preSettlement 返回扣费前金额，settlement 返
 
 ### 3.1 总览对照
 
-| 维度 | 美团外卖 | 淘宝闪购外卖 | 京东外卖 | 富友堂食 |
+| 维度 | 美团外卖 | 淘宝闪购外卖 | 京东外卖 | 富友 / 富智云 |
 |---|---|---|---|---|
-| **业务分类** | 外卖订单 | 外卖订单 | 外卖订单 | **堂食订单** |
+| **业务分类** | 外卖订单 | 外卖订单 | 外卖订单 | **旧系统调查曾按堂食渠道讨论**；新平台只承接**订单推送观察级 ODS**，**不按堂食标准化业务归类**，不推断 `orderType` |
 | **旧系统状态** | 已接入，生产运行 | 已接入，生产运行 | 已接入，生产运行 | 已接入，生产运行 |
 | **生产事件量（截至 2026-12-25）** | 3872 万（`trade_thirdparty_event`） | 1961 万 | 662 万 | 订单 2110 万 + 支付 2128 万（独立两表） |
 | **接入模板** | 统一 `ThirdpartyCallbackIngressTemplate` | 统一模板 | 统一模板 | **手写内联**（不实现 Adapter） |
@@ -321,7 +322,7 @@ e6c97506 fix(query): 日报 preSettlement 返回扣费前金额，settlement 返
 - AFS 售后原包与订单查询完全分离 → 退款事实血缘与订单不同源
 - 营业额按经营罗盘口径（第三个不同口径）
 
-### 3.5 富友堂食（旧系统）
+### 3.5 富友 / 富智云（旧系统；不是新平台堂食标准化）
 
 | 项 | 内容 | 状态 |
 |---|---|---|
@@ -345,7 +346,7 @@ e6c97506 fix(query): 日报 preSettlement 返回扣费前金额，settlement 返
 - 营业额**含套餐调整**
 - 充值事实只有富友有
 
-> **富友堂食的关键缺口**：41 号记录明确「堂食样本 NOT_FOUND」「生产行无 `orderType`」「接口副本文案未向富友复核」。因此**富友堂食的报文结构、字段语义、订单模型均未核验**。迁移设计前必须补采样本。
+> **堂食语义仍未冻结**：41 号记录当时写「堂食样本 NOT_FOUND」。PE-43（2026-12-28）已抽出脱敏生产订单 JSON，但 **`orderType` 官方定义与堂食归属仍为 UNCONFIRMED**。新平台只保存原始 `orderType`，不把本渠道计为堂食标准化业务。
 
 ---
 
@@ -408,20 +409,22 @@ e6c97506 fix(query): 日报 preSettlement 返回扣费前金额，settlement 返
 | 营业额口径 | ✅ 经营罗盘 | ❌ | — | 口径实现 | L-A ✅ / L-B ❌ / L-C 是 / L-D ❌ |
 | 指标/查询/调度 | ✅ | ❌ | C-13（部分） | 全部 | L-A ✅ / L-B ❌ / L-C 是 / L-D ❌ |
 
-### 4.5 富友堂食
+### 4.5 富友订单推送（观察级；不是堂食标准化）
+
+> 新平台当前只承接 `POST /order/store-push` 观察级 ODS。**不得**把本切片写成堂食订单已迁移，也不得把 `orderType=01/02/03` 推断为堂食/外卖/收银。
 
 | 业务能力 | 旧系统实现 | 新平台实现 | 复用能力 | 待迁移内容 | 证据等级 |
 |---|---|---|---|---|---|
-| 回调接入（3 入口） | ✅ 手写流水线 | ❌ | C-01（通用入口可承接 JSON） | 全部；**无 Adapter 可参照** | L-A ✅ / L-B 部分 / L-C 全部 / L-D ❌ |
-| 验签 | ✅ MD5 文本级切除 | ❌ | — | 算法实现（正则 + Jackson 回退） | L-A ✅ / L-B ❌ / L-C 是 / L-D ❌ |
-| 事件键/版本 | ✅ 无命名空间 + 裸 epoch | ❌ | C-01（幂等键结构不同） | 需验证平台幂等键能否承载 | L-A ✅ / L-B 待核实 / L-C 是 / L-D ❌ |
-| 订单事实 | ✅ | ❌ | C-06/C-08 | 全部 | L-A ✅ / L-B 部分 / L-C 全部 / L-D ❌ |
+| 订单推送回调 | ✅ 手写流水线 | **观察级 ODS 已接入**（独立 sourceId/taskType/表） | C-01/C-02 模式 | 支付推送、会员入口未做 | L-A ✅ / L-B 部分 / L-C 两入口 / L-D Dev E2E（测试密钥，非真实验签） |
+| 验签 | ✅ MD5 文本级切除 | ✅ 代码 + 测试密钥；**真实平台验签 UNVERIFIED** | — | 生产密钥比对 | L-A ✅ / L-B ✅（算法） / L-D SYNTHETIC_TEST |
+| 事件键/版本 | ✅ 无命名空间 + 裸 epoch | 观察切片用 `keySign` 作 `sourceEventId` | C-01 | 支付幂等键不同构仍待核实 | L-A ✅ / L-B 部分 / L-C 支付侧 / L-D 观察切片 |
+| 订单观察事实 | ✅ 完整订单事实 | **仅观察字段**（`orderNo`/`orderType` 原值/`pushType`/`recUpdTm`/`mchntCd`） | C-06/C-08 | 商品/优惠/状态标准化未做 | L-A ✅ / L-B 观察 / L-C 标准化 / L-D Dev E2E（01/02/03 分别发布查询） |
 | **支付（逐笔流水）** | ✅ **唯一有真实逐笔** | ❌ | — | 全部；**模型与外卖三渠道不同构** | L-A ✅ / L-B ❌ / L-C 是 / L-D ❌ |
 | **充值** | ✅ 唯一有 | ❌ | — | 全部 | L-A ✅ / L-B ❌ / L-C 是 / L-D ❌ |
-| 退款 | ✅ + 退款商品 | ❌ | — | 全部 | L-A ✅ / L-B ❌ / L-C 是 / L-D ❌ |
+| 退款 | ✅ + 退款商品 | ❌（订单推送 `pushType=3` 白名单存在，Dev E2E **未投递**成功样本） | — | 退款事实未做 | L-A ✅ / L-B ❌ / L-C 是 / L-D ❌ |
 | 定时恢复推送 | ✅ 整点 + 每日 | ❌ | — | 全部（**依赖调度**） | L-A ✅ / L-B ❌ / L-C 是 / L-D ❌ |
 | 会员/券核销 | ✅（部分经 OIS 直连 SaaS） | ❌ | — | 需先确定是否属数据平台职责 | L-A ✅ / L-B ❌ / L-C 待决策 / L-D ❌ |
-| 堂食语义 | ⚠️ `orderType=01` 文案未复核 | ❌ | — | **需先补采真实样本** | L-A **PARTIALLY** / L-B ❌ / L-C 是 / L-D ❌ |
+| 堂食语义 | ⚠️ `orderType=01` 文案未复核 | **明确不做**：只保存原始 `orderType` | — | 不得在本切片推断堂食 | L-A **PARTIALLY** / L-B 观察不推断 / L-C 是 / L-D 不验收堂食 |
 
 ---
 
@@ -429,7 +432,7 @@ e6c97506 fix(query): 日报 preSettlement 返回扣费前金额，settlement 返
 
 ### 5.1 七项差异对照
 
-| 差异维度 | 美团 | 淘宝闪购 | 京东 | 富友堂食 |
+| 差异维度 | 美团 | 淘宝闪购 | 京东 | 富友 / 富智云 |
 |---|---|---|---|---|
 | **① 来源协议与获取方式** | form/query string，二次 URL 解码 | JSON，`message` 内嵌 JSON 字符串 | form + 内嵌 JSON，可 AES | JSON，内嵌 `keySign`，文本级切除 |
 | **② 订单事实来源及生效锚点** | 441 非接单回调 | **217 唯一锚点** | `newOrder`(32000) + 双查询 | `pushType=1` |
@@ -511,7 +514,7 @@ e6c97506 fix(query): 日报 preSettlement 返回扣费前金额，settlement 返
 |---|---|---|---|---|---|---|
 | **淘宝闪购** | **51 类 + 4 族** | 5 | 需（2 类） | 217 锚点、内嵌 JSON、Token 刷新 | **中**（同为外卖、同为订单级收款） | **中高** |
 | **京东** | 22 类 + 3 族 | 6+ | 需（4 类，**双查询**） | AES、**验签失败返成功**、AFS 独立源、经营罗盘口径 | **中低**（同为外卖，但双查询 + AFS 破坏「一次一事实」） | **高** |
-| **富友堂食** | 2 类（无状态机） | **6（含充值）** | 不需补查（靠推送重放） | 无 Adapter、无命名空间、**逐笔流水**、堂食语义未核验 | **低**（堂食 ≠ 外卖；支付模型不同构） | **高（但事件类型最少）** |
+| **富友 / 富智云** | 2 类（无状态机） | **6（含充值）** | 不需补查（靠推送重放） | 无 Adapter、无命名空间、**逐笔流水**、堂食语义未核验 | **低**（与外卖不同构；新平台不按堂食标准化承接） | **高（但事件类型最少）** |
 
 ### 7.3 建议顺序（含理由）
 
@@ -540,7 +543,7 @@ e6c97506 fix(query): 日报 preSettlement 返回扣费前金额，settlement 返
 | **验收标准** | 51 类事件可接收；217 锚点语义正确；订单/商品/优惠/支付/退款五类事实与旧系统逐行可比；查询结果一致 |
 | **风险** | 事件类型最多（51），4 族语义复杂；Token 12h 刷新需调度；`appId` 硬编码需改配置 |
 
-#### 阶段 1 候选 B：富友堂食（**事件类型最少，但语义风险最高**）
+#### 阶段 1 候选 B：富友订单推送 / 支付 / 会员（**事件类型最少，但语义风险最高；当前仅观察级 ODS**）
 
 | 项 | 内容 |
 |---|---|
@@ -595,8 +598,8 @@ e6c97506 fix(query): 日报 preSettlement 返回扣费前金额，settlement 返
 
 1. **未取得任何新的生产数据**：所有旧系统数字引自 R1–R5（2026-12-25 只读实测），本次未重新查询。
 2. **`docs/investigation/ois-actual-dependency-baseline.md` 位于 `sample_repository` 而非 `data-platform`**：该文件在 `sample_repository/docs/investigation/` 下（未纳入 Git 跟踪，mtime 2026-12-05）。本文已据此核验 OIS 依赖栈（§1.3），并据其确认两端 Spring 基线差异。**若该文件后续被移入 data-platform 或更新，§1.3 需重新核对。**
-3. **富友堂食语义未核验**：41 号记录明确「样本 NOT_FOUND、生产行无 `orderType`、文案未复核」。迁移设计前必须补采。
-4. **新平台侧无新增验收**：本次只读，未运行任何测试或服务。新平台状态引用平台清单 V3 与 P1-A4。
+3. **富友堂食语义仍未核验**：PE-43 已有脱敏订单 JSON，但官方 `orderType` 定义未冻结。新平台 **P5 只做订单推送观察级 ODS**，不把该切片验收为堂食标准化。
+4. **V2 未重跑服务**：订单推送观察级 Dev E2E 引用 [富友接入契约](../integration/fuiou-order-push-ingestion.md)，本文编写时未复现。
 5. **迁移顺序为建议，未决策**：§7 给出三个候选及适用条件，未指定唯一顺序。
 6. **指标口径未逐条比对**：R5 已列出不一致清单，本文只引用结论，未逐指标对照新平台（新平台无指标层）。
 7. **`trade-flow` 调度数量口径**：R1 记 50 个方法，本次实测 41 个文件含注解，口径不同已注明。
@@ -608,7 +611,7 @@ e6c97506 fix(query): 日报 preSettlement 返回扣费前金额，settlement 返
 
 | 主题 | 权威文档 | 本文关系 |
 |---|---|---|
-| 平台能力与边界 | [platform-capabilities-and-business-boundaries.md](platform-capabilities-and-business-boundaries.md)（V3） | 本文引用其 §2/§3/§3.4，不重复 |
+| 平台能力与边界 | [platform-capabilities-and-business-boundaries.md](platform-capabilities-and-business-boundaries.md)（V5） | 本文引用其 §2/§3/§3.4，不重复 |
 | 新增业务开发路径 | [business-extension-guide.md](business-extension-guide.md) | 迁移实现须遵循该指南 |
 | 服务边界与通信 | [02-application-architecture.md](../architecture/02-application-architecture.md) | 本文 §2.5 职责矩阵以其边界为前提 |
 | 旧系统调查 | R1–R6（`docs/investigation/legacy-system-survey/`） | 非权威，本文复用其结论并标注出处 |
@@ -622,3 +625,4 @@ e6c97506 fix(query): 日报 preSettlement 返回扣费前金额，settlement 返
 | 日期 | 版本 | 变更 | 依据 |
 |---|---|---|---|
 | 2026-12-28 | V1 | 初版。复用 R1–R6 与架构分离评估，建立三系统职责划分（trade-flow / OIS+ois-ui / data-platform）、四类存量业务迁移矩阵、七项跨业务差异、9 项迁移阻塞能力（M-1..M-9）、三候选迁移顺序（不预设富友为第二）。补充核验 `ois-actual-dependency-baseline.md`（位于 `sample_repository`），据其确认 OIS = Java 17 / Boot 3.5.15 vs data-platform = Java 21 / Boot 4.0.0，将「不共享 JAR」从架构约定升级为技术约束 | R1–R6（2026-12-25）+ `sample_repository`/`trade-flow` 定向只读核验 |
+| 2026-12-28 | **V2** | 校正新平台富友口径：订单推送观察级 ODS 已部分承接（Dev E2E，测试密钥）；**不按堂食标准化归类**；保留原始 `orderType`；支付/会员/DWD 仍未迁；堂食语义仍 UNCONFIRMED | 当前代码、[富友接入契约](../integration/fuiou-order-push-ingestion.md)、PE-43 |

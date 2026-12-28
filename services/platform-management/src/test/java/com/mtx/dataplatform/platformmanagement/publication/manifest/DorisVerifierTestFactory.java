@@ -8,6 +8,7 @@ import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.OdsM
 import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.OdsMeituanMealVerificationPlugin;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.OdsMeituanOrderVerificationPlugin;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.meituan.OdsMeituanRefundVerificationPlugin;
+import com.mtx.dataplatform.platformmanagement.publication.manifest.fuiou.OdsFuiouOrderPushVerificationPlugin;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.taobao.OdsTaobaoShangouOrderVerificationPlugin;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -39,6 +40,7 @@ public final class DorisVerifierTestFactory {
                 new OdsMeituanDeliveryVerificationPlugin(jdbcTemplate),
                 new OdsMeituanMealVerificationPlugin(jdbcTemplate),
                 new OdsTaobaoShangouOrderVerificationPlugin(jdbcTemplate),
+                new OdsFuiouOrderPushVerificationPlugin(jdbcTemplate),
                 new DwdMeituanOrderVerificationPlugin(jdbcTemplate),
                 new DimMeituanOrderStatusVerificationPlugin(jdbcTemplate),
                 new DwsMeituanOrderStatusDailyVerificationPlugin(jdbcTemplate),

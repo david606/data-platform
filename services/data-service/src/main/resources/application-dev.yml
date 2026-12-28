@@ -41,6 +41,9 @@ platform:
       # 淘宝闪购 217 ODS 观察（独立 Profile，必须恰好对应一个 Reader）
       - storage-engine: DORIS
         storage-profile-id: doris-example-taobao-shangou-order-v1
+      # 富友订单推送 ODS 观察（独立 Profile，必须恰好对应一个 Reader）
+      - storage-engine: DORIS
+        storage-profile-id: doris-example-fuiou-order-push-v1
       # 美团订单 DWD 示例（E3-01）：独立 Profile，必须恰好对应一个 Reader
       # （DorisDwdMeituanOrderPhysicalReader），否则 Data Service 启动失败。
       - storage-engine: DORIS

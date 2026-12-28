@@ -439,3 +439,35 @@ PROPERTIES (
     "replication_allocation" = "tag.location.default: 1",
     "enable_unique_key_merge_on_write" = "true"
 );
+
+-- ============================================================================
+-- ods_fuiou_order_push：富友订单推送 ODS 观察。
+-- 一行对应一次 POST /order/store-push；保留 orderType 原始值，不映射堂食外卖收银。
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS data_platform_poc.ods_fuiou_order_push (
+    task_id                 VARCHAR(128) NOT NULL COMMENT 'Worker 任务 ID，Claim 四元组之一。示例：dorisfuiouorderpush1a2b。用于隔离不同任务的物理行',
+    attempt_id              VARCHAR(128) NOT NULL COMMENT '执行尝试 ID，Claim 四元组之一。示例：attempt-fuiou-order-push-1。同一任务重试产生不同的 attempt',
+    fencing_token           BIGINT NOT NULL COMMENT '防脑裂令牌，Claim 四元组之一，必须大于 0。示例：1。用于拒绝过期 Claim 的写入',
+    claim_generation        BIGINT NOT NULL COMMENT 'Claim 代次，Claim 四元组之一，必须大于 0。示例：1。与 fencing_token 共同保证写入幂等',
+    order_no                VARCHAR(128) NOT NULL COMMENT '来源订单号，取订单推送报文 orderNo。生产 JSON 中为 number，本列按十进制文本保存。示例：1000000001。用于按订单号精确查询',
+    order_type              VARCHAR(16) NOT NULL COMMENT '来源订单类型原始值，取报文 orderType。生产可见 01/02/03。本列不映射堂食、外卖或收银。示例：01',
+    push_type               VARCHAR(16) NOT NULL COMMENT '来源推送类型原始值，取报文 pushType。旧系统只接受 1（支付成功类）和 3（退款类）。示例：1',
+    rec_upd_tm              VARCHAR(32) NOT NULL COMMENT '来源更新时间原文，取报文 recUpdTm 的数字文本。PE-43 未见已核对的 Unix 纪元，因此不换算。示例：1798443730000',
+    mchnt_cd                VARCHAR(64) NOT NULL COMMENT '来源商户号，取报文 mchntCd。示例：REDACTEDMCHNT',
+    input_ref               VARCHAR(512) NOT NULL COMMENT '原始报文引用标识，格式为 ingestion-record/{ingestionId}/raw-payload，用于追溯到 ingestion 留存的映射后报文',
+    input_version           VARCHAR(256) NOT NULL COMMENT '原始报文的版本标识，实际保存原始内容 SHA-256（64 位小写十六进制），读取时用于校验内容未漂移，不是业务版本号',
+    input_content_type      VARCHAR(128) NOT NULL COMMENT '原始报文 MIME 类型，必须为 JSON 类型。示例：application/json',
+    raw_payload_sha256      CHAR(64) NOT NULL COMMENT 'Ingestion 映射报文 SHA-256（64 位小写十六进制），基于未重新序列化的字节计算，用于内容完整性校验'
+)
+UNIQUE KEY (
+    task_id,
+    attempt_id,
+    fencing_token,
+    claim_generation
+)
+COMMENT '富友订单推送 ODS 观察表。一行对应一次 POST /order/store-push；保留 orderType=01/02/03 原始值，不映射堂食外卖收银，不合并支付推送。'
+DISTRIBUTED BY HASH(task_id) BUCKETS 1
+PROPERTIES (
+    "replication_allocation" = "tag.location.default: 1",
+    "enable_unique_key_merge_on_write" = "true"
+);

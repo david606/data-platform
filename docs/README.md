@@ -122,6 +122,7 @@ Proposed 表示待评审批准，不代表已经冻结或实现。ADR 状态变�
 - [ODS v2 订单查询业务接入指南](integration/ods-v2-order-query-onboarding.md)：经 Gateway + API Key 查询已发布订单数据的接口契约、参数、错误码与 curl 示例，含 E5-04 历史版本查询（`datasetVersionId`）。对应当前代码实现，供业务开发人员直接使用。
 - [美团外卖首期接入契约与实施边界](integration/meituan-waimai-ingestion.md)：美团回调路径、字段、验签与幂等边界的接入基线（部分字段待真实报文核验）。
 - [淘宝闪购 217 接入契约与实施边界](integration/taobao-shangou-ingestion.md)：淘宝闪购 217 订单生效通知的 JSON/`message` 二次解析、MD5 大写验签、ACK 与观察级 ODS 边界。2026-12-28 已用合成样本完成 dev 端到端验收；真实平台验签未验证；无脱敏真实样本。
+- [富友订单推送接入契约与实施边界](integration/fuiou-order-push-ingestion.md)：`POST /order/store-push`、MD5(secret+去掉 keySign 的原文)、ACK `resultCode=000000/999999`、观察级 ODS。保留 `orderType=01/02/03` 原始值，不映射堂食外卖收银。自动化测试已通过；2026-12-28 Dev E2E 已完成（PE-43 脱敏样本 + 测试密钥，三次独立发布/查询）；真实富友平台验签未验证。
 - [美团外卖回调报文核验](integration/meituan-waimai-payload-analysis.md)：回调样本报文的逐字段核验记录。
 - 脱敏样本：[样本说明](integration/samples/meituan/README.md)、[样本清单与缺口](integration/samples/meituan/manifests/sample-inventory.md)、[支付样本说明](integration/samples/meituan/payment/README.md)。12 份 `.form` 被 5 个 ingestion 测试类直接读取，属测试证据，不得删除。
 

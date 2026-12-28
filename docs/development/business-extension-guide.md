@@ -543,12 +543,14 @@ TASKCONTROL_INGESTION_ROUTES_POS_TASKTYPE=PIPELINE_EXECUTION
 | 440 配送只接入、未消费 | 已改为独立观察链路：`sourceId=meituan-waimai-delivery`、`taskType=MEITUAN_DELIVERY_OBSERVATION`、表 `ods_meituan_delivery`。`business_event_type` 仍是 `ORDER`。`logistics_status` 原样保存；不保存配送员个人信息 | `MeituanDeliveryExecutor`、`OdsMeituanDeliveryRow` |
 | 855/969 出餐只接入、未消费 | 已改为独立观察链路：`sourceId=meituan-waimai-meal`、`taskType=MEITUAN_MEAL_OBSERVATION`、表 `ods_meituan_meal`。`business_event_type` 仍是 `ORDER`。855 与 969 共用链路但分别保存；不映射履约状态，不伪造出餐完成时间。**2026-12-28 dev 端到端已跑通**（测试密钥，不是真实美团验签）；当前 Pointer 一次只暴露最新一份观察，历史 855 需钉 `datasetVersionId` | `MeituanMealExecutor`、`OdsMeituanMealRow`；证据见 [美团外卖接入契约](../integration/meituan-waimai-ingestion.md) |
 | 淘宝闪购 217 未接入 | 已改为独立观察链路：`sourceId=taobao-shangou-order`、`taskType=TAOBAO_SHANGOU_ORDER_OBSERVATION`、表 `ods_taobao_shangou_order`。只处理 217；订单号取 `message.id`；ACK 使用淘宝 `message` 协议。不推导订单状态，不补查订单详情。**2026-12-28 dev 端到端已跑通**（测试密钥，不是真实淘宝验签） | `TaobaoShangouOrderExecutor`、`OdsTaobaoShangouOrderRow`；证据见 [淘宝闪购 217 接入契约](../integration/taobao-shangou-ingestion.md) |
+| 富友订单推送未接入 | 已改为独立观察链路：`sourceId=fuiou-order-push`、`taskType=FUIOU_ORDER_PUSH_OBSERVATION`、表 `ods_fuiou_order_push`。入口 `POST /order/store-push`。保留 `orderType`/`pushType` 原始值，不映射堂食外卖收银，不合并支付推送。**2026-12-28 Dev 端到端已跑通**（PE-43 脱敏样本 + 测试密钥，不是真实富友验签）；`orderType=01/02/03` 分别发布、分别查询，Pointer 默认只暴露当前发布版本 | `FuiouOrderPushExecutor`、`OdsFuiouOrderPushRow`；证据见 [富友订单推送接入契约](../integration/fuiou-order-push-ingestion.md) |
 
 **当前真实缺口**：
 
 - **美团退款只交付代运营部分退款观察级 ODS**。`refund` 路径已接入独立 `sourceId=meituan-waimai-refund`、独立 `taskType=MEITUAN_REFUND_OBSERVATION`，ODS 表为 `ods_meituan_refund`。首期只接受已有样本的 `part` / `agree`；`agree` 只表示来源同意，不是到账成功。未实现：全额退款、`reject`/`cancelRefund`、接单 205、退款 DWD/指标、退款商品拆行、退款与原支付关联、支付交易号或到账状态。未知形态返回 `MEITUAN_REFUND_NOTIFY_TYPE_UNSUPPORTED`。历史调查见 [E5-07 退款链路可靠性核验](../investigation/developer-edition/E5-07-refund-message-reliability-review.md)（该文核验的旧实现已移除，当前实现是新的观察级切片）。
 - **真实验签未与美团平台比对**。验签实现与官方条文自洽，且用合成密钥有 10 项测试；但仓库无真实 `consumer_secret`，因此「与美团平台一致」**未验证**。
 - **淘宝闪购只交付 217 观察级 ODS**。取消、退单、配送、Token 刷新和 OpenAPI 补查未实现。仓库无真实淘宝密钥与脱敏 217 样本，因此「与淘宝平台一致」**未验证**。
+- **富友只交付订单推送观察级 ODS**。`payment/store-push`、会员同步、余额回查、SaaS 补查、DWD 与堂食标准化未实现。真实富友平台验签 **未验证**。不得把 `orderType=01/02/03` 写成已确认堂食/外卖/收银。
 - **855 / 969 不做 DWD 出餐状态映射或跨通知裁决**。观察级 ODS 已交付；不得把 969 当成 855 的完成态，也不得在本层发明履约状态机。
 
 ---

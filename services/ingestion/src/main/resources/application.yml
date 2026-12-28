@@ -71,6 +71,12 @@ ingestion:
     app-secret: ${INGESTION_TAOBAO_APP_SECRET:}
     request-url: ${INGESTION_TAOBAO_REQUEST_URL:}
     require-signature: ${INGESTION_TAOBAO_REQUIRE_SIGNATURE:true}
+  fuiou:
+    # 富友订单推送 MD5 验签密钥。仓库内没有合法真实密钥，
+    # 未配置时所有回调都会被拒绝。测试密钥验收不得描述为真实富友平台验签。
+    callback-secret: ${INGESTION_FUIOU_CALLBACK_SECRET:}
+    request-url: ${INGESTION_FUIOU_REQUEST_URL:}
+    require-signature: ${INGESTION_FUIOU_REQUIRE_SIGNATURE:true}
   kafka:
     record-accepted-topic: dp.ingestion.record-accepted.v1
     legacy-business-event-topic: dp.ingestion.business-event.v1

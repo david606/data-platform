@@ -13,6 +13,7 @@ import com.mtx.dataplatform.workerruntime.execution.output.DorisMeituanOrderWrit
 import com.mtx.dataplatform.workerruntime.execution.output.DorisMeituanDeliveryWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisMeituanMealWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisMeituanRefundWriter;
+import com.mtx.dataplatform.workerruntime.execution.output.DorisFuiouOrderPushWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisTaobaoShangouOrderWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisOdsOrderWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisOdsPaymentWriter;
@@ -23,6 +24,7 @@ import com.mtx.dataplatform.workerruntime.execution.output.OdsMeituanOrderOutput
 import com.mtx.dataplatform.workerruntime.execution.output.OdsMeituanDeliveryOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.OdsMeituanMealOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.OdsMeituanRefundOutputTypeWriter;
+import com.mtx.dataplatform.workerruntime.execution.output.OdsFuiouOrderPushOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.OdsTaobaoShangouOrderOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.OdsOrderOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.OdsPaymentOutputTypeWriter;
@@ -213,6 +215,25 @@ public class DorisWorkerOutputConfiguration {
             DorisTaobaoShangouOrderWriter dorisTaobaoShangouOrderWriter
     ) {
         return new OdsTaobaoShangouOrderOutputTypeWriter(dorisTaobaoShangouOrderWriter, new ObjectMapper());
+    }
+
+    @Bean
+    public DorisFuiouOrderPushWriter dorisFuiouOrderPushWriter(
+            @Qualifier("dorisDataSource") DataSource dorisDataSource
+    ) {
+        return new DorisFuiouOrderPushWriter(dorisDataSource);
+    }
+
+    /**
+     * 富友订单推送 ODS 观察输出类型。
+     *
+     * <p>与美团、淘宝各 ODS 完全隔离：独立输出类型、独立物理表、独立 Storage Profile。</p>
+     */
+    @Bean
+    public ClaimOutputTypeWriter odsFuiouOrderPushOutputTypeWriter(
+            DorisFuiouOrderPushWriter dorisFuiouOrderPushWriter
+    ) {
+        return new OdsFuiouOrderPushOutputTypeWriter(dorisFuiouOrderPushWriter, new ObjectMapper());
     }
 
     /**
