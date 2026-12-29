@@ -1,0 +1,104 @@
+# 富友支付推送观察级 ODS 接入契约
+
+- 文档类型：业务接入权威文档（接入契约与当前实现边界）
+- 主题归属：`docs/integration/`
+- 权威性：权威。本文件描述拟接入边界；**支付推送业务代码尚未实现**。
+- 维护责任：工程负责人。回调路径、验签、ACK、字段或实现范围变化时必须同步本文。
+- 适用范围：Developer Edition 支付推送观察级 ODS。不是订单推送，不是堂食标准化，不是支付/退款事实标准化。
+- 生产结构证据：2026-12-29 对旧系统 `trade_flow` 的只读 BLOB 探测（`trade_payment_event` + `trade_storage_blob_*`）。样本为结构验证用脱敏稿，**不用于真实签名验证**。
+
+## 1. 接口
+
+| 项 | 规则 | 证据 |
+|---|---|---|
+| 方法与正文 | HTTP POST，JSON Body | 旧 `PaymentController.storePush`（`@RequestBody String`） |
+| 本工程入口（拟对齐） | `POST /payment/store-push` | 与旧系统路径一致 |
+| 与订单推送关系 | **独立入口**。不得与 `POST /order/store-push` 合并，不得用订单 JSON 补齐支付字段 | 旧 `OrderController` / `PaymentController`；Storage `content_type` 订单=1、支付=2 |
+
+本仓库当前只有订单推送观察级 ODS。支付推送 **未实现**。
+
+## 2. 已确认字段
+
+证据等级：形态来自 2026-12-29 脱敏生产 JSON（`VERIFIED_PRODUCTION` 结构）；解析键与幂等来自旧 `FuiouPaymentPayloadParser` / `PaymentEventServiceImpl`（`VERIFIED_CODE`）。官方业务文案与单位为 `UNCONFIRMED`，见第 7 节。
+
+| 字段 | 类型（生产） | 规则 | 证据 |
+|---|---|---|---|
+| `paySsn` | string，必填 | 支付事件键；旧 Ingress `thirdEventKey` | parser `/paySsn`；成功/退款样本均非空 |
+| `payTm` | string，必填 | `yyyy-MM-dd HH:mm:ss`（19 位）。按 `Asia/Shanghai` 转 epoch ms 作为旧系统 `messageVersion`。**不是**订单推送里的 13 位数字 | parser；两份样本均为日期时间字符串 |
+| `mchntCd` | string | 商户标识；旧系统按 payload 选择验签密钥 | `FuiouAccountConfigResolver.requireByPayload`；样本存在 |
+| `keySign` | string | 32 位 hex MD5；验签字段 | `FuiouSignUtils`；样本中为占位，不是真实签名 |
+| `payState` | string | 来源支付状态。已见表 `"1"`（支付成功）、`"2"`（退款）。不得写成已穷尽全部历史取值 | 生产样本 + 旧设计文档 |
+| `payAmt` | JSON number（整数） | 金额数值；单位未确认 | 两份样本均为 int |
+| `orderNo` | JSON number（整数） | 所属订单号；事件表写成字符串 `source_object_id`。允许为 0 的规则来自旧设计，本探测样本已改为 `0` 以免回放真实单号 | 生产类型为 number；值已脱敏 |
+| `sourcePaySsn` | string | **成功样本键存在且值为空串 `""`**。退款样本为非空原支付流水（脱敏后占位）。接入须按空串处理，不得当成缺键 | 生产样本 |
+| `refundTm` | string | 退款样本：`yyyy-MM-dd HH:mm:ss`。成功样本 **无此键** | 生产样本 |
+| `refundAmt` | JSON number（整数） | 退款样本存在。成功样本 **无此键** | 生产样本 |
+| `acntNoInfoList` | array of object | 结算账户列表；元素含 `custAcntTp`、`mchntCd`、`outAcntNm`、`outAcntNo`、`shopId`（元素内 `shopId` 为 string） | 两份样本 `len=1` |
+| `fySettle` | JSON boolean | 成功样本 `true`，退款样本 `false`。不得当字符串处理 | 生产样本 |
+
+其它生产根字段（结构须保留，语义未冻结）：`balanceDisAmt`、`bigCategory`、`channelTradeNo`、`channelType`、`faceAmt`、`feeAmt`、`giveAmt`、`memberCardNo`、`memberLevel`、`memberName`、`openId`、`orderInfoType`、`orderSource`、`orderType`、`payBatchNo`、`payMsg`、`payName`、`payType`、`phone`、`reserve1`、`shopId`（根上为 number）、`shopName`、`shopSettleType`、`smallCategory`、`thirdOrderNo`、`txnShopId`、`txnShopName`。
+
+无 `pushType`、无 `orderDetailInfos`。支付报文里的 `orderType` **不得**按订单推送 `01/02/03` 解释。
+
+结构验证样本（脱敏，长度可能与原文不同，**禁止用于真实验签**）：
+
+- [payment-push-paystate-1.json](samples/fuiou/payment-push-paystate-1.json) — `payState="1"`，溯源事件 `trade_payment_event.id=21885346`
+- [payment-push-paystate-2.json](samples/fuiou/payment-push-paystate-2.json) — `payState="2"`，溯源事件 `trade_payment_event.id=21885349`
+
+## 3. 签名
+
+算法对齐旧系统 `FuiouSignUtils`（与订单推送同一工具类，**入口与密钥选择独立**）：
+
+1. 从原文切除 `keySign` 字段（保留其余空白与字段顺序，**不重新序列化**）。
+2. 计算 `MD5(secret + 去掉 keySign 后的原始 JSON 文本)`，UTF-8，小写十六进制。
+3. 与 `keySign` 比较，**忽略大小写**。
+
+`secret` 由 `mchntCd` 对应商户配置选择（旧 `FuiouAccountConfigResolver`）。
+
+**证据边界**：算法来自旧代码（`VERIFIED_CODE`）。脱敏样本已替换 `keySign`，**不能**回放真实验签。真实富友密钥与真实平台验签均为 `UNVERIFIED`。不得把本样本写成已通过富友验签。
+
+## 4. ACK
+
+旧系统 `FuiouResponse`（`VERIFIED_CODE`）：
+
+| 结果 | 响应体 |
+|---|---|
+| 成功 | `{"resultCode":"000000","resultMsg":"成功"}` |
+| 失败 | `{"resultCode":"999999","resultMsg":"<原因>"}` |
+
+注释约定：非成功 `resultCode` 时富友会重试。新平台具体 ACK 时机、是否 HTTP 200、失败是否写入接入记录，须在实现阶段对照旧控制器验证，**本文不冻结新平台 ACK 行为**。
+
+## 5. 幂等
+
+对齐旧 `PaymentEventServiceImpl`（`VERIFIED_CODE`）：
+
+- `sourceEventId` = `paySsn`（`source_system + third_event_key` 唯一）。
+- 同一 `paySsn`、完整原文 SHA-256 相同：幂等复用已有事件。
+- 同一 `paySsn`、SHA-256 不同：冲突失败（`PAYMENT_PAYLOAD_CONFLICT`），不得新建事件。
+- **不使用**订单推送的 `keySign` + 版本幂等规则。
+- **不做**状态覆盖或按 `payTm` 做版本更新；`payTm` 只用于解析消息版本，同一流水号不同正文一律冲突。
+
+## 6. 业务边界
+
+本功能只规划 **支付推送观察级 ODS**。明确不做：
+
+- 不认定 `payState=1` 等同清算或到账。
+- 不实现支付事实标准化（DWD/CDM）。
+- 不实现退款资金事实。
+- 不关联订单事实 / 订单推送。
+- 不映射堂食或外卖。
+- 不实现会员余额回查。
+- 不实现富友 SaaS 主动补查。
+
+## 7. 未确认事项
+
+下列 **不得**写成已确认结论：
+
+1. 真实富友平台验签。
+2. 金额单位（分 vs 其它）。
+3. `orderType`、`orderInfoType` 的官方语义（生产支付样本见 `orderType="00"`、`orderInfoType="03"`，未冻结）。
+4. 历史 `payState` 及其它枚举的完整取值范围。
+5. 支付与订单的业务关联规则（`orderNo` 仅作结构字段）。
+6. 归档 BLOB 覆盖率与 热存储以外正文是否仍可读。
+7. 新平台 sourceId / taskType / ODS 表名（实现前不占用）。
+)
