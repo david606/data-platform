@@ -2,6 +2,7 @@ package com.mtx.dataplatform.workerruntime.execution.output;
 
 import com.mtx.dataplatform.workerruntime.doris.DorisDataSourceConfiguration;
 import com.mtx.dataplatform.workerruntime.doris.DorisWorkerOutputConfiguration;
+import com.mtx.dataplatform.workerruntime.execution.ads.PublishedDatasetVersionClient;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.env.YamlPropertySourceLoader;
@@ -18,6 +19,7 @@ import java.nio.file.Path;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 
 /**
  * 不连接 Doris。确认 Writer 只在显式启用后出现，并且使用已有的 dorisDataSource。
@@ -29,6 +31,10 @@ class DorisWorkerOutputWriterConfigurationTest {
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withUserConfiguration(DorisDataSourceConfiguration.class, DorisWorkerOutputConfiguration.class)
+            .withBean(
+                    "publishedDatasetVersionClient",
+                    PublishedDatasetVersionClient.class,
+                    PublishedDatasetVersionClientStub::create)
             .withPropertyValues(
                     "spring.datasource.url=jdbc:mysql://127.0.0.1:3306/worker_runtime_marker",
                     "spring.datasource.username=worker_runtime_app",
@@ -73,6 +79,7 @@ class DorisWorkerOutputWriterConfigurationTest {
                         "platform.doris.datasource.password=")
                 .run(context -> {
                     assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(PublishedDatasetVersionClient.class);
                     assertThat(context).getBeans(DataSource.class).hasSize(2);
                     HikariDataSource doris = context.getBean("dorisDataSource", HikariDataSource.class);
                     DorisWorkerOutputWriter writer = context.getBean(DorisWorkerOutputWriter.class);
@@ -93,5 +100,19 @@ class DorisWorkerOutputWriterConfigurationTest {
         }
         String value = new PropertySourcesPropertyResolver(sources).getProperty(key);
         return value == null ? "" : value;
+    }
+
+    /**
+     * 切片不扫描 ads 包，由本测试显式提供控制面客户端 mock。
+     * 不能使用同包 {@code @TestConfiguration}：会被 {@code DorisWorkerOutputConfiguration}
+     * 的 {@code @ComponentScan} 扫进其他切片测试。
+     * 必须使用带 Bean 名的 {@code withBean(String, Class, Supplier)}，避免与
+     * {@code withBean(Class, Object...)} 重载冲突导致 mock 未注册。
+     */
+    static final class PublishedDatasetVersionClientStub {
+
+        static PublishedDatasetVersionClient create() {
+            return mock(PublishedDatasetVersionClient.class);
+        }
     }
 }

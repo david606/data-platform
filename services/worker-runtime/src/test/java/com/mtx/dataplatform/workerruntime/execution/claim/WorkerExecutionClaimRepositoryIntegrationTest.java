@@ -3,6 +3,7 @@ package com.mtx.dataplatform.workerruntime.execution.claim;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import com.mtx.dataplatform.workerruntime.DisableWorkerRunner;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
@@ -26,7 +27,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
         "spring.kafka.listener.auto-startup=false",
         "worker-runtime.outbox.publisher.enabled=false"
 })
-class WorkerExecutionClaimRepositoryIntegrationTest {
+class WorkerExecutionClaimRepositoryIntegrationTest implements DisableWorkerRunner {
     @Autowired private JdbcTemplate jdbc;
     @Autowired private WorkerExecutionClaimRepository claims;
 

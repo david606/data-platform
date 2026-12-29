@@ -1,6 +1,7 @@
 package com.mtx.dataplatform.workerruntime.execution;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mtx.dataplatform.workerruntime.DisableWorkerRunner;
 import com.mtx.dataplatform.workerruntime.execution.claim.WorkerExecutionClaimRepository;
 import com.mtx.dataplatform.workerruntime.doris.DorisIntegrationTestTarget;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisWorkerOutputWriter;
@@ -60,7 +61,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
         "worker-runtime.output.root=${java.io.tmpdir}/data-platform-doris-claimaware-failure-it"
 })
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-class ClaimAwareDorisAdapterInsertFailureIntegrationTest {
+class ClaimAwareDorisAdapterInsertFailureIntegrationTest implements DisableWorkerRunner {
 
     private static final Logger log = LoggerFactory.getLogger(
             ClaimAwareDorisAdapterInsertFailureIntegrationTest.class);

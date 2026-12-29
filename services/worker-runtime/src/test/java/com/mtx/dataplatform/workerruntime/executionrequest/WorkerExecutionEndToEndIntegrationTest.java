@@ -80,6 +80,8 @@ class WorkerExecutionEndToEndIntegrationTest {
         registry.add("worker-runtime.runner.target-task-id", () -> "");
         registry.add("worker-runtime.runner.target-attempt-id", () -> "");
         registry.add("worker-runtime.runner.max-claims", () -> "");
+        // 覆盖空的 WORKER_INGESTION_TOKEN：无令牌时 Runner 在写 result 前失败。
+        registry.add("worker-runtime.input.ingestion.service-token", () -> "worker-it-ingestion-token");
     }
     private static final String REQUEST_TOPIC = "dp.task.execution-requested.it.v1";
     private static final String RESULT_TOPIC = "dp.task.execution-succeeded.v1";

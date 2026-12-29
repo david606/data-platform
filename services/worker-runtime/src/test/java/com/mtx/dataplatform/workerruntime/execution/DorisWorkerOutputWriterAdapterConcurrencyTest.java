@@ -2,6 +2,7 @@ package com.mtx.dataplatform.workerruntime.execution;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mtx.dataplatform.workerruntime.DisableWorkerRunner;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisWorkerOutputWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.WorkerOutputRegistrationRepository;
 import org.junit.jupiter.api.Test;
@@ -42,7 +43,7 @@ import static org.mockito.Mockito.when;
         "spring.kafka.listener.auto-startup=false",
         "worker-runtime.outbox.publisher.enabled=false"
 })
-class DorisWorkerOutputWriterAdapterConcurrencyTest {
+class DorisWorkerOutputWriterAdapterConcurrencyTest implements DisableWorkerRunner {
 
     private static final String ATTEMPT_ID = "attempt-1";
     private static final long FENCING_TOKEN = 7;

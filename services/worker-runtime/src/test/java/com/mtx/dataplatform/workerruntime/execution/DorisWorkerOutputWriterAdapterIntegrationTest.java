@@ -1,6 +1,7 @@
 package com.mtx.dataplatform.workerruntime.execution;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.mtx.dataplatform.workerruntime.DisableWorkerRunner;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mtx.dataplatform.workerruntime.doris.DorisIntegrationTestTarget;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisWorkerOutputWriter;
@@ -58,7 +59,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 })
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
-class DorisWorkerOutputWriterAdapterIntegrationTest {
+class DorisWorkerOutputWriterAdapterIntegrationTest implements DisableWorkerRunner {
 
     private static final Logger log = LoggerFactory.getLogger(DorisWorkerOutputWriterAdapterIntegrationTest.class);
     private static final String MYSQL_DATABASE = "worker_runtime_test_db";

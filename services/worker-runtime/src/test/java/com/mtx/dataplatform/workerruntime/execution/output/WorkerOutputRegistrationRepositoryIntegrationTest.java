@@ -1,5 +1,6 @@
 package com.mtx.dataplatform.workerruntime.execution.output;
 
+import com.mtx.dataplatform.workerruntime.DisableWorkerRunner;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -51,7 +52,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
         "spring.kafka.listener.auto-startup=false",
         "worker-runtime.outbox.publisher.enabled=false"
 })
-class WorkerOutputRegistrationRepositoryIntegrationTest {
+class WorkerOutputRegistrationRepositoryIntegrationTest implements DisableWorkerRunner {
 
     private static final String TEST_LOG = "worker_output_registration_test_log";
     private static final String TEST_PROBE = "worker_output_registration_test_probe";

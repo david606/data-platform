@@ -3,6 +3,7 @@ package com.mtx.dataplatform.workerruntime.execution;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mtx.dataplatform.workerruntime.doris.DorisDataSourceConfiguration;
 import com.mtx.dataplatform.workerruntime.doris.DorisWorkerOutputConfiguration;
+import com.mtx.dataplatform.workerruntime.execution.ads.PublishedDatasetVersionClient;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisWorkerOutputWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.WorkerOutputRegistrationRepository;
 import com.zaxxer.hikari.HikariDataSource;
@@ -28,6 +29,7 @@ import java.sql.SQLFeatureNotSupportedException;
 import java.util.logging.Logger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 
 /**
  * 不连接 Doris。确认 ClaimAware 的限定 Writer 随 platform.doris.enabled 切换，
@@ -159,6 +161,7 @@ class ClaimAwareWorkerOutputWriterConfigurationTest {
                         WorkerOutputRegistrationRepository.class,
                         ClaimAwareExecutionResultService.class,
                         ExecutionResultService.class)
+                .withBean(PublishedDatasetVersionClient.class, () -> mock(PublishedDatasetVersionClient.class))
                 .withPropertyValues(
                         "worker-runtime.output.root=" + outputRoot.toAbsolutePath(),
                         "spring.datasource.url=" + FICTIONAL_METADATA_URL,

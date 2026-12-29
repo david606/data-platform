@@ -3,6 +3,7 @@ package com.mtx.dataplatform.workerruntime.execution;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mtx.dataplatform.contracts.TaskExecutionRequestedPayload;
 import com.mtx.dataplatform.contracts.TaskExecutionRequestedPayload.ImmutableReference;
+import com.mtx.dataplatform.workerruntime.DisableWorkerRunner;
 import com.mtx.dataplatform.workerruntime.execution.claim.WorkerExecutionClaimRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -25,7 +26,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
         "spring.kafka.listener.auto-startup=false",
         "worker-runtime.outbox.publisher.enabled=false"
 })
-class ExecutionRegistrationSnapshotLoaderIntegrationTest {
+class ExecutionRegistrationSnapshotLoaderIntegrationTest implements DisableWorkerRunner {
     @Autowired private JdbcTemplate jdbc;
     @Autowired private ObjectMapper mapper;
     @Autowired private WorkerExecutionClaimRepository claims;

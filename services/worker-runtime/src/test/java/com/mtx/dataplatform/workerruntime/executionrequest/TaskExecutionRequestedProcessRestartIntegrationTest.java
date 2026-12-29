@@ -62,6 +62,8 @@ class TaskExecutionRequestedProcessRestartIntegrationTest {
     @DynamicPropertySource
     static void ingestionEndpoint(DynamicPropertyRegistry registry) {
         registry.add("worker-runtime.input.ingestion.base-url", TestIngestionRawPayloadServer::start);
+        // 父测试上下文只负责发消息与断言；真实 Runner 只在子 JVM 中按 enableRunner 开启。
+        registry.add("worker-runtime.runner.enabled", () -> "false");
     }
 
     @AfterAll
@@ -182,6 +184,7 @@ class TaskExecutionRequestedProcessRestartIntegrationTest {
                 "--worker-runtime.executor.mock.enabled=true",
                 "--worker-runtime.executor.mock.mode=SUCCEEDED",
                 "--worker-runtime.input.ingestion.base-url=" + TestIngestionRawPayloadServer.start(),
+                "--worker-runtime.input.ingestion.service-token=worker-it-ingestion-token",
                 "--server.port=0");
         // 命令行参数优先级高于环境变量，但这里再显式清理一次，
         // 避免将来某个配置项改从环境变量读取时又被开发者 Shell 影响。

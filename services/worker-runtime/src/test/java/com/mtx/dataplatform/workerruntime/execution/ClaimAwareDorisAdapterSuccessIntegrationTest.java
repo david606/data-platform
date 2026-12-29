@@ -1,6 +1,7 @@
 package com.mtx.dataplatform.workerruntime.execution;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.mtx.dataplatform.workerruntime.DisableWorkerRunner;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mtx.dataplatform.workerruntime.doris.DorisIntegrationTestTarget;
 import com.mtx.dataplatform.workerruntime.execution.claim.WorkerExecutionClaimRepository;
@@ -50,7 +51,7 @@ import static org.assertj.core.api.Assertions.assertThat;
         "worker-runtime.output.root=${java.io.tmpdir}/data-platform-doris-claimaware-success-it"
 })
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-class ClaimAwareDorisAdapterSuccessIntegrationTest {
+class ClaimAwareDorisAdapterSuccessIntegrationTest implements DisableWorkerRunner {
 
     private static final Logger log = LoggerFactory.getLogger(ClaimAwareDorisAdapterSuccessIntegrationTest.class);
     private static final String MYSQL_DATABASE = "worker_runtime_claim_aware_it_db";

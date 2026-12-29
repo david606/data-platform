@@ -1,5 +1,6 @@
 package com.mtx.dataplatform.workerruntime.execution;
 
+import com.mtx.dataplatform.workerruntime.DisableWorkerRunner;
 import com.mtx.dataplatform.workerruntime.execution.claim.WorkerExecutionClaimRepository;
 import com.mtx.dataplatform.workerruntime.execution.executor.WorkerExecutorRegistry;
 import org.junit.jupiter.api.AfterEach;
@@ -37,7 +38,7 @@ import static org.mockito.Mockito.mock;
         "spring.kafka.listener.auto-startup=false",
         "worker-runtime.outbox.publisher.enabled=false"
 })
-class ClaimCommitUncertaintyIntegrationTest {
+class ClaimCommitUncertaintyIntegrationTest implements DisableWorkerRunner {
     @Autowired private JdbcTemplate jdbc;
 
     private final List<String> taskIds = new ArrayList<>();

@@ -1,6 +1,7 @@
 package com.mtx.dataplatform.workerruntime.execution;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.mtx.dataplatform.workerruntime.DisableWorkerRunner;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mtx.dataplatform.workerruntime.doris.DorisIntegrationTestTarget;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisWorkerOutputWriter;
@@ -51,7 +52,7 @@ import static org.assertj.core.api.Assertions.assertThat;
         "platform.doris.datasource.connection-timeout=${DORIS_CONNECTION_TIMEOUT:5000}"
 })
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-class DorisWorkerOutputWriterAdapterUncertainInsertIntegrationTest {
+class DorisWorkerOutputWriterAdapterUncertainInsertIntegrationTest implements DisableWorkerRunner {
 
     private static final Logger log = LoggerFactory.getLogger(
             DorisWorkerOutputWriterAdapterUncertainInsertIntegrationTest.class);

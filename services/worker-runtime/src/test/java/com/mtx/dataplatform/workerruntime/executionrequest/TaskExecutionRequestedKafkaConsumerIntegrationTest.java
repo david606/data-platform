@@ -14,6 +14,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import com.mtx.dataplatform.workerruntime.DisableWorkerRunner;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
@@ -46,7 +47,7 @@ import static org.mockito.Mockito.verify;
         "worker-runtime.kafka.consumer.execution-requested-topic=dp.task.execution-requested.it.v1",
         "worker-runtime.kafka.consumer.execution-requested-group=worker-runtime.task-execution-requested-it-consumer"
 })
-class TaskExecutionRequestedKafkaConsumerIntegrationTest {
+class TaskExecutionRequestedKafkaConsumerIntegrationTest implements DisableWorkerRunner {
     private static final String TOPIC = "dp.task.execution-requested.it.v1";
     private static final String GROUP = "worker-runtime.task-execution-requested-it-consumer";
     private static final String LISTENER_ID = "worker-runtime-task-execution-requested-listener";

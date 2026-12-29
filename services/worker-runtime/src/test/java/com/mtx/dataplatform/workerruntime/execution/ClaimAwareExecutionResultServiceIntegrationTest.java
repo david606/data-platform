@@ -1,5 +1,6 @@
 package com.mtx.dataplatform.workerruntime.execution;
 
+import com.mtx.dataplatform.workerruntime.DisableWorkerRunner;
 import com.mtx.dataplatform.workerruntime.execution.claim.WorkerExecutionClaimRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -38,7 +39,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
         "worker-runtime.outbox.publisher.enabled=false",
         "spring.main.allow-bean-definition-overriding=true"
 })
-class ClaimAwareExecutionResultServiceIntegrationTest {
+class ClaimAwareExecutionResultServiceIntegrationTest implements DisableWorkerRunner {
     @Autowired private JdbcTemplate jdbc;
     @Autowired private WorkerExecutionClaimRepository claims;
     @Autowired private ClaimAwareExecutionResultService results;

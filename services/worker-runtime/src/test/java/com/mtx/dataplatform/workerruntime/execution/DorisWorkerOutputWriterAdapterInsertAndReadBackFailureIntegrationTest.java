@@ -1,6 +1,7 @@
 package com.mtx.dataplatform.workerruntime.execution;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mtx.dataplatform.workerruntime.DisableWorkerRunner;
 import com.mtx.dataplatform.workerruntime.doris.DorisIntegrationTestTarget;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisWorkerOutputWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.WorkerOutputRegistrationRepository;
@@ -53,7 +54,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 })
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
-class DorisWorkerOutputWriterAdapterInsertAndReadBackFailureIntegrationTest {
+class DorisWorkerOutputWriterAdapterInsertAndReadBackFailureIntegrationTest implements DisableWorkerRunner {
 
     private static final Logger log = LoggerFactory.getLogger(
             DorisWorkerOutputWriterAdapterInsertAndReadBackFailureIntegrationTest.class);

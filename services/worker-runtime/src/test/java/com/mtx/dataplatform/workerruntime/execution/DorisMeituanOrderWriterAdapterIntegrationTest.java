@@ -1,6 +1,7 @@
 package com.mtx.dataplatform.workerruntime.execution;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.mtx.dataplatform.workerruntime.DisableWorkerRunner;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mtx.dataplatform.contracts.example.OdsMeituanOrderRow;
 import com.mtx.dataplatform.workerruntime.doris.DorisIntegrationTestTarget;
@@ -62,7 +63,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
         "platform.doris.datasource.password=${DORIS_PASSWORD:}",
         "platform.doris.datasource.connection-timeout=${DORIS_CONNECTION_TIMEOUT:5000}"
 })
-class DorisMeituanOrderWriterAdapterIntegrationTest {
+class DorisMeituanOrderWriterAdapterIntegrationTest implements DisableWorkerRunner {
 
     private static final String MYSQL_DATABASE = "worker_runtime_test_db";
     private static final String RUN_SUFFIX = UUID.randomUUID().toString().replace("-", "").substring(0, 16);

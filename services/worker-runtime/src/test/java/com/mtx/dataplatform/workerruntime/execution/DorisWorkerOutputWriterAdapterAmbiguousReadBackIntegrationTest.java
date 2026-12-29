@@ -1,6 +1,7 @@
 package com.mtx.dataplatform.workerruntime.execution;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mtx.dataplatform.workerruntime.DisableWorkerRunner;
 import com.mtx.dataplatform.workerruntime.doris.DorisIntegrationTestTarget;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisWorkerOutputWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.WorkerOutputRegistrationRepository;
@@ -50,7 +51,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
         "platform.doris.datasource.connection-timeout=${DORIS_CONNECTION_TIMEOUT:5000}"
 })
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-class DorisWorkerOutputWriterAdapterAmbiguousReadBackIntegrationTest {
+class DorisWorkerOutputWriterAdapterAmbiguousReadBackIntegrationTest implements DisableWorkerRunner {
 
     private static final Logger log = LoggerFactory.getLogger(
             DorisWorkerOutputWriterAdapterAmbiguousReadBackIntegrationTest.class);
