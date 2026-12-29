@@ -16,6 +16,7 @@
   │     美团  POST /internal/ingestion/meituan/callbacks/{notifyType}
   │     淘宝  POST /internal/ingestion/taobao/callbacks/order-effective
   │     富友  POST /order/store-push
+  │     京东  POST /jd/djsw/newOrder
   ▼
 协议处理            原始字节留存 → 验签 → 类型识别 / 字段校验 → 映射为内部事件
   │                 调用 IngestionEventService.ingest()
@@ -575,6 +576,7 @@ TASKCONTROL_INGESTION_ROUTES_POS_TASKTYPE=PIPELINE_EXECUTION
 | 855/969 出餐只接入、未消费 | 已改为独立观察链路：`sourceId=meituan-waimai-meal`、`taskType=MEITUAN_MEAL_OBSERVATION`、表 `ods_meituan_meal`。`business_event_type` 仍是 `ORDER`。855 与 969 共用链路但分别保存；不映射履约状态，不伪造出餐完成时间。**2026-12-28 dev 端到端已跑通**（测试密钥，不是真实美团验签）；当前 Pointer 一次只暴露最新一份观察，历史 855 需钉 `datasetVersionId` | `MeituanMealExecutor`、`OdsMeituanMealRow`；证据见 [美团外卖接入契约](../integration/meituan-waimai-ingestion.md) |
 | 淘宝闪购 217 未接入 | 已改为独立观察链路：`sourceId=taobao-shangou-order`、`taskType=TAOBAO_SHANGOU_ORDER_OBSERVATION`、表 `ods_taobao_shangou_order`。只处理 217；订单号取 `message.id`；ACK 使用淘宝 `message` 协议。不推导订单状态，不补查订单详情。**2026-12-28 dev 端到端已跑通**（测试密钥，不是真实淘宝验签） | `TaobaoShangouOrderExecutor`、`OdsTaobaoShangouOrderRow`；证据见 [淘宝闪购 217 接入契约](../integration/taobao-shangou-ingestion.md) |
 | 富友订单推送未接入 | 已改为独立观察链路：`sourceId=fuiou-order-push`、`taskType=FUIOU_ORDER_PUSH_OBSERVATION`、表 `ods_fuiou_order_push`。入口 `POST /order/store-push`。保留 `orderType`/`pushType` 原始值，不映射堂食外卖收银，不合并支付推送。**2026-12-29 Dev 端到端 `DEV_E2E_ACCEPTED`**（证据等级 `SYNTHETIC_TEST`：PE-43 脱敏样本 + 合成测试密钥，**不是**真实富友验签）；`orderType=01/02/03` 分别发布、分别查询，`pushType=3` 成功路径已覆盖；Pointer 默认只暴露当前发布版本。2026-12-28 为历史验收，不得与本次混写。真实富友平台验签 **未验证** | `FuiouOrderPushExecutor`、`OdsFuiouOrderPushRow`；证据见 [富友订单推送接入契约](../integration/fuiou-order-push-ingestion.md) §6 |
+| 京东 newOrder 未接入 | 已改为独立观察链路：`sourceId=jd-waimai-new-order`、`taskType=JD_NEWORDER_OBSERVATION`、表 `ods_jd_new_order`。入口 `POST /jd/djsw/newOrder`。保留 `billId`/`statusId`/`timestamp` 原文。验签失败按旧系统返回成功 ACK 但不写 `ingestion_record`。其它消息类型返回重试 ACK。**2026-12-29 Dev 端到端 `DEV_E2E_ACCEPTED`**（证据等级 `SYNTHETIC_TEST`：合成 Form + 测试密钥，**不是**真实京东验签）。真实京东平台验签 **未验证** | `JdNewOrderExecutor`、`OdsJdNewOrderRow`；证据见 [京东 newOrder 接入契约](../integration/jd-new-order-ingestion.md) §6 |
 
 **当前真实缺口**：
 
@@ -690,7 +692,7 @@ mysql -h <doris-fe-host> -P 9030 -u root -e "DESC data_platform_poc.ods_payment_
 
 `DESC` 结果必须与 `ClaimOutputSchema` 的列定义逐列一致（名称、类型、NULL、KEY），否则 Reader 与 Verifier 都会拒绝。
 
-**全量建表**：`deploy/dev/doris-poc-schema.sql` 当前包含 **13 张表**（与 `CREATE TABLE` 语句一致）：
+**全量建表**：`deploy/dev/doris-poc-schema.sql` 当前包含 **14 张表**（与 `CREATE TABLE` 语句一致）：
 
 | 分组 | 表 |
 |---|---|
@@ -699,6 +701,7 @@ mysql -h <doris-fe-host> -P 9030 -u root -e "DESC data_platform_poc.ods_payment_
 | 美团观察级 ODS | `ods_meituan_refund`、`ods_meituan_delivery`、`ods_meituan_meal` |
 | 淘宝观察级 ODS | `ods_taobao_shangou_order` |
 | 富友观察级 ODS | `ods_fuiou_order_push` |
+| 京东观察级 ODS | `ods_jd_new_order` |
 
 对应单表 DDL 在 `deploy/compose/doris/*.sql`。注意 `deploy/dev/provision-doris.sh` 执行后 **只校验前 3 张 POC 表存在**，其余表虽会创建但脚本不做断言——缺表时脚本不会失败。
 

@@ -77,6 +77,13 @@ ingestion:
     callback-secret: ${INGESTION_FUIOU_CALLBACK_SECRET:}
     request-url: ${INGESTION_FUIOU_REQUEST_URL:}
     require-signature: ${INGESTION_FUIOU_REQUIRE_SIGNATURE:true}
+  jd:
+    # 京东 newOrder 回调 MD5 验签密钥与 app_key。仓库内没有合法真实密钥，
+    # 未配置时所有回调都会被拒绝。测试密钥验收不得描述为真实京东平台验签。
+    app-secret: ${INGESTION_JD_APP_SECRET:}
+    app-key: ${INGESTION_JD_APP_KEY:}
+    request-url: ${INGESTION_JD_REQUEST_URL:}
+    require-signature: ${INGESTION_JD_REQUIRE_SIGNATURE:true}
   kafka:
     record-accepted-topic: dp.ingestion.record-accepted.v1
     legacy-business-event-topic: dp.ingestion.business-event.v1
