@@ -38,20 +38,32 @@ class TaobaoShangouRefundFoodQueryExecutorTest {
         TaobaoShangouRefundFoodQueryExecutor executor = new TaobaoShangouRefundFoodQueryExecutor(
                 MAPPER, client, Clock.fixed(NOW, ZoneOffset.UTC));
 
-        WorkerExecutionResult result = executor.execute(context(payload("33")));
-        assertThat(result.outcome()).isEqualTo(WorkerExecutionResult.Outcome.SUCCEEDED);
-        JsonNode row = MAPPER.readTree(result.outputContent()).path("rows").get(0);
-        assertThat(MAPPER.readTree(result.outputContent()).path("output_type").asText())
-                .isEqualTo(OdsTaobaoRefundFoodQueryRow.OUTPUT_TYPE);
-        assertThat(row.path("order_id").asText()).isEqualTo("8097180360010136914");
-        assertThat(row.path("trigger_notify_type").asText()).isEqualTo("33");
-        assertThat(row.path("query_action").asText()).isEqualTo("queryRefundFoodInfos");
-        assertThat(row.path("query_result_seq").asText()).isEqualTo("1");
-        assertThat(row.path("goods_list_json").asText()).contains("synthetic-sku-1");
-        assertThat(row.path("result_summary").asText())
-                .isEqualTo("httpStatus=200;goodsListPresent=true;goodsListSize=1");
-        assertThat(row.path("query_response_sha256").asText()).isEqualTo(sha256(RESPONSE));
-        assertThat(row.has("refundedMoney")).isFalse();
+        for (String type : new String[] {"23", "25", "33", "35", "37", "39"}) {
+            WorkerExecutionResult result = executor.execute(context(payload(type)));
+            assertThat(result.outcome()).isEqualTo(WorkerExecutionResult.Outcome.SUCCEEDED);
+            JsonNode row = MAPPER.readTree(result.outputContent()).path("rows").get(0);
+            assertThat(MAPPER.readTree(result.outputContent()).path("output_type").asText())
+                    .isEqualTo(OdsTaobaoRefundFoodQueryRow.OUTPUT_TYPE);
+            assertThat(row.path("order_id").asText()).isEqualTo("8097180360010136914");
+            assertThat(row.path("trigger_notify_type").asText()).isEqualTo(type);
+            assertThat(row.path("query_action").asText()).isEqualTo("queryRefundFoodInfos");
+            assertThat(row.path("query_result_seq").asText()).isEqualTo("1");
+            assertThat(row.path("goods_list_json").asText()).contains("synthetic-sku-1");
+            assertThat(row.path("result_summary").asText())
+                    .isEqualTo("httpStatus=200;goodsListPresent=true;goodsListSize=1");
+            assertThat(row.path("query_response_sha256").asText()).isEqualTo(sha256(RESPONSE));
+            assertThat(row.has("refundedMoney")).isFalse();
+        }
+    }
+
+    @Test
+    void shouldRejectUnsupportedTriggerType() {
+        TaobaoOrderQueryClient client = mock(TaobaoOrderQueryClient.class);
+        TaobaoShangouRefundFoodQueryExecutor executor = new TaobaoShangouRefundFoodQueryExecutor(
+                MAPPER, client, Clock.fixed(NOW, ZoneOffset.UTC));
+        WorkerExecutionResult result = executor.execute(context(payload("12")));
+        assertThat(result.outcome()).isEqualTo(WorkerExecutionResult.Outcome.FAILED);
+        assertThat(result.safeErrorCode()).isEqualTo("TAOBAO_REFUND_FOOD_QUERY_TRIGGER_TYPE_UNSUPPORTED");
     }
 
     @Test

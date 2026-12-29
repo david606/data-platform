@@ -25,7 +25,7 @@
 | 时间 | 外层 `timestamp`；小于 `10_000_000_000` 按秒，否则按毫秒 | `ComparableMessageVersionCodec` |
 | GET 探测 | 直接返回成功 ACK | 旧入口 |
 
-本工程入口：`POST /internal/ingestion/taobao/callbacks/order-effective`。第一阶段接受 217 与退款通知 33/35/39。其它类型返回失败 ACK，不沿用旧系统「未知类型直接确认且不入库」，也不得 ACK 为已接入。
+本工程入口：`POST /internal/ingestion/taobao/callbacks/order-effective`。第一阶段接受 217 与退款通知 23/25/33/35/37/39。其它类型返回失败 ACK，不沿用旧系统「未知类型直接确认且不入库」，也不得 ACK 为已接入。
 
 ## 3. 验签
 
@@ -78,7 +78,7 @@ ODS 只保存已核实字段：`callback_type=217`、`order_id`、`source_app_id
 ## 6. 明确不做
 
 - 51 类通知全量迁移。
-- 取消、配送通知，以及退款类型 23、25、37。
+- 取消、配送通知，以及上述六种以外的退款/其它通知类型。
 - 逐笔退款 DWD、退款支付关联、退款业务宽表。
 - 无 217 锚点退款通知的自动补偿（见 §8）。
 - DWD、DWS、ADS 和业务指标。
@@ -108,7 +108,7 @@ Data Service 查询：`taobao-order-detail-queries.search`，按 `orderId` 精�
 
 ## 8. 退款商品累计快照查询（第一阶段）
 
-由退款通知 33（餐厅同意退单）、35（客服仲裁同意退单）、39（商家部分售中退）触发，与 217 观察、getOrder 查询解耦。
+由退款通知 23、25、33（餐厅同意退单）、35（客服仲裁同意退单）、37、39（商家部分售中退）触发，与 217 观察、getOrder 查询解耦。六种通知共用同一 `queryRefundFoodInfos` 查询链路，不另建查询体系。
 
 | 项 | 值 |
 |---|---|
@@ -126,4 +126,6 @@ Data Service 查询：`taobao-order-detail-queries.search`，按 `orderId` 精�
 
 查询失败走既有任务重试，不改写已经成功的通知 ACK。查询请求参数只有订单号。ODS 保存 `goodsList` 原文 JSON 与整包响应，不推导逐笔退款事实。Data Service 查询：`taobao-refund-food-queries.search`，按 `orderId` 精确过滤，只读已发布 Pointer。
 
-**2026-12-29 Dev E2E（`DEV_E2E_ACCEPTED`；证据等级 `SYNTHETIC_TEST`）**：共享 Dev 基础设施（MySQL/Nacos/Doris `192.168.1.50`，Kafka `192.168.1.51`）；本机 `java -jar`（非 Docker）+ 进程内 Mock Token/`queryRefundFoodInfos`。先 217 再 33：ACK `{"message":"ok"}` → 独立 `taobao-shangou-refund-food-query` 入站 1 条 → `TAOBAO_SHANGOU_REFUND_FOOD_QUERY` SUCCEEDED → Dev Doris `ods_taobao_refund_food_query` 1 行（合成 `goodsList`）→ Manifest 登记 → Validation `PASSED` → Publication `COMMITTED` → Pointer revision **1**。Data Service `taobao-refund-food-queries.search` 按 `orderId` `totalRows=1`。重复 33 后 ingestion 仍 1 条。无 217 订单号 ACK 成功、`TAOBAO_REFUND_QUERY_SKIPPED_NO_ORDER_ANCHOR`、不建查询任务、Doris 0 行。217 仍同时写入独立 getOrder 入站（兼容）。真实淘宝 `queryRefundFoodInfos`：**UNVERIFIED**。
+**2026-12-29 Dev E2E（33/35/39；`DEV_E2E_ACCEPTED`；证据等级 `SYNTHETIC_TEST`）**：共享 Dev 基础设施（MySQL/Nacos/Doris `192.168.1.50`，Kafka `192.168.1.51`）；本机 `java -jar`（非 Docker）+ 进程内 Mock Token/`queryRefundFoodInfos`。先 217 再 33：ACK `{"message":"ok"}` → 独立 `taobao-shangou-refund-food-query` 入站 1 条 → `TAOBAO_SHANGOU_REFUND_FOOD_QUERY` SUCCEEDED → Dev Doris `ods_taobao_refund_food_query` 1 行（合成 `goodsList`）→ Manifest 登记 → Validation `PASSED` → Publication `COMMITTED` → Pointer revision **1**。Data Service `taobao-refund-food-queries.search` 按 `orderId` `totalRows=1`。重复 33 后 ingestion 仍 1 条。无 217 订单号 ACK 成功、`TAOBAO_REFUND_QUERY_SKIPPED_NO_ORDER_ANCHOR`、不建查询任务、Doris 0 行。217 仍同时写入独立 getOrder 入站（兼容）。真实淘宝 `queryRefundFoodInfos`：**UNVERIFIED**。
+
+**2026-12-29 Dev E2E（补齐 23/25/37；`DEV_E2E_ACCEPTED` 至 Doris ODS；证据等级 `SYNTHETIC_TEST`）**：本机 `java -jar` 重启 ingestion/worker-runtime（非 Docker）+ 进程内 Mock Token/`queryRefundFoodInfos`。订单号 `80971803600232537`：先 217 再 23/25/37，ACK 均为 `{"message":"ok"}`；独立 `taobao-shangou-refund-food-query` 入站各 1 条且 `ACCEPTED`；`TAOBAO_SHANGOU_REFUND_FOOD_QUERY` 近窗 3 条 `SUCCEEDED`；Dev Doris `ods_taobao_refund_food_query` 三种 `trigger_notify_type` 各 1 行（合成 `goodsList`）。重复 23 后 ingestion 仍 1 条。无 217 订单号 `80971803600999023` ACK 成功、`TAOBAO_REFUND_QUERY_SKIPPED_NO_ORDER_ANCHOR`、查询入站 0、Doris 0 行。类型 12 ACK `{"message":"fail."}`。Data Service 当前 Pointer 仍为既有 revision **1**（2026-12-29 08:08 的 33 样本版本），按新订单号查询 `totalRows=0`，本轮未再提交 Write Intent/Publication。真实淘宝 `queryRefundFoodInfos`：**UNVERIFIED**。

@@ -64,7 +64,7 @@ public final class TaobaoEventMapper {
     }
 
     /**
-     * 由退款通知 33/35/39 派生的独立 queryRefundFoodInfos 查询任务载荷。
+     * 由退款通知 23/25/33/35/37/39 派生的独立 queryRefundFoodInfos 查询任务载荷。
      *
      * <p>订单号来自 {@code message.orderId}。{@code orderAnchorSourceEventId} 是同订单
      * 已持久化 217 的 sourceEventId。查询 Executor 只认

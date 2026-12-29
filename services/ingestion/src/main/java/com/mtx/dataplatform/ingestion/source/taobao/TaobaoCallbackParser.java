@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -14,15 +15,20 @@ import java.util.regex.Pattern;
  * <p>外层必填字段来自旧系统 {@code TaobaoCallbackAdapter}：
  * {@code type}、{@code message}、{@code signature}、{@code appId}、{@code timestamp}、
  * {@code requestId}。{@code message} 必须是 JSON 字符串，再解析为对象。
- * 类型 217 的订单号取 {@code message.id}；退款通知 33/35/39 的订单号取
+ * 类型 217 的订单号取 {@code message.id}；退款通知 23/25/33/35/37/39 的订单号取
  * {@code message.orderId}。</p>
  */
 public final class TaobaoCallbackParser {
 
     public static final int TYPE_217 = 217;
+    public static final int TYPE_23 = 23;
+    public static final int TYPE_25 = 25;
     public static final int TYPE_33 = 33;
     public static final int TYPE_35 = 35;
+    public static final int TYPE_37 = 37;
     public static final int TYPE_39 = 39;
+    private static final Set<Integer> REFUND_NOTIFY_TYPES = Set.of(
+            TYPE_23, TYPE_25, TYPE_33, TYPE_35, TYPE_37, TYPE_39);
     public static final String SOURCE_ID = "taobao-shangou-order";
     public static final String QUERY_SOURCE_ID = "taobao-shangou-order-detail-query";
     public static final String REFUND_QUERY_SOURCE_ID = "taobao-shangou-refund-food-query";
@@ -200,7 +206,7 @@ public final class TaobaoCallbackParser {
     }
 
     public static boolean isRefundNotifyType(int type) {
-        return type == TYPE_33 || type == TYPE_35 || type == TYPE_39;
+        return REFUND_NOTIFY_TYPES.contains(type);
     }
 
     public static boolean isRefundNotifyType(String typeText) {

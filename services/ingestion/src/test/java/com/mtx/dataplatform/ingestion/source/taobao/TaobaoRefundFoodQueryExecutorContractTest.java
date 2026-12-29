@@ -33,7 +33,7 @@ class TaobaoRefundFoodQueryExecutorContractTest {
     @DisplayName("SYNTHETIC_TEST: 退款查询载荷可被独立 Executor 消费，不进入 getOrder")
     void mappedRefundPayloadIsAccepted() throws Exception {
         var parsed = new TaobaoCallbackParser(JSON).parse(
-                TaobaoCallbackParserTest.unsignedRefund(35).getBytes(StandardCharsets.UTF_8));
+                TaobaoCallbackParserTest.unsignedRefund(37).getBytes(StandardCharsets.UTF_8));
         byte[] payload = JSON.writeValueAsBytes(
                 new TaobaoEventMapper(JSON).mapRefundFoodQueryTask(
                         parsed, parsed.sourceEventId(), "8097180360010136914:217:1000"));
@@ -54,6 +54,6 @@ class TaobaoRefundFoodQueryExecutorContractTest {
         JsonNode row = JSON.readTree(result.outputContent()).path("rows").get(0);
         assertThat(row.path("order_id").asText()).isEqualTo("8097180360010136914");
         assertThat(row.path("query_action").asText()).isEqualTo("queryRefundFoodInfos");
-        assertThat(row.path("trigger_notify_type").asText()).isEqualTo("35");
+        assertThat(row.path("trigger_notify_type").asText()).isEqualTo("37");
     }
 }

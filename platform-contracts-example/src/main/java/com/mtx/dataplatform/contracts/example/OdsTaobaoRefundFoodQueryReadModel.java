@@ -149,7 +149,7 @@ public final class OdsTaobaoRefundFoodQueryReadModel {
                         "STRICT",
                         "淘宝闪购退款商品累计查询 ODS 只读取 ods_taobao_refund_food_query："
                                 + "order_id 来自退款通知 message.orderId；"
-                                + "trigger_notify_type 为 33/35/39；"
+                                + "trigger_notify_type 为 23/25/33/35/37/39；"
                                 + "order_anchor_source_event_id 关联同订单已持久化的 217；"
                                 + "goods_list_json 保存响应中的 goodsList 原文节点；"
                                 + "不推导逐笔退款事实，不覆盖 217 或 getOrder ODS。")

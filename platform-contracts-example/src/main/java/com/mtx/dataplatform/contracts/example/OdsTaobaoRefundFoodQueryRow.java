@@ -16,7 +16,7 @@ import java.util.regex.Pattern;
  * 淘宝闪购退款商品累计查询结果的 ODS 物理行契约（{@code ods_taobao_refund_food_query}）。
  *
  * <p><b>业务定位</b>：保存一次 {@code queryRefundFoodInfos(orderId)} 出站查询的累计快照观察，
- * 由退款通知 33/35/39 触发，且必须存在同订单已持久化的 217 记录。
+ * 由退款通知 23/25/33/35/37/39 触发，且必须存在同订单已持久化的 217 记录。
  * 不是逐笔退款事实，不推导退款支付关联。</p>
  */
 public record OdsTaobaoRefundFoodQueryRow(
@@ -54,7 +54,7 @@ public record OdsTaobaoRefundFoodQueryRow(
 
     private static final Pattern SAFE_IDENTITY = Pattern.compile("[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}");
     private static final Pattern SOURCE_EVENT_ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}");
-    private static final Pattern NOTIFY_TYPE = Pattern.compile("33|35|39");
+    private static final Pattern NOTIFY_TYPE = Pattern.compile("23|25|33|35|37|39");
     private static final String ERROR_PREFIX = "ODS_TAOBAO_REFUND_FOOD_QUERY";
 
     public static final ClaimOutputSchema SCHEMA = new ClaimOutputSchema(

@@ -42,7 +42,7 @@ public class TaobaoShangouRefundFoodQueryExecutor implements WorkerExecutor {
     private static final int MAX_ID_LENGTH = 128;
     private static final int MAX_APP_ID_LENGTH = 64;
     private static final int MAX_REQUEST_ID_LENGTH = 128;
-    private static final Set<String> SUPPORTED_NOTIFY_TYPES = Set.of("33", "35", "39");
+    private static final Set<String> SUPPORTED_NOTIFY_TYPES = Set.of("23", "25", "33", "35", "37", "39");
 
     private final ObjectMapper mapper;
     private final TaobaoOrderQueryClient queryClient;

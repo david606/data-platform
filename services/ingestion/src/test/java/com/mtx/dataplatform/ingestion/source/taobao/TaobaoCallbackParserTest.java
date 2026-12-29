@@ -81,13 +81,15 @@ class TaobaoCallbackParserTest {
     }
 
     @Test
-    @DisplayName("SYNTHETIC_TEST: 退款 33/35/39 订单号取 message.orderId")
+    @DisplayName("SYNTHETIC_TEST: 退款 23/25/33/35/37/39 订单号取 message.orderId")
     void parsesRefundNotifyFromMessageOrderId() {
-        var parsed = parser.parse(unsignedRefund(33).getBytes(StandardCharsets.UTF_8));
-        assertThat(parsed.type()).isEqualTo(33);
-        assertThat(parsed.orderId()).isEqualTo("8097180360010136914");
-        assertThat(parsed.sourceEventId()).isEqualTo("8097180360010136914:33:2000");
-        assertThat(parsed.refundNotify()).isTrue();
+        for (int type : new int[] {23, 25, 33, 35, 37, 39}) {
+            var parsed = parser.parse(unsignedRefund(type).getBytes(StandardCharsets.UTF_8));
+            assertThat(parsed.type()).isEqualTo(type);
+            assertThat(parsed.orderId()).isEqualTo("8097180360010136914");
+            assertThat(parsed.sourceEventId()).isEqualTo("8097180360010136914:" + type + ":2000");
+            assertThat(parsed.refundNotify()).isTrue();
+        }
     }
 
     @Test
@@ -101,7 +103,7 @@ class TaobaoCallbackParserTest {
     }
 
     @Test
-    @DisplayName("SYNTHETIC_TEST: 非 217 且非 33/35/39 类型在本入口明确拒绝")
+    @DisplayName("SYNTHETIC_TEST: 非 217 且非 23/25/33/35/37/39 类型在本入口明确拒绝")
     void rejectsNon217Type() {
         String body = "{\"type\":12,\"message\":\"{\\\"orderId\\\":\\\"1\\\"}\","
                 + "\"appId\":\"10001\",\"timestamp\":1000,\"requestId\":\"third-12\"}";
