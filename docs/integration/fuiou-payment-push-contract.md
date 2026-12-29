@@ -192,13 +192,44 @@ ODS 保存 `pay_ssn`、`pay_tm`、`mchnt_cd`、`pay_state` 原文、`source_pay_
 
 | 等级 | 状态 | 说明 |
 |---|---|---|
-| 自动化测试 | 见实现会话 | 单元/契约测试。证据等级 `SYNTHETIC_TEST` |
-| Dev 环境 E2E | 待本切片独立验收检查点 | 本机 `java -jar`，非 Docker |
+| 自动化测试 | **已通过（部分）** | Worker `OdsRowPropertiesConfigurationTest`、既有 `FuiouPaymentSourceFactExecutorTest` / `PublishedFuiouPaymentLookupTest`（实现会话）。证据等级 `SYNTHETIC_TEST`。Spring MySQL IT **未跑** |
+| Dev 环境 E2E | **2026-12-29 `DEV_E2E_ACCEPTED`** | 本机 `java -jar` 九服务，非 Docker；见下文 |
 | 真实富友平台验签 | **UNVERIFIED** | 不在本切片范围 |
+
+**2026-12-29 来源事实 Dev E2E（`DEV_E2E_ACCEPTED`；证据等级 `SYNTHETIC_TEST`）**：
+
+只覆盖富友支付/退款**来源事实**（独立 Dataset）。不是清算到账，不是统一支付模型，不是可靠订单关联。验签使用合成测试密钥。任务手工 `POST /internal/tasks`，`taskType=FUIOU_PAYMENT_SOURCE_FACT_TRANSFORM`。输入为既有 `ods-row://` 通道（dev/local 允许表增加 `ods_fuiou_payment_push`，列集按表分派，不是新查询架构）。
+
+| 项 | 事实 |
+|---|---|
+| 日期 | 2026-12-29 |
+| 结论 | `DEV_E2E_ACCEPTED` |
+| 环境 | 共享 Dev 基础设施；本机 `java -jar`，**非 Docker** |
+| 证据等级 | `SYNTHETIC_TEST` |
+| 支付 ODS Pointer | 仍为 revision **2** / `version-880f9f12199f2f899025ca78cd26fba9`（未改） |
+| 订单 ODS Pointer | 仍为 revision **7** / `version-c5e80780ae352bd5fe57242c872c33fb`（未改） |
+| 已发布支付 ODS 版本 | `version-880f9f12199f2f899025ca78cd26fba9`（当前 Pointer）、`version-7691394d3d8c9c01804a3abe75d949bf`（历史 PAY001） |
+
+验收结果：
+
+| # | 项 | 结果 |
+|---|---|---|
+| 1 | PAY001 `payState=1` 支付来源事实 | PASS：任务 `70caef1a123c4a8498039ef1b0efa17f` `SUCCEEDED`；Validation `PASSED`；DWD Dataset Pointer rev **1** |
+| 2 | PAY002 退款（`source_pay_ssn=REDACTED_SOURCE_PAY_SSN`） | PASS（失败关闭）：`FAILED` / `FUIOU_ORIGINAL_PAYMENT_NOT_PUBLISHED`。未把占位原支付流水当成 PAY001，未绕过存在性验证 |
+| 3 | 历史原支付可读 | PASS：另投递未发布支付 ODS 的退款 `E2E20261229PAY004`（`sourcePaySsn=E2E20261229PAY001`），**不发布**支付 ODS。退款事实 `SUCCEEDED`；`original_dataset_version_id=version-7691394d3d8c9c01804a3abe75d949bf`（历史版本，不是当前 Pointer）；`original_task_id=975586a1d0254528ba6599fc8f9a873d`（PAY001 Claim） |
+| 4 | Data Service 按 `paySsn` | PASS：`dwd-fuiou-payment-sources.search` `totalRows=1`，`payState=1`，`orderAssociationKind=WEAK_ORDER_NO` |
+| 5 | 弱关联 `orderNo` 查询 | PASS：`dwd-fuiou-payment-sources.weak-order.search` `orderNo=0` `totalRows=1`。这是弱关联精确过滤，**不是**可靠订单关联 |
+| 6 | 退款事实查询 | PASS：`dwd-fuiou-refund-sources.search` `paySsn=E2E20261229PAY004` `totalRows=1` |
+| 7 | 不修改已验收 ODS Pointer | PASS：支付 rev 2、订单 rev 7 |
+
+`payState=1` 仅表示来源支付成功观察，**不得**解释为清算到账。`fy_settle=true` 仅为来源文本。
+
+未发布行（PAY003）未充当原支付。PAY002 因原支付流水不是已发布 `payState=1` 成员而失败关闭。
 
 本次未验证边界：
 
 - 真实富友平台验签：`UNVERIFIED`。
 - Spring MySQL 集成测试未跑。
 - Gateway `X-Api-Key` 公网入口未验证。
+- XXL-JOB / Scheduler：不在范围；任务为手工创建。
 )

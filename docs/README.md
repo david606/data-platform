@@ -123,7 +123,7 @@ Proposed 表示待评审批准，不代表已经冻结或实现。ADR 状态变�
 - [美团外卖首期接入契约与实施边界](integration/meituan-waimai-ingestion.md)：美团回调路径、字段、验签与幂等边界的接入基线（部分字段待真实报文核验）。
 - [淘宝闪购 217 接入契约与实施边界](integration/taobao-shangou-ingestion.md)：淘宝闪购 217 订单生效通知的 JSON/`message` 二次解析、MD5 大写验签、ACK 与观察级 ODS 边界。Dev E2E 证据定位见该文 §5 / §5.1（2026-12-28 合成样本）；真实平台验签未验证；无脱敏真实样本。不另建淘宝验收手册。
 - [富友订单推送接入契约与实施边界](integration/fuiou-order-push-ingestion.md)：`POST /order/store-push`、MD5(secret+去掉 keySign 的原文)、ACK `resultCode=000000/999999`、观察级 ODS。保留 `orderType=01/02/03` 原始值，不映射堂食外卖收银。Dev E2E 证据定位见该文 §6（含 2026-12-28 历史与 2026-12-29 `DEV_E2E_ACCEPTED`）；真实富友平台验签未验证。不另建富友验收手册。
-- [富友支付推送接入契约与实施边界](integration/fuiou-payment-push-contract.md)：`POST /payment/store-push`、独立 `sourceId=fuiou-payment-push`、`sourceEventId=paySsn`、观察级 ODS `ods_fuiou_payment_push`。证据等级 `SYNTHETIC_TEST`；真实富友平台验签未验证。不另建支付验收手册。
+- [富友支付推送接入契约与实施边界](integration/fuiou-payment-push-contract.md)：`POST /payment/store-push`、独立 `sourceId=fuiou-payment-push`、观察级 ODS；支付/退款来源事实与历史原支付引用见该文 §10–11（2026-12-29 Dev E2E `DEV_E2E_ACCEPTED`）。证据等级 `SYNTHETIC_TEST`；真实富友平台验签未验证。不另建支付验收手册。
 - [京东 newOrder 接入契约与实施边界](integration/jd-new-order-ingestion.md)：`POST /jd/djsw/newOrder`、Form + 可选 AES、MD5 大写验签、验签失败仍成功 ACK、观察级 ODS。Dev E2E 证据定位见该文 §6（2026-12-29 `DEV_E2E_ACCEPTED`，`SYNTHETIC_TEST`）；真实京东平台验签未验证。不另建京东验收手册。
 - [美团外卖回调报文核验](integration/meituan-waimai-payload-analysis.md)：回调样本报文的逐字段核验记录。
 - 脱敏样本：[样本说明](integration/samples/meituan/README.md)、[样本清单与缺口](integration/samples/meituan/manifests/sample-inventory.md)、[支付样本说明](integration/samples/meituan/payment/README.md)。12 份 `.form` 被 5 个 ingestion 测试类直接读取，属测试证据，不得删除。
