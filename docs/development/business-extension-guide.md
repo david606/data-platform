@@ -322,7 +322,7 @@ public class MyExecutor implements WorkerExecutor {
 
 **依据**：[Worker Executor SPI 最小实施说明](../architecture/09-worker-executor-spi-implementation.md) §2/§4 与 [Worker Runner 编排实现说明](../architecture/10-worker-runner-orchestrator-implementation.md) §3 已明确「Executor 不接触数据库、Repository、Claim 凭证」。本节只澄清「注入领域服务」属于允许形态，**不放宽**上述约束，也不需要修订 09 / 10。
 
-**已实现的先例（请以真实代码为准，不要以类名猜测能力）**：`OdsRowInputResolver` + `OdsRowReader` 是当前唯一落地的形态——解析器只负责把受控 ref 变成经摘要校验的输入字节，表名与列名在代码中固定，Claim 四元组只作绑定参数。需要跨行聚合时，业务领域服务可持有 `JdbcTemplate`（同一形态），但 Executor 本身仍不得注入 `DataSource` / `JdbcTemplate`。订单 DWS 的 `DwdOrderDailyAggregateSource`（领域服务）+ `MeituanOrderDwsDailyAggregateExecutor`（Executor）即按此形态实现。
+**已实现的先例（请以真实代码为准，不要以类名猜测能力）**：`OdsRowInputResolver` + `OdsRowReader` 是当前唯一落地的形态——解析器把受控 ref 变成经摘要校验的输入字节；**允许 ODS 表名**在 Worker Runtime 的 `worker-runtime.ods-row.allowed-tables` 配置，`OdsRowReader` 的 **26 列列清单**仍固定为美团订单结构，Claim 四元组只作绑定参数。需要跨行聚合时，业务领域服务可持有 `JdbcTemplate`（同一形态），但 Executor 本身仍不得注入 `DataSource` / `JdbcTemplate`。订单 DWS 的 `DwdOrderDailyAggregateSource`（领域服务）+ `MeituanOrderDwsDailyAggregateExecutor`（Executor）即按此形态实现。
 
 ### 5.2 taskType 必须唯一——这里有一个必须知道的陷阱
 
@@ -573,6 +573,7 @@ TASKCONTROL_INGESTION_ROUTES_POS_TASKTYPE=PIPELINE_EXECUTION
 | 限制 | 影响 | 现状 |
 |---|---|---|
 | **Platform Management 物理核验：已改为插件注册表，不再是「按表硬编码」** | 新增一张按表核验的表，只需新增一个 `PhysicalOutputVerifierPlugin` 实现并注册为 Bean；**不需要**改 `DorisPhysicalOutputVerifier` 的分派链，也**不需要**改任何白名单常量 | **已抽象（2026-12-25 `0bc6092` 起）**。`PhysicalOutputVerifierPluginRegistry` 按 `plugin.table()` 索引插件，`DorisPhysicalLocators` 的表名白名单由 `allowedLocatorTables()` 派生，本类已**不持有**任何静态表名。**2026-12-26 P1-A4 实证**：新增 `ads_meituan_order_daily_metric` 只新增 `AdsMeituanOrderDailyMetricVerificationPlugin`（业务包 `manifest/meituan/`）一个类，`DorisPhysicalLocators` 与分派链零改动，Validation 真实通过（`PHYSICAL_OUTPUT_INTEGRITY` PASSED、`diagnostic_code` 为空）。E5-08 记录的「七处 verify 方法 / `ALLOWED_TABLES` 7 张表」描述的是 `0bc6092` **之前**的状态，已作废 |
+| **`ods-row://` 允许表必须在 Worker Runtime 显式声明** | 新业务若要用 `ods-row://` 读一张 ODS 表，在**会执行该任务的 Profile** 的 `worker-runtime.ods-row.allowed-tables` 加入表名（`local` / `dev` / `prod` 各自按需配置）。**不要**改 `platform-contracts`。Java 默认是空集合，未声明则全部拒绝 | **已参数化**。`OdsRowReference.parse(ref, allowedTables)` 不再内置表名；`application-local.yml` 与 `application-dev.yml` 已声明 `[ods_meituan_order]`（美团 DWD/DIM）。`application-prod.yml` **未内置**表名——prod 若跑 `ods-row://` 任务须在部署配置中显式声明。该列表**不是**物理核验插件白名单，二者不得混用。`OdsRowReader` 列集仍固定为美团订单 26 列，列结构不同的表还需要专用 Reader |
 | **可空列需要平台层三处协同** | 声明 NULL 需要同时改 `ClaimOutputSchema`、DDL 与 Writer 的 `nullableColumns()`；Reader 还必须避免 `Map.copyOf` 与 `getLong` | 已有可用模板（§3.6），但没有编译期强制「三处一致」，只能靠 `DESC` 核验与测试兜住 |
 | Worker 结果 Topic 与执行请求 Topic 曾硬编码 | 无法做完全隔离的部署 | 本轮已改为可配置（`worker-runtime.outbox.publisher.succeeded-topic`、`task-control.kafka.execution-requested-topic`），默认值保持不变 |
 | 非 Doris 集成测试需要真实 MySQL + Kafka | 干净机器上 `./mvnw verify` 会失败 | 既有状况，未在本轮改变；运行方法见 §11 |

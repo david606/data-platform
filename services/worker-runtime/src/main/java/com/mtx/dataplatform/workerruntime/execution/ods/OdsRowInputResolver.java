@@ -6,9 +6,13 @@ import com.mtx.dataplatform.workerruntime.execution.ExecutionRegistrationSnapsho
 import com.mtx.dataplatform.workerruntime.execution.executor.ResolvedExecutionInput;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.Objects;
+import java.util.Set;
 
 /**
  * 解析 {@code ods-row://} 引用，把一条 ODS 物理行作为 Executor 输入。
@@ -22,8 +26,12 @@ import java.util.List;
  * 「摘要不匹配就拒绝」保持同一纪律。</p>
  *
  * <p><b>不改变既有语义</b>：本类只读，不写任何表；不修改 Claim、租约或幂等逻辑。</p>
+ *
+ * <p>允许读取的 ODS 表由 {@link OdsRowProperties} 注入。未声明的表在 {@code parse}
+ * 阶段失败关闭，不会访问 Doris。</p>
  */
 @Component
+@EnableConfigurationProperties(OdsRowProperties.class)
 public class OdsRowInputResolver {
 
     private static final Logger log = LoggerFactory.getLogger(OdsRowInputResolver.class);
@@ -31,9 +39,16 @@ public class OdsRowInputResolver {
     private static final String CONTENT_TYPE = "application/json";
 
     private final OdsRowReader reader;
+    private final Set<String> allowedTables;
 
-    public OdsRowInputResolver(OdsRowReader reader) {
-        this.reader = reader;
+    @Autowired
+    public OdsRowInputResolver(OdsRowReader reader, OdsRowProperties properties) {
+        this(reader, properties == null ? Set.of() : properties.getAllowedTables());
+    }
+
+    OdsRowInputResolver(OdsRowReader reader, Set<String> allowedTables) {
+        this.reader = Objects.requireNonNull(reader, "reader");
+        this.allowedTables = allowedTables == null ? Set.of() : Set.copyOf(allowedTables);
     }
 
     /** 该 ref 是否由本解析器处理。 */
@@ -57,7 +72,7 @@ public class OdsRowInputResolver {
         }
         final OdsRowReference target;
         try {
-            target = OdsRowReference.parse(reference.ref());
+            target = OdsRowReference.parse(reference.ref(), allowedTables);
         } catch (IllegalArgumentException exception) {
             throw new OdsRowResolutionException(
                     "ODS_ROW_INPUT_REFERENCE_UNSUPPORTED:" + exception.getMessage(), exception);

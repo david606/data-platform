@@ -1,6 +1,7 @@
 package com.mtx.dataplatform.contracts.ods;
 
 import java.util.Objects;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -19,7 +20,8 @@ import java.util.regex.Pattern;
  *
  * <p><b>安全约束</b>：</p>
  * <ul>
- *   <li>表名必须在允许列表中（当前只允许 {@code ods_meituan_order}），不得由调用方任意指定；</li>
+ *   <li>表名必须落在调用方传入的允许集合中；集合为 {@code null} 或空时拒绝所有表，
+ *       本类不内置任何业务表名；</li>
  *   <li>Claim 四元组必须符合各自的字符与数值约束，杜绝 SQL 注入；</li>
  *   <li>{@code version} 语义由调用方另行提供（这里是 ODS 行的内容摘要），不在本类校验。</li>
  * </ul>
@@ -28,9 +30,6 @@ public final class OdsRowReference {
 
     /** ref 的 scheme 前缀。 */
     public static final String SCHEME = "ods-row://";
-
-    /** 允许被下游读取的 ODS 表。新增表必须显式加入，防止任意表被 DWD 读取。 */
-    private static final Pattern ALLOWED_TABLE = Pattern.compile("^(ods_meituan_order)$");
 
     private static final Pattern IDENTITY = Pattern.compile("[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}");
     private static final Pattern POSITIVE_LONG = Pattern.compile("[1-9][0-9]{0,18}");
@@ -61,9 +60,10 @@ public final class OdsRowReference {
     /**
      * 解析并校验一个 ODS 行引用。
      *
+     * @param allowedTables 允许读取的 ODS 表名；{@code null} 或空集合视为全部拒绝
      * @throws IllegalArgumentException 格式非法或表名不在允许列表
      */
-    public static OdsRowReference parse(String ref) {
+    public static OdsRowReference parse(String ref, Set<String> allowedTables) {
         if (ref == null || ref.isBlank()) {
             throw new IllegalArgumentException("ODS_ROW_REFERENCE_REQUIRED");
         }
@@ -72,7 +72,7 @@ public final class OdsRowReference {
             throw new IllegalArgumentException("ODS_ROW_REFERENCE_UNSUPPORTED");
         }
         String table = matcher.group(1);
-        if (!ALLOWED_TABLE.matcher(table).matches()) {
+        if (allowedTables == null || !allowedTables.contains(table)) {
             throw new IllegalArgumentException("ODS_ROW_REFERENCE_TABLE_NOT_ALLOWED:" + table);
         }
         String taskId = matcher.group(2);

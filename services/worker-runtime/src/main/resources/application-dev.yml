@@ -9,3 +9,9 @@ platform:
       username: ${DORIS_USERNAME:root}
       password: ${DORIS_PASSWORD:}
       connection-timeout: ${DORIS_CONNECTION_TIMEOUT:5000}
+
+# 显式声明允许 ods-row:// 读取的 ODS 表。Java 默认是空集合（全部拒绝）；
+# 未在此列出的表继续失败关闭。不得把该列表写进 platform-contracts。
+worker-runtime:
+  ods-row:
+    allowed-tables: [ods_meituan_order]

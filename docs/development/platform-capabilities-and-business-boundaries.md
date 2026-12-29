@@ -206,7 +206,7 @@ V5 对照当前工作区代码与已有验收记录更新统计，**未启动服
 - **业务扩展能力**：由程序员在业务模块实现，平台只提供扩展点契约。
 - **平台缺口**：当前影响**多个**业务接入、处理、发布或查询的真实缺失能力。
 
-判定依据是代码中的真实约束，不是文档描述。例如 `WorkerOutputTypeRegistry` 以 `output_type` 查表分派、`PhysicalOutputVerifierPluginRegistry` 以 `table()` 派生白名单 —— 这两处已无业务分支，故计为通用能力；而 `OdsRowReference.ALLOWED_TABLE` 仍为静态正则常量，故计为缺口（详见 §3 G-1）。
+判定依据是代码中的真实约束，不是文档描述。例如 `WorkerOutputTypeRegistry` 以 `output_type` 查表分派、`PhysicalOutputVerifierPluginRegistry` 以 `table()` 派生白名单 —— 这两处已无业务分支，故计为通用能力。`OdsRowReference` 表白名单已改为调用方传入的集合（Worker Runtime `worker-runtime.ods-row.allowed-tables`）；剩余缺口是 `OdsRowReader` 列集仍锁美团订单 26 列（详见 §3 G-1）。
 
 ---
 
@@ -217,7 +217,7 @@ V5 对照当前工作区代码与已有验收记录更新统计，**未启动服
 | 部署单元 | 模块 | main 类数 | 业务引用情况 |
 |---|---|---|---|
 | `platform-common-core` | 共享模块 | 1 | 零业务引用 |
-| `platform-contracts` | 共享契约 | 40 | 仅 1 处业务硬编码（`OdsRowReference`），见 §3 G-1 |
+| `platform-contracts` | 共享契约 | 40 | 表白名单已参数化；`OdsRowReader` 列集仍锁美团订单，见 §3 G-1 |
 | `platform-contracts-example` | 业务契约（示例） | 32 | 100% 业务（美团五层 + 退款/配送/出餐 ODS + 淘宝 217 ODS + 富友订单推送 ODS） |
 | `platform-observability-starter` | 共享模块 | 2 | 零业务引用 |
 | `ingestion` | 执行面 | 39 | 通用入口 + `source/meituan/` 9 个类 + `source/taobao/` 8 个类 + `source/fuiou/` 8 个类 |
@@ -373,12 +373,13 @@ V5 对照当前工作区代码与已有验收记录更新统计，**未启动服
 
 - **关键机制**：
   - 三个解析器**互不干扰**；未知 scheme 交给原始报文解析器，返回既有 `INGESTION_INPUT_REFERENCE_UNSUPPORTED`，不改变既有失败语义
-  - `OdsRowReader` 的 SELECT 表名与列名在代码中固定，Claim 四元组只作绑定参数，**不存在拼接**；0 行 → `ODS_ROW_NOT_FOUND`，多行 → `ODS_ROW_AMBIGUOUS`（不静默取第一行）
+  - **表白名单**由 Worker Runtime `worker-runtime.ods-row.allowed-tables` 配置（`local` / `dev` 已声明 `ods_meituan_order` 以支撑美团 DWD/DIM；`prod` / `test` 须按实际任务显式配置，未声明则全部拒绝）
+  - `OdsRowReader` 的 **26 列列清单**仍在代码中固定为美团订单 ODS 结构；允许表名 ≠ 可读任意列结构。Claim 四元组只作绑定参数，**不存在拼接**；0 行 → `ODS_ROW_NOT_FOUND`，多行 → `ODS_ROW_AMBIGUOUS`（不静默取第一行）
   - `DwsWindowReference` 刻意**不含表名、不含规则版本、不含业务标识**，只认识 `windowType=STAT_DATE`
-- **证据**：**L1** + **L2**（`OdsRowReferenceTest` 7、`DwsWindowReferenceTest` 8、`DwsWindowInputResolverTest`、`IngestionRawPayloadResolverTest` 10）+ **L4-限**（`ods-row://` 与 `dws-window://` 在 dev DWD/DWS 真实执行中使用过；报告 R-1 确认 Worker Runtime 有真实运行证据。**本次未复现**）
+- **证据**：**L1** + **L2**（`OdsRowReferenceTest` 9、`OdsRowPropertiesConfigurationTest`、`OdsRowInputResolverTest`、`DwsWindowReferenceTest` 8、`DwsWindowInputResolverTest`、`IngestionRawPayloadResolverTest` 10）+ **L4-限**（`ods-row://` 与 `dws-window://` 在 dev DWD/DWS 真实执行中使用过；报告 R-1 确认 Worker Runtime 有真实运行证据。**本次未复现**）
   - **等级说明**：`ingestion-record/.../raw-payload` 已被美团与淘宝 217 使用。`ods-row://` 与 `dws-window://` 仍主要服务美团订单后续层。淘宝 217 **不使用** `ods-row://`（故不撞 G-1）。
 - **当前限制**：
-  1. **`OdsRowReference` 的 `ALLOWED_TABLE` 是静态常量** `^(ods_meituan_order)$`（`OdsRowReference.java:33`）。**第二类业务做 ODS→DWD 必须修改 `platform-contracts`** —— 这是唯一「业务进入平台契约」的硬编码（P1-A4 §5 I-1）。
+  1. **`OdsRowReference` 表白名单已参数化**：`parse(String, Set<String>)`，`null`/空集合失败关闭；允许表由 Worker Runtime `worker-runtime.ods-row.allowed-tables` 声明（`application-local.yml` / `application-dev.yml` 已列出 `ods_meituan_order`）。**每个 Profile 须按实际会执行的 `ods-row://` 任务显式配置**；未配置则失败关闭。新增表走 `ods-row://` **不再改** `platform-contracts`。
   2. `OdsRowReader` 的列清单硬编码为 `ods_meituan_order` 的 26 列（`OdsRowReader.SELECT_SQL`）。表名可变，**列集不可变**。新业务的 ODS 列结构不同则无法复用。
   3. `dws-window://` 只支持 `STAT_DATE` 一种窗口类型，新增窗口类型必须显式扩展。
 
@@ -662,15 +663,15 @@ V5 对照当前工作区代码与已有验收记录更新统计，**未启动服
 
 ---
 
-### G-1 ODS→DWD 输入通道被单一表名锁死
+### G-1 ODS→DWD 输入通道：表白名单已参数化，列集仍锁美团订单
 
-> **A2 修正（V3）：限定阻塞范围。** V2 曾断言 G-1「阻塞全部 5 个待接入来源」。该判断**过度泛化** —— 它把「机制上会撞上」当成「迁移上一定阻塞」。V3 按业务逐个核验，结论见下方「逐业务影响」表。
+> **现状订正**：表白名单已从 `platform-contracts` 静态常量改为 `parse(ref, allowedTables)` + Worker Runtime `worker-runtime.ods-row.allowed-tables`。Java 默认空集合（失败关闭）；`local` / `dev` 显式声明 `ods_meituan_order`（保留美团 DWD/DIM）；`prod` / `test` **未内置**表名，部署侧须按任务需求配置。**剩余缺口**是 `OdsRowReader` 的 26 列仍锁美团订单。
 
 | 项 | 内容 |
 |---|---|
-| **五问复核** | ① **影响多个业务？是（有条件）** —— 仅影响「在新平台建 ODS 表并做 ODS→DWD」的业务。② **属平台通用机制？是** —— 表名白名单是平台契约层的解析约束。③ **只是某业务未实现？否** —— 平台机制本身有硬编码。④ **第二类业务一定需要？不一定** —— 见下方逐业务分析。⑤ **最小方案？** 白名单参数化（见下）。 |
-| **结论** | **确认属平台缺口，但阻塞范围限于「需要新建 ODS 表 + 走 ODS→DWD」的业务**。不是无条件阻塞所有第二类业务。 |
-| **为什么属于平台能力** | `OdsRowReference` 位于 `platform-contracts`（平台契约模块），`ALLOWED_TABLE = ^(ods_meituan_order)$` 是静态正则常量（`OdsRowReference.java:33`）。该常量的作用是「防止任意表被 DWD 读取」这一**平台安全约束**，但实现方式把具体业务表名固化进平台模块。 |
+| **五问复核** | ① 表名硬编码 **已解除**。② 列集仍属平台读取器硬编码，仅在「`ods-row://` + 列结构不同于美团订单」时阻塞。③ 观察级 raw-payload 仍不走该通道。 |
+| **结论** | 新增 ODS 表走 `ods-row://` **不再改** `platform-contracts`，只需在 Worker Runtime 配置声明表名。列结构不同仍需专用 Reader 或下沉列清单。 |
+| **为什么仍登记** | 防止任意表被 SELECT 的平台约束仍在，但允许表集合改由运行时显式声明；不得复用物理核验插件白名单。 |
 
 #### G-1 逐业务影响（A2 核心：不泛化）
 
@@ -697,20 +698,19 @@ V5 对照当前工作区代码与已有验收记录更新统计，**未启动服
 | 业务 | 实际影响 | 是否必须改平台核心代码 |
 |---|---|---|
 | 京东外卖 | **待核实**。旧系统京东走「双查询（详情 + 金额拆分）+ AFS 售后原包」，事实产出路径与美团不同。若迁移时采用「原文 → DWD 直转」，G-1 不阻塞；若采用「原文 → ODS → DWD」，则阻塞 | **取决于迁移策略，未定** |
-| 淘宝闪购 | **217 观察 ODS 已绕过 G-1**（raw-payload）。全量 51 类型 / 四族 / ODS→DWD **未做**；一旦做 DWD 读该 ODS 则必须改 `platform-contracts` | **当前不必须改；做 DWD 时必须改** |
+| 淘宝闪购 | **217 观察 ODS 已绕过 G-1**（raw-payload）。全量 51 类型 / 四族 / ODS→DWD **未做**；一旦做 DWD 读该 ODS 则改 Worker Runtime 允许表（及列结构不同时的 Reader），**不再改** `platform-contracts` | **当前不必须改契约；做 DWD 时改配置/Reader** |
 | 富友堂食 | **待核实**。富友有逐笔支付流水 + 充值 + 团购核销 + 会员，事实类型最多（6 类 Mapper），ODS 设计未定 | **取决于迁移策略，未定** |
 
-> **A2 + V4 结论**：G-1 是**真实的平台硬编码缺口**（`ALLOWED_TABLE` 仍仅为 `ods_meituan_order`）。淘宝 217 证明：**只做观察级 ODS、用 raw-payload，可以不改 `OdsRowReference`**。它**不是**当前淘宝切片的阻塞项，也**不是**所有第二类业务的无条件硬阻塞。一旦某业务要用 `ods-row://` 读非美团订单表，则必须改 `platform-contracts`。
+> **现状**：表白名单参数化 **① 已实施**。淘宝 217 仍证明观察级 raw-payload 可以不走 `ods-row://`。要用 `ods-row://` 读新表时改 `worker-runtime.ods-row.allowed-tables`，**不再改** `platform-contracts`。
 >
-> **可以确定的是**：一旦决定为某个业务新建 ODS 表，且需要 `ods-row://` 读取，则**必须**修改 `platform-contracts`（平台核心模块）。这是唯一确定的硬阻塞场景。
+> **剩余**：`OdsRowReader` 26 列仍锁美团订单。列结构不同的 ODS 表不能复用该 Reader。
 
 | 项 | 内容 |
 |---|---|
-| **最小实现方案** | ① 把 `ALLOWED_TABLE` 从静态常量改为**构造时传入的白名单集合**（与 `DorisPhysicalLocators` 已被验证的做法同构）；② 把 `OdsRowReader.SELECT_SQL` 的列清单下沉到业务侧，平台只保留「按 Claim 四元组读恰好一行 + 返回稳定 JSON + 计算 SHA-256」。改动约 2 个类 + 调用点。 |
-| **附带缺口** | 即使完成 ①，`OdsRowReader` 的 26 列硬编码仍会让「列结构不同的 ODS 表」无法复用。② 才是彻底的解法，但改动面更大。 |
-| **优先级** | **P1（从 V2 的 P0 下调）** —— 理由：G-1 的实际阻塞性取决于尚未做出的迁移策略选择；且存在「只用 raw-payload scheme 绕过」的可行路径。但**一旦某业务确定新建 ODS 表，该项立即升为 P0**。 |
-| **升级为 P0 的触发条件** | 任一业务的迁移设计确认「需要新建 ODS 表 + 使用 `ods-row://` 读取」。 |
-| **证据** | L1（代码）+ L2（`OdsRowReferenceTest` 7 用例）。旧系统无 ODS 层：R1 §8 实测。缺口本身由 P1-A4 §5 I-1 独立登记。 |
+| **已实施** | `OdsRowReference.parse(String, Set<String>)`；`null`/空集合失败关闭；dev 配置声明 `ods_meituan_order`。 |
+| **剩余缺口** | `OdsRowReader.SELECT_SQL` 的 26 列硬编码。列清单下沉仍未做。 |
+| **优先级** | 表名：**已关闭**。列集：P1，仅在列结构不同的 ODS 走 `ods-row://` 时升级。 |
+| **证据** | L1（代码改动）。L2 以本次实施测试为准，不得沿用 V3/V4 计数。 |
 
 ---
 
@@ -867,7 +867,7 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 
 | 编号 | 缺口 | 复核结论 | 优先级 | 阻塞第二类业务接入 | 阻塞生产上线 |
 |---|---|---|---|---|---|
-| **G-1** | ODS→DWD 表名仍锁 `ods_meituan_order` | **真实限制**；观察级 ODS + raw-payload **不撞**；做 ODS→DWD 才阻塞 | **P1**（确定用 `ods-row://` 读新表时升 P0） | **条件性** | 否 |
+| **G-1** | ODS→DWD：表白名单已参数化；`OdsRowReader` 列集仍锁美团订单 | **表名已关闭**；列结构不同的 `ods-row://` 仍阻塞 | **P1**（列集；表名不再升 P0） | **条件性（仅列结构）** | 否 |
 | **G-5** | 内部写端点无认证 | **确认平台缺口** | **P0** | 否 | **是** |
 | **G-6** | PII 明文与生命周期 | **确认平台缺口** | **P0** | 否 | **是** |
 | **G-2** | 回调无统一模板 | **暂不抽取**（两来源已平行实现） | 不排期 | 否 | 否 |
@@ -900,7 +900,7 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 | 440/855/969 无订单头级标准化 | **业务边界** | 已有独立观察 ODS；**不得**并入 441 订单状态 | §5.4 |
 | 淘宝仅 217 | **业务边界** | 平台骨架已复用；其余事件族未迁 | §6.2 |
 | 恒等式校验写在 Executor 里 | **业务缺口**（位置问题） | 平台 `ValidationRule` 机制已就绪；业务未使用 | G-4 |
-| `OdsRowReference` 硬编码美团表名 | **平台缺口** | 平台契约模块含业务表名 | G-1 |
+| `OdsRowReader` 列集锁美团订单 | **平台缺口（剩余）** | 表白名单已参数化；列结构不同仍不能复用 Reader | G-1 |
 | 内部写端点无认证 | **平台缺口** | 平台安全基础能力 | G-5 |
 | PII 无生命周期 | **平台缺口** | 平台治理职责 | G-6 |
 | 无调度 | **平台缺口** | 平台控制面职责 | G-7 |
@@ -1003,7 +1003,7 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 
 ### 4.3 平台侧禁止出现的内容
 
-- 任何来源名称、业务域名词、业务字段名出现在 `platform-contracts`（除 G-1 这一处已知例外）、`platform-common-core`、`platform-observability-starter`、`gateway`、`identity`、`pipeline`、`scheduler`。
+- 任何来源名称、业务域名词、业务字段名出现在 `platform-contracts`、`platform-common-core`、`platform-observability-starter`、`gateway`、`identity`、`pipeline`、`scheduler`。
 - 平台分派代码中出现 `if (type.equals("MEITUAN"))` 这类分支。已核验：`WorkerOutputTypeRegistry`、`PhysicalOutputVerifierPluginRegistry`、`PhysicalReaderRegistry`、`WorkerExecutorRegistry`、`ValidationRuleRegistry` 五处注册表**均已无业务分支**。
 - 平台模块直接访问业务物理表（除 `OdsRowReader` 的已知列硬编码，见 G-1）。
 
@@ -1011,7 +1011,7 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 
 | # | 薄弱点 | 位置 | 性质 |
 |---|---|---|---|
-| I-1 | 业务表名在平台契约 | `OdsRowReference.ALLOWED_TABLE` | **真实侵入** → G-1 |
+| I-1 | `ods-row://` 允许表 | `OdsRowReference.parse(ref, allowedTables)` + `worker-runtime.ods-row.allowed-tables` | **已参数化**。剩余：`OdsRowReader` 列集 → G-1 |
 | I-2 | 新增输出类型曾需改平台配置类 | `DorisWorkerOutputConfiguration` | 已改为 `@Component` 自动收集；配置类不再引用具体业务 Writer |
 | I-3 | 业务代码物理位于平台服务包内 | `worker-runtime/execution/*`、`data-service/queryexecution/reader`、`manifest/meituan` 与 `manifest/taobao` | 目录级耦合（依赖方向正确） |
 | I-4 | Reader 语义副本 | `queryexecution/reader/` 13 个 `Doris*`（1 公共 + 12 业务） | 重复实现 → G-10 |
@@ -1097,7 +1097,7 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 | `BusinessDatasetDefinition` | 10 个业务数据集 | 否（+ services 一行） |
 | `ValidationRule` | **0 个业务规则** | — |
 | 来源路由 | 6 条 YAML | 否 |
-| `OdsRowReference` 白名单 | 仍仅 `ods_meituan_order` | **是**（G-1；观察 ODS 不走该通道） |
+| `OdsRowReference` 白名单 | 由 Worker Runtime 配置声明（dev：`ods_meituan_order`） | **否**（表名）；列集仍锁美团订单 |
 
 ### 5.3 美团示例已证明的平台价值（**V2 校准：区分「证明了什么」与「没证明什么」**）
 
@@ -1327,7 +1327,7 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 
 | 顺序 | 事项 | 类型 | 规模 | 前置 | 验收标准 |
 |---|---|---|---|---|---|
-| 1 | **G-1 `OdsRowReference` 白名单参数化** + `OdsRowReader` 列集下沉 | 重构（确定走 ODS→DWD 读新表时必须） | 1–2 类 + 调用点 | 无 | 新增 ODS 表走 `ods-row://` 时 `platform-contracts` **零改动**；观察级 raw-payload **当前可不改** |
+| 1 | **G-1 `OdsRowReader` 列集下沉**（表白名单已参数化） | 重构（列结构不同的 ODS 走 `ods-row://` 时必须） | Reader + 调用点 | 无 | 新增列结构不同的 ODS 表走 `ods-row://` 时不必改平台 Reader 列常量 |
 | 2 | **G-5 内部写端点认证** + 服务绑定收敛 | 安全实现 | 4 个服务 + 共享组件 | 无 | 未携带令牌的 `/internal/write-intents`、`/internal/tasks`、`/internal/publications/*` 返回 401；`ingestion` 既有认证行为不变 |
 | 3 | **G-6 PII 最小治理（A 级）** | 安全 + 生命周期 | 配置 + 保留期声明 | 与 2 同批 | 原始报文保留期明确；DB 权限收敛；无新增明文副本 |
 
