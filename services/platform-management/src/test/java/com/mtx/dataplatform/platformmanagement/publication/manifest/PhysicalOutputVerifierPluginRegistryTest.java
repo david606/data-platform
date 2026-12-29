@@ -14,6 +14,7 @@ import com.mtx.dataplatform.contracts.example.OdsFuiouOrderPushRow;
 import com.mtx.dataplatform.contracts.example.OdsFuiouPaymentPushRow;
 import com.mtx.dataplatform.contracts.example.OdsJdNewOrderRow;
 import com.mtx.dataplatform.contracts.example.OdsTaobaoOrderDetailQueryRow;
+import com.mtx.dataplatform.contracts.example.OdsTaobaoRefundFoodQueryRow;
 import com.mtx.dataplatform.contracts.example.OdsTaobaoShangouOrderRow;
 import com.mtx.dataplatform.contracts.poc.OdsOrderPocRow;
 import com.mtx.dataplatform.contracts.poc.OdsPaymentPocRow;
@@ -31,6 +32,7 @@ import com.mtx.dataplatform.platformmanagement.publication.manifest.fuiou.DwdFui
 import com.mtx.dataplatform.platformmanagement.publication.manifest.fuiou.OdsFuiouPaymentPushVerificationPlugin;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.jd.OdsJdNewOrderVerificationPlugin;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.taobao.OdsTaobaoOrderDetailQueryVerificationPlugin;
+import com.mtx.dataplatform.platformmanagement.publication.manifest.taobao.OdsTaobaoRefundFoodQueryVerificationPlugin;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.taobao.OdsTaobaoShangouOrderVerificationPlugin;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -233,6 +235,8 @@ class PhysicalOutputVerifierPluginRegistryTest {
                 .isEqualTo(OdsTaobaoShangouOrderRow.TABLE);
         assertThat(new OdsTaobaoOrderDetailQueryVerificationPlugin(jdbc).table())
                 .isEqualTo(OdsTaobaoOrderDetailQueryRow.TABLE);
+        assertThat(new OdsTaobaoRefundFoodQueryVerificationPlugin(jdbc).table())
+                .isEqualTo(OdsTaobaoRefundFoodQueryRow.TABLE);
         assertThat(new OdsFuiouOrderPushVerificationPlugin(jdbc).table())
                 .isEqualTo(OdsFuiouOrderPushRow.TABLE);
         assertThat(new OdsFuiouPaymentPushVerificationPlugin(jdbc).table())
@@ -277,6 +281,8 @@ class PhysicalOutputVerifierPluginRegistryTest {
                 .isEqualTo("com.mtx.dataplatform.platformmanagement.publication.manifest.taobao");
         assertThat(OdsTaobaoOrderDetailQueryVerificationPlugin.class.getPackageName())
                 .isEqualTo("com.mtx.dataplatform.platformmanagement.publication.manifest.taobao");
+        assertThat(OdsTaobaoRefundFoodQueryVerificationPlugin.class.getPackageName())
+                .isEqualTo("com.mtx.dataplatform.platformmanagement.publication.manifest.taobao");
         assertThat(OdsFuiouOrderPushVerificationPlugin.class.getPackageName())
                 .isEqualTo("com.mtx.dataplatform.platformmanagement.publication.manifest.fuiou");
         assertThat(OdsFuiouPaymentPushVerificationPlugin.class.getPackageName())
@@ -299,6 +305,7 @@ class PhysicalOutputVerifierPluginRegistryTest {
                 new OdsMeituanMealVerificationPlugin(jdbc),
                 new OdsTaobaoShangouOrderVerificationPlugin(jdbc),
                 new OdsTaobaoOrderDetailQueryVerificationPlugin(jdbc),
+                new OdsTaobaoRefundFoodQueryVerificationPlugin(jdbc),
                 new OdsFuiouOrderPushVerificationPlugin(jdbc),
                 new OdsFuiouPaymentPushVerificationPlugin(jdbc),
                 new DwdFuiouPaymentSourceVerificationPlugin(jdbc),

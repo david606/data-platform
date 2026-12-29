@@ -14,13 +14,18 @@ import java.util.regex.Pattern;
  * <p>外层必填字段来自旧系统 {@code TaobaoCallbackAdapter}：
  * {@code type}、{@code message}、{@code signature}、{@code appId}、{@code timestamp}、
  * {@code requestId}。{@code message} 必须是 JSON 字符串，再解析为对象。
- * 类型 217 的订单号取 {@code message.id}。</p>
+ * 类型 217 的订单号取 {@code message.id}；退款通知 33/35/39 的订单号取
+ * {@code message.orderId}。</p>
  */
 public final class TaobaoCallbackParser {
 
     public static final int TYPE_217 = 217;
+    public static final int TYPE_33 = 33;
+    public static final int TYPE_35 = 35;
+    public static final int TYPE_39 = 39;
     public static final String SOURCE_ID = "taobao-shangou-order";
     public static final String QUERY_SOURCE_ID = "taobao-shangou-order-detail-query";
+    public static final String REFUND_QUERY_SOURCE_ID = "taobao-shangou-refund-food-query";
     public static final String CALLBACK_PATH = "/internal/ingestion/taobao/callbacks/order-effective";
 
     private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}");
@@ -55,13 +60,15 @@ public final class TaobaoCallbackParser {
         } catch (NumberFormatException exception) {
             throw new TaobaoProtocolException("TAOBAO_FIELD_TYPE_MISMATCH:type", exception);
         }
-        if (type != TYPE_217) {
+        if (type != TYPE_217 && !isRefundNotifyType(type)) {
             throw new TaobaoProtocolException("TAOBAO_CALLBACK_TYPE_UNSUPPORTED:" + type);
         }
 
         String messageJson = requiredText(root, "message", "TAOBAO_FIELD_MISSING:message");
         JsonNode message = parseMessage(messageJson);
-        String orderId = requiredText(message, "id", "TAOBAO_ORDER_ID_MISSING");
+        String orderId = type == TYPE_217
+                ? requiredText(message, "id", "TAOBAO_ORDER_ID_MISSING")
+                : requiredText(message, "orderId", "TAOBAO_ORDER_ID_MISSING");
         String appId = requiredText(root, "appId", "TAOBAO_FIELD_MISSING:appId");
         String timestamp = requiredText(root, "timestamp", "TAOBAO_FIELD_MISSING:timestamp");
         String requestId = requiredText(root, "requestId", "TAOBAO_FIELD_MISSING:requestId");
@@ -96,7 +103,17 @@ public final class TaobaoCallbackParser {
             if (message == null || !message.isObject()) {
                 return null;
             }
-            return optionalText(message, "id");
+            String orderId = optionalText(message, "id");
+            return orderId != null ? orderId : optionalText(message, "orderId");
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    public String bestEffortType(byte[] rawBody) {
+        try {
+            JsonNode root = mapper.readTree(rawBody);
+            return root == null ? null : optionalText(root, "type");
         } catch (Exception ignored) {
             return null;
         }
@@ -182,6 +199,21 @@ public final class TaobaoCallbackParser {
         }
     }
 
+    public static boolean isRefundNotifyType(int type) {
+        return type == TYPE_33 || type == TYPE_35 || type == TYPE_39;
+    }
+
+    public static boolean isRefundNotifyType(String typeText) {
+        if (typeText == null || typeText.isBlank()) {
+            return false;
+        }
+        try {
+            return isRefundNotifyType(Integer.parseInt(typeText.trim()));
+        } catch (NumberFormatException ignored) {
+            return false;
+        }
+    }
+
     public record ParsedCallback(
             int type,
             String orderId,
@@ -195,7 +227,11 @@ public final class TaobaoCallbackParser {
             JsonNode message
     ) {
         public String sourceEventId() {
-            return orderId + ":217:" + timestamp;
+            return orderId + ":" + type + ":" + timestamp;
+        }
+
+        public boolean refundNotify() {
+            return isRefundNotifyType(type);
         }
 
         public String sourceInstanceId() {

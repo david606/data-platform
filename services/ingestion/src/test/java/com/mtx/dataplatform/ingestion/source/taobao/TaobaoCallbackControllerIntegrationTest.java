@@ -42,10 +42,10 @@ class TaobaoCallbackControllerIntegrationTest {
         jdbc.update("""
                 DELETE FROM ingestion_event_outbox WHERE event_id IN (
                     SELECT event_id FROM ingestion_record
-                    WHERE source_id IN ('taobao-shangou-order','taobao-shangou-order-detail-query'))
+                    WHERE source_id IN ('taobao-shangou-order','taobao-shangou-order-detail-query','taobao-shangou-refund-food-query'))
                 """);
-        jdbc.update("DELETE FROM ingestion_record WHERE source_id IN ('taobao-shangou-order','taobao-shangou-order-detail-query')");
-        jdbc.update("DELETE FROM ingestion_source_raw_callback WHERE source_id = 'taobao-shangou-order'");
+        jdbc.update("DELETE FROM ingestion_record WHERE source_id IN ('taobao-shangou-order','taobao-shangou-order-detail-query','taobao-shangou-refund-food-query')");
+        jdbc.update("DELETE FROM ingestion_source_raw_callback WHERE source_id IN ('taobao-shangou-order','taobao-shangou-refund-food-query')");
     }
 
     @Test

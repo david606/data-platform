@@ -16,6 +16,7 @@ import com.mtx.dataplatform.contracts.example.OdsMeituanMealRow;
 import com.mtx.dataplatform.contracts.example.OdsMeituanOrderRow;
 import com.mtx.dataplatform.contracts.example.OdsMeituanRefundRow;
 import com.mtx.dataplatform.contracts.example.OdsTaobaoOrderDetailQueryRow;
+import com.mtx.dataplatform.contracts.example.OdsTaobaoRefundFoodQueryRow;
 import com.mtx.dataplatform.contracts.example.OdsTaobaoShangouOrderRow;
 import com.mtx.dataplatform.workerruntime.execution.ads.PublishedDatasetVersionClient;
 import com.mtx.dataplatform.workerruntime.execution.ClaimOutputTypeWriter;
@@ -30,6 +31,7 @@ import com.mtx.dataplatform.workerruntime.execution.fuiou.PublishedFuiouPaymentL
 import com.mtx.dataplatform.workerruntime.execution.executor.JdNewOrderExecutor;
 import com.mtx.dataplatform.workerruntime.execution.executor.TaobaoShangouOrderDetailQueryExecutor;
 import com.mtx.dataplatform.workerruntime.execution.executor.TaobaoShangouOrderExecutor;
+import com.mtx.dataplatform.workerruntime.execution.executor.TaobaoShangouRefundFoodQueryExecutor;
 import com.mtx.dataplatform.workerruntime.execution.taobao.TaobaoOrderQueryClient;
 import com.mtx.dataplatform.workerruntime.execution.executor.OrderWorkerExecutor;
 import com.mtx.dataplatform.workerruntime.execution.executor.PaymentObservationExecutor;
@@ -90,6 +92,7 @@ class MeituanOrderRegistrationTest {
                     AdsMeituanOrderDailyMetricRow.OUTPUT_TYPE,
                     OdsTaobaoShangouOrderRow.OUTPUT_TYPE,
                     OdsTaobaoOrderDetailQueryRow.OUTPUT_TYPE,
+                    OdsTaobaoRefundFoodQueryRow.OUTPUT_TYPE,
                     OdsFuiouOrderPushRow.OUTPUT_TYPE,
                     OdsFuiouPaymentPushRow.OUTPUT_TYPE,
                     DwdFuiouPaymentSourceRow.OUTPUT_TYPE,
@@ -141,6 +144,11 @@ class MeituanOrderRegistrationTest {
             assertThat(taobaoQuery.schema().storageProfileId())
                     .isEqualTo("doris-example-taobao-order-detail-query-v1")
                     .isNotEqualTo(OdsTaobaoShangouOrderRow.STORAGE_PROFILE_ID);
+            ClaimOutputTypeWriter taobaoRefundQuery = registry.resolve(OdsTaobaoRefundFoodQueryRow.OUTPUT_TYPE);
+            assertThat(taobaoRefundQuery.schema().table()).isEqualTo("ods_taobao_refund_food_query");
+            assertThat(taobaoRefundQuery.schema().storageProfileId())
+                    .isEqualTo("doris-example-taobao-refund-food-query-v1")
+                    .isNotEqualTo(OdsTaobaoOrderDetailQueryRow.STORAGE_PROFILE_ID);
             assertThat(taobao.schema().storageProfileId())
                     .isNotEqualTo(OdsMeituanOrderRow.STORAGE_PROFILE_ID)
                     .isNotEqualTo(OdsMeituanMealRow.STORAGE_PROFILE_ID);
@@ -217,6 +225,9 @@ class MeituanOrderRegistrationTest {
                 new TaobaoShangouOrderDetailQueryExecutor(
                         new com.fasterxml.jackson.databind.ObjectMapper(),
                         mock(TaobaoOrderQueryClient.class)),
+                new TaobaoShangouRefundFoodQueryExecutor(
+                        new com.fasterxml.jackson.databind.ObjectMapper(),
+                        mock(TaobaoOrderQueryClient.class)),
                 new FuiouOrderPushExecutor(new com.fasterxml.jackson.databind.ObjectMapper()),
                 new FuiouPaymentPushExecutor(new com.fasterxml.jackson.databind.ObjectMapper()),
                 new FuiouPaymentSourceFactExecutor(
@@ -230,6 +241,7 @@ class MeituanOrderRegistrationTest {
                 MeituanDeliveryExecutor.TASK_TYPE, MeituanMealExecutor.TASK_TYPE,
                 TaobaoShangouOrderExecutor.TASK_TYPE,
                 TaobaoShangouOrderDetailQueryExecutor.TASK_TYPE,
+                TaobaoShangouRefundFoodQueryExecutor.TASK_TYPE,
                 FuiouOrderPushExecutor.TASK_TYPE,
                 FuiouPaymentPushExecutor.TASK_TYPE,
                 FuiouPaymentSourceFactExecutor.TASK_TYPE,

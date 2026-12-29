@@ -19,23 +19,25 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * 淘宝闪购 217 回调接入编排：原始留存 → 验签 → 二次解析 → 映射 → 现有 Ingestion。
+ * 淘宝闪购回调接入编排：原始留存 → 验签 → 二次解析 → 映射 → 现有 Ingestion。
  *
- * <p>只有 {@link IngestionEventService#ingest} 成功提交后，才允许返回
- * {@code {"message":"ok"}}。验签失败返回 {@code {"message":"400"}}，其它失败返回
- * {@code {"message":"fail."}}，不套用美团 ACK。</p>
+ * <p>第一阶段接受 217 与退款通知 33/35/39。未支持类型返回失败 ACK，不得当作已接入。
+ * 只有 {@link IngestionEventService#ingest} 成功提交后（217），或退款通知原文留存完成
+ * 后（即使因缺少 217 锚点未创建查询任务），才允许返回 {@code {"message":"ok"}}。
+ * 验签失败返回 {@code {"message":"400"}}，其它失败返回 {@code {"message":"fail."}}。</p>
  */
 @Service
 public class TaobaoCallbackService {
-
     private static final Logger log = LoggerFactory.getLogger(TaobaoCallbackService.class);
 
     static final String ACK_OK = "{\"message\":\"ok\"}";
     static final String ACK_BAD_SIGNATURE = "{\"message\":\"400\"}";
     static final String ACK_FAIL = "{\"message\":\"fail.\"}";
+    static final String SKIP_NO_ORDER_ANCHOR = "TAOBAO_REFUND_QUERY_SKIPPED_NO_ORDER_ANCHOR";
 
     private final TaobaoRawCallbackRepository rawCallbacks;
     private final IngestionEventService ingestion;
+    private final TaobaoOrderAnchorRepository orderAnchors;
     private final TaobaoCallbackParser parser;
     private final TaobaoEventMapper mapper;
     private final ObjectMapper objectMapper;
@@ -45,6 +47,7 @@ public class TaobaoCallbackService {
 
     public TaobaoCallbackService(TaobaoRawCallbackRepository rawCallbacks,
             IngestionEventService ingestion,
+            TaobaoOrderAnchorRepository orderAnchors,
             TaobaoCallbackParser parser,
             TaobaoEventMapper mapper,
             ObjectMapper objectMapper,
@@ -53,6 +56,7 @@ public class TaobaoCallbackService {
             @Value("${ingestion.taobao.require-signature:true}") boolean requireSignature) {
         this.rawCallbacks = rawCallbacks;
         this.ingestion = ingestion;
+        this.orderAnchors = orderAnchors;
         this.parser = parser;
         this.mapper = mapper;
         this.objectMapper = objectMapper;
@@ -77,8 +81,12 @@ public class TaobaoCallbackService {
             return CallbackResult.failed("TAOBAO_PAYLOAD_EMPTY", null);
         }
 
+        String notifyTypeHint = parser.bestEffortType(rawBody);
+        String rawSourceId = TaobaoCallbackParser.isRefundNotifyType(notifyTypeHint)
+                ? TaobaoCallbackParser.REFUND_QUERY_SOURCE_ID : TaobaoCallbackParser.SOURCE_ID;
+        String rawNotifyType = notifyTypeHint == null || notifyTypeHint.isBlank() ? "unknown" : notifyTypeHint;
         String rawCallbackId = rawCallbacks.insertReceived(new TaobaoRawCallbackRepository.ReceivedCallback(
-                TaobaoCallbackParser.SOURCE_ID, null, "217", null,
+                rawSourceId, null, rawNotifyType, null,
                 requestUrl, contentType == null ? "" : contentType, rawBody, sha256(rawBody), receivedAt));
 
         String signature = parser.signatureOf(rawBody);
@@ -114,6 +122,12 @@ public class TaobaoCallbackService {
             rawCallbacks.markOutcome(rawCallbackId, signatureStatus, "PARSE_FAILED",
                     safeParamsJson(rawBody), evidenceOrderId, evidenceAppId, exception.code());
             return CallbackResult.failed(exception.code(), rawCallbackId);
+        }
+
+        if (parsed.refundNotify()) {
+            rawCallbacks.markOutcome(rawCallbackId, signatureStatus, "PARSED",
+                    safeParamsJson(rawBody), parsed.orderId(), parsed.appId(), null);
+            return handleRefundNotify(rawCallbackId, signatureStatus, parsed, rawBody);
         }
 
         final byte[] payload;
@@ -162,6 +176,48 @@ public class TaobaoCallbackService {
                     rawCallbackId, parsed.sourceEventId(), exception);
             return CallbackResult.failed(exception instanceof RuntimeException runtime
                     ? safeCode(runtime) : "TAOBAO_QUERY_TASK_INGESTION_FAILED", rawCallbackId);
+        }
+
+        rawCallbacks.markIngested(rawCallbackId, receipt.ingestionId());
+        return CallbackResult.accepted(rawCallbackId, receipt);
+    }
+
+    /**
+     * 退款通知：原文已留存且验签通过。仅当同订单存在已提交的 217 记录时创建独立查询任务。
+     *
+     * <p>无 217 锚点时正常 ACK，不创建查询任务；第一阶段不做后续补偿。
+     * 查询任务入站失败会使本次 ACK 失败，便于来源重投；Worker 查询执行失败发生在 ACK 之后，
+     * 不影响已经成功的通知确认。</p>
+     */
+    private CallbackResult handleRefundNotify(String rawCallbackId, String signatureStatus,
+            TaobaoCallbackParser.ParsedCallback parsed, byte[] rawBody) {
+        TaobaoOrderAnchorRepository.OrderAnchor anchor = orderAnchors.findAccepted217(parsed.orderId());
+        if (anchor == null) {
+            rawCallbacks.markOutcome(rawCallbackId, signatureStatus, "PARSED",
+                    safeParamsJson(rawBody), parsed.orderId(), parsed.appId(), SKIP_NO_ORDER_ANCHOR);
+            log.warn("淘宝退款通知已留存但未创建查询任务：同订单无已持久化 217 锚点。"
+                            + "第一阶段不自动补偿。rawCallbackId={} orderId={} notifyType={} sourceEventId={} reason={}",
+                    rawCallbackId, parsed.orderId(), parsed.type(), parsed.sourceEventId(), SKIP_NO_ORDER_ANCHOR);
+            return CallbackResult.acknowledgedWithoutQuery(rawCallbackId, SKIP_NO_ORDER_ANCHOR);
+        }
+
+        final IngestionReceipt receipt;
+        try {
+            byte[] queryPayload = objectMapper.writeValueAsBytes(
+                    mapper.mapRefundFoodQueryTask(parsed, parsed.sourceEventId(), anchor.sourceEventId()));
+            receipt = ingestion.ingest(
+                    TaobaoCallbackParser.REFUND_QUERY_SOURCE_ID, parsed.sourceInstanceId(),
+                    parsed.sourceEventId(), BusinessEventType.REFUND, parsed.occurredAt(),
+                    "application/json; charset=utf-8", "taobao-refund-query-" + rawCallbackId, queryPayload);
+        } catch (JsonProcessingException | RuntimeException exception) {
+            rawCallbacks.markOutcome(rawCallbackId, signatureStatus, "PARSED",
+                    safeParamsJson(rawBody), parsed.orderId(), parsed.appId(),
+                    exception instanceof RuntimeException runtime
+                            ? safeCode(runtime) : "TAOBAO_REFUND_QUERY_TASK_INGESTION_FAILED");
+            log.error("淘宝退款查询任务入站失败 rawCallbackId={} sourceEventId={}",
+                    rawCallbackId, parsed.sourceEventId(), exception);
+            return CallbackResult.failed(exception instanceof RuntimeException runtime
+                    ? safeCode(runtime) : "TAOBAO_REFUND_QUERY_TASK_INGESTION_FAILED", rawCallbackId);
         }
 
         rawCallbacks.markIngested(rawCallbackId, receipt.ingestionId());
@@ -221,6 +277,10 @@ public class TaobaoCallbackService {
 
         static CallbackResult accepted(String rawCallbackId, IngestionReceipt receipt) {
             return new CallbackResult(ACK_OK, null, rawCallbackId, receipt.ingestionId(), receipt.duplicate());
+        }
+
+        static CallbackResult acknowledgedWithoutQuery(String rawCallbackId, String skipReason) {
+            return new CallbackResult(ACK_OK, skipReason, rawCallbackId, null, false);
         }
 
         static CallbackResult badSignature(String code, String rawCallbackId) {

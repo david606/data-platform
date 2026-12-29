@@ -29,6 +29,12 @@ class TaobaoCallbackParserTest {
                 + "\"appId\":\"10001\",\"timestamp\":1000,\"requestId\":\"third-217\"}";
     }
 
+    static String unsignedRefund(int type) {
+        return "{\"type\":" + type
+                + ",\"message\":\"{\\\"orderId\\\":\\\"8097180360010136914\\\"}\","
+                + "\"appId\":\"10001\",\"timestamp\":2000,\"requestId\":\"third-" + type + "\"}";
+    }
+
     @Test
     @DisplayName("SYNTHETIC_TEST: 217 订单号取 message.id，并完成 message 二次解析")
     void parses217AndReparsesMessageObject() {
@@ -75,7 +81,27 @@ class TaobaoCallbackParserTest {
     }
 
     @Test
-    @DisplayName("SYNTHETIC_TEST: 非 217 类型在本入口明确拒绝")
+    @DisplayName("SYNTHETIC_TEST: 退款 33/35/39 订单号取 message.orderId")
+    void parsesRefundNotifyFromMessageOrderId() {
+        var parsed = parser.parse(unsignedRefund(33).getBytes(StandardCharsets.UTF_8));
+        assertThat(parsed.type()).isEqualTo(33);
+        assertThat(parsed.orderId()).isEqualTo("8097180360010136914");
+        assertThat(parsed.sourceEventId()).isEqualTo("8097180360010136914:33:2000");
+        assertThat(parsed.refundNotify()).isTrue();
+    }
+
+    @Test
+    @DisplayName("SYNTHETIC_TEST: 退款通知不得改用 message.id")
+    void rejectsRefundWhenOnlyIdIsPresent() {
+        String body = "{\"type\":33,\"message\":\"{\\\"id\\\":\\\"8097180360010136914\\\"}\","
+                + "\"appId\":\"10001\",\"timestamp\":2000,\"requestId\":\"third-33\"}";
+        assertThatThrownBy(() -> parser.parse(body.getBytes(StandardCharsets.UTF_8)))
+                .isInstanceOf(TaobaoProtocolException.class)
+                .hasMessage("TAOBAO_ORDER_ID_MISSING");
+    }
+
+    @Test
+    @DisplayName("SYNTHETIC_TEST: 非 217 且非 33/35/39 类型在本入口明确拒绝")
     void rejectsNon217Type() {
         String body = "{\"type\":12,\"message\":\"{\\\"orderId\\\":\\\"1\\\"}\","
                 + "\"appId\":\"10001\",\"timestamp\":1000,\"requestId\":\"third-12\"}";

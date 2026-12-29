@@ -29,6 +29,7 @@ public class TaobaoOrderQueryMockServer {
 
     static final String TOKEN_BODY = "{\"access_token\":\"synthetic-taobao-token\",\"expires_in\":3600,\"token_type\":\"Bearer\"}";
     static final String ORDER_BODY = "{\"id\":\"8097180360010136914\",\"onlinePaid\":true,\"totalPrice\":12800}";
+    static final String REFUND_BODY = "{\"goodsList\":[{\"uniqueId\":\"synthetic-sku-1\",\"refundedUnit\":1}]}";
 
     private final int port;
     private HttpServer server;
@@ -50,6 +51,14 @@ public class TaobaoOrderQueryMockServer {
                 return;
             }
             write(exchange, 200, ORDER_BODY);
+        });
+        server.createContext("/order/queryRefundFoodInfos", exchange -> {
+            String auth = exchange.getRequestHeaders().getFirst("Authorization");
+            if (auth == null || !auth.startsWith("Bearer ")) {
+                write(exchange, 401, "{\"error\":\"unauthorized\"}");
+                return;
+            }
+            write(exchange, 200, REFUND_BODY);
         });
         server.start();
         log.info("淘宝 getOrder Mock 已监听 127.0.0.1:{}，证据等级 SYNTHETIC_TEST", port);

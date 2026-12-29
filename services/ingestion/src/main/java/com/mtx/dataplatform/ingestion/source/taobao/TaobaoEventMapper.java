@@ -62,4 +62,26 @@ public final class TaobaoEventMapper {
         fields.put("timestamp", parsed.timestamp());
         return root;
     }
+
+    /**
+     * 由退款通知 33/35/39 派生的独立 queryRefundFoodInfos 查询任务载荷。
+     *
+     * <p>订单号来自 {@code message.orderId}。{@code orderAnchorSourceEventId} 是同订单
+     * 已持久化 217 的 sourceEventId。查询 Executor 只认
+     * {@code queryAction=queryRefundFoodInfos}。</p>
+     */
+    public ObjectNode mapRefundFoodQueryTask(TaobaoCallbackParser.ParsedCallback parsed,
+            String sourceEventId, String orderAnchorSourceEventId) {
+        ObjectNode root = mapper.createObjectNode();
+        root.put("queryAction", "queryRefundFoodInfos");
+        root.put("notifyType", Integer.toString(parsed.type()));
+        root.put("sourceEventId", sourceEventId);
+        root.put("order_id", parsed.orderId());
+        root.put("orderAnchorSourceEventId", orderAnchorSourceEventId);
+        ObjectNode fields = root.putObject("fields");
+        fields.put("appId", parsed.appId());
+        fields.put("requestId", parsed.requestId());
+        fields.put("timestamp", parsed.timestamp());
+        return root;
+    }
 }

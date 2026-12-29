@@ -830,7 +830,7 @@ done
 观察级 ODS（**不是**五层数仓；淘宝/富友不是完整业务数仓）补建：
 
 ```bash
-for f in ods_meituan_refund ods_meituan_delivery ods_meituan_meal ods_taobao_shangou_order ods_taobao_order_detail_query ods_fuiou_order_push; do
+for f in ods_meituan_refund ods_meituan_delivery ods_meituan_meal ods_taobao_shangou_order ods_taobao_order_detail_query ods_taobao_refund_food_query ods_fuiou_order_push; do
   mysql --protocol=TCP -h192.168.0.198 -P9030 -uroot \
     --default-character-set=utf8mb4 < "deploy/compose/doris/$f.sql"
 done

@@ -50,4 +50,19 @@ class TaobaoEventMapperTest {
         assertThat(mapped.path("sourceEventId").asText()).isEqualTo(parsed.sourceEventId());
         assertThat(mapped.has("structured")).isFalse();
     }
+
+    @Test
+    @DisplayName("退款查询任务载荷使用 queryRefundFoodInfos 与 217 锚点")
+    void mapsIndependentRefundFoodQueryTask() throws Exception {
+        var parsed = parser.parse(TaobaoCallbackParserTest.unsignedRefund(35)
+                .getBytes(StandardCharsets.UTF_8));
+        var mapped = mapper.mapRefundFoodQueryTask(
+                parsed, parsed.sourceEventId(), "8097180360010136914:217:1000");
+        assertThat(mapped.path("queryAction").asText()).isEqualTo("queryRefundFoodInfos");
+        assertThat(mapped.path("notifyType").asText()).isEqualTo("35");
+        assertThat(mapped.path("order_id").asText()).isEqualTo("8097180360010136914");
+        assertThat(mapped.path("orderAnchorSourceEventId").asText())
+                .isEqualTo("8097180360010136914:217:1000");
+        assertThat(mapped.has("structured")).isFalse();
+    }
 }

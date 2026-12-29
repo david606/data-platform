@@ -111,6 +111,36 @@ class TaobaoOrderQueryClientTest {
                 .hasMessage("TAOBAO_ORDER_QUERY_HTTP_STATUS_500");
     }
 
+    @Test
+    void queryRefundFoodInfosReusesTokenAndRetriesAfter401() throws Exception {
+        AtomicInteger tokenCalls = new AtomicInteger();
+        AtomicInteger refundCalls = new AtomicInteger();
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/token", exchange -> {
+            tokenCalls.incrementAndGet();
+            write(exchange, 200, "{\"access_token\":\"tok-" + tokenCalls.get() + "\",\"expires_in\":3600}");
+        });
+        server.createContext("/refund", exchange -> {
+            int n = refundCalls.incrementAndGet();
+            if (n == 1) {
+                write(exchange, 401, "{\"error\":\"expired\"}");
+                return;
+            }
+            write(exchange, 200, "{\"goodsList\":[]}");
+        });
+        server.start();
+        int port = server.getAddress().getPort();
+        TaobaoOrderQueryClient client = new TaobaoOrderQueryClient(
+                "http://127.0.0.1:" + port + "/token",
+                "http://127.0.0.1:" + port + "/order",
+                "http://127.0.0.1:" + port + "/refund",
+                "synthetic-key", "synthetic-secret", 3000,
+                new ObjectMapper(), Clock.systemUTC(), null);
+        assertThat(client.queryRefundFoodInfos("8097180360010136914").body()).contains("goodsList");
+        assertThat(tokenCalls.get()).isEqualTo(2);
+        assertThat(refundCalls.get()).isEqualTo(2);
+    }
+
     private static TaobaoOrderQueryClient client(int port, Clock clock) {
         return new TaobaoOrderQueryClient(
                 "http://127.0.0.1:" + port + "/token",

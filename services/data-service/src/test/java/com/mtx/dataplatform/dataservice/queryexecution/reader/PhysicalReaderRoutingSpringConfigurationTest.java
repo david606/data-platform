@@ -73,6 +73,8 @@ class PhysicalReaderRoutingSpringConfigurationTest {
                         "platform.data-service.storage-profiles[8].storage-profile-id=doris-example-taobao-shangou-order-v1",
                         "platform.data-service.storage-profiles[14].storage-engine=DORIS",
                         "platform.data-service.storage-profiles[14].storage-profile-id=doris-example-taobao-order-detail-query-v1",
+                        "platform.data-service.storage-profiles[15].storage-engine=DORIS",
+                        "platform.data-service.storage-profiles[15].storage-profile-id=doris-example-taobao-refund-food-query-v1",
                         "platform.data-service.storage-profiles[9].storage-engine=DORIS",
                         "platform.data-service.storage-profiles[9].storage-profile-id=doris-example-fuiou-order-push-v1",
                         "platform.data-service.storage-profiles[10].storage-engine=DORIS",
@@ -109,7 +111,7 @@ class PhysicalReaderRoutingSpringConfigurationTest {
     void registersLocalFileAndDorisReadersAndRoutesByProfile() {
         dualReaderRunner().run(context -> {
             assertThat(context).hasNotFailed();
-            assertThat(context.getBeansOfType(RoutedPhysicalReader.class)).hasSize(15);
+            assertThat(context.getBeansOfType(RoutedPhysicalReader.class)).hasSize(16);
 
             LocalFilePhysicalReader localReader = context.getBean(LocalFilePhysicalReader.class);
             DorisPhysicalReader dorisReader = context.getBean(DorisPhysicalReader.class);
@@ -128,6 +130,8 @@ class PhysicalReaderRoutingSpringConfigurationTest {
                     context.getBean(DorisTaobaoShangouOrderPhysicalReader.class);
             DorisTaobaoOrderDetailQueryPhysicalReader taobaoQueryReader =
                     context.getBean(DorisTaobaoOrderDetailQueryPhysicalReader.class);
+            DorisTaobaoRefundFoodQueryPhysicalReader taobaoRefundQueryReader =
+                    context.getBean(DorisTaobaoRefundFoodQueryPhysicalReader.class);
             DorisFuiouOrderPushPhysicalReader fuiouReader =
                     context.getBean(DorisFuiouOrderPushPhysicalReader.class);
             DorisJdNewOrderPhysicalReader jdReader =
@@ -148,6 +152,7 @@ class PhysicalReaderRoutingSpringConfigurationTest {
             assertThat(ReflectionTestUtils.getField(meituanMealReader, "dataSource")).isSameAs(dorisPool);
             assertThat(ReflectionTestUtils.getField(taobaoReader, "dataSource")).isSameAs(dorisPool);
             assertThat(ReflectionTestUtils.getField(taobaoQueryReader, "dataSource")).isSameAs(dorisPool);
+            assertThat(ReflectionTestUtils.getField(taobaoRefundQueryReader, "dataSource")).isSameAs(dorisPool);
             assertThat(ReflectionTestUtils.getField(fuiouReader, "dataSource")).isSameAs(dorisPool);
             assertThat(ReflectionTestUtils.getField(jdReader, "dataSource")).isSameAs(dorisPool);
             assertThat(ReflectionTestUtils.getField(fuiouPaymentReader, "dataSource")).isSameAs(dorisPool);
@@ -177,6 +182,8 @@ class PhysicalReaderRoutingSpringConfigurationTest {
                     .isSameAs(taobaoReader);
             assertThat(registry.resolve(plan(member("DORIS", "doris-example-taobao-order-detail-query-v1"))))
                     .isSameAs(taobaoQueryReader);
+            assertThat(registry.resolve(plan(member("DORIS", "doris-example-taobao-refund-food-query-v1"))))
+                    .isSameAs(taobaoRefundQueryReader);
             assertThat(registry.resolve(plan(member("DORIS", "doris-example-fuiou-order-push-v1"))))
                     .isSameAs(fuiouReader);
             assertThat(registry.resolve(plan(member("DORIS", "doris-example-jd-new-order-v1"))))
@@ -231,6 +238,7 @@ class PhysicalReaderRoutingSpringConfigurationTest {
             DorisMeituanMealPhysicalReader.class,
             DorisTaobaoShangouOrderPhysicalReader.class,
             DorisTaobaoOrderDetailQueryPhysicalReader.class,
+            DorisTaobaoRefundFoodQueryPhysicalReader.class,
             DorisFuiouOrderPushPhysicalReader.class,
             DorisJdNewOrderPhysicalReader.class,
             DorisFuiouPaymentPushPhysicalReader.class,

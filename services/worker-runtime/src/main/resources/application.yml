@@ -82,6 +82,7 @@ worker-runtime:
     order-query:
       token-url: ${WORKER_TAOBAO_TOKEN_URL:}
       order-url: ${WORKER_TAOBAO_ORDER_URL:}
+      refund-url: ${WORKER_TAOBAO_REFUND_URL:}
       app-key: ${WORKER_TAOBAO_APP_KEY:}
       app-secret: ${WORKER_TAOBAO_APP_SECRET:}
       timeout-ms: ${WORKER_TAOBAO_ORDER_QUERY_TIMEOUT_MS:5000}

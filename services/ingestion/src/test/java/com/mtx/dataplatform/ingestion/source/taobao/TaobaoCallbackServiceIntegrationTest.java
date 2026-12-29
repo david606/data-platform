@@ -56,10 +56,10 @@ class TaobaoCallbackServiceIntegrationTest {
         jdbc.update("""
                 DELETE FROM ingestion_event_outbox WHERE event_id IN (
                     SELECT event_id FROM ingestion_record
-                    WHERE source_id = 'taobao-shangou-order-detail-query')
+                    WHERE source_id IN ('taobao-shangou-order-detail-query','taobao-shangou-refund-food-query'))
                 """);
-        jdbc.update("DELETE FROM ingestion_record WHERE source_id = 'taobao-shangou-order-detail-query'");
-        jdbc.update("DELETE FROM ingestion_source_raw_callback WHERE source_id = 'taobao-shangou-order'");
+        jdbc.update("DELETE FROM ingestion_record WHERE source_id IN ('taobao-shangou-order-detail-query','taobao-shangou-refund-food-query')");
+        jdbc.update("DELETE FROM ingestion_source_raw_callback WHERE source_id IN ('taobao-shangou-order','taobao-shangou-refund-food-query')");
     }
 
     private void track(String ingestionId) {
@@ -231,5 +231,93 @@ class TaobaoCallbackServiceIntegrationTest {
         assertThat(result.acknowledged()).isFalse();
         assertThat(result.ackBody()).isEqualTo("{\"message\":\"fail.\"}");
         assertThat(result.code()).isEqualTo("TAOBAO_ORDER_ID_MISSING");
+    }
+
+    @Test
+    @DisplayName("SYNTHETIC_TEST: 33/35/39 在有 217 锚点时创建独立退款查询任务")
+    void refundNotifyWith217AnchorCreatesQueryTask() throws Exception {
+        var observation = service.handle(JSON, signed217());
+        track(observation.ingestionId());
+        assertThat(observation.acknowledged()).isTrue();
+
+        for (int type : new int[] {33, 35, 39}) {
+            var result = service.handle(JSON, TaobaoSignatureVerifierSyntheticTest.signedBody(
+                    TaobaoCallbackParserTest.unsignedRefund(type), SECRET));
+            track(result.ingestionId());
+            assertThat(result.acknowledged()).isTrue();
+            assertThat(result.code()).isNull();
+            String queryId = jdbc.queryForObject(
+                    "SELECT ingestion_id FROM ingestion_record WHERE source_id = ? AND source_event_id = ?",
+                    String.class, "taobao-shangou-refund-food-query",
+                    "8097180360010136914:" + type + ":2000");
+            track(queryId);
+            byte[] payload = jdbc.queryForObject(
+                    "SELECT raw_payload FROM ingestion_record WHERE ingestion_id = ?",
+                    byte[].class, queryId);
+            var node = objectMapper.readTree(payload);
+            assertThat(node.path("queryAction").asText()).isEqualTo("queryRefundFoodInfos");
+            assertThat(node.path("notifyType").asText()).isEqualTo(Integer.toString(type));
+            assertThat(node.path("order_id").asText()).isEqualTo("8097180360010136914");
+            assertThat(node.path("orderAnchorSourceEventId").asText())
+                    .isEqualTo("8097180360010136914:217:1000");
+            assertThat(jdbc.queryForObject(
+                    "SELECT business_event_type FROM ingestion_record WHERE ingestion_id = ?",
+                    String.class, queryId)).isEqualTo("REFUND");
+        }
+    }
+
+    @Test
+    @DisplayName("同一退款通知重复投递不重复创建查询任务")
+    void repeatedRefundNotifyIsIdempotent() {
+        var observation = service.handle(JSON, signed217());
+        track(observation.ingestionId());
+        byte[] body = TaobaoSignatureVerifierSyntheticTest.signedBody(
+                TaobaoCallbackParserTest.unsignedRefund(33), SECRET);
+        var first = service.handle(JSON, body);
+        track(first.ingestionId());
+        var second = service.handle(JSON, body);
+        track(second.ingestionId());
+        assertThat(first.acknowledged()).isTrue();
+        assertThat(second.acknowledged()).isTrue();
+        assertThat(second.duplicate()).isTrue();
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM ingestion_record WHERE source_id = ? AND source_event_id = ?",
+                Integer.class, "taobao-shangou-refund-food-query", "8097180360010136914:33:2000"))
+                .isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("无 217 锚点时退款通知 ACK 成功但不创建查询任务")
+    void refundNotifyWithout217AcksWithoutQueryTask() {
+        byte[] body = TaobaoSignatureVerifierSyntheticTest.signedBody(
+                TaobaoCallbackParserTest.unsignedRefund(33), SECRET);
+        var result = service.handle(JSON, body);
+        assertThat(result.acknowledged()).isTrue();
+        assertThat(result.ackBody()).isEqualTo("{\"message\":\"ok\"}");
+        assertThat(result.code()).isEqualTo("TAOBAO_REFUND_QUERY_SKIPPED_NO_ORDER_ANCHOR");
+        assertThat(result.ingestionId()).isNull();
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM ingestion_record WHERE source_id = 'taobao-shangou-refund-food-query'",
+                Integer.class)).isEqualTo(0);
+        var evidence = rawCallbacks.find("8097180360010136914", "33");
+        assertThat(evidence).isNotNull();
+        assertThat(evidence.parseStatus()).isEqualTo("PARSED");
+        assertThat(evidence.failureCode()).isEqualTo("TAOBAO_REFUND_QUERY_SKIPPED_NO_ORDER_ANCHOR");
+        assertThat(evidence.sourceId()).isEqualTo("taobao-shangou-refund-food-query");
+    }
+
+    @Test
+    @DisplayName("未支持类型 23 不得 ACK 为已接入")
+    void unsupportedTypeIsNotAcknowledgedAsAccepted() {
+        String unsigned = "{\"type\":23,\"message\":\"{\\\"orderId\\\":\\\"8097180360010136914\\\"}\","
+                + "\"appId\":\"10001\",\"timestamp\":2000,\"requestId\":\"third-23\"}";
+        var result = service.handle(JSON,
+                TaobaoSignatureVerifierSyntheticTest.signedBody(unsigned, SECRET));
+        assertThat(result.acknowledged()).isFalse();
+        assertThat(result.ackBody()).isEqualTo("{\"message\":\"fail.\"}");
+        assertThat(result.code()).isEqualTo("TAOBAO_CALLBACK_TYPE_UNSUPPORTED:23");
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM ingestion_record WHERE source_id = 'taobao-shangou-refund-food-query'",
+                Integer.class)).isEqualTo(0);
     }
 }
