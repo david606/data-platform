@@ -417,6 +417,29 @@ class PublishedPointerRepositoryIntegrationTest {
 
 
     @Test
+    void shouldLeaveSiblingDatasetPointersUnchangedWhenAnotherDatasetAdvances() {
+        String paymentOds = newDatasetId();
+        String orderOds = newDatasetId();
+        String paymentFact = newDatasetId();
+        PublishedPointer paymentOdsBefore = publishUntil(paymentOds, 2L);
+        PublishedPointer orderOdsBefore = publishUntil(orderOds, 7L);
+        PublishedPointer factBefore = publishUntil(paymentFact, 1L);
+        PublicationTarget nextFact = insertPublicationTarget(paymentFact, "retry");
+
+        PointerCompareAndSetResult retryWrongRevision = repository.compareAndSet(
+                paymentFact, 0L, nextFact.versionId(), nextFact.publicationId());
+        assertThat(retryWrongRevision.outcome())
+                .isEqualTo(PointerCompareAndSetResult.Outcome.REVISION_CONFLICT);
+
+        assertThat(repository.findByDatasetId(paymentOds)).contains(paymentOdsBefore);
+        assertThat(repository.findByDatasetId(orderOds)).contains(orderOdsBefore);
+        assertThat(repository.findByDatasetId(paymentFact)).contains(factBefore);
+        assertThat(paymentOdsBefore.pointerRevision()).isEqualTo(2L);
+        assertThat(orderOdsBefore.pointerRevision()).isEqualTo(7L);
+        assertThat(factBefore.pointerRevision()).isEqualTo(1L);
+    }
+
+    @Test
     void shouldRejectInvalidCompareAndSetArguments() {
         assertThatThrownBy(() -> repository.compareAndSet(" ", 0L, "version", "publication"))
                 .isInstanceOf(IllegalArgumentException.class);
@@ -448,6 +471,17 @@ class PublishedPointerRepositoryIntegrationTest {
      * 用途：验证初始化和并发竞争后数据库中实际存在的 Pointer 行数。
      * </pre>
      */
+    private PublishedPointer publishUntil(String datasetId, long targetRevision) {
+        repository.initialize(datasetId);
+        for (long expected = 0; expected < targetRevision; expected++) {
+            PublicationTarget target = insertPublicationTarget(datasetId, String.valueOf(expected));
+            PointerCompareAndSetResult result = repository.compareAndSet(
+                    datasetId, expected, target.versionId(), target.publicationId());
+            assertThat(result.outcome()).isEqualTo(PointerCompareAndSetResult.Outcome.APPLIED);
+        }
+        return repository.findByDatasetId(datasetId).orElseThrow();
+    }
+
     private int countPointers(String datasetId) {
         Integer count = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM dataset_published_pointer WHERE dataset_id = ?",

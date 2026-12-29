@@ -107,6 +107,30 @@ class TaskExecutionServiceIntegrationTest {
                 .isEqualTo("CONFLICT");
     }
 
+    @Test
+    void shouldTreatRepeatedSameAttemptResultAsDuplicateForPaymentSourceFact() {
+        var assignment = taskExecutionService.createTask(new TaskExecutionService.TaskCreationCommand(
+                "FUIOU_PAYMENT_SOURCE_FACT_TRANSFORM", "fuiou-payment-source-fact", "v1",
+                List.of(new TaskExecutionRequestedPayload.ImmutableReference(
+                        "ods-row://ods_fuiou_payment_push/975586a1d0254528ba6599fc8f9a873d",
+                        "version-7691394d3d8c9c01804a3abe75d949bf")),
+                List.of(), null));
+        taskIds.add(assignment.taskId());
+        var accepted = success(assignment, "c".repeat(64), "manifest-payment-fact");
+        assertThat(taskExecutionService.acceptResult(
+                "event-first-" + assignment.taskId(), "task.execution.succeeded", accepted).disposition())
+                .isEqualTo("ACCEPTED");
+        assertThat(taskExecutionService.acceptResult(
+                "event-retry-" + assignment.taskId(), "task.execution.succeeded", accepted).disposition())
+                .isEqualTo("DUPLICATE");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM task_instance WHERE task_id = ?",
+                String.class, assignment.taskId())).isEqualTo("SUCCEEDED");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM task_accepted_execution_result WHERE task_id = ?",
+                Integer.class, assignment.taskId())).isEqualTo(1);
+    }
+
     private TaskExecutionService.TaskAssignment createTask() {
         var assignment = taskExecutionService.createTask(new TaskExecutionService.TaskCreationCommand(
                 "PIPELINE_EXECUTION", "orders-hourly", "v1",

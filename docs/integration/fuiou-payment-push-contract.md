@@ -192,7 +192,7 @@ ODS 保存 `pay_ssn`、`pay_tm`、`mchnt_cd`、`pay_state` 原文、`source_pay_
 
 | 等级 | 状态 | 说明 |
 |---|---|---|
-| 自动化测试 | **已通过（部分）** | Worker `OdsRowPropertiesConfigurationTest`、既有 `FuiouPaymentSourceFactExecutorTest` / `PublishedFuiouPaymentLookupTest`（实现会话）。证据等级 `SYNTHETIC_TEST`。Spring MySQL IT **未跑** |
+| 自动化测试 | **已通过（2026-12-29 幂等核验）** | Worker `FuiouPaymentSourceFactExecutorTest` / `DorisWorkerOutputWriterAdapterFuiouPaymentSourceFactTest` / `PublishedFuiouPaymentLookupTest`（`SYNTHETIC_TEST`）。Spring MySQL IT：`TaskExecutionServiceIntegrationTest` 6/0、`PublishedPointerRepositoryIntegrationTest` 11/0（本机连 `192.168.1.50` 测试库） |
 | Dev 环境 E2E | **2026-12-29 `DEV_E2E_ACCEPTED`** | 本机 `java -jar` 九服务，非 Docker；见下文 |
 | 真实富友平台验签 | **UNVERIFIED** | 不在本切片范围 |
 
@@ -226,10 +226,21 @@ ODS 保存 `pay_ssn`、`pay_tm`、`mchnt_cd`、`pay_state` 原文、`source_pay_
 
 未发布行（PAY003）未充当原支付。PAY002 因原支付流水不是已发布 `payState=1` 成员而失败关闭。
 
+**2026-12-29 支付来源事实重复执行幂等（自动化，未重跑 Dev E2E）**：
+
+现有任务幂等契约已覆盖同一 Claim 四元组重复执行：内容相同则跳过 Doris INSERT；任务 Accepted Result 第二次为 `DUPLICATE` 且仍 `SUCCEEDED`；错误 Revision 的 Pointer CAS 不改写兄弟 Dataset Pointer。物理 UNIQUE KEY 为 Claim 四元组，不是 `pay_ssn`。本切片未新建任务、未改业务代码。
+
+| # | 项 | 结果 |
+|---|---|---|
+| 8 | 同一 Claim / 同一已发布 ODS 输入执行两次 | PASS：Executor 输出字节相同；Writer 第二次 `write` 次数为 0；Manifest `rowCount=1` |
+| 9 | 原支付引用重复查找 | PASS：两次 `original_dataset_version_id` / Claim 身份一致 |
+| 10 | 任务结果幂等 | PASS：第二次 `DUPLICATE`，`task_accepted_execution_result` 仍 1 行，`SUCCEEDED` |
+| 11 | 已发布 DWD Pointer 不被错误覆盖；ODS Pointer 隔离 | PASS：支付 ODS 夹具 rev **2**、订单 ODS 夹具 rev **7**、DWD 夹具 rev **1** 在错误 CAS 后均不变 |
+
 本次未验证边界：
 
 - 真实富友平台验签：`UNVERIFIED`。
-- Spring MySQL 集成测试未跑。
+- 本切片未重跑 Dev E2E，未查询共享 Dev Doris 当前事实行。
 - Gateway `X-Api-Key` 公网入口未验证。
 - XXL-JOB / Scheduler：不在范围；任务为手工创建。
 )

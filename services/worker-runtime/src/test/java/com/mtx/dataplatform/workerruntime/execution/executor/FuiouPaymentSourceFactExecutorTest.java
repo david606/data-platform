@@ -72,6 +72,39 @@ class FuiouPaymentSourceFactExecutorTest {
     }
 
     @Test
+    void shouldEmitIdenticalPaymentFactWhenExecutedTwiceWithTheSamePublishedOdsInput() throws Exception {
+        WorkerExecutionResult first = execute(paymentPayload());
+        WorkerExecutionResult second = execute(paymentPayload());
+        assertThat(first.outcome()).isEqualTo(WorkerExecutionResult.Outcome.SUCCEEDED);
+        assertThat(second).isEqualTo(first);
+        JsonNode rows = mapper.readTree(first.outputContent()).path("rows");
+        assertThat(rows).hasSize(1);
+        assertThat(rows.get(0).path("pay_ssn").asText()).isEqualTo("E2E20261229PAY001");
+        assertThat(rows.get(0).path("source_input_version").asText()).isEqualTo(INPUT_VERSION);
+        verify(lookup, never()).requirePublishedPayment(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void shouldKeepOriginalPaymentReferenceStableAcrossRepeatedRefundExecution() throws Exception {
+        OdsFuiouPaymentPushRow original = new OdsFuiouPaymentPushRow(
+                "ods-task", "ods-attempt", 7, 3,
+                "E2E20261229PAY001", "2026-01-01 12:00:00", "REDACTED_MCHNT", "1",
+                null, null, null, "true", "[]", "1500", "0", "{}",
+                INPUT_REF, "v1", "application/json", DIGEST);
+        when(lookup.requirePublishedPayment("E2E20261229PAY001"))
+                .thenReturn(new PublishedFuiouPaymentLookup.OriginalPayment(
+                        "version-7691394d3d8c9c01804a3abe75d949bf", original));
+        WorkerExecutionResult first = execute(refundPayload("E2E20261229PAY001"));
+        WorkerExecutionResult second = execute(refundPayload("E2E20261229PAY001"));
+        assertThat(second.outputContent()).isEqualTo(first.outputContent());
+        JsonNode row = mapper.readTree(first.outputContent()).path("rows").get(0);
+        assertThat(row.path("original_dataset_version_id").asText())
+                .isEqualTo("version-7691394d3d8c9c01804a3abe75d949bf");
+        assertThat(row.path("original_task_id").asText()).isEqualTo("ods-task");
+        verify(lookup, org.mockito.Mockito.times(2)).requirePublishedPayment("E2E20261229PAY001");
+    }
+
+    @Test
     void shouldRejectRefundWithoutSourcePaySsn() {
         String json = refundPayload("PAY001").replace("\"source_pay_ssn\": \"PAY001\",", "");
         assertThat(execute(json)).isEqualTo(WorkerExecutionResult.failed(
@@ -94,7 +127,7 @@ class FuiouPaymentSourceFactExecutorTest {
     private static String paymentPayload() {
         return """
                 {
-                  "pay_ssn": "PAY001",
+                  "pay_ssn": "E2E20261229PAY001",
                   "pay_tm": "2026-01-01 12:00:00",
                   "mchnt_cd": "REDACTED_MCHNT",
                   "pay_state": "1",

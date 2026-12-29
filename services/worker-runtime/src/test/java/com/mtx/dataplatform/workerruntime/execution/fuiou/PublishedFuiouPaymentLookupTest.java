@@ -65,6 +65,29 @@ class PublishedFuiouPaymentLookupTest {
         assertThat(found.row().payState()).isEqualTo("1");
     }
 
+    @Test
+    void shouldReturnTheSameHistoricalPaymentWhenLookupRepeats() {
+        OdsFuiouPaymentPushRow pay001 = row("task-1", "E2E20261229PAY001", "1");
+        PublishedDatasetVersionClient client = mock(PublishedDatasetVersionClient.class);
+        when(client.listPublishedVersionIds(OdsFuiouPaymentPushReadModel.DATASET_ID))
+                .thenReturn(List.of("version-7691394d3d8c9c01804a3abe75d949bf"));
+        when(client.findPublished(OdsFuiouPaymentPushReadModel.DATASET_ID,
+                "version-7691394d3d8c9c01804a3abe75d949bf"))
+                .thenReturn(Optional.of(snapshot("version-7691394d3d8c9c01804a3abe75d949bf", member(pay001))));
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        when(jdbc.query(eq(PublishedFuiouPaymentLookup.SELECT_SQL), any(org.springframework.jdbc.core.RowMapper.class),
+                eq("task-1"), eq("attempt-1"), eq(1L), eq(1L)))
+                .thenReturn(List.of(pay001));
+        PublishedFuiouPaymentLookup lookup = new PublishedFuiouPaymentLookup(jdbc, client);
+        PublishedFuiouPaymentLookup.OriginalPayment first =
+                lookup.requirePublishedPayment("E2E20261229PAY001");
+        PublishedFuiouPaymentLookup.OriginalPayment second =
+                lookup.requirePublishedPayment("E2E20261229PAY001");
+        assertThat(second.datasetVersionId()).isEqualTo(first.datasetVersionId());
+        assertThat(second.row()).isEqualTo(first.row());
+        assertThat(first.datasetVersionId()).isEqualTo("version-7691394d3d8c9c01804a3abe75d949bf");
+    }
+
     private static OdsFuiouPaymentPushRow row(String taskId, String paySsn, String payState) {
         return new OdsFuiouPaymentPushRow(
                 taskId, "attempt-1", 1, 1,
