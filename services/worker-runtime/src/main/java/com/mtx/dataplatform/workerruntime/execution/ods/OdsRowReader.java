@@ -45,6 +45,18 @@ public class OdsRowReader {
             WHERE task_id = ? AND attempt_id = ? AND fencing_token = ? AND claim_generation = ?
             """;
 
+    static final String SELECT_FUIOU_PAYMENT_SQL = """
+            SELECT task_id, attempt_id, fencing_token, claim_generation,
+                   pay_ssn, pay_tm, mchnt_cd, pay_state, source_pay_ssn, refund_tm, refund_amt,
+                   fy_settle, acnt_no_info_list, pay_amt, order_no, raw_json,
+                   input_ref, input_version, input_content_type, raw_payload_sha256
+            FROM data_platform_poc.ods_fuiou_payment_push
+            WHERE task_id = ? AND attempt_id = ? AND fencing_token = ? AND claim_generation = ?
+            """;
+
+    private static final String TABLE_MEITUAN_ORDER = "ods_meituan_order";
+    private static final String TABLE_FUIOU_PAYMENT = "ods_fuiou_payment_push";
+
     private final JdbcTemplate jdbc;
 
     public OdsRowReader(DataSource dataSource) {
@@ -64,9 +76,18 @@ public class OdsRowReader {
      */
     public ReadResult readOne(OdsRowReference reference) {
         Objects.requireNonNull(reference, "reference");
-        String sql = SELECT_SQL.formatted(reference.table());
-        List<String> rows = jdbc.query(sql,
-                (rs, rowNum) -> toJson(rs),
+        final String sql;
+        final org.springframework.jdbc.core.RowMapper<String> mapper;
+        if (TABLE_MEITUAN_ORDER.equals(reference.table())) {
+            sql = SELECT_SQL.formatted(reference.table());
+            mapper = (rs, rowNum) -> toJson(rs);
+        } else if (TABLE_FUIOU_PAYMENT.equals(reference.table())) {
+            sql = SELECT_FUIOU_PAYMENT_SQL;
+            mapper = (rs, rowNum) -> toFuiouPaymentJson(rs);
+        } else {
+            throw new IllegalArgumentException("ODS_ROW_TABLE_UNSUPPORTED:" + reference.table());
+        }
+        List<String> rows = jdbc.query(sql, mapper,
                 reference.taskId(), reference.attemptId(),
                 reference.fencingToken(), reference.claimGeneration());
 
@@ -117,6 +138,39 @@ public class OdsRowReader {
         appendString(json, "input_version", rs.getString("input_version"));
         appendString(json, "input_content_type", rs.getString("input_content_type"));
         // 最后一列：不加尾随逗号（前面每个 append 都会补 ','，因此这里单独处理）。
+        json.append("\"raw_payload_sha256\":");
+        String digest = rs.getString("raw_payload_sha256");
+        if (digest == null) {
+            json.append("null");
+        } else {
+            appendQuoted(json, digest);
+        }
+        json.append('}');
+        return json.toString();
+    }
+
+    private static String toFuiouPaymentJson(java.sql.ResultSet rs) throws java.sql.SQLException {
+        StringBuilder json = new StringBuilder(512);
+        json.append('{');
+        appendString(json, "task_id", rs.getString("task_id"));
+        appendString(json, "attempt_id", rs.getString("attempt_id"));
+        appendNumber(json, "fencing_token", rs.getLong("fencing_token"));
+        appendNumber(json, "claim_generation", rs.getLong("claim_generation"));
+        appendString(json, "pay_ssn", rs.getString("pay_ssn"));
+        appendString(json, "pay_tm", rs.getString("pay_tm"));
+        appendString(json, "mchnt_cd", rs.getString("mchnt_cd"));
+        appendString(json, "pay_state", rs.getString("pay_state"));
+        appendNullableString(json, "source_pay_ssn", rs.getString("source_pay_ssn"));
+        appendNullableString(json, "refund_tm", rs.getString("refund_tm"));
+        appendNullableString(json, "refund_amt", rs.getString("refund_amt"));
+        appendString(json, "fy_settle", rs.getString("fy_settle"));
+        appendString(json, "acnt_no_info_list", rs.getString("acnt_no_info_list"));
+        appendString(json, "pay_amt", rs.getString("pay_amt"));
+        appendString(json, "order_no", rs.getString("order_no"));
+        appendString(json, "raw_json", rs.getString("raw_json"));
+        appendString(json, "input_ref", rs.getString("input_ref"));
+        appendString(json, "input_version", rs.getString("input_version"));
+        appendString(json, "input_content_type", rs.getString("input_content_type"));
         json.append("\"raw_payload_sha256\":");
         String digest = rs.getString("raw_payload_sha256");
         if (digest == null) {

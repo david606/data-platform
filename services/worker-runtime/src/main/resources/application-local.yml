@@ -13,4 +13,4 @@ platform:
 # local 保留与改造前等效的美团 DWD/DIM（ods_meituan_order）行为。
 worker-runtime:
   ods-row:
-    allowed-tables: [ods_meituan_order]
+    allowed-tables: [ods_meituan_order, ods_fuiou_payment_push]

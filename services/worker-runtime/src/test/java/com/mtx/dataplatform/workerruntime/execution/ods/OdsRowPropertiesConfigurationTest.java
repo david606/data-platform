@@ -60,7 +60,7 @@ class OdsRowPropertiesConfigurationTest {
                 .run(context -> {
                     assertThat(context).hasNotFailed();
                     assertThat(context.getBean(OdsRowProperties.class).getAllowedTables())
-                            .containsExactly("ods_meituan_order");
+                            .containsExactlyInAnyOrder("ods_meituan_order", "ods_fuiou_payment_push");
                 });
     }
 
@@ -70,6 +70,8 @@ class OdsRowPropertiesConfigurationTest {
             String fileName = "application-" + profile + ".yml";
             assertThat(resolved(fileName, "worker-runtime.ods-row.allowed-tables[0]"))
                     .isEqualTo("ods_meituan_order");
+            assertThat(resolved(fileName, "worker-runtime.ods-row.allowed-tables[1]"))
+                    .isEqualTo("ods_fuiou_payment_push");
         }
     }
 

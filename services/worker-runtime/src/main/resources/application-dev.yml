@@ -14,4 +14,4 @@ platform:
 # 未在此列出的表继续失败关闭。不得把该列表写进 platform-contracts。
 worker-runtime:
   ods-row:
-    allowed-tables: [ods_meituan_order]
+    allowed-tables: [ods_meituan_order, ods_fuiou_payment_push]
