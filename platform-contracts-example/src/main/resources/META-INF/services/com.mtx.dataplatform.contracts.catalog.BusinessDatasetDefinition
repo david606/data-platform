@@ -12,6 +12,7 @@ com.mtx.dataplatform.contracts.example.OdsMeituanDeliveryDatasetDefinition
 com.mtx.dataplatform.contracts.example.OdsMeituanMealDatasetDefinition
 com.mtx.dataplatform.contracts.example.OdsTaobaoShangouOrderDatasetDefinition
 com.mtx.dataplatform.contracts.example.OdsFuiouOrderPushDatasetDefinition
+com.mtx.dataplatform.contracts.example.OdsFuiouPaymentPushDatasetDefinition
 com.mtx.dataplatform.contracts.example.OdsJdNewOrderDatasetDefinition
 com.mtx.dataplatform.contracts.example.DwdMeituanOrderDatasetDefinition
 com.mtx.dataplatform.contracts.example.DimMeituanOrderStatusDatasetDefinition

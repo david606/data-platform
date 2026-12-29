@@ -38,6 +38,10 @@ task-control:
         pipeline-id: 203cdb3f-0a84-430a-9973-c227736524e2
         pipeline-version: v1
         task-type: FUIOU_ORDER_PUSH_OBSERVATION
+      fuiou-payment-push:
+        pipeline-id: 203cdb3f-0a84-430a-9973-c227736524e2
+        pipeline-version: v1
+        task-type: FUIOU_PAYMENT_PUSH_OBSERVATION
       jd-waimai-new-order:
         pipeline-id: 203cdb3f-0a84-430a-9973-c227736524e2
         pipeline-version: v1

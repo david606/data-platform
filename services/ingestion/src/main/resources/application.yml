@@ -77,6 +77,12 @@ ingestion:
     callback-secret: ${INGESTION_FUIOU_CALLBACK_SECRET:}
     request-url: ${INGESTION_FUIOU_REQUEST_URL:}
     require-signature: ${INGESTION_FUIOU_REQUIRE_SIGNATURE:true}
+    payment:
+      # 富友支付推送独立合成/真实密钥。不得与订单推送密钥混用。
+      # 未配置且 require-signature=true 时全部拒绝。SYNTHETIC_TEST 不得写成真实验签。
+      callback-secret: ${INGESTION_FUIOU_PAYMENT_CALLBACK_SECRET:}
+      request-url: ${INGESTION_FUIOU_PAYMENT_REQUEST_URL:}
+      require-signature: ${INGESTION_FUIOU_PAYMENT_REQUIRE_SIGNATURE:true}
   jd:
     # 京东 newOrder 回调 MD5 验签密钥与 app_key。仓库内没有合法真实密钥，
     # 未配置时所有回调都会被拒绝。测试密钥验收不得描述为真实京东平台验签。

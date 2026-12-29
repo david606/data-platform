@@ -2,7 +2,7 @@
 
 - 文档类型：业务接入权威文档（接入契约与当前实现边界）
 - 主题归属：`docs/integration/`
-- 权威性：权威。本文件描述拟接入边界；**支付推送业务代码尚未实现**。
+- 权威性：权威。本文件描述接入边界与当前实现范围。
 - 维护责任：工程负责人。回调路径、验签、ACK、字段或实现范围变化时必须同步本文。
 - 适用范围：Developer Edition 支付推送观察级 ODS。不是订单推送，不是堂食标准化，不是支付/退款事实标准化。
 - 生产结构证据：2026-12-29 对旧系统 `trade_flow` 的只读 BLOB 探测（`trade_payment_event` + `trade_storage_blob_*`）。样本为结构验证用脱敏稿，**不用于真实签名验证**。
@@ -12,10 +12,10 @@
 | 项 | 规则 | 证据 |
 |---|---|---|
 | 方法与正文 | HTTP POST，JSON Body | 旧 `PaymentController.storePush`（`@RequestBody String`） |
-| 本工程入口（拟对齐） | `POST /payment/store-push` | 与旧系统路径一致 |
+| 本工程入口 | `POST /payment/store-push` | 与旧系统路径一致 |
 | 与订单推送关系 | **独立入口**。不得与 `POST /order/store-push` 合并，不得用订单 JSON 补齐支付字段 | 旧 `OrderController` / `PaymentController`；Storage `content_type` 订单=1、支付=2 |
 
-本仓库当前只有订单推送观察级 ODS。支付推送 **未实现**。
+本仓库订单推送与支付推送是独立观察链路。支付推送 **不得** 复用订单 `sourceId` / `taskType` / ODS 表。
 
 ## 2. 已确认字段
 
@@ -99,6 +99,31 @@
 3. `orderType`、`orderInfoType` 的官方语义（生产支付样本见 `orderType="00"`、`orderInfoType="03"`，未冻结）。
 4. 历史 `payState` 及其它枚举的完整取值范围。
 5. 支付与订单的业务关联规则（`orderNo` 仅作结构字段）。
-6. 归档 BLOB 覆盖率与 热存储以外正文是否仍可读。
-7. 新平台 sourceId / taskType / ODS 表名（实现前不占用）。
+6. 归档 BLOB 覆盖率与热存储以外正文是否仍可读。
+
+## 8. 当前实现范围
+
+| 项 | 值 |
+|---|---|
+| sourceId | `fuiou-payment-push` |
+| taskType | `FUIOU_PAYMENT_PUSH_OBSERVATION` |
+| ODS 表 | `ods_fuiou_payment_push` |
+| datasetId | `dataset.example.fuiou-payment-push` |
+| Storage Profile | `doris-example-fuiou-payment-push-v1` |
+| 幂等键 | `sourceInstanceId=mchntCd`，`sourceEventId=paySsn` |
+| 验签配置 | `ingestion.fuiou.payment.callback-secret` / `INGESTION_FUIOU_PAYMENT_CALLBACK_SECRET`；可按 `mchntCd` 覆盖 `merchant-secrets` |
+| Dev 密钥 | 独立合成密钥，证据等级 `SYNTHETIC_TEST` |
+
+ODS 保存 `pay_ssn`、`pay_tm`、`mchnt_cd`、`pay_state` 原文、`source_pay_ssn`（空串可规范为 NULL）、`refund_tm`/`refund_amt`（可空）、`fy_settle`（`true`/`false` 文本）、`acnt_no_info_list` JSON、`pay_amt`、`order_no` 原文、`raw_json` 与输入溯源。查询只开放按 `paySsn` 精确过滤。
+
+现有 Ingestion 唯一约束 `(source_id, business_event_type, source_event_id)` 已支持：同一 `paySsn` 相同正文幂等复用，不同正文抛 `IngestionConflictException`，支付适配器映射为 `PAYMENT_PAYLOAD_CONFLICT` 与失败 ACK `999999`。未改其它来源幂等。
+
+## 9. 验收等级（必须分列）
+
+| 等级 | 状态 | 说明 |
+|---|---|---|
+| 自动化测试 | 见实现会话 | 脱敏样本结构 + 独立合成密钥。证据等级 `SYNTHETIC_TEST` |
+| Dev 环境 E2E | 待本任务独立验收检查点 | 不得与订单推送验收混写 |
+| 真实富友平台验签 | **UNVERIFIED** | 不得把合成密钥或脱敏样本写成真实验签 |
+| Gateway 公网入口 | **UNVERIFIED** | 查询走 Data Service 内部接口 |
 )

@@ -692,7 +692,7 @@ mysql -h <doris-fe-host> -P 9030 -u root -e "DESC data_platform_poc.ods_payment_
 
 `DESC` 结果必须与 `ClaimOutputSchema` 的列定义逐列一致（名称、类型、NULL、KEY），否则 Reader 与 Verifier 都会拒绝。
 
-**全量建表**：`deploy/dev/doris-poc-schema.sql` 当前包含 **14 张表**（与 `CREATE TABLE` 语句一致）：
+**全量建表**：`deploy/dev/doris-poc-schema.sql` 当前包含 **15 张表**（与 `CREATE TABLE` 语句一致）：
 
 | 分组 | 表 |
 |---|---|
@@ -700,7 +700,7 @@ mysql -h <doris-fe-host> -P 9030 -u root -e "DESC data_platform_poc.ods_payment_
 | 美团 441 五层 | `ods_meituan_order`、`dwd_meituan_order`、`dim_meituan_order_status`、`dws_meituan_order_status_daily`、`ads_meituan_order_daily_metric` |
 | 美团观察级 ODS | `ods_meituan_refund`、`ods_meituan_delivery`、`ods_meituan_meal` |
 | 淘宝观察级 ODS | `ods_taobao_shangou_order` |
-| 富友观察级 ODS | `ods_fuiou_order_push` |
+| 富友观察级 ODS | `ods_fuiou_order_push`、`ods_fuiou_payment_push` |
 | 京东观察级 ODS | `ods_jd_new_order` |
 
 对应单表 DDL 在 `deploy/compose/doris/*.sql`。注意 `deploy/dev/provision-doris.sh` 执行后 **只校验前 3 张 POC 表存在**，其余表虽会创建但脚本不做断言——缺表时脚本不会失败。
