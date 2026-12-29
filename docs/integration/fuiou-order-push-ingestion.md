@@ -62,20 +62,72 @@ ODS 只保存：`order_no`、`order_type` 原始值、`push_type` 原始值、`r
 
 | 等级 | 状态 | 说明 |
 |---|---|---|
-| 自动化测试 | 已通过（实现会话记录） | PE-43 脱敏生产 JSON + 测试密钥 `synthetic-secret-not-from-fuiou`。证据等级 `SYNTHETIC_TEST` |
-| Dev 环境 E2E | 已完成（2026-12-28） | 九服务 Dev 环境；测试密钥重算验签；见下文 |
-| 真实富友平台验签 | **UNVERIFIED** | 不得把脱敏样本或测试密钥描述成真实生产验签 |
+| 自动化测试 | 已通过（实现会话记录） | PE-43 脱敏生产 JSON + 测试密钥 `synthetic-secret-not-from-fuiou`。证据等级 `SYNTHETIC_TEST`。**2026-12-29 本次未重跑** |
+| Dev 环境 E2E | **2026-12-29 `DEV_E2E_ACCEPTED`**（最新实测） | 共享 Dev 基础设施；本机 `java -jar` 启动九个 Java 服务（**非 Docker**）；合成测试密钥；见下文「2026-12-29」。**2026-12-28 为历史验收，不得与本次混写** |
+| 真实富友平台验签 | **UNVERIFIED** | 不得把脱敏样本、合成测试密钥或 Dev ACK 描述成真实生产验签 |
+| Gateway 公网入口 | **UNVERIFIED** | 2026-12-29 查询走 Data Service **内部接口**；`X-Api-Key` 公网入口未验证 |
 
-**2026-12-28 Dev E2E（测试密钥，证据等级 `SYNTHETIC_TEST`）**：
+**2026-12-28 Dev E2E（历史验收；测试密钥，证据等级 `SYNTHETIC_TEST`）**：
 
 - 样本：PE-43 脱敏生产结构的 `order-push-01/02/03.json`。三份样本的 `orderType` 分别为 `01` / `02` / `03`；**三份样本的 `pushType` 均为 `1`**。
 - 代码白名单仍只接受 `pushType=1` 与 `pushType=3`。不支持的 `pushType=2` 在 Dev 返回 `resultCode=999999`、`FUIOU_PUSH_TYPE_UNSUPPORTED:2`，**不写入** `ingestion_record`。
-- **本次 Dev E2E 没有投递 `pushType=3` 的成功样本**，不得写成「`pushType=1` 与 `3` 都已在 Dev 跑通」。
+- **该次（2026-12-28）没有投递 `pushType=3` 的成功样本**；不得把 12-28 历史记录写成已覆盖 `pushType=3`。`pushType=3` 成功路径见 2026-12-29 实测。
 - 错签：HTTP 200，`resultCode=999999` / `verify sign failed.`，`ingestion_record` 不增加。
 - 正确签名的 01 / 02 / 03：均 `resultCode=000000`。Worker 三笔 `FUIOU_ORDER_PUSH_OBSERVATION` 均为 `SUCCEEDED`。
 - Doris `ods_fuiou_order_push` 保存三行，`order_type` 分别为 `01` / `02` / `03`（均为原始值，无堂食/外卖/收银映射）。
 - 三次独立 Manifest → Validation（`PASSED`）→ Publication → Pointer（revision 1→2→3）。
 - Data Service 每次发布后按 `orderNo` 精确查询成功：`1000000001`→`01`，`1000000002`→`02`，`1000000003`→`03`。
+
+**2026-12-29 Dev E2E（本次实测；`DEV_E2E_ACCEPTED`；证据等级 `SYNTHETIC_TEST`）**：
+
+独立于 2026-12-28 历史验收。只覆盖富友**订单推送观察级 ODS**（`sourceId=fuiou-order-push`）。**不是**富友支付推送验收，**不是**堂食业务验收。验签使用合成测试密钥，**不是**真实富友密钥。
+
+| 项 | 事实 |
+|---|---|
+| 日期 | 2026-12-29 |
+| 结论 | `DEV_E2E_ACCEPTED` |
+| 环境 | 共享 Dev 基础设施 |
+| 九个 Java 服务 | 本机 `java -jar` 启动，**非 Docker**。验收后已停止本机九个服务 |
+| 证据等级 | `SYNTHETIC_TEST` |
+| 验签密钥 | 合成测试密钥；不得写成生产验签 |
+
+九项验收结果（全部 `PASS`）：
+
+| # | 项 | 结果 |
+|---|---|---|
+| 1 | HTTP 回调与 ACK | PASS |
+| 2 | 原始事件留存 | PASS |
+| 3 | 重复请求幂等 | PASS |
+| 4 | Kafka 与任务路由 | PASS |
+| 5 | Worker 执行 | PASS |
+| 6 | Doris ODS 写入 | PASS |
+| 7 | Manifest / Validation / Publication / Pointer | PASS |
+| 8 | Data Service 查询 | PASS |
+| 9 | `pushType=3` 成功路径 | PASS |
+
+关键测试数据（按 `orderNo` 精确定位；不必展开全部 UUID）：
+
+| orderNo | orderType | pushType | Worker | Pointer |
+|---|---|---|---|---|
+| `202612291001` | `01` | `1` | `SUCCEEDED` | rev 4 |
+| `202612291002` | `02` | `1` | `SUCCEEDED` | rev 5 |
+| `202612291003` | `03` | `1` | `SUCCEEDED` | rev 6 |
+| `202612291004` | `01` | `3` | `SUCCEEDED` | rev 7 |
+
+补充事实：
+
+- 重放 `202612291001` 后复用原 `ingestion_id`，未重复创建 `ingestion_record`。
+- 错签探针返回 `resultCode=999999`，没有新增 `ingestion_record`。
+- 四条成功事件进入 Kafka，inbox disposition 为 `TASK_CREATED`。
+- Validation 均为 `PASSED`。
+- Data Service 按 `orderNo` 精确查询（内部接口），每次返回一条记录。
+- Pointer 最终推进到 rev 7。默认仍只暴露当前发布版本；与下文 Pointer 语义一致。
+
+本次未验证边界：
+
+- 真实富友平台验签：`UNVERIFIED`。
+- 本次未重跑自动化测试。
+- Gateway `X-Api-Key` 公网入口未验证。
 
 ### Pointer 语义（不得误写）
 
