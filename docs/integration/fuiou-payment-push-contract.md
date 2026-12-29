@@ -120,10 +120,61 @@ ODS 保存 `pay_ssn`、`pay_tm`、`mchnt_cd`、`pay_state` 原文、`source_pay_
 
 ## 9. 验收等级（必须分列）
 
+不另建支付验收手册。本切片的验收步骤与证据只定位在本节。不得与订单推送验收混写。不得把脱敏样本或合成密钥写成真实平台验签。
+
 | 等级 | 状态 | 说明 |
 |---|---|---|
-| 自动化测试 | 见实现会话 | 脱敏样本结构 + 独立合成密钥。证据等级 `SYNTHETIC_TEST` |
-| Dev 环境 E2E | 待本任务独立验收检查点 | 不得与订单推送验收混写 |
+| 自动化测试 | 实现会话已跑 Parser / Executor / Writer / ReadModel 等单元测试 | 脱敏样本结构 + 独立合成密钥 `synthetic-payment-secret-not-from-fuiou`。证据等级 `SYNTHETIC_TEST`。Spring MySQL IT **未跑**（本机无 `ingestion_test_db`） |
+| Dev 环境 E2E | **2026-12-29 `DEV_E2E_ACCEPTED`** | 共享 Dev 基础设施；本机 `java -jar` 启动九个 Java 服务（**非 Docker**）；独立合成测试密钥；见下文 |
 | 真实富友平台验签 | **UNVERIFIED** | 不得把合成密钥或脱敏样本写成真实验签 |
-| Gateway 公网入口 | **UNVERIFIED** | 查询走 Data Service 内部接口 |
+| Gateway 公网入口 | **UNVERIFIED** | 查询走 Data Service **内部接口** |
+
+**2026-12-29 Dev E2E（本次实测；`DEV_E2E_ACCEPTED`；证据等级 `SYNTHETIC_TEST`）**：
+
+只覆盖富友**支付推送观察级 ODS**（`sourceId=fuiou-payment-push`，`POST /payment/store-push`）。**不是**支付事实标准化，**不是**订单关联，**不是**订单推送验收。验签使用独立合成测试密钥，**不是**真实富友密钥。
+
+| 项 | 事实 |
+|---|---|
+| 日期 | 2026-12-29 |
+| 结论 | `DEV_E2E_ACCEPTED` |
+| 环境 | 共享 Dev 基础设施（MySQL/Nacos/Doris `192.168.1.50`，Kafka `192.168.1.51`） |
+| 九个 Java 服务 | 本机 `java -jar` 启动，**非 Docker** |
+| 证据等级 | `SYNTHETIC_TEST` |
+| 验签密钥 | 合成测试密钥 `synthetic-payment-secret-not-from-fuiou`（进程环境覆盖，未写入 `.env.dev`） |
+
+验收结果：
+
+| # | 项 | 结果 |
+|---|---|---|
+| 1 | 支付成功样本 ACK | PASS：HTTP 200，`resultCode=000000` |
+| 2 | 退款样本 ACK | PASS：HTTP 200，`resultCode=000000` |
+| 3 | 同一 `paySsn` 相同正文幂等 | PASS：复用 `ingestion_id=a4863e89-01f8-43bd-a662-f8af5563da3b`，记录仍为 1 |
+| 4 | 同一 `paySsn` 不同正文冲突 | PASS：`resultCode=999999` / `PAYMENT_PAYLOAD_CONFLICT`，记录仍为 1 |
+| 5 | 错误签名 | PASS：`resultCode=999999` / `verify sign failed.`，`ingestion_record` 不增加 |
+| 6 | Kafka / Worker | PASS：outbox `PUBLISHED` 3 条；3 个 `FUIOU_PAYMENT_PUSH_OBSERVATION` 均为 `SUCCEEDED` |
+| 7 | Doris ODS | PASS：`ods_fuiou_payment_push` 三行，见下表 |
+| 8 | Manifest / Validation / Publication / Pointer | PASS：Validation `PASSED`；支付 Dataset Pointer rev 1→2 |
+| 9 | Data Service 按 `paySsn` 精确查询 | PASS：内部接口，每次 `totalRows=1` |
+| 10 | 不覆盖订单 Dataset Pointer | PASS：`dataset.example.fuiou-order-push` 仍为 pointerRevision **7** |
+
+关键测试数据（按 `paySsn` 精确定位）：
+
+| paySsn | payState | fySettle | Worker | Pointer |
+|---|---|---|---|---|
+| `E2E20261229PAY001` | `1` | `true`（文本） | `SUCCEEDED` | rev 1 |
+| `E2E20261229PAY002` | `2` | `false`（文本） | `SUCCEEDED` | rev 2 |
+| `E2E20261229PAY003` | `1` | `true` | `SUCCEEDED`（冲突探针的首次成功投递） | 未发布 |
+
+补充事实：
+
+- 成功样本 `sourcePaySsn` 空串在 ODS 收敛为 NULL；退款样本保留 `sourcePaySsn` / `refundTm`。
+- Pointer **默认只暴露当前发布版本**对应的那一笔 Claim。`payState=1` 与 `payState=2` 是分别发布、分别查询验证的。
+- **不得**描述为一次发布后当前 Pointer 同时查询到成功与退款两种报文。
+- 支付 Dataset 与订单 Dataset 独立；订单 Pointer 未因本次支付发布而变化。
+
+本次未验证边界：
+
+- 真实富友平台验签：`UNVERIFIED`。
+- Spring MySQL 集成测试未跑。
+- Gateway `X-Api-Key` 公网入口未验证。
 )
