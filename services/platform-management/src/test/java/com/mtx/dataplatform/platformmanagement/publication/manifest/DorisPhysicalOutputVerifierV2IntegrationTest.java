@@ -9,12 +9,15 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import javax.sql.DataSource;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -23,40 +26,39 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <p>与 {@link WorkerOutputV2PhysicalVerifierTest}（Mock JDBC / 临时目录）严格区分：
  * 本类使用 Platform Management 自己的 {@code dorisDataSource} 连接真实
- * {@code data_platform_poc.poc_events}，只读取 Worker Runtime 真实写入测试留下的 v2 记录。
- * 未设置 {@code DORIS_IT_ENABLED=true} 时整个类跳过，不创建任何 Doris 连接。</p>
+ * {@code data_platform_poc.poc_events}。未设置 {@code DORIS_IT_ENABLED=true} 时整个类跳过，
+ * 不创建任何 Doris 连接。</p>
  *
- * <p>数据依赖：物理行由 {@code DorisWorkerOutputWriterAdapterIntegrationTest} 使用固定身份
- * {@code dorisadpconfirmv20001} 写入。本类<b>不插入、不更新、不删除</b>任何行；
- * 若该记录不存在或内容不符，测试明确失败并提示需要先执行 Worker Runtime 写入测试，
- * 不会自行伪造“验证通过”。</p>
+ * <p>数据准备：{@code @BeforeAll} 向 {@code poc_events} 插入本次运行专属 Claim 身份的 v2 内容，
+ * 再走真实核验。不依赖其它测试预先写入，不覆盖、不删除既有 POC 行。</p>
  */
 @EnabledIfEnvironmentVariable(named = "DORIS_IT_ENABLED", matches = "true")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class DorisPhysicalOutputVerifierV2IntegrationTest {
 
-    /** 与 Worker Runtime 写入集成测试共享的固定身份，四个分量共同构成 Claim 物理幂等键。 */
-    private static final String TASK_ID = "dorisadpconfirmv20001";
-    private static final String ATTEMPT_ID = "attempt-adp-confirm-v2";
+    private static final String ATTEMPT_ID = "attempt-v2-verify";
     private static final long FENCING_TOKEN = 41L;
     private static final long CLAIM_GENERATION = 1L;
 
-    /** 与 {@code DorisWorkerOutputWriterAdapterIntegrationTest.CONTENT} 保持同一份 v2 内容。 */
+    /** 与 Writer v2 契约一致的合法 rows JSON；身份由每次运行生成，内容本身可复现。 */
     private static final String V2_CONTENT = "{\"rows\":[{\"order_id\":\"adapter-confirm-v1\"}]}";
     private static final long V2_ROW_COUNT = 1L;
 
-    private static final String POC_JDBC_URL = "jdbc:mysql://192.168.0.198:9030/data_platform_poc";
     private static final String V2_SCHEMA_DIGEST = PocReadModel.workerOutputSchemaDigestV2();
 
     private ApplicationContextRunner runner;
     private HikariDataSource doris;
     private HikariDataSource mysql;
+    private String taskId;
 
     @BeforeAll
     void startRealDorisContext() {
-        String jdbcUrl = envOr("DORIS_JDBC_URL", POC_JDBC_URL);
+        String jdbcUrl = requiredEnv("DORIS_JDBC_URL");
         // 只允许既有的隔离 POC 库，避免测试连接到其他 Doris 实例或 trade_warehouse。
         assertThat(jdbcUrl).startsWith("jdbc:mysql://").doesNotContain("@").endsWith("/data_platform_poc");
+
+        taskId = "dorisv2verify" + UUID.randomUUID().toString().replace("-", "");
+        insertUniquePocEvent(jdbcUrl, taskId, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION, V2_CONTENT);
 
         runner = new ApplicationContextRunner()
                 .withUserConfiguration(DorisDataSourceConfiguration.class)
@@ -92,8 +94,7 @@ class DorisPhysicalOutputVerifierV2IntegrationTest {
                     request(member(V2_CONTENT, V2_ROW_COUNT, V2_SCHEMA_DIGEST, physicalVersion(V2_CONTENT))));
 
             assertThat(result.status())
-                    .as("v2 物理行应通过完整内容契约校验；若失败请先执行 Worker Runtime 写入集成测试"
-                            + "（DorisWorkerOutputWriterAdapterIntegrationTest, taskId=%s）", TASK_ID)
+                    .as("本类插入的 v2 物理行应通过完整内容契约校验，taskId=%s", taskId)
                     .isEqualTo(PhysicalOutputVerifier.Status.VERIFIED);
             assertThat(result.diagnosticCode()).isNull();
             assertThat(result.observedObjectVersion()).isEqualTo(physicalVersion(V2_CONTENT));
@@ -160,9 +161,9 @@ class DorisPhysicalOutputVerifierV2IntegrationTest {
         runWithVerifier(verifier -> {
             // 四段身份中只替换一个分量，其余保持一致，确认匹配按完整 Claim 身份进行。
             assertAbsent(verifier, "doris-v2-absent-task", ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION);
-            assertAbsent(verifier, TASK_ID, "attempt-v2-absent", FENCING_TOKEN, CLAIM_GENERATION);
-            assertAbsent(verifier, TASK_ID, ATTEMPT_ID, 8L, CLAIM_GENERATION);
-            assertAbsent(verifier, TASK_ID, ATTEMPT_ID, FENCING_TOKEN, 2L);
+            assertAbsent(verifier, taskId, "attempt-v2-absent", FENCING_TOKEN, CLAIM_GENERATION);
+            assertAbsent(verifier, taskId, ATTEMPT_ID, 8L, CLAIM_GENERATION);
+            assertAbsent(verifier, taskId, ATTEMPT_ID, FENCING_TOKEN, 2L);
         });
     }
 
@@ -241,8 +242,8 @@ class DorisPhysicalOutputVerifierV2IntegrationTest {
         assertThat(result.diagnosticCode()).isEqualTo("DORIS_OBJECT_NOT_FOUND");
     }
 
-    private static PhysicalOutputVerifier.VerificationRequest request(OutputManifest.Member member) {
-        return requestFor(TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION, member);
+    private PhysicalOutputVerifier.VerificationRequest request(OutputManifest.Member member) {
+        return requestFor(taskId, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION, member);
     }
 
     private static PhysicalOutputVerifier.VerificationRequest requestFor(
@@ -258,14 +259,14 @@ class DorisPhysicalOutputVerifierV2IntegrationTest {
         );
     }
 
-    /** 构造与 Worker Runtime 写入时一致的 Manifest 成员；storageEngine/Profile 必须是 Doris 路由值。 */
-    private static OutputManifest.Member member(
+    /** 构造与本次插入行一致的 Manifest 成员；storageEngine/Profile 必须是 Doris 路由值。 */
+    private OutputManifest.Member member(
             String content,
             Long rowCount,
             String schemaDigest,
             String physicalObjectVersion
     ) {
-        return memberFor(TASK_ID, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION,
+        return memberFor(taskId, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION,
                 content, rowCount, schemaDigest, physicalObjectVersion);
     }
 
@@ -301,9 +302,44 @@ class DorisPhysicalOutputVerifierV2IntegrationTest {
         return "sha256:" + sha256(content);
     }
 
+    private static String requiredEnv(String name) {
+        String value = System.getenv(name);
+        if (value == null || value.isBlank()) {
+            throw new IllegalStateException("Doris 集成测试缺少 " + name + "，已停止且未连接");
+        }
+        return value;
+    }
+
     private static String envOr(String name, String fallback) {
         String value = System.getenv(name);
         return value == null || value.isBlank() ? fallback : value;
+    }
+
+    /**
+     * 向隔离 POC 库插入本次运行专属身份。插入前确认库名与该身份尚不存在；不删除、不更新既有行。
+     */
+    private static void insertUniquePocEvent(
+            String jdbcUrl,
+            String taskId,
+            String attemptId,
+            long fencingToken,
+            long claimGeneration,
+            String content
+    ) {
+        DriverManagerDataSource dataSource = new DriverManagerDataSource(
+                jdbcUrl, envOr("DORIS_USERNAME", "root"), envOr("DORIS_PASSWORD", ""));
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        assertThat(jdbc.queryForObject("SELECT DATABASE()", String.class)).isEqualTo("data_platform_poc");
+        Integer existing = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM data_platform_poc.poc_events
+                WHERE task_id = ? AND attempt_id = ? AND fencing_token = ? AND claim_generation = ?
+                """, Integer.class, taskId, attemptId, fencingToken, claimGeneration);
+        assertThat(existing).isZero();
+        jdbc.update("""
+                INSERT INTO data_platform_poc.poc_events (
+                    task_id, attempt_id, fencing_token, claim_generation, output_content
+                ) VALUES (?, ?, ?, ?, ?)
+                """, taskId, attemptId, fencingToken, claimGeneration, content);
     }
 
     private static String sha256(String value) {

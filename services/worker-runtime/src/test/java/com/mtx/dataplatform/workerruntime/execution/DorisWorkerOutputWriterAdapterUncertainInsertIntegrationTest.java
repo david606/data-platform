@@ -2,6 +2,7 @@ package com.mtx.dataplatform.workerruntime.execution;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mtx.dataplatform.workerruntime.doris.DorisIntegrationTestTarget;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisWorkerOutputWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.WorkerOutputRegistrationRepository;
 import com.zaxxer.hikari.HikariDataSource;
@@ -54,7 +55,6 @@ class DorisWorkerOutputWriterAdapterUncertainInsertIntegrationTest {
 
     private static final Logger log = LoggerFactory.getLogger(
             DorisWorkerOutputWriterAdapterUncertainInsertIntegrationTest.class);
-    private static final String POC_JDBC_URL = "jdbc:mysql://192.168.0.198:9030/data_platform_poc";
     private static final String MYSQL_DATABASE = "worker_runtime_test_db";
     private static final String COMMUNICATION_SQL_STATE = "08S01";
     private static final String TASK_ID = DorisIntegrationTestIdentity.task("dorisadpuncertain0001");
@@ -68,16 +68,8 @@ class DorisWorkerOutputWriterAdapterUncertainInsertIntegrationTest {
             "localmanifest://" + TASK_ID + "/" + ATTEMPT_ID + "/61/1/manifest.json";
 
     static {
-        if ("true".equals(System.getenv("DORIS_IT_ENABLED"))) {
-            String url = System.getenv("DORIS_JDBC_URL");
-            String username = System.getenv("DORIS_USERNAME");
-            if (url == null || url.isBlank() || username == null || username.isBlank()) {
-                throw new IllegalStateException("Doris 集成测试缺少 JDBC URL 或用户名，已停止且未连接");
-            }
-            String withoutQuery = url.split("\\?", 2)[0];
-            if (url.indexOf('@') >= 0 || !POC_JDBC_URL.equals(withoutQuery)) {
-                throw new IllegalStateException("Doris 连接目标不是既有 POC，已停止且未连接");
-            }
+        if (DorisIntegrationTestTarget.gateEnabled(System.getenv())) {
+            DorisIntegrationTestTarget.fromEnvironment(System.getenv());
         }
     }
 
@@ -102,7 +94,7 @@ class DorisWorkerOutputWriterAdapterUncertainInsertIntegrationTest {
         String mysqlUrl = jdbcUrl(mysql);
         String dorisUrl = jdbcUrl(doris);
         assertThat(mysqlUrl).contains("/" + MYSQL_DATABASE);
-        assertThat(dorisUrl).doesNotContain("@").startsWith(POC_JDBC_URL);
+        assertThat(dorisUrl).doesNotContain("@").contains("/data_platform_poc");
         assertThat(mysql).isNotSameAs(doris);
         assertDatabase(mysql, MYSQL_DATABASE);
         assertDatabase(doris, "data_platform_poc");
@@ -119,8 +111,8 @@ class DorisWorkerOutputWriterAdapterUncertainInsertIntegrationTest {
                 || Files.exists(manifestFile, LinkOption.NOFOLLOW_LINKS)) {
             throw new IllegalStateException("固定测试身份已存在，已停止且未覆盖。taskId=" + TASK_ID);
         }
-        log.info("不确定写入集成测试目标已确认，mysqlDatabase={}，dorisTarget=192.168.0.198:9030/data_platform_poc，taskId={}，manifestRoot={}",
-                MYSQL_DATABASE, TASK_ID, manifestRoot);
+        log.info("不确定写入集成测试目标已确认，mysqlDatabase={}，dorisTarget={}，taskId={}，manifestRoot={}",
+                MYSQL_DATABASE, dorisUrl, TASK_ID, manifestRoot);
     }
 
     @Test

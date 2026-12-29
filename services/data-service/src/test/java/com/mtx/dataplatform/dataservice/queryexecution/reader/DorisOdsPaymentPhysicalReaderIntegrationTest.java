@@ -37,7 +37,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @EnabledIfEnvironmentVariable(named = "DORIS_IT_ENABLED", matches = "true")
 class DorisOdsPaymentPhysicalReaderIntegrationTest {
 
-    private static final String POC_JDBC_URL = "jdbc:mysql://192.168.0.198:9030/data_platform_poc";
     private static final String RUN_SUFFIX = UUID.randomUUID().toString().replace("-", "").substring(0, 16);
 
     static {
@@ -48,7 +47,7 @@ class DorisOdsPaymentPhysicalReaderIntegrationTest {
                 throw new IllegalStateException("Doris 支付观察读取集成测试缺少 JDBC URL 或用户名，已停止且未连接");
             }
             String withoutQuery = url.split("\\?", 2)[0];
-            if (url.indexOf('@') >= 0 || !POC_JDBC_URL.equals(withoutQuery)) {
+            if (url.indexOf('@') >= 0 || !withoutQuery.endsWith("/data_platform_poc")) {
                 throw new IllegalStateException("Doris 支付观察读取集成测试目标不是 data_platform_poc，已停止且未连接");
             }
         }

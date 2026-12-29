@@ -3,6 +3,7 @@ package com.mtx.dataplatform.workerruntime.execution;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mtx.dataplatform.contracts.poc.OdsPaymentPocRow;
+import com.mtx.dataplatform.workerruntime.doris.DorisIntegrationTestTarget;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisOdsPaymentWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisWorkerOutputWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.OdsPaymentOutputTypeWriter;
@@ -59,7 +60,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 })
 class DorisOdsPaymentWriterAdapterIntegrationTest {
 
-    private static final String POC_JDBC_URL = "jdbc:mysql://192.168.0.198:9030/data_platform_poc";
     private static final String MYSQL_DATABASE = "worker_runtime_test_db";
     private static final String RUN_SUFFIX = UUID.randomUUID().toString().replace("-", "").substring(0, 16);
 
@@ -77,16 +77,8 @@ class DorisOdsPaymentWriterAdapterIntegrationTest {
             """;
 
     static {
-        if ("true".equals(System.getenv("DORIS_IT_ENABLED"))) {
-            String url = System.getenv("DORIS_JDBC_URL");
-            String username = System.getenv("DORIS_USERNAME");
-            if (url == null || url.isBlank() || username == null || username.isBlank()) {
-                throw new IllegalStateException("Doris 支付观察集成测试缺少 JDBC URL 或用户名，已停止且未连接");
-            }
-            String withoutQuery = url.split("\\?", 2)[0];
-            if (url.indexOf('@') >= 0 || !POC_JDBC_URL.equals(withoutQuery)) {
-                throw new IllegalStateException("Doris 支付观察集成测试目标不是 data_platform_poc，已停止且未连接");
-            }
+        if (DorisIntegrationTestTarget.gateEnabled(System.getenv())) {
+            DorisIntegrationTestTarget.fromEnvironment(System.getenv());
         }
     }
 

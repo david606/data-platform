@@ -2,6 +2,7 @@ package com.mtx.dataplatform.workerruntime.execution;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mtx.dataplatform.workerruntime.doris.DorisIntegrationTestTarget;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisWorkerOutputWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.WorkerOutputRegistrationRepository;
 import com.zaxxer.hikari.HikariDataSource;
@@ -63,7 +64,6 @@ class DorisWorkerOutputWriterAdapterConcurrencyIntegrationTest {
 
     private static final Logger log = LoggerFactory.getLogger(
             DorisWorkerOutputWriterAdapterConcurrencyIntegrationTest.class);
-    private static final String POC_JDBC_URL = "jdbc:mysql://192.168.0.198:9030/data_platform_poc";
     private static final String MYSQL_DATABASE = "worker_runtime_test_db";
     private static final String STORAGE_ENGINE = "DORIS";
     private static final String STORAGE_PROFILE_ID = "doris-poc-events-v1";
@@ -83,16 +83,8 @@ class DorisWorkerOutputWriterAdapterConcurrencyIntegrationTest {
     private static final String RETRY_CONTENT = "{\"rows\":[{\"order_id\":\"adapter-race-retry-v1\"}]}";
 
     static {
-        if ("true".equals(System.getenv("DORIS_IT_ENABLED"))) {
-            String url = System.getenv("DORIS_JDBC_URL");
-            String username = System.getenv("DORIS_USERNAME");
-            if (url == null || url.isBlank() || username == null || username.isBlank()) {
-                throw new IllegalStateException("Doris 集成测试缺少 JDBC URL 或用户名，已停止且未连接");
-            }
-            String withoutQuery = url.split("\\?", 2)[0];
-            if (url.indexOf('@') >= 0 || !POC_JDBC_URL.equals(withoutQuery)) {
-                throw new IllegalStateException("Doris 连接目标不是既有 POC，已停止且未连接");
-            }
+        if (DorisIntegrationTestTarget.gateEnabled(System.getenv())) {
+            DorisIntegrationTestTarget.fromEnvironment(System.getenv());
         }
     }
 
@@ -118,7 +110,7 @@ class DorisWorkerOutputWriterAdapterConcurrencyIntegrationTest {
         String mysqlUrl = jdbcUrl(mysql);
         String dorisUrl = jdbcUrl(doris);
         assertThat(mysqlUrl).contains("/" + MYSQL_DATABASE);
-        assertThat(dorisUrl).doesNotContain("@").startsWith(POC_JDBC_URL);
+        assertThat(dorisUrl).doesNotContain("@").contains("/data_platform_poc");
         assertThat(mysql).isNotSameAs(doris);
         assertDatabase(mysql, MYSQL_DATABASE);
         assertDatabase(doris, "data_platform_poc");
@@ -129,8 +121,8 @@ class DorisWorkerOutputWriterAdapterConcurrencyIntegrationTest {
         inspectAbsentOrConsistent(SAME, SAME_CONTENT);
         inspectAbsentOrConsistent(DIFFERENT, LEFT_CONTENT, RIGHT_CONTENT);
         inspectAbsentOrConsistent(RETRY, RETRY_CONTENT);
-        log.info("并发集成测试目标已确认，mysqlDatabase={}，dorisTarget=192.168.0.198:9030/data_platform_poc，manifestRoot={}",
-                MYSQL_DATABASE, manifestRoot);
+        log.info("并发集成测试目标已确认，mysqlDatabase={}，dorisTarget={}，manifestRoot={}",
+                MYSQL_DATABASE, dorisUrl, manifestRoot);
     }
 
     @Test

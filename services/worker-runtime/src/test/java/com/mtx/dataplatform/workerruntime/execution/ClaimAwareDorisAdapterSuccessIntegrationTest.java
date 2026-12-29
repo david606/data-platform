@@ -2,6 +2,7 @@ package com.mtx.dataplatform.workerruntime.execution;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mtx.dataplatform.workerruntime.doris.DorisIntegrationTestTarget;
 import com.mtx.dataplatform.workerruntime.execution.claim.WorkerExecutionClaimRepository;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.jupiter.api.BeforeAll;
@@ -52,7 +53,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ClaimAwareDorisAdapterSuccessIntegrationTest {
 
     private static final Logger log = LoggerFactory.getLogger(ClaimAwareDorisAdapterSuccessIntegrationTest.class);
-    private static final String POC_JDBC_URL = "jdbc:mysql://192.168.0.198:9030/data_platform_poc";
     private static final String MYSQL_DATABASE = "worker_runtime_claim_aware_it_db";
     private static final String DORIS_DATABASE = "data_platform_poc";
     private static final String TASK_ID = DorisIntegrationTestIdentity.task("dorisadpclaimok0001");
@@ -67,16 +67,8 @@ class ClaimAwareDorisAdapterSuccessIntegrationTest {
             "localmanifest://" + TASK_ID + "/" + ATTEMPT_ID + "/91/1/manifest.json";
 
     static {
-        if ("true".equals(System.getenv("DORIS_IT_ENABLED"))) {
-            String url = System.getenv("DORIS_JDBC_URL");
-            String username = System.getenv("DORIS_USERNAME");
-            if (url == null || url.isBlank() || username == null || username.isBlank()) {
-                throw new IllegalStateException("Doris 集成测试缺少 JDBC URL 或用户名，已停止且未连接");
-            }
-            String withoutQuery = url.split("\\?", 2)[0];
-            if (url.indexOf('@') >= 0 || !POC_JDBC_URL.equals(withoutQuery)) {
-                throw new IllegalStateException("Doris 连接目标不是既有 POC，已停止且未连接");
-            }
+        if (DorisIntegrationTestTarget.gateEnabled(System.getenv())) {
+            DorisIntegrationTestTarget.fromEnvironment(System.getenv());
         }
     }
 
@@ -99,7 +91,7 @@ class ClaimAwareDorisAdapterSuccessIntegrationTest {
     @BeforeAll
     void confirmDatabases() throws Exception {
         assertThat(jdbcUrl(mysql)).contains("/" + MYSQL_DATABASE);
-        assertThat(jdbcUrl(doris)).doesNotContain("@").startsWith(POC_JDBC_URL);
+        assertThat(jdbcUrl(doris)).doesNotContain("@").contains("/data_platform_poc");
         assertThat(mysql).isNotSameAs(doris);
         assertThat(currentDatabase(mysql)).isEqualTo(MYSQL_DATABASE);
         assertThat(currentDatabase(doris)).isEqualTo(DORIS_DATABASE);

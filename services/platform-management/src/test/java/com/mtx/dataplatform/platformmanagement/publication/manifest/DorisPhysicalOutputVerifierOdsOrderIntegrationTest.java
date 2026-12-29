@@ -19,7 +19,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 class DorisPhysicalOutputVerifierOdsOrderIntegrationTest {
 
     private static final String EXPECTED_DATABASE = "data_platform_poc";
-    private static final String EXPECTED_JDBC_URL = "jdbc:mysql://192.168.0.198:9030/data_platform_poc";
 
     static {
         if ("true".equals(System.getenv("DORIS_IT_ENABLED"))) {
@@ -29,7 +28,7 @@ class DorisPhysicalOutputVerifierOdsOrderIntegrationTest {
                 throw new IllegalStateException("Doris ODS 验证集成测试缺少 JDBC URL 或用户名，已停止且未连接");
             }
             String withoutQuery = url.split("\\?", 2)[0];
-            if (url.indexOf('@') >= 0 || !EXPECTED_JDBC_URL.equals(withoutQuery)) {
+            if (url.indexOf('@') >= 0 || !withoutQuery.endsWith("/" + EXPECTED_DATABASE)) {
                 throw new IllegalStateException("Doris ODS 验证集成测试目标不是 data_platform_poc，已停止且未连接");
             }
         }

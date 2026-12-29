@@ -1,6 +1,7 @@
 package com.mtx.dataplatform.workerruntime.execution;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mtx.dataplatform.workerruntime.doris.DorisIntegrationTestTarget;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisWorkerOutputWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.WorkerOutputRegistrationRepository;
 import com.zaxxer.hikari.HikariDataSource;
@@ -56,7 +57,6 @@ class DorisWorkerOutputWriterAdapterInsertAndReadBackFailureIntegrationTest {
 
     private static final Logger log = LoggerFactory.getLogger(
             DorisWorkerOutputWriterAdapterInsertAndReadBackFailureIntegrationTest.class);
-    private static final String POC_JDBC_URL = "jdbc:mysql://192.168.0.198:9030/data_platform_poc";
     private static final String MYSQL_DATABASE = "worker_runtime_test_db";
     private static final String DORIS_DATABASE = "data_platform_poc";
     private static final String INSERT_FAILURE_MESSAGE = "SIMULATED_DORIS_INSERT_FAILURE";
@@ -69,16 +69,8 @@ class DorisWorkerOutputWriterAdapterInsertAndReadBackFailureIntegrationTest {
             "{\"rows\":[{\"order_id\":\"adapter-insert-readback-fail-v1\"}]}");
 
     static {
-        if ("true".equals(System.getenv("DORIS_IT_ENABLED"))) {
-            String url = System.getenv("DORIS_JDBC_URL");
-            String username = System.getenv("DORIS_USERNAME");
-            if (url == null || url.isBlank() || username == null || username.isBlank()) {
-                throw new IllegalStateException("Doris 集成测试缺少 JDBC URL 或用户名，已停止且未连接");
-            }
-            String withoutQuery = url.split("\\?", 2)[0];
-            if (url.indexOf('@') >= 0 || !POC_JDBC_URL.equals(withoutQuery)) {
-                throw new IllegalStateException("Doris 连接目标不是既有 POC，已停止且未连接");
-            }
+        if (DorisIntegrationTestTarget.gateEnabled(System.getenv())) {
+            DorisIntegrationTestTarget.fromEnvironment(System.getenv());
         }
     }
 
@@ -102,7 +94,7 @@ class DorisWorkerOutputWriterAdapterInsertAndReadBackFailureIntegrationTest {
         String mysqlUrl = jdbcUrl(mysql);
         String dorisUrl = jdbcUrl(doris);
         assertThat(mysqlUrl).contains("/" + MYSQL_DATABASE);
-        assertThat(dorisUrl).doesNotContain("@").startsWith(POC_JDBC_URL);
+        assertThat(dorisUrl).doesNotContain("@").contains("/data_platform_poc");
         assertThat(mysql).isNotSameAs(doris);
         assertDatabase(mysql, MYSQL_DATABASE);
         assertDatabase(doris, DORIS_DATABASE);
@@ -112,8 +104,8 @@ class DorisWorkerOutputWriterAdapterInsertAndReadBackFailureIntegrationTest {
         manifestRoot = configuredRoot.toRealPath();
         requireIdentityAbsent(ABSENT);
         requireIdentityAbsent(READ_FAILS);
-        log.info("双重失败集成测试目标已确认，mysqlDatabase={}，dorisDatabase={}，dorisTarget=192.168.0.198:9030/data_platform_poc，manifestRoot={}",
-                MYSQL_DATABASE, DORIS_DATABASE, manifestRoot);
+        log.info("双重失败集成测试目标已确认，mysqlDatabase={}，dorisDatabase={}，dorisTarget={}，manifestRoot={}",
+                MYSQL_DATABASE, DORIS_DATABASE, dorisUrl, manifestRoot);
     }
 
     @Test

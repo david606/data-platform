@@ -12,9 +12,13 @@ import com.mtx.dataplatform.dataservice.queryexecution.QueryExecutionDeadline;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryExecutionService;
 import com.mtx.dataplatform.dataservice.queryexecution.QueryPlanner;
 import com.zaxxer.hikari.HikariDataSource;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import javax.sql.DataSource;
 import java.nio.charset.StandardCharsets;
@@ -24,6 +28,7 @@ import java.time.Duration;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -33,32 +38,45 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * Worker Output v2 在真实 Doris 上的物理读取（Query v3 读取链路）。
  *
  * <p>与 {@link DorisPhysicalReaderTest}（Mock JDBC）严格区分：本类使用 Data Service 自己的
- * {@code dorisDataSource} 连接真实 {@code data_platform_poc.poc_events}，读取 Worker Runtime
- * 真实写入测试留下的 v2 记录，走 v2 Schema Digest 分派 + 共享
- * {@link WorkerOutputContentContract} 解码。</p>
+ * {@code dorisDataSource} 连接真实 {@code data_platform_poc.poc_events}，读取本类自行插入的
+ * v2 记录，走 v2 Schema Digest 分派 + 共享 {@link WorkerOutputContentContract} 解码。</p>
  *
- * <p>数据依赖：物理行由 {@code DorisWorkerOutputWriterAdapterIntegrationTest} 使用固定身份
- * {@code dorisadpconfirmv20001} 写入。本类只读，不插入、不更新、不删除任何行；
- * 记录缺失时明确失败并提示先执行 Worker Runtime 写入测试。</p>
+ * <p>数据准备：{@code @BeforeAll} 插入本次运行专属 Claim 身份的 v2 行，以及一条不透明 v1 内容行
+ * 供 v2 路径拒绝用例使用。不依赖其它测试预先写入，不覆盖、不删除既有 POC 行。</p>
  *
  * <p>未设置 {@code DORIS_IT_ENABLED=true} 时整个类跳过，不创建 Doris 连接。</p>
  */
 @EnabledIfEnvironmentVariable(named = "DORIS_IT_ENABLED", matches = "true")
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class DorisPhysicalReaderV2IntegrationTest {
 
-    /** 与 Worker Runtime 写入集成测试共享的固定 Claim 身份。 */
-    private static final String TASK_ID = "dorisadpconfirmv20001";
-    private static final String ATTEMPT_ID = "attempt-adp-confirm-v2";
+    private static final String ATTEMPT_ID = "attempt-v2-read";
     private static final long FENCING_TOKEN = 41L;
     private static final long CLAIM_GENERATION = 1L;
 
-    /** 与 {@code DorisWorkerOutputWriterAdapterIntegrationTest.CONTENT} 同一份 v2 内容。 */
     private static final String V2_CONTENT = "{\"rows\":[{\"order_id\":\"adapter-confirm-v1\"}]}";
     private static final long V2_ROW_COUNT = 1L;
     private static final String EXPECTED_ORDER_ID = "adapter-confirm-v1";
 
-    private static final String POC_JDBC_URL = "jdbc:mysql://192.168.0.198:9030/data_platform_poc";
     private static final String V2_SCHEMA_DIGEST = PocReadModel.workerOutputSchemaDigestV2();
+    private static final String OPAQUE_V1_CONTENT = "adapter-confirm-v1";
+
+    private String taskId;
+    private String opaqueTaskId;
+    private String opaqueLocator;
+
+    @BeforeAll
+    void insertUniquePhysicalRows() {
+        String jdbcUrl = requiredEnv("DORIS_JDBC_URL");
+        assertThat(jdbcUrl).startsWith("jdbc:mysql://").doesNotContain("@").endsWith("/data_platform_poc");
+        taskId = "dorisv2read" + UUID.randomUUID().toString().replace("-", "");
+        opaqueTaskId = "dorisv1opaque" + UUID.randomUUID().toString().replace("-", "");
+        opaqueLocator = "doris://data_platform_poc/poc_events/" + opaqueTaskId
+                + "/attempt-v1-opaque/" + FENCING_TOKEN + "/" + CLAIM_GENERATION;
+        insertUniquePocEvent(jdbcUrl, taskId, ATTEMPT_ID, FENCING_TOKEN, CLAIM_GENERATION, V2_CONTENT);
+        insertUniquePocEvent(jdbcUrl, opaqueTaskId, "attempt-v1-opaque",
+                FENCING_TOKEN, CLAIM_GENERATION, OPAQUE_V1_CONTENT);
+    }
 
     @Test
     void readsTheRealV2RowThroughTheSharedContractAndProjectsOrderId() {
@@ -169,14 +187,13 @@ class DorisPhysicalReaderV2IntegrationTest {
     @Test
     void rejectsAnOpaqueV1RowOnTheV2PathInsteadOfTreatingItAsEmpty() {
         withRealDorisReader(reader -> {
-            // 历史 v1 不透明行（dorisadpconfirm0001）确实存在，但不是 v2 内容：
+            // 本类插入的不透明 v1 行确实存在，但不是 v2 内容：
             // 必须报确定性契约错误，不能被当作 0 行成功返回。
-            String opaque = "adapter-confirm-v1";
             QueryPlanner.PhysicalMember member = new QueryPlanner.PhysicalMember(
-                    "worker-output.json", "OBJECT",
-                    "doris://data_platform_poc/poc_events/dorisadpconfirm0001/attempt-adp-1/41/1",
-                    "sha256:" + sha256(opaque), V2_SCHEMA_DIGEST, sha256(opaque), V2_ROW_COUNT,
-                    (long) opaque.getBytes(StandardCharsets.UTF_8).length,
+                    "worker-output.json", "OBJECT", opaqueLocator,
+                    "sha256:" + sha256(OPAQUE_V1_CONTENT), V2_SCHEMA_DIGEST, sha256(OPAQUE_V1_CONTENT),
+                    V2_ROW_COUNT,
+                    (long) OPAQUE_V1_CONTENT.getBytes(StandardCharsets.UTF_8).length,
                     "DORIS", "doris-poc-events-v1");
 
             assertThatThrownBy(() -> reader.read(plan(member),
@@ -213,7 +230,7 @@ class DorisPhysicalReaderV2IntegrationTest {
      * 在回调内构造 Reader 并在回调结束前关闭连接池（ApplicationContextRunner 会关闭上下文）。
      */
     private static void withRealDorisReader(Consumer<DorisPhysicalReader> assertions) {
-        String jdbcUrl = envOr("DORIS_JDBC_URL", POC_JDBC_URL);
+        String jdbcUrl = requiredEnv("DORIS_JDBC_URL");
         // 只允许既有隔离 POC 库，避免测试连接到其他实例或 trade_warehouse。
         assertThat(jdbcUrl).startsWith("jdbc:mysql://").doesNotContain("@").endsWith("/data_platform_poc");
 
@@ -250,16 +267,16 @@ class DorisPhysicalReaderV2IntegrationTest {
                 });
     }
 
-    private static String locator() {
-        return "doris://data_platform_poc/poc_events/" + TASK_ID + "/" + ATTEMPT_ID
+    private String locator() {
+        return "doris://data_platform_poc/poc_events/" + taskId + "/" + ATTEMPT_ID
                 + "/" + FENCING_TOKEN + "/" + CLAIM_GENERATION;
     }
 
-    private static QueryPlanner.PhysicalMember memberV2(String content, Long rowCount) {
+    private QueryPlanner.PhysicalMember memberV2(String content, Long rowCount) {
         return memberV2(content, rowCount, sha256(content));
     }
 
-    private static QueryPlanner.PhysicalMember memberV2(String content, Long rowCount, String digest) {
+    private QueryPlanner.PhysicalMember memberV2(String content, Long rowCount, String digest) {
         return new QueryPlanner.PhysicalMember(
                 "worker-output.json", "OBJECT", locator(),
                 "sha256:" + digest, V2_SCHEMA_DIGEST, digest, rowCount,
@@ -279,6 +296,38 @@ class DorisPhysicalReaderV2IntegrationTest {
                 "worker-output", "worker-output.json", List.of(member),
                 List.of(new QueryPlanner.FieldBinding("field.order-id", "order_id")),
                 List.of(), List.of(), Map.of(), 1, 10);
+    }
+
+    private static void insertUniquePocEvent(
+            String jdbcUrl,
+            String taskId,
+            String attemptId,
+            long fencingToken,
+            long claimGeneration,
+            String content
+    ) {
+        DriverManagerDataSource dataSource = new DriverManagerDataSource(
+                jdbcUrl, envOr("DORIS_USERNAME", "root"), envOr("DORIS_PASSWORD", ""));
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        assertThat(jdbc.queryForObject("SELECT DATABASE()", String.class)).isEqualTo("data_platform_poc");
+        Integer existing = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM data_platform_poc.poc_events
+                WHERE task_id = ? AND attempt_id = ? AND fencing_token = ? AND claim_generation = ?
+                """, Integer.class, taskId, attemptId, fencingToken, claimGeneration);
+        assertThat(existing).isZero();
+        jdbc.update("""
+                INSERT INTO data_platform_poc.poc_events (
+                    task_id, attempt_id, fencing_token, claim_generation, output_content
+                ) VALUES (?, ?, ?, ?, ?)
+                """, taskId, attemptId, fencingToken, claimGeneration, content);
+    }
+
+    private static String requiredEnv(String name) {
+        String value = System.getenv(name);
+        if (value == null || value.isBlank()) {
+            throw new IllegalStateException("Doris 集成测试缺少 " + name + "，已停止且未连接");
+        }
+        return value;
     }
 
     private static String envOr(String name, String fallback) {
