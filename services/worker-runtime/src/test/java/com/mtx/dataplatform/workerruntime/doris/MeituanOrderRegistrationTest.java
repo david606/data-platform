@@ -4,6 +4,8 @@ import com.mtx.dataplatform.contracts.CanonicalRow;
 import com.mtx.dataplatform.contracts.ClaimOutputSchema;
 import com.mtx.dataplatform.contracts.example.AdsMeituanOrderDailyMetricRow;
 import com.mtx.dataplatform.contracts.example.DimMeituanOrderStatusRow;
+import com.mtx.dataplatform.contracts.example.DwdFuiouPaymentSourceRow;
+import com.mtx.dataplatform.contracts.example.DwdFuiouRefundSourceRow;
 import com.mtx.dataplatform.contracts.example.DwdMeituanOrderRow;
 import com.mtx.dataplatform.contracts.example.DwsMeituanOrderStatusDailyRow;
 import com.mtx.dataplatform.contracts.example.OdsFuiouOrderPushRow;
@@ -22,6 +24,8 @@ import com.mtx.dataplatform.workerruntime.execution.executor.MeituanOrderExecuto
 import com.mtx.dataplatform.workerruntime.execution.executor.MeituanRefundExecutor;
 import com.mtx.dataplatform.workerruntime.execution.executor.FuiouOrderPushExecutor;
 import com.mtx.dataplatform.workerruntime.execution.executor.FuiouPaymentPushExecutor;
+import com.mtx.dataplatform.workerruntime.execution.executor.FuiouPaymentSourceFactExecutor;
+import com.mtx.dataplatform.workerruntime.execution.fuiou.PublishedFuiouPaymentLookup;
 import com.mtx.dataplatform.workerruntime.execution.executor.JdNewOrderExecutor;
 import com.mtx.dataplatform.workerruntime.execution.executor.TaobaoShangouOrderExecutor;
 import com.mtx.dataplatform.workerruntime.execution.executor.OrderWorkerExecutor;
@@ -84,6 +88,8 @@ class MeituanOrderRegistrationTest {
                     OdsTaobaoShangouOrderRow.OUTPUT_TYPE,
                     OdsFuiouOrderPushRow.OUTPUT_TYPE,
                     OdsFuiouPaymentPushRow.OUTPUT_TYPE,
+                    DwdFuiouPaymentSourceRow.OUTPUT_TYPE,
+                    DwdFuiouRefundSourceRow.OUTPUT_TYPE,
                     OdsJdNewOrderRow.OUTPUT_TYPE);
 
             ClaimOutputTypeWriter meituan = registry.resolve(OdsMeituanOrderRow.OUTPUT_TYPE);
@@ -142,6 +148,10 @@ class MeituanOrderRegistrationTest {
             assertThat(fuiouPayment.schema().table()).isEqualTo("ods_fuiou_payment_push");
             assertThat(fuiouPayment.schema().storageProfileId())
                     .isNotEqualTo(OdsFuiouOrderPushRow.STORAGE_PROFILE_ID);
+            ClaimOutputTypeWriter paymentFact = registry.resolve(DwdFuiouPaymentSourceRow.OUTPUT_TYPE);
+            assertThat(paymentFact.schema().table()).isEqualTo("dwd_fuiou_payment_source");
+            ClaimOutputTypeWriter refundFact = registry.resolve(DwdFuiouRefundSourceRow.OUTPUT_TYPE);
+            assertThat(refundFact.schema().table()).isEqualTo("dwd_fuiou_refund_source");
             ClaimOutputTypeWriter jd = registry.resolve(OdsJdNewOrderRow.OUTPUT_TYPE);
             assertThat(jd.nullableColumns()).isEqualTo(OdsJdNewOrderRow.NULLABLE_COLUMNS);
             assertThat(jd.schema().storageProfileId()).isEqualTo("doris-example-jd-new-order-v1");
@@ -197,6 +207,9 @@ class MeituanOrderRegistrationTest {
                 new TaobaoShangouOrderExecutor(new com.fasterxml.jackson.databind.ObjectMapper()),
                 new FuiouOrderPushExecutor(new com.fasterxml.jackson.databind.ObjectMapper()),
                 new FuiouPaymentPushExecutor(new com.fasterxml.jackson.databind.ObjectMapper()),
+                new FuiouPaymentSourceFactExecutor(
+                        new com.fasterxml.jackson.databind.ObjectMapper(),
+                        mock(PublishedFuiouPaymentLookup.class)),
                 new JdNewOrderExecutor(new com.fasterxml.jackson.databind.ObjectMapper())));
 
         assertThat(registry.taskTypes()).containsExactlyInAnyOrder(
@@ -206,6 +219,7 @@ class MeituanOrderRegistrationTest {
                 TaobaoShangouOrderExecutor.TASK_TYPE,
                 FuiouOrderPushExecutor.TASK_TYPE,
                 FuiouPaymentPushExecutor.TASK_TYPE,
+                FuiouPaymentSourceFactExecutor.TASK_TYPE,
                 JdNewOrderExecutor.TASK_TYPE);
         assertThat(registry.resolve(MeituanOrderExecutor.TASK_TYPE))
                 .isInstanceOf(MeituanOrderExecutor.class);
@@ -227,6 +241,10 @@ class MeituanOrderRegistrationTest {
         assertThat(registry.resolve(FuiouPaymentPushExecutor.TASK_TYPE))
                 .isInstanceOf(FuiouPaymentPushExecutor.class);
         assertThat(FuiouPaymentPushExecutor.TASK_TYPE).isNotEqualTo(FuiouOrderPushExecutor.TASK_TYPE);
+        assertThat(registry.resolve(FuiouPaymentSourceFactExecutor.TASK_TYPE))
+                .isInstanceOf(FuiouPaymentSourceFactExecutor.class);
+        assertThat(FuiouPaymentSourceFactExecutor.TASK_TYPE)
+                .isNotEqualTo(FuiouPaymentPushExecutor.TASK_TYPE);
         assertThat(registry.resolve(JdNewOrderExecutor.TASK_TYPE))
                 .isInstanceOf(JdNewOrderExecutor.class);
         assertThat(JdNewOrderExecutor.TASK_TYPE).isNotEqualTo(FuiouOrderPushExecutor.TASK_TYPE);

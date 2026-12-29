@@ -1,6 +1,7 @@
 package com.mtx.dataplatform.platformmanagement.publication.pointer;
 
 import com.mtx.dataplatform.contracts.PublishedDatasetSnapshot;
+import com.mtx.dataplatform.contracts.PublishedDatasetVersionIdList;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -55,6 +56,18 @@ public class PublishedDatasetVersionResolver {
      * 5. 不改变默认 Pointer 解析行为，本方法只服务显式版本读取。
      * </pre>
      */
+    /**
+     * 列出该 Dataset 全部已成功发布的 Dataset Version 标识。
+     *
+     * <p>不返回成员、不读取 Pointer、不读取 Doris。空列表表示尚无 COMMITTED PUBLISH。</p>
+     */
+    public PublishedDatasetVersionIdList listPublishedVersionIds(String datasetId) {
+        requireText(datasetId, "datasetId");
+        PublishedDatasetVersionIdList result = readTransaction.execute(
+                status -> listPublishedVersionIdsInSnapshot(datasetId));
+        return Objects.requireNonNull(result, "Published Dataset version id list returned no result");
+    }
+
     public PublishedDatasetSnapshot resolveVersion(String datasetId, String datasetVersionId) {
         requireText(datasetId, "datasetId");
         requireText(datasetVersionId, "datasetVersionId");
@@ -62,6 +75,24 @@ public class PublishedDatasetVersionResolver {
                 status -> resolveVersionInSnapshot(datasetId, datasetVersionId));
         return Objects.requireNonNull(
                 snapshot, "Published Dataset version read transaction returned no result");
+    }
+
+    private PublishedDatasetVersionIdList listPublishedVersionIdsInSnapshot(String datasetId) {
+        List<String> ids = jdbcTemplate.query("""
+                SELECT v.dataset_version_id
+                FROM dataset_version v
+                INNER JOIN dataset_publication publication
+                    ON publication.dataset_id = v.dataset_id
+                   AND publication.target_dataset_version_id = v.dataset_version_id
+                   AND publication.publication_type = 'PUBLISH'
+                   AND publication.status = 'COMMITTED'
+                WHERE v.dataset_id = ?
+                  AND v.content_state = 'AVAILABLE'
+                ORDER BY publication.committed_at DESC, v.dataset_version_id
+                """,
+                (rs, rowNum) -> rs.getString("dataset_version_id"),
+                datasetId);
+        return new PublishedDatasetVersionIdList(datasetId, ids);
     }
 
     private PublishedDatasetSnapshot resolveInSnapshot(String datasetId) {

@@ -87,6 +87,16 @@ public class DorisWorkerOutputConfiguration {
                 dorisDataSource, publishedDatasetVersionClient);
     }
 
+    @Bean
+    public com.mtx.dataplatform.workerruntime.execution.fuiou.PublishedFuiouPaymentLookup
+            publishedFuiouPaymentLookup(
+                    @Qualifier("dorisDataSource") DataSource dorisDataSource,
+                    PublishedDatasetVersionClient publishedDatasetVersionClient
+            ) {
+        return new com.mtx.dataplatform.workerruntime.execution.fuiou.PublishedFuiouPaymentLookup(
+                dorisDataSource, publishedDatasetVersionClient);
+    }
+
     /**
      * 输出类型注册表：收集本容器内全部 {@link ClaimOutputTypeWriter} Bean。
      *

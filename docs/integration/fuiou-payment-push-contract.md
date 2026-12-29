@@ -172,6 +172,30 @@ ODS 保存 `pay_ssn`、`pay_tm`、`mchnt_cd`、`pay_state` 原文、`source_pay_
 - **不得**描述为一次发布后当前 Pointer 同时查询到成功与退款两种报文。
 - 支付 Dataset 与订单 Dataset 独立；订单 Pointer 未因本次支付发布而变化。
 
+## 10. 支付与退款来源事实（独立 Dataset）
+
+本切片在观察级 ODS 之上新增独立来源事实，**不是**统一支付模型，**不是**清算到账。
+
+| 项 | 值 |
+|---|---|
+| 支付来源事实 | `dataset.example.dwd-fuiou-payment-source` / `dwd_fuiou_payment_source` / `FUIOU_PAYMENT_SOURCE_FACT_TRANSFORM` |
+| 退款来源事实 | `dataset.example.dwd-fuiou-refund-source` / `dwd_fuiou_refund_source` / 同一 taskType，`payState=2` |
+| 原支付验证 | 遍历支付 ODS **已发布**历史 Dataset Version 的 Manifest 成员 + Claim 读取。Pointer 切到 PAY002 后仍可读 PAY001。未发布行（如 PAY003）不得充当原支付 |
+| 订单关联 | `order_association_kind=WEAK_ORDER_NO`。按 `orderNo` 查询是弱关联，不是可靠业务关联 |
+| ODS Pointer | **不得修改**已验收的支付/订单 ODS Pointer |
+
+`payState=1` **不得**解释为清算到账。`fy_settle` 仅保存来源文本。
+
+任务需手工创建（与美团 DWD 相同），不会随支付回调自动触发。
+
+## 11. 来源事实验收等级（必须分列）
+
+| 等级 | 状态 | 说明 |
+|---|---|---|
+| 自动化测试 | 见实现会话 | 单元/契约测试。证据等级 `SYNTHETIC_TEST` |
+| Dev 环境 E2E | 待本切片独立验收检查点 | 本机 `java -jar`，非 Docker |
+| 真实富友平台验签 | **UNVERIFIED** | 不在本切片范围 |
+
 本次未验证边界：
 
 - 真实富友平台验签：`UNVERIFIED`。

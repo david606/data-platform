@@ -1,6 +1,7 @@
 package com.mtx.dataplatform.platformmanagement.publication.pointer;
 
 import com.mtx.dataplatform.contracts.PublishedDatasetSnapshot;
+import com.mtx.dataplatform.contracts.PublishedDatasetVersionIdList;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -33,6 +34,11 @@ public class PublishedDatasetVersionController {
     /**
      * 解析已发布版本快照。省略 {@code datasetVersionId} 时保持原有 Pointer 语义。
      */
+    @GetMapping("/{datasetId}/published-version-ids")
+    public PublishedDatasetVersionIdList listPublishedVersionIds(@PathVariable String datasetId) {
+        return resolver.listPublishedVersionIds(datasetId);
+    }
+
     @GetMapping("/{datasetId}/published-version")
     public PublishedDatasetSnapshot resolve(
             @PathVariable String datasetId,

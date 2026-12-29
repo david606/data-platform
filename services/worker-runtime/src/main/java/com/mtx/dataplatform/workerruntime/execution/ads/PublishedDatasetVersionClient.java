@@ -1,12 +1,14 @@
 package com.mtx.dataplatform.workerruntime.execution.ads;
 
 import com.mtx.dataplatform.contracts.PublishedDatasetSnapshot;
+import com.mtx.dataplatform.contracts.PublishedDatasetVersionIdList;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -78,6 +80,55 @@ public class PublishedDatasetVersionClient {
             // 控制面返回了别的数据集或成员数不一致：宁可失败也不消费不确定的输入。
             throw new IllegalStateException(
                     "ADS_PUBLISHED_DATASET_SNAPSHOT_MISMATCH:" + datasetId);
+        }
+        return Optional.of(snapshot);
+    }
+
+    /**
+     * 列出 Dataset 全部已成功发布的版本标识。空列表表示尚无已发布版本。
+     */
+    public List<String> listPublishedVersionIds(String datasetId) {
+        if (datasetId == null || datasetId.isBlank()) {
+            throw new IllegalArgumentException("datasetId must not be blank");
+        }
+        PublishedDatasetVersionIdList body = restClient.get()
+                .uri("/internal/datasets/{datasetId}/published-version-ids", datasetId)
+                .retrieve()
+                .body(PublishedDatasetVersionIdList.class);
+        if (body == null || !datasetId.equals(body.datasetId())) {
+            throw new IllegalStateException("ADS_PUBLISHED_DATASET_VERSION_ID_LIST_MISMATCH:" + datasetId);
+        }
+        return body.datasetVersionIds();
+    }
+
+    /**
+     * 解析指定历史已发布版本。版本不存在返回 empty；未发布或 Manifest 不一致上抛。
+     */
+    public Optional<PublishedDatasetSnapshot> findPublished(String datasetId, String datasetVersionId) {
+        if (datasetId == null || datasetId.isBlank()) {
+            throw new IllegalArgumentException("datasetId must not be blank");
+        }
+        if (datasetVersionId == null || datasetVersionId.isBlank()) {
+            throw new IllegalArgumentException("datasetVersionId must not be blank");
+        }
+        final PublishedDatasetSnapshot snapshot;
+        try {
+            snapshot = restClient.get()
+                    .uri(uriBuilder -> uriBuilder
+                            .path("/internal/datasets/{datasetId}/published-version")
+                            .queryParam("datasetVersionId", datasetVersionId)
+                            .build(datasetId))
+                    .retrieve()
+                    .body(PublishedDatasetSnapshot.class);
+        } catch (HttpClientErrorException.NotFound notFound) {
+            return Optional.empty();
+        }
+        if (snapshot == null
+                || !datasetId.equals(snapshot.datasetId())
+                || !datasetVersionId.equals(snapshot.datasetVersionId())
+                || snapshot.members().size() != snapshot.memberCount()) {
+            throw new IllegalStateException(
+                    "ADS_PUBLISHED_DATASET_SNAPSHOT_MISMATCH:" + datasetId + "/" + datasetVersionId);
         }
         return Optional.of(snapshot);
     }

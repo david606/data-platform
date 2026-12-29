@@ -76,7 +76,11 @@ class PhysicalReaderRoutingSpringConfigurationTest {
                         "platform.data-service.storage-profiles[10].storage-engine=DORIS",
                         "platform.data-service.storage-profiles[10].storage-profile-id=doris-example-jd-new-order-v1",
                         "platform.data-service.storage-profiles[11].storage-engine=DORIS",
-                        "platform.data-service.storage-profiles[11].storage-profile-id=doris-example-fuiou-payment-push-v1");
+                        "platform.data-service.storage-profiles[11].storage-profile-id=doris-example-fuiou-payment-push-v1",
+                        "platform.data-service.storage-profiles[12].storage-engine=DORIS",
+                        "platform.data-service.storage-profiles[12].storage-profile-id=doris-example-dwd-fuiou-payment-source-v1",
+                        "platform.data-service.storage-profiles[13].storage-engine=DORIS",
+                        "platform.data-service.storage-profiles[13].storage-profile-id=doris-example-dwd-fuiou-refund-source-v1");
     }
 
     @Test
@@ -103,7 +107,7 @@ class PhysicalReaderRoutingSpringConfigurationTest {
     void registersLocalFileAndDorisReadersAndRoutesByProfile() {
         dualReaderRunner().run(context -> {
             assertThat(context).hasNotFailed();
-            assertThat(context.getBeansOfType(RoutedPhysicalReader.class)).hasSize(12);
+            assertThat(context.getBeansOfType(RoutedPhysicalReader.class)).hasSize(14);
 
             LocalFilePhysicalReader localReader = context.getBean(LocalFilePhysicalReader.class);
             DorisPhysicalReader dorisReader = context.getBean(DorisPhysicalReader.class);
@@ -126,6 +130,10 @@ class PhysicalReaderRoutingSpringConfigurationTest {
                     context.getBean(DorisJdNewOrderPhysicalReader.class);
             DorisFuiouPaymentPushPhysicalReader fuiouPaymentReader =
                     context.getBean(DorisFuiouPaymentPushPhysicalReader.class);
+            DorisDwdFuiouPaymentSourcePhysicalReader paymentSourceReader =
+                    context.getBean(DorisDwdFuiouPaymentSourcePhysicalReader.class);
+            DorisDwdFuiouRefundSourcePhysicalReader refundSourceReader =
+                    context.getBean(DorisDwdFuiouRefundSourcePhysicalReader.class);
             HikariDataSource dorisPool = context.getBean("dorisDataSource", HikariDataSource.class);
             assertThat(ReflectionTestUtils.getField(dorisReader, "dataSource")).isSameAs(dorisPool);
             assertThat(ReflectionTestUtils.getField(odsOrderReader, "dataSource")).isSameAs(dorisPool);
@@ -138,6 +146,8 @@ class PhysicalReaderRoutingSpringConfigurationTest {
             assertThat(ReflectionTestUtils.getField(fuiouReader, "dataSource")).isSameAs(dorisPool);
             assertThat(ReflectionTestUtils.getField(jdReader, "dataSource")).isSameAs(dorisPool);
             assertThat(ReflectionTestUtils.getField(fuiouPaymentReader, "dataSource")).isSameAs(dorisPool);
+            assertThat(ReflectionTestUtils.getField(paymentSourceReader, "dataSource")).isSameAs(dorisPool);
+            assertThat(ReflectionTestUtils.getField(refundSourceReader, "dataSource")).isSameAs(dorisPool);
 
             PhysicalReaderRegistry registry = context.getBean(PhysicalReaderRegistry.class);
             assertThat(registry.resolve(plan(member("LOCAL_FILE", "local-worker-output-v1"))))
@@ -166,6 +176,10 @@ class PhysicalReaderRoutingSpringConfigurationTest {
                     .isSameAs(jdReader);
             assertThat(registry.resolve(plan(member("DORIS", "doris-example-fuiou-payment-push-v1"))))
                     .isSameAs(fuiouPaymentReader);
+            assertThat(registry.resolve(plan(member("DORIS", "doris-example-dwd-fuiou-payment-source-v1"))))
+                    .isSameAs(paymentSourceReader);
+            assertThat(registry.resolve(plan(member("DORIS", "doris-example-dwd-fuiou-refund-source-v1"))))
+                    .isSameAs(refundSourceReader);
 
             context.close();
             assertThat(dorisPool.isClosed()).isTrue();
@@ -211,7 +225,9 @@ class PhysicalReaderRoutingSpringConfigurationTest {
             DorisTaobaoShangouOrderPhysicalReader.class,
             DorisFuiouOrderPushPhysicalReader.class,
             DorisJdNewOrderPhysicalReader.class,
-            DorisFuiouPaymentPushPhysicalReader.class})
+            DorisFuiouPaymentPushPhysicalReader.class,
+            DorisDwdFuiouPaymentSourcePhysicalReader.class,
+            DorisDwdFuiouRefundSourcePhysicalReader.class})
     static class ReaderAssemblyConfiguration {
         @Bean
         ObjectMapper objectMapper() {
