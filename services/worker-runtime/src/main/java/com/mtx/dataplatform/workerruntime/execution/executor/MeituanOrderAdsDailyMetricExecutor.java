@@ -32,8 +32,12 @@ import java.util.Locale;
  * <p><b>失败关闭（关键语义）</b>：没有可用输入、输入不一致、或已发布证据不符时一律返回
  * {@code failed}，<b>不写 ADS 行</b>。绝不把「该日无数据」写成 {@code order_count_total=0} ——
  * 那是凭空断言一个业务事实。</p>
+ *
+ * <p>读数服务只在 {@code platform.doris.enabled=true} 时注册。本 Executor 使用与
+ * {@code DorisWorkerOutputConfiguration} 相同的开关，Doris 关闭时不装配。</p>
  */
 @Component
+@ConditionalOnProperty(prefix = "platform.doris", name = "enabled", havingValue = "true")
 @ConditionalOnProperty(
         prefix = "worker-runtime.executor.meituan-ads-daily-metric",
         name = "enabled",

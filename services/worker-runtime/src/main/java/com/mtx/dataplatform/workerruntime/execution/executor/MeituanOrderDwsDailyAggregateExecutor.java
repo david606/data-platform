@@ -31,8 +31,12 @@ import java.util.Locale;
  * <p><b>业务规则放在这里而不是平台解析器里</b>：{@code aggregate_rule_version}（含时区）、
  * 状态分桶、去重口径全部由本类与领域服务承担；通用 Worker 只按 scheme 选解析器。
  * 这是「DWS 业务逻辑不侵入平台代码」的落地方式。</p>
+ *
+ * <p>聚合读数服务只在 {@code platform.doris.enabled=true} 时注册。本 Executor 使用与
+ * {@code DorisWorkerOutputConfiguration} 相同的开关，Doris 关闭时不装配。</p>
  */
 @Component
+@ConditionalOnProperty(prefix = "platform.doris", name = "enabled", havingValue = "true")
 @ConditionalOnProperty(
         prefix = "worker-runtime.executor.meituan-dws-daily",
         name = "enabled",

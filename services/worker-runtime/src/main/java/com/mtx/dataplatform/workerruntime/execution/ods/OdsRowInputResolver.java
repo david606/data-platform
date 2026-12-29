@@ -6,6 +6,7 @@ import com.mtx.dataplatform.workerruntime.execution.ExecutionRegistrationSnapsho
 import com.mtx.dataplatform.workerruntime.execution.executor.ResolvedExecutionInput;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.stereotype.Component;
@@ -29,6 +30,9 @@ import java.util.Set;
  *
  * <p>允许读取的 ODS 表由 {@link OdsRowProperties} 注入。未声明的表在 {@code parse}
  * 阶段失败关闭，不会访问 Doris。</p>
+ *
+ * <p>{@link OdsRowReader} 只在 Doris 启用时注册。本解析器始终装配，读取时通过
+ * {@link ObjectProvider} 获取 Reader；Reader 缺失时失败关闭，不退回 raw payload。</p>
  */
 @Component
 @EnableConfigurationProperties(OdsRowProperties.class)
@@ -38,16 +42,23 @@ public class OdsRowInputResolver {
 
     private static final String CONTENT_TYPE = "application/json";
 
-    private final OdsRowReader reader;
+    private static final String READER_UNAVAILABLE = "ODS_ROW_READER_UNAVAILABLE";
+
+    private final ObjectProvider<OdsRowReader> readerProvider;
     private final Set<String> allowedTables;
 
     @Autowired
-    public OdsRowInputResolver(OdsRowReader reader, OdsRowProperties properties) {
-        this(reader, properties == null ? Set.of() : properties.getAllowedTables());
+    public OdsRowInputResolver(
+            ObjectProvider<OdsRowReader> readerProvider, OdsRowProperties properties) {
+        this(readerProvider, properties == null ? Set.of() : properties.getAllowedTables());
     }
 
     OdsRowInputResolver(OdsRowReader reader, Set<String> allowedTables) {
-        this.reader = Objects.requireNonNull(reader, "reader");
+        this(new FixedReaderProvider(reader), allowedTables);
+    }
+
+    OdsRowInputResolver(ObjectProvider<OdsRowReader> readerProvider, Set<String> allowedTables) {
+        this.readerProvider = Objects.requireNonNull(readerProvider, "readerProvider");
         this.allowedTables = allowedTables == null ? Set.of() : Set.copyOf(allowedTables);
     }
 
@@ -76,6 +87,11 @@ public class OdsRowInputResolver {
         } catch (IllegalArgumentException exception) {
             throw new OdsRowResolutionException(
                     "ODS_ROW_INPUT_REFERENCE_UNSUPPORTED:" + exception.getMessage(), exception);
+        }
+
+        OdsRowReader reader = readerProvider.getIfAvailable();
+        if (reader == null) {
+            throw new OdsRowResolutionException(READER_UNAVAILABLE);
         }
 
         final OdsRowReader.ReadResult result;
@@ -108,6 +124,36 @@ public class OdsRowInputResolver {
 
         public OdsRowResolutionException(String message, Throwable cause) {
             super(message, cause);
+        }
+    }
+
+    /** 供不启动容器的测试构造路径固定 Reader。 */
+    private static final class FixedReaderProvider implements ObjectProvider<OdsRowReader> {
+
+        private final OdsRowReader reader;
+
+        private FixedReaderProvider(OdsRowReader reader) {
+            this.reader = reader;
+        }
+
+        @Override
+        public OdsRowReader getObject(Object... args) {
+            return reader;
+        }
+
+        @Override
+        public OdsRowReader getIfAvailable() {
+            return reader;
+        }
+
+        @Override
+        public OdsRowReader getIfUnique() {
+            return reader;
+        }
+
+        @Override
+        public OdsRowReader getObject() {
+            return reader;
         }
     }
 }
