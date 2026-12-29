@@ -53,6 +53,12 @@ class TaobaoCallbackServiceIntegrationTest {
             jdbc.update("DELETE FROM ingestion_record WHERE ingestion_id = ?", ingestionId);
         }
         touchedIngestionIds.clear();
+        jdbc.update("""
+                DELETE FROM ingestion_event_outbox WHERE event_id IN (
+                    SELECT event_id FROM ingestion_record
+                    WHERE source_id = 'taobao-shangou-order-detail-query')
+                """);
+        jdbc.update("DELETE FROM ingestion_record WHERE source_id = 'taobao-shangou-order-detail-query'");
         jdbc.update("DELETE FROM ingestion_source_raw_callback WHERE source_id = 'taobao-shangou-order'");
     }
 
@@ -170,7 +176,7 @@ class TaobaoCallbackServiceIntegrationTest {
     }
 
     @Test
-    @DisplayName("幂等：同一报文重复提交只产生 1 条 ingestion_record")
+    @DisplayName("幂等：同一报文重复提交只产生 1 条 217 观察和 1 条查询任务")
     void repeatedCallbackIsIdempotent() {
         byte[] body = signed217();
         var first = service.handle(JSON, body);
@@ -186,6 +192,32 @@ class TaobaoCallbackServiceIntegrationTest {
                 "SELECT COUNT(*) FROM ingestion_record WHERE source_id = ? AND source_event_id = ?",
                 Integer.class, "taobao-shangou-order", "8097180360010136914:217:1000"))
                 .isEqualTo(1);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM ingestion_record WHERE source_id = ? AND source_event_id = ?",
+                Integer.class, "taobao-shangou-order-detail-query", "8097180360010136914:217:1000"))
+                .isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("217 成功入站后产生独立 getOrder 查询任务")
+    void accepted217CreatesIndependentQueryTask() throws Exception {
+        byte[] body = signed217();
+        var result = service.handle(JSON, body);
+        track(result.ingestionId());
+
+        String queryIngestionId = jdbc.queryForObject(
+                "SELECT ingestion_id FROM ingestion_record WHERE source_id = ? AND source_event_id = ?",
+                String.class, "taobao-shangou-order-detail-query", "8097180360010136914:217:1000");
+        track(queryIngestionId);
+        assertThat(queryIngestionId).isNotEqualTo(result.ingestionId());
+        byte[] queryPayload = jdbc.queryForObject(
+                "SELECT raw_payload FROM ingestion_record WHERE ingestion_id = ?",
+                byte[].class, queryIngestionId);
+        var node = objectMapper.readTree(queryPayload);
+        assertThat(node.path("queryAction").asText()).isEqualTo("getOrder");
+        assertThat(node.path("notifyType").asText()).isEqualTo("217");
+        assertThat(node.path("order_id").asText()).isEqualTo("8097180360010136914");
+        assertThat(node.path("sourceEventId").asText()).isEqualTo("8097180360010136914:217:1000");
     }
 
     @Test

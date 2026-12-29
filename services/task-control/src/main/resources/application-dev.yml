@@ -34,6 +34,10 @@ task-control:
         pipeline-id: 203cdb3f-0a84-430a-9973-c227736524e2
         pipeline-version: v1
         task-type: TAOBAO_SHANGOU_ORDER_OBSERVATION
+      taobao-shangou-order-detail-query:
+        pipeline-id: 203cdb3f-0a84-430a-9973-c227736524e2
+        pipeline-version: v1
+        task-type: TAOBAO_SHANGOU_ORDER_DETAIL_QUERY
       fuiou-order-push:
         pipeline-id: 203cdb3f-0a84-430a-9973-c227736524e2
         pipeline-version: v1

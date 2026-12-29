@@ -37,4 +37,17 @@ class TaobaoEventMapperTest {
         assertThat(mapped.has("signature")).isFalse();
         assertThat(JSON.writeValueAsString(mapped)).doesNotContain("synthetic-secret");
     }
+
+    @Test
+    @DisplayName("217 派生查询任务载荷只包含 getOrder 所需字段")
+    void mapsIndependentQueryTask() throws Exception {
+        var parsed = parser.parse(TaobaoCallbackParserTest.unsigned217()
+                .getBytes(StandardCharsets.UTF_8));
+        var mapped = mapper.mapQueryTask(parsed, parsed.sourceEventId());
+        assertThat(mapped.path("queryAction").asText()).isEqualTo("getOrder");
+        assertThat(mapped.path("notifyType").asText()).isEqualTo("217");
+        assertThat(mapped.path("order_id").asText()).isEqualTo("8097180360010136914");
+        assertThat(mapped.path("sourceEventId").asText()).isEqualTo(parsed.sourceEventId());
+        assertThat(mapped.has("structured")).isFalse();
+    }
 }

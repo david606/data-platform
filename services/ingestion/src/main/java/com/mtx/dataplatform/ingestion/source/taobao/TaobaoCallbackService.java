@@ -150,6 +150,20 @@ public class TaobaoCallbackService {
             return CallbackResult.failed(safeCode(exception), rawCallbackId);
         }
 
+        try {
+            byte[] queryPayload = objectMapper.writeValueAsBytes(
+                    mapper.mapQueryTask(parsed, parsed.sourceEventId()));
+            ingestion.ingest(
+                    TaobaoCallbackParser.QUERY_SOURCE_ID, parsed.sourceInstanceId(), parsed.sourceEventId(),
+                    BusinessEventType.ORDER, parsed.occurredAt(),
+                    "application/json; charset=utf-8", "taobao-query-" + rawCallbackId, queryPayload);
+        } catch (JsonProcessingException | RuntimeException exception) {
+            log.error("淘宝闪购查询任务入站失败 rawCallbackId={} sourceEventId={}",
+                    rawCallbackId, parsed.sourceEventId(), exception);
+            return CallbackResult.failed(exception instanceof RuntimeException runtime
+                    ? safeCode(runtime) : "TAOBAO_QUERY_TASK_INGESTION_FAILED", rawCallbackId);
+        }
+
         rawCallbacks.markIngested(rawCallbackId, receipt.ingestionId());
         return CallbackResult.accepted(rawCallbackId, receipt);
     }

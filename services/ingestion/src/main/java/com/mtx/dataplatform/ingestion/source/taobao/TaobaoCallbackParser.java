@@ -20,6 +20,7 @@ public final class TaobaoCallbackParser {
 
     public static final int TYPE_217 = 217;
     public static final String SOURCE_ID = "taobao-shangou-order";
+    public static final String QUERY_SOURCE_ID = "taobao-shangou-order-detail-query";
     public static final String CALLBACK_PATH = "/internal/ingestion/taobao/callbacks/order-effective";
 
     private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}");

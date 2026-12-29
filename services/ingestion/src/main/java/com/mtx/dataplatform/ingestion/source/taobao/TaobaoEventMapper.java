@@ -43,4 +43,23 @@ public final class TaobaoEventMapper {
         structured.set("message", parsed.message());
         return root;
     }
+
+    /**
+     * 由 217 入站派生的独立 getOrder 查询任务载荷。
+     *
+     * <p>与 217 观察载荷隔离：查询 Executor 只认 {@code queryAction=getOrder}。
+     * 重复 217 使用同一 {@code sourceEventId}，由独立 sourceId 保证幂等。</p>
+     */
+    public ObjectNode mapQueryTask(TaobaoCallbackParser.ParsedCallback parsed, String sourceEventId) {
+        ObjectNode root = mapper.createObjectNode();
+        root.put("queryAction", "getOrder");
+        root.put("notifyType", Integer.toString(parsed.type()));
+        root.put("sourceEventId", sourceEventId);
+        root.put("order_id", parsed.orderId());
+        ObjectNode fields = root.putObject("fields");
+        fields.put("appId", parsed.appId());
+        fields.put("requestId", parsed.requestId());
+        fields.put("timestamp", parsed.timestamp());
+        return root;
+    }
 }

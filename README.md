@@ -23,6 +23,7 @@ POC 使用 CI 临时基础设施和 Mock Executor 生成的两条测试数据；
 DIM（美团订单状态）、DWS（美团订单按日状态汇总）、ADS（美团订单日订单量，单个指标）。
 调度（`services/scheduler` 仅有启动类）**未实现**。440 / 855 / 969 的 dev 端到端使用测试密钥重算验签，**不是**真实美团平台验签。855 与 969 在 Doris 中是两行独立观察；Data Service 当前 Pointer 一次只暴露最新发布的那一行。
 淘宝闪购 217 观察级 ODS 已在 2026-12-28 用合成样本完成 dev 端到端验收。该验收使用测试密钥重算验签，**不是**真实淘宝平台验签。
+淘宝闪购订单详情主动查询 ODS（`dataset.example.taobao-order-detail-query`）由 217 事件触发独立 `taskType=TAOBAO_SHANGOU_ORDER_DETAIL_QUERY`。2026-12-29 Dev E2E（本机 `java -jar` + Mock HTTP）已跑通独立 ODS 发布与 Data Service 按 `orderId` 查询，证据等级 `SYNTHETIC_TEST`。真实淘宝 `getOrder` **UNVERIFIED**。
 京东 newOrder 观察级 ODS 已接入独立 `sourceId=jd-waimai-new-order`；自动化测试与 2026-12-29 Dev E2E 均使用合成 Form 与测试密钥，证据等级 `SYNTHETIC_TEST`，**不是**真实京东平台验签。Dev E2E 结论为 `DEV_E2E_ACCEPTED`（见接入契约 §6）。真实京东验签、其余 21 类消息、主动查询均 **未实现**。
 富友支付推送观察级 ODS 已接入独立 `sourceId=fuiou-payment-push`、入口 `POST /payment/store-push`、表 `ods_fuiou_payment_push`。**不是**支付事实标准化，**不是**订单关联。自动化测试使用独立合成密钥，证据等级 `SYNTHETIC_TEST`，**不是**真实富友平台验签。Dev E2E 结论见 [富友支付推送接入契约](docs/integration/fuiou-payment-push-contract.md) §9。
 富友订单推送观察级 ODS 已接入独立 `sourceId=fuiou-order-push`；**不是**堂食标准化，**不是**支付推送。验收等级必须分列：已有自动化测试通过（2026-12-29 本次未重跑）；2026-12-29 Dev 环境 E2E 为 `DEV_E2E_ACCEPTED`（最新实测；PE-43 脱敏样本 + 合成测试密钥，证据等级 `SYNTHETIC_TEST`，`orderType=01/02/03` 分别发布、分别查询；Pointer 默认只暴露当前发布版本）；2026-12-28 Dev E2E 为历史记录（同样为合成测试/脱敏样本）；真实富友平台验签 **尚未验证**。不得把脱敏样本、合成测试密钥或 Dev ACK 写成真实富友平台验签。
