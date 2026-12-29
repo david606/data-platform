@@ -1,7 +1,7 @@
 # 业务扩展开发指南
 
 > 文档类型：工程开发权威文档（面向业务开发者的操作指南）
-> 状态：V1.0。本指南描述的能力全部已在代码中实现；支付观察 POC 曾在本地隔离环境对真实 Doris 完成**人工**端到端验证（结果与可复现范围见 §12）。
+> 状态：V1.0（2026-12-29 订正入口与扩展路径，使其与当前代码一致）。本指南描述的能力全部已在代码中实现；支付观察 POC 曾在本地隔离环境对真实 Doris 完成**人工**端到端验证（结果与可复现范围见 §12）。**新增业务**以 `platform-contracts-example` 与专用回调入口为准，不要把新业务写进 `platform-contracts/.../poc`。
 > 上位依据：[工程结构与 Maven 模块设计](01-engineering-structure.md)、[应用架构](../architecture/02-application-architecture.md)。
 > 适用范围：在现有平台骨架上新增业务数据源、业务数据类型、Executor、Writer/Reader、Dataset Contract、Query Definition。
 > 维护责任：平台能力（注册表、Bootstrap、校验规则）变更时必须同步更新本指南；示例路径与类名必须可编译、可检索。
@@ -12,9 +12,16 @@
 
 ```
 外部来源
-  │  ① POST /internal/ingestion/events/{ORDER|PAYMENT|REFUND}
+  │  ① 专用业务 Controller（不要走通用 JSON 入口）
+  │     美团  POST /internal/ingestion/meituan/callbacks/{notifyType}
+  │     淘宝  POST /internal/ingestion/taobao/callbacks/order-effective
+  │     富友  POST /order/store-push
   ▼
-Ingestion           把原始报文与 Kafka 发布意图写进同一事务（Outbox）
+协议处理            原始字节留存 → 验签 → 类型识别 / 字段校验 → 映射为内部事件
+  │                 调用 IngestionEventService.ingest()
+  │                 仅 ingest 提交成功后才 ACK（ACK 文本来源专属）
+  ▼
+Ingestion           把内部事件与 Kafka 发布意图写进同一事务（Outbox）
   │  ② Kafka: ingestion.record.accepted
   ▼
 Task Control        按 sourceId 查路由配置 → 校验 Pipeline 已发布 → 建 Task + 执行请求 Outbox
@@ -23,49 +30,52 @@ Task Control        按 sourceId 查路由配置 → 校验 Pipeline 已发布 �
 Worker Runtime      Claim 任务 → 解析输入 → Executor 产出业务行 → Writer 写物理存储 + Manifest
   │  ④ Worker 结果回传（Accepted Result）
   ▼
-Platform Management  Write Intent → Manifest 登记 → Validation（真实物理核验）→ Publication → Pointer
+Platform Management  Write Intent → Manifest 登记 → Validation（按表插件核验）→ Publication → Pointer
   │  ⑤ Published Pointer
   ▼
 Data Service        解析 Pointer + 契约 → 规划 → Reader 读取 → 过滤/分页 → 返回
 ```
 
-**关键认知**：上面这条链路的**控制面**（Write Intent / Manifest / Validation / Publication / Pointer）是数据集无关的。新增业务类型时，你**不需要**改控制面，只需要在五个扩展点上各加一份声明或实现。
+通用 JSON 入口 `POST /internal/ingestion/events/{ORDER|PAYMENT|REFUND}`（`IngestionEventController`）仍只服务已带平台头的内部调用。外部回调**必须**走来源专用 Controller，不能画成、也不能实现成该通用入口。
 
-**五个扩展点与本指南章节对应关系**：
+**关键认知**：上面这条链路的**控制面**（Write Intent / Manifest / Validation / Publication / Pointer）是数据集无关的。新增业务类型时，你**不需要**改控制面，只需要在六个扩展点上各加一份声明或实现。
+
+**六个扩展点与本指南章节对应关系**：
 
 | 扩展点 | 你要做的事 | 章节 |
 |---|---|---|
 | Dataset Contract + Query Definition | 新增一个 `BusinessDatasetDefinition` + `META-INF/services` 一行 | §3、§4 |
 | Executor | 实现 `WorkerExecutor`，用独立 taskType | §5 |
-| Writer | 实现 `ClaimOutputTypeWriter` 并声明为 Spring Bean | §6 |
+| Writer | 实现 `ClaimOutputTypeWriter`，加 `@Component`，由 Spring 自动收集 | §6 |
 | Reader | 实现 `RoutedPhysicalReader` 并配置 Storage Profile | §7 |
-| Ingestion 路由 | 在 YAML 里登记 sourceId → pipeline/taskType | §8 |
+| Ingestion | 专用 Controller + 协议适配（验签 / ACK / 原始回调留存）+ YAML 路由 | §8 |
+| 物理核验 | 实现 `PhysicalOutputVerifierPlugin` 并声明为 `@Component` | §2 第 11 步、§9、§13 |
 
 ---
 
 ## 2. 新增业务数据类型的完整清单（先看这个）
 
-以本仓库已实现的支付观察 POC 为模板。**新增一个业务输出类型，固定是下面这些改动，一个都不能少，也不需要更多**：
+以本仓库已实现的**业务示例**为模板（美团观察 / 淘宝 217 / 富友订单推送均在 `platform-contracts-example`）。支付观察 POC 仍在 `platform-contracts/.../poc/`，**只服务既有 POC 数据集，不是新增业务的落点**。
+
+**新增一个业务输出类型，固定是下面这些改动，一个都不能少，也不需要更多**：
 
 | # | 动作 | 文件位置 | 是否改平台代码 |
 |---|---|---|---|
-| 1 | 定义物理行契约 + Schema 声明 | `platform-contracts/.../poc/OdsXxxPocRow.java` | 否 |
-| 2 | 定义 Dataset Contract + Query Definition | `platform-contracts/.../poc/OdsXxxPocReadModel.java` | 否 |
-| 3 | 声明业务数据集 | `platform-contracts/.../poc/OdsXxxPocDatasetDefinition.java` | 否 |
-| 4 | 注册数据集（一行） | `platform-contracts/src/main/resources/META-INF/services/com.mtx.dataplatform.contracts.catalog.BusinessDatasetDefinition` | 否 |
-| 5 | 实现 Executor | `services/worker-runtime/.../executor/XxxExecutor.java` | 否 |
-| 6 | 实现物理写入端口 | `services/worker-runtime/.../output/DorisXxxWriter.java` | 否 |
-| 7 | 实现输出类型 Writer | `services/worker-runtime/.../output/OdsXxxOutputTypeWriter.java` | 否 |
-| 8 | 将物理写入端口与输出类型 Writer 声明为 `@Component` | `services/worker-runtime/.../output/DorisXxxWriter.java` 与 `OdsXxxOutputTypeWriter.java` | 否（Spring 自动收集） |
+| 1 | 定义物理行契约 + Schema 声明 | `platform-contracts-example/.../example/OdsXxxRow.java` | 否 |
+| 2 | 定义 Dataset Contract + Query Definition | `platform-contracts-example/.../example/OdsXxxReadModel.java` | 否 |
+| 3 | 声明业务数据集 | `platform-contracts-example/.../example/OdsXxxDatasetDefinition.java` | 否 |
+| 4 | 注册数据集（一行） | `platform-contracts-example/src/main/resources/META-INF/services/com.mtx.dataplatform.contracts.catalog.BusinessDatasetDefinition` | 否 |
+| 5 | 专用 Controller + 协议处理 | `services/ingestion/.../source/{source}/`：Controller、验签、Parser/Mapper、RawCallback 留存、CallbackService 调用 `IngestionEventService.ingest()` | 否 |
+| 6 | 实现 Executor | `services/worker-runtime/.../executor/XxxExecutor.java` | 否 |
+| 7 | 实现物理写入端口（`@Component`） | `services/worker-runtime/.../output/DorisXxxWriter.java` | 否（Spring 自动收集） |
+| 8 | 实现输出类型 Writer（`@Component`） | `services/worker-runtime/.../output/OdsXxxOutputTypeWriter.java` | 否（Spring 自动收集；**不要**改 `DorisWorkerOutputConfiguration`） |
 | 9 | 实现物理 Reader | `services/data-service/.../reader/DorisXxxPhysicalReader.java` | 否 |
-| 10 | 配置 Storage Profile | `deploy/compose/compose.doris-poc.override.yaml` + `services/data-service/src/main/resources/application-dev.yml` | 否（配置） |
-| 11 | Platform Management 物理核验 | `services/platform-management/.../manifest/DorisPhysicalOutputVerifier.java` + `DorisPhysicalLocators.java` | **是（见 §9 重要说明）** |
+| 10 | 配置 Storage Profile | `services/data-service/src/main/resources/application-dev.yml`（及本机 Doris override，如使用） | 否（配置） |
+| 11 | 按表物理核验插件（`@Component`） | `services/platform-management/.../manifest/{source}/XxxVerificationPlugin.java` | 否（**不要**改 `DorisPhysicalOutputVerifier`） |
 | 12 | Doris 物理表 DDL | `deploy/compose/doris/ods_xxx.sql` + `deploy/dev/doris-poc-schema.sql`（两处同名表必须一致） | 否 |
-| 13 | Ingestion 路由配置 | `services/task-control/src/main/resources/application.yml` 或环境变量 | 否（配置） |
+| 13 | Ingestion 路由配置 | `services/task-control/src/main/resources/application-dev.yml` 的 `task-control.ingestion.routes` | 否（配置） |
 
-> **为什么第 11 步要改平台代码？**
-> 第 8 步不再改平台配置类：物理写入端口与输出类型 Writer 声明为 `@Component` 后，由 Spring 自动收集，`WorkerOutputTypeRegistry` 负责分派与唯一性检查。
-> 第 11 步是目前唯一真正需要改平台逻辑的地方，原因见 §9「已知限制」。这是本轮交付后仍然存在的技术债，已如实记录，不做美化。
+> Writer 与 Verifier 都靠 `@Component` 自动注册：`WorkerOutputTypeRegistry` 收集全部 `ClaimOutputTypeWriter`；`PhysicalOutputVerifierPluginRegistry` 按 `plugin.table()` 索引插件。新增类型**不改** `DorisWorkerOutputConfiguration`，**不改** `DorisPhysicalOutputVerifier` 分派链，也**不改**表名白名单常量。
 >
 > **若输出类型含可选字段**，还需按 §3.6 声明真正的 NULL：覆盖 `nullableColumns()`、DDL 与 Schema 同步标 `NULL`、Reader 避免 `Map.copyOf` / `getLong`。这属于同一份实现的组成部分，不是额外第 14 项。
 
@@ -107,7 +117,7 @@ Data Service        解析 Pointer + 契约 → 规划 → Reader 读取 → 过
 
 ### 3.2 写物理行契约
 
-参照 `platform-contracts/src/main/java/com/mtx/dataplatform/contracts/poc/OdsPaymentPocRow.java`。
+新增业务参照 `platform-contracts-example/src/main/java/com/mtx/dataplatform/contracts/example/`（例如 `OdsFuiouOrderPushRow`、`OdsTaobaoShangouOrderRow`、`OdsMeituanMealRow`）。支付观察 POC 行契约仍在 `platform-contracts/.../poc/OdsPaymentPocRow.java`，仅作既有 POC 对照，不要把新业务放进 `poc` 包。
 
 要点：
 
@@ -205,7 +215,7 @@ public final class OdsPaymentPocDatasetDefinition implements BusinessDatasetDefi
 }
 ```
 
-然后在 `platform-contracts/src/main/resources/META-INF/services/com.mtx.dataplatform.contracts.catalog.BusinessDatasetDefinition` 追加一行全限定类名。
+然后在 `platform-contracts-example/src/main/resources/META-INF/services/com.mtx.dataplatform.contracts.catalog.BusinessDatasetDefinition` 追加一行全限定类名。POC 数据集仍登记在 `platform-contracts` 的同名 services 文件；两份文件按模块拆分、内容不重叠。
 
 **这一步之后，Platform Management 和 Data Service 都会在启动时自动登记并发布你的契约与查询**（需 `platform.poc.bootstrap.enabled=true`）。不需要新建任何 `@Configuration`，也不需要改平台代码。
 
@@ -288,7 +298,7 @@ Gateway 路由 `/api/datasets/*/queries/*/versions/*/execute` 使用通配，**�
 
 ### 5.1 实现
 
-参照 `services/worker-runtime/src/main/java/com/mtx/dataplatform/workerruntime/execution/executor/PaymentObservationExecutor.java`。
+新增业务参照 `TaobaoShangouOrderExecutor`、`FuiouOrderPushExecutor` 或 `MeituanMealExecutor`。支付观察 POC 的 `PaymentObservationExecutor` 仅作既有 POC 对照。
 
 ```java
 @Component
@@ -538,9 +548,17 @@ TASKCONTROL_INGESTION_ROUTES_POS_TASKTYPE=PIPELINE_EXECUTION
 
 ### 8.3 完整接入步骤
 
-1. 先创建并发布 Pipeline 版本（`POST /internal/pipelines` → `/versions` → `/versions/{v}/publish`）。路由引用的版本必须已发布，否则事件处理会失败。
-2. 在 YAML 登记路由。
-3. 若需要新事件分类，扩展 `BusinessEventType` 枚举，并在 Gateway `application.yml` 增加一条显式路由（Gateway 刻意不用路径变量，新增事件族必须显式登记）。
+1. **专用 Controller**：为外部协议新建独立入口（参照 `MeituanCallbackController`、`TaobaoCallbackController`、`FuiouOrderPushController`）。**不修改** `IngestionEventController`。用 `byte[]` 接收原始正文。
+2. **协议处理**（在来源 `*CallbackService` 内，顺序不可颠倒）：
+   - 原始回调留存（`*RawCallbackRepository`，写入后再验签）；
+   - 来源专属验签（未配置且 `require-signature=true` 时失败关闭）；
+   - 类型识别与字段校验；
+   - 映射为平台内部 JSON；
+   - 调用 `IngestionEventService.ingest()`；
+   - **只有 ingest 提交成功后才返回成功 ACK**。ACK 文本来源专属（美团 `{"data":"ok"}`、淘宝 `{"message":"ok"}`、富友 `resultCode=000000`），不要套用另一来源的 ACK。
+3. 先创建并发布 Pipeline 版本（`POST /internal/pipelines` → `/versions` → `/versions/{v}/publish`）。路由引用的版本必须已发布，否则事件处理会失败。
+4. 在 YAML 登记 `sourceId → pipeline / taskType`（见 §8.1）。
+5. 若需要新事件分类，扩展 `BusinessEventType` 枚举，并在 Gateway `application.yml` 增加一条显式路由（Gateway 刻意不用路径变量，新增事件族必须显式登记）。当前业务示例的 `business_event_type` 仍是 `ORDER`。
 
 ### 8.4 已知缺口（本轮未解决，不要误以为已支持）
 
@@ -556,7 +574,7 @@ TASKCONTROL_INGESTION_ROUTES_POS_TASKTYPE=PIPELINE_EXECUTION
 | 440 配送只接入、未消费 | 已改为独立观察链路：`sourceId=meituan-waimai-delivery`、`taskType=MEITUAN_DELIVERY_OBSERVATION`、表 `ods_meituan_delivery`。`business_event_type` 仍是 `ORDER`。`logistics_status` 原样保存；不保存配送员个人信息 | `MeituanDeliveryExecutor`、`OdsMeituanDeliveryRow` |
 | 855/969 出餐只接入、未消费 | 已改为独立观察链路：`sourceId=meituan-waimai-meal`、`taskType=MEITUAN_MEAL_OBSERVATION`、表 `ods_meituan_meal`。`business_event_type` 仍是 `ORDER`。855 与 969 共用链路但分别保存；不映射履约状态，不伪造出餐完成时间。**2026-12-28 dev 端到端已跑通**（测试密钥，不是真实美团验签）；当前 Pointer 一次只暴露最新一份观察，历史 855 需钉 `datasetVersionId` | `MeituanMealExecutor`、`OdsMeituanMealRow`；证据见 [美团外卖接入契约](../integration/meituan-waimai-ingestion.md) |
 | 淘宝闪购 217 未接入 | 已改为独立观察链路：`sourceId=taobao-shangou-order`、`taskType=TAOBAO_SHANGOU_ORDER_OBSERVATION`、表 `ods_taobao_shangou_order`。只处理 217；订单号取 `message.id`；ACK 使用淘宝 `message` 协议。不推导订单状态，不补查订单详情。**2026-12-28 dev 端到端已跑通**（测试密钥，不是真实淘宝验签） | `TaobaoShangouOrderExecutor`、`OdsTaobaoShangouOrderRow`；证据见 [淘宝闪购 217 接入契约](../integration/taobao-shangou-ingestion.md) |
-| 富友订单推送未接入 | 已改为独立观察链路：`sourceId=fuiou-order-push`、`taskType=FUIOU_ORDER_PUSH_OBSERVATION`、表 `ods_fuiou_order_push`。入口 `POST /order/store-push`。保留 `orderType`/`pushType` 原始值，不映射堂食外卖收银，不合并支付推送。**2026-12-28 Dev 端到端已跑通**（PE-43 脱敏样本 + 测试密钥，不是真实富友验签）；`orderType=01/02/03` 分别发布、分别查询，Pointer 默认只暴露当前发布版本 | `FuiouOrderPushExecutor`、`OdsFuiouOrderPushRow`；证据见 [富友订单推送接入契约](../integration/fuiou-order-push-ingestion.md) |
+| 富友订单推送未接入 | 已改为独立观察链路：`sourceId=fuiou-order-push`、`taskType=FUIOU_ORDER_PUSH_OBSERVATION`、表 `ods_fuiou_order_push`。入口 `POST /order/store-push`。保留 `orderType`/`pushType` 原始值，不映射堂食外卖收银，不合并支付推送。**2026-12-29 Dev 端到端 `DEV_E2E_ACCEPTED`**（证据等级 `SYNTHETIC_TEST`：PE-43 脱敏样本 + 合成测试密钥，**不是**真实富友验签）；`orderType=01/02/03` 分别发布、分别查询，`pushType=3` 成功路径已覆盖；Pointer 默认只暴露当前发布版本。2026-12-28 为历史验收，不得与本次混写。真实富友平台验签 **未验证** | `FuiouOrderPushExecutor`、`OdsFuiouOrderPushRow`；证据见 [富友订单推送接入契约](../integration/fuiou-order-push-ingestion.md) §6 |
 
 **当前真实缺口**：
 
@@ -672,10 +690,17 @@ mysql -h <doris-fe-host> -P 9030 -u root -e "DESC data_platform_poc.ods_payment_
 
 `DESC` 结果必须与 `ClaimOutputSchema` 的列定义逐列一致（名称、类型、NULL、KEY），否则 Reader 与 Verifier 都会拒绝。
 
-**全量建表**：`deploy/dev/doris-poc-schema.sql` 当前包含 **10 张表**（`poc_events`、`ods_order_poc`、
-`ods_payment_poc`、`ods_meituan_order`、`ods_meituan_refund`、`ods_meituan_delivery`、`dwd_meituan_order`、
-`dim_meituan_order_status`、`dws_meituan_order_status_daily`、`ads_meituan_order_daily_metric`），可一次性建全。
-注意 `deploy/dev/provision-doris.sh` 执行后 **只校验前 3 张表存在**，其余表虽会创建但脚本不做断言——缺表时脚本不会失败。
+**全量建表**：`deploy/dev/doris-poc-schema.sql` 当前包含 **13 张表**（与 `CREATE TABLE` 语句一致）：
+
+| 分组 | 表 |
+|---|---|
+| POC | `poc_events`、`ods_order_poc`、`ods_payment_poc` |
+| 美团 441 五层 | `ods_meituan_order`、`dwd_meituan_order`、`dim_meituan_order_status`、`dws_meituan_order_status_daily`、`ads_meituan_order_daily_metric` |
+| 美团观察级 ODS | `ods_meituan_refund`、`ods_meituan_delivery`、`ods_meituan_meal` |
+| 淘宝观察级 ODS | `ods_taobao_shangou_order` |
+| 富友观察级 ODS | `ods_fuiou_order_push` |
+
+对应单表 DDL 在 `deploy/compose/doris/*.sql`。注意 `deploy/dev/provision-doris.sh` 执行后 **只校验前 3 张 POC 表存在**，其余表虽会创建但脚本不做断言——缺表时脚本不会失败。
 
 ---
 

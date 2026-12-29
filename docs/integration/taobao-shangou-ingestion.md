@@ -70,6 +70,10 @@ ODS 只保存已核实字段：`callback_type=217`、`order_id`、`source_app_id
 
 **2026-12-28 dev 验收**：合成 217 JSON 已跑通回调 → ACK → Ingestion → Worker → Doris ODS → Manifest → Validation → Publish → Data Service 按 `orderId` 查询；重复投递未产生第二条业务记录。该验收使用测试密钥，证据等级 `SYNTHETIC_TEST`，不得描述为真实淘宝平台验签。
 
+## 5.1 Dev 验收证据定位
+
+不另建淘宝长篇验收手册。本切片的 Dev E2E 证据与边界即上一节「2026-12-28 dev 验收」：范围仅 217 观察级 ODS，证据等级 `SYNTHETIC_TEST`。逐步命令若与当前代码不一致，以本契约 §2–§5 及 `TaobaoCallbackController` / `OdsTaobaoShangouOrderRow` 为准。真实平台验签见 §3，状态 `UNVERIFIED`。
+
 ## 6. 明确不做
 
 - 51 类通知全量迁移。

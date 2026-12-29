@@ -60,6 +60,8 @@ ODS 只保存：`order_no`、`order_type` 原始值、`push_type` 原始值、`r
 
 ## 6. Dev 验收等级（必须分列，不得混用）
 
+不另建富友长篇验收手册。本切片的验收步骤与证据**只定位在本节**：自动化测试结论、2026-12-28 历史 Dev E2E、2026-12-29 `DEV_E2E_ACCEPTED`。入口与字段以 §2–§5 及 `FuiouOrderPushController` / `OdsFuiouOrderPushRow` 为准。不得把脱敏样本或测试密钥写成真实平台验签；不得把本切片写成堂食数仓或支付推送。
+
 | 等级 | 状态 | 说明 |
 |---|---|---|
 | 自动化测试 | 已通过（实现会话记录） | PE-43 脱敏生产 JSON + 测试密钥 `synthetic-secret-not-from-fuiou`。证据等级 `SYNTHETIC_TEST`。**2026-12-29 本次未重跑** |

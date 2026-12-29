@@ -710,10 +710,10 @@ Round 1/2 的逐文件验收表、端口占用快照、`SPRING_DATASOURCE_PASSWO
 # 1) dev MySQL：建 6 个业务库 + 6 个 test 库 + 9 个独立账号（幂等，只增不删）
 MYSQL_ROOT_PASSWORD=1111 ./deploy/dev/provision-mysql.sh
 
-# 2) dev Doris：建 data_platform_poc 与 7 张 POC/示例表（幂等）
-#    注意：脚本执行后只断言前 3 张表（poc_events / ods_order_poc / ods_payment_poc）存在；
-#    其余 4 张（ods_meituan_order / dwd_meituan_order / dim_meituan_order_status /
-#    dws_meituan_order_status_daily）会被创建但脚本不校验，缺表时不会失败。
+# 2) dev Doris：应用 deploy/dev/doris-poc-schema.sql（幂等 CREATE IF NOT EXISTS）
+#    脚本执行后只断言前 3 张 POC 表（poc_events / ods_order_poc / ods_payment_poc）存在；
+#    其余表（美团五层、ods_meituan_refund / ods_meituan_delivery / ods_meituan_meal、
+#    ods_taobao_shangou_order、ods_fuiou_order_push）会被创建但脚本不校验，缺表时不会失败。
 ./deploy/dev/provision-doris.sh
 
 # 3) 生成个人 dev 环境文件（已被 .gitignore 排除）
@@ -812,13 +812,13 @@ dev profile 声明了全部 8 条 profile（`LOCAL_FILE` + 7 条 `DORIS`），�
 | MySQL | `192.168.1.50:3306` | 本机 Compose `127.0.0.1:3306` | 库/账号/表结构一致（同源 `provision-mysql.sh` + Flyway） |
 | Kafka | `192.168.1.51:9092` | 本机 `127.0.0.1:19092`（EXTERNAL listener） | 一致 |
 | Nacos | `192.168.1.50:8848`，鉴权使用 `.env.dev` 中配置的凭据，详见 E5-09 P0-3 安全风险登记 | 本机 `127.0.0.1:8848`，无鉴权 | 配置项不同，行为等价 |
-| Doris | `192.168.1.50:9030`，8 张表 | `192.168.0.198:9030`，7 张表 | **不完全一致**：local 的开发机 Doris 未建 ADS 表 |
+| Doris | `192.168.1.50:9030`，当时记录 8 张表 | `192.168.0.198:9030`，当时记录 7 张表 | **不完全一致**：该次对齐时 local 未建 ADS 表。**当前 schema** 另含观察级 `ods_meituan_meal` / `ods_taobao_shangou_order` / `ods_fuiou_order_push`（及 refund/delivery），补表见 14.3 |
 | 业务数据 | 美团全链路真实数据 | 空表 | **不一致**，需重新跑 E2E 生成 |
 
 ### 14.3 Doris 补表
 
-`192.168.0.198` 原本只有 3 张 POC 表（`poc_events` / `ods_order_poc` / `ods_payment_poc`），
-缺 5 张美团示例表。补建命令（全部 `IF NOT EXISTS`，不触碰已有表）：
+`192.168.0.198` 原本只有 3 张 POC 表（`poc_events` / `ods_order_poc` / `ods_payment_poc`）。
+美团 **441 五层**补建（保留原核验流程，全部 `IF NOT EXISTS`，不触碰已有表）：
 
 ```bash
 for f in ods_meituan_order dwd_meituan_order dim_meituan_order_status dws_meituan_order_status_daily ads_meituan_order_daily_metric; do
@@ -827,9 +827,18 @@ for f in ods_meituan_order dwd_meituan_order dim_meituan_order_status dws_meitua
 done
 ```
 
-列数核对（与权威 DDL 一致）：`ods_meituan_order` 26、`dwd_meituan_order` 26、
+观察级 ODS（**不是**五层数仓；淘宝/富友不是完整业务数仓）补建：
+
+```bash
+for f in ods_meituan_refund ods_meituan_delivery ods_meituan_meal ods_taobao_shangou_order ods_fuiou_order_push; do
+  mysql --protocol=TCP -h192.168.0.198 -P9030 -uroot \
+    --default-character-set=utf8mb4 < "deploy/compose/doris/$f.sql"
+done
+```
+
+列数核对以各文件 `deploy/compose/doris/*.sql` 与 `deploy/dev/doris-poc-schema.sql` 为准。美团五层历史核对：`ods_meituan_order` 26、`dwd_meituan_order` 26、
 `dim_meituan_order_status` 14、`dws_meituan_order_status_daily` 17（零可空）、
-`ads_meituan_order_daily_metric` 见 `deploy/compose/doris/ads_meituan_order_daily_metric.sql`。
+`ads_meituan_order_daily_metric` 见对应 SQL。观察级表结构见 `ods_meituan_meal.sql`、`ods_taobao_shangou_order.sql`、`ods_fuiou_order_push.sql`。
 
 ### 14.4 两个必须覆盖的配置
 

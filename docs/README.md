@@ -112,7 +112,7 @@ Proposed 表示待评审批准，不代表已经冻结或实现。ADR 状态变�
 
 ### 工程开发权威文档
 
-- [业务扩展开发指南](development/business-extension-guide.md)：新增业务数据源、数据类型、Executor、Writer/Reader、Dataset Contract、Query Definition 的标准扩展路径、发布查询流程、已知限制与本地构建测试方法。示例全部对应当前代码实现（以支付观察 POC 为模板）。
+- [业务扩展开发指南](development/business-extension-guide.md)：新增业务数据源、数据类型、Executor、Writer/Reader、Dataset Contract、Query Definition 的标准扩展路径、发布查询流程、已知限制与本地构建测试方法。新增业务以 `platform-contracts-example` 与专用 Controller → `IngestionEventService.ingest()` 为准。
 - [工程结构与 Maven 模块设计 V1.0](development/01-engineering-structure.md)：Monorepo 目录、共享模块、九个应用模块、依赖规则、测试与构建约定。
 - [工程骨架初始化记录 V1.0](development/02-engineering-skeleton.md)：初始 Maven 模块、九个应用启动入口、技术基线，以及构建、进程健康检查、Compose 运行和 CI 验收结果。
 - [IDEA 本地启动指南（九服务）](development/idea-local-startup-guide.md)：派生说明。九个服务的启动类、Maven module、默认 Profile、端口、必需环境变量、启动顺序、IDEA Run/Compound 配置方案、local/dev 环境切换、健康检查与故障排查。端口与变量以各服务 `application*.yml` 为准，本文只做汇总。环境文件说明见 [`deploy/environments/README.md`](../deploy/environments/README.md)。
@@ -121,14 +121,14 @@ Proposed 表示待评审批准，不代表已经冻结或实现。ADR 状态变�
 
 - [ODS v2 订单查询业务接入指南](integration/ods-v2-order-query-onboarding.md)：经 Gateway + API Key 查询已发布订单数据的接口契约、参数、错误码与 curl 示例，含 E5-04 历史版本查询（`datasetVersionId`）。对应当前代码实现，供业务开发人员直接使用。
 - [美团外卖首期接入契约与实施边界](integration/meituan-waimai-ingestion.md)：美团回调路径、字段、验签与幂等边界的接入基线（部分字段待真实报文核验）。
-- [淘宝闪购 217 接入契约与实施边界](integration/taobao-shangou-ingestion.md)：淘宝闪购 217 订单生效通知的 JSON/`message` 二次解析、MD5 大写验签、ACK 与观察级 ODS 边界。2026-12-28 已用合成样本完成 dev 端到端验收；真实平台验签未验证；无脱敏真实样本。
-- [富友订单推送接入契约与实施边界](integration/fuiou-order-push-ingestion.md)：`POST /order/store-push`、MD5(secret+去掉 keySign 的原文)、ACK `resultCode=000000/999999`、观察级 ODS。保留 `orderType=01/02/03` 原始值，不映射堂食外卖收银。自动化测试已通过；2026-12-28 Dev E2E 已完成（PE-43 脱敏样本 + 测试密钥，三次独立发布/查询）；真实富友平台验签未验证。
+- [淘宝闪购 217 接入契约与实施边界](integration/taobao-shangou-ingestion.md)：淘宝闪购 217 订单生效通知的 JSON/`message` 二次解析、MD5 大写验签、ACK 与观察级 ODS 边界。Dev E2E 证据定位见该文 §5 / §5.1（2026-12-28 合成样本）；真实平台验签未验证；无脱敏真实样本。不另建淘宝验收手册。
+- [富友订单推送接入契约与实施边界](integration/fuiou-order-push-ingestion.md)：`POST /order/store-push`、MD5(secret+去掉 keySign 的原文)、ACK `resultCode=000000/999999`、观察级 ODS。保留 `orderType=01/02/03` 原始值，不映射堂食外卖收银。Dev E2E 证据定位见该文 §6（含 2026-12-28 历史与 2026-12-29 `DEV_E2E_ACCEPTED`）；真实富友平台验签未验证。不另建富友验收手册。
 - [美团外卖回调报文核验](integration/meituan-waimai-payload-analysis.md)：回调样本报文的逐字段核验记录。
 - 脱敏样本：[样本说明](integration/samples/meituan/README.md)、[样本清单与缺口](integration/samples/meituan/manifests/sample-inventory.md)、[支付样本说明](integration/samples/meituan/payment/README.md)。12 份 `.form` 被 5 个 ingestion 测试类直接读取，属测试证据，不得删除。
 
 ### 端到端验收与派生操作材料
 
-- [美团订单端到端人工验收操作手册](acceptance/meituan-order-e2e-manual.md)：按执行顺序给出可复制的 macOS 命令、预期结果与失败排查方向。基线 HEAD `b85761f0`；§14 ADS 结论已过期，见文内基线说明。
+- [美团订单端到端人工验收操作手册](acceptance/meituan-order-e2e-manual.md)：历史操作手册。编制基线 HEAD `b85761f0`（2026-12-24）；**当前有效性**见文内标注。路径与字段以 [美团外卖接入契约](integration/meituan-waimai-ingestion.md) 及当前代码为准。§14 ADS 结论已过期。
 - [美团订单 Dev 环境配置恢复清单（E5-10）](acceptance/meituan-order-dev-configuration-recovery.md)：五项配置阻塞的性质、影响面与恢复顺序。
 - [美团订单 Dev 环境配置恢复与验收执行 Checklist（E5-11）](acceptance/meituan-order-dev-configuration-execution-checklist.md)：逐项命令 → 预期结果 → 通过标准。与 E5-10 内容部分重叠，以本文件的执行步骤为准。
 - [代码注释中文化最终验收报告](acceptance/code-comment-chinese-localization-final-report.md)：跨 5 批次、137 文件的批量注释治理验收证据与提交边界。
