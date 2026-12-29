@@ -130,7 +130,7 @@ Proposed 表示待评审批准，不代表已经冻结或实现。ADR 状态变�
 
 ### 端到端验收与派生操作材料
 
-- [美团订单端到端人工验收操作手册](acceptance/meituan-order-e2e-manual.md)：历史操作手册。编制基线 HEAD `b85761f0`（2026-12-24）；**当前有效性**见文内标注。路径与字段以 [美团外卖接入契约](integration/meituan-waimai-ingestion.md) 及当前代码为准。§14 ADS 结论已过期。
+- [美团订单端到端人工验收操作手册](acceptance/meituan-order-e2e-manual.md)：派生操作手册。**当前编制基线** HEAD `dbb5a6b92`（2026-12-29 §A：Dev E2E + 分层 IT + 全仓 Maven 未通过）。2026-12-24 `b85761f0` 步骤为历史。路径与字段以 [美团外卖接入契约](integration/meituan-waimai-ingestion.md) 及当前代码为准。真实美团验签仍为 UNVERIFIED。
 - [美团订单 Dev 环境配置恢复清单（E5-10）](acceptance/meituan-order-dev-configuration-recovery.md)：五项配置阻塞的性质、影响面与恢复顺序。
 - [美团订单 Dev 环境配置恢复与验收执行 Checklist（E5-11）](acceptance/meituan-order-dev-configuration-execution-checklist.md)：逐项命令 → 预期结果 → 通过标准。与 E5-10 内容部分重叠，以本文件的执行步骤为准。
 - [代码注释中文化最终验收报告](acceptance/code-comment-chinese-localization-final-report.md)：跨 5 批次、137 文件的批量注释治理验收证据与提交边界。

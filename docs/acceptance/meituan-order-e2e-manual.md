@@ -1,12 +1,123 @@
 # MTX Data Platform Developer Edition — 美团订单端到端人工验收操作手册
 
 > **文档类型**：派生操作手册（Acceptance Runbook）
-> **适用范围**：`dev` 环境，本机单机部署（IDEA 启动九服务）
-> **编制日期**：2026-12-24
-> **编制基线**：分支 `feature/developer-edition-example`，HEAD `b85761f019d7ae010dd2b2b61a84fcaeebfb3bab`
-> **当前有效性（2026-12-29）**：**历史操作手册**。逐步命令与 §1.1 停止条件针对编制基线 `b85761f0`，**不是**当前 HEAD 的操作入口。当前接入路径、字段、表名、验签与 ACK 以 [美团外卖接入契约](../integration/meituan-waimai-ingestion.md) 及仓库代码为准；与本文冲突时以契约与代码为准。ADS 已在后续提交交付，§14 基线结论已过期。后续增加的美团观察级 ODS、淘宝 217、富友订单推送 **不在**本手册逐步命令范围内。不得把本手册复跑写成生产验收；真实美团平台验签仍未验证。不得把 441 五层示例写成美团全量迁移完成。
+> **适用范围**：`dev` 环境，本机 `java -jar` 启动服务（**非 Docker / Compose 应用容器**）
+> **编制日期**：2026-12-24；**当前 HEAD 复跑**：2026-12-29
+> **编制基线（当前）**：分支 `feature/developer-edition-example`，HEAD `dbb5a6b92fd15bb4a48f9d35dffebef6b2af53c2`
+> **历史编制基线**：`b85761f019d7ae010dd2b2b61a84fcaeebfb3bab`（2026-12-24）。下文 §1.2 起逐步命令多数仍可用，但 **§1.1 停止条件、§14 ADS 未实现、§17 N1/N8 已过期**。以 **§A 2026-12-29 实测** 与 [美团外卖接入契约](../integration/meituan-waimai-ingestion.md) 为准。
+> **证据等级**：单元 / Mock ≠ 真实 Doris IT ≠ Dev E2E ≠ 全仓 Maven ≠ 真实美团平台验签。不得把其中一种写成另一种。本轮 Dev E2E = `SYNTHETIC_TEST`（脱敏样本 + `.env.dev` 测试密钥）。真实平台验签 = `UNVERIFIED`。
 > **维护责任**：工程负责人。任何服务端口、路由、表结构、配置项变化后必须同步本手册。
-> **权威来源**：编制时路径、字段、表名取自当时代码与 DDL。**当前**与代码冲突时以代码与接入契约为准；本文历史实测表不改写。
+> **权威来源**：路径、字段、表名以当前代码与接入契约为准；§A 以外的历史实测表不改写成当前结果。
+
+---
+
+## A. 2026-12-29 当前 HEAD Dev E2E 实测（必须先读）
+
+本轮只跑 **Dev**，本机已有 `java -jar` 服务（ingestion/worker/task-control/platform-management/data-service/identity/pipeline 在验收开始时已 UP；gateway 后补启动；scheduler 未作为业务依赖）。**未访问生产库**。DWS query v2 契约注释与单元测试为工作区未提交改动，不改变发布链业务逻辑。测试订单号独立，未删除既有 Doris 行；发布会 **前进 Pointer**，历史版本仍可通过 `datasetVersionId` 查询。
+
+| 等级 | 本轮结论 |
+|---|---|
+| 全仓 Maven | **未通过**（2026-12-29，对当前 HEAD + 工作区）：Tests run **1913**，Failures **13**，Errors **190**，Skipped **1**。失败分类见 §A.6，**不能**写成回归通过 |
+| 单元 / Mock | DWS Catalog query **v2**、Writer 同 Claim 同内容/不同内容（Mock）已跑通，见 §A.5 |
+| 真实 Doris IT | Writer 同 Claim 同内容/不同内容 **PASS**（`DorisMeituanOrderWriterAdapterIntegrationTest`，3/0/0）。**不是**全链路 Executor 重试 |
+| Result Service IT | 精确重复提交 **PASS**（测试 MySQL `worker_runtime_test_db`）：首次 `CREATED`、重复 `DUPLICATE`、Outbox 仍 1 |
+| Dev E2E | **部分 `DEV_E2E_ACCEPTED`**：回调/ODS/441 五层写入与发布、Data Service（含 DWS **query v2**）、Gateway 带 Key 查询已实测 |
+| 全链路同 Claim Executor 重试 | **未验证**（无安全 HTTP 入口；未杀进程、未重放 Kafka） |
+| 真实美团验签 | **UNVERIFIED** |
+
+独立测试号：`order_id=900000029122941001`（441）、`900000029122940001`（440）、`900000029122855001`（855）、`900000029122969001`（969）、`refund_id=800000029122901` / `order_id=900000029122994001`（part+agree）。
+
+### A.1 环境与人工触发点
+
+1. 载入 `deploy/environments/.env.dev`（不要 `source`，见 §1.4）。
+2. 九服务用 **非 Docker** `java -jar`（或 IDEA EnvFile）。本轮未重启已健康的 7 个服务。
+3. **必须人工触发（无 Scheduler）**：
+   - 观察 ODS：回调后由 Task Control 路由自动建 `MEITUAN_*_OBSERVATION` 任务。
+   - 441 DWD/DIM/DWS/ADS：`POST http://127.0.0.1:8087/internal/tasks`。
+   - 每层发布：`POST /internal/write-intents` → `/manifest` → `/validation`（`ruleSetVersion=1`）→ `/prepare-publication` → `/internal/publications/{id}/publish`。
+
+签名：用 `INGESTION_MEITUAN_CONSUMER_SECRET` 与 **配置中的** `INGESTION_MEITUAN_REQUEST_URL`（当前为 `http://127.0.0.1:8084/internal/ingestion/meituan/callbacks/order-status`，**所有路径共用这一 URL 参与 MD5**）替换样本 `sig=REDACTED`。实现与 `MeituanSignatureVerifier` 一致：参数名排序、值两次解码、`url + "?" + joined + secret`。
+
+### A.2 回调命令模板
+
+```bash
+# 将脱敏 .form 替换独立 order_id/refund_id 后重算 sig，再 POST
+curl -sS --noproxy '*' -m 20 \
+  -H 'Content-Type: application/x-www-form-urlencoded; charset=UTF-8' \
+  --data-binary @signed.form \
+  "http://127.0.0.1:8084/internal/ingestion/meituan/callbacks/{order-status|delivery-status|meal-assessment|meal-done|refund}"
+# 预期：HTTP 200，body 恰好 {"data":"ok"}
+```
+
+### A.3 本轮实测结果（2026-12-29 16:44–16:45 +08）
+
+证据目录：`~/.data-platform/acceptance/2026-12-29-meituan-head-e2e/`（不入库）。
+
+| 项 | 结果 | 关键证据 |
+|---|---|---|
+| 441 ACK / 幂等 / ODS | **PASS** | ACK `{"data":"ok"}`；重复 POST 后 `ingestion_record` 仍 1；Worker `74c6e562e1354afc89f35ed46e45e187` SUCCEEDED；Doris `ods_meituan_order` 1 行 |
+| 440 | **PASS** | Worker `430210430ff945c489ccb31a6095b2ea`；`ods_meituan_delivery` 1 行 |
+| 855 | **PASS** | Worker `a43def0f31f641c7a50a7ae394956e8e`；`ods_meituan_meal` 855 一行 |
+| 969 | **PASS** | Worker `c68c537df285490ca749db2bf189d56e`；与 855 独立行 |
+| 退款 part / agree | **PASS** | Worker `08d05074…` / `bfe742fc…`；`raw_notify_type` part=1、agree=1 |
+| 观察 ODS 发布 + Data Service | **PASS** | 441/440 Pointer rev **2**；meal/refund Pointer 先 855/part 再 969/agree，当前只暴露最新一行；855 钉 `datasetVersionId=version-29126ea39bab0e490eb04d2ee0fb59db` 查到 1 行 |
+| DWD | **PASS** | 人工任务 `8adcf3f03b3245328b03a6dfea2be297`；发布 `version-b8d19661d08ece8909691ab02a6d43d0` pointerRevision **2**；查询 `totalRows=1`，`order-status=UNVERIFIED`（status=2） |
+| DIM | **PASS** | 任务 `660d42ac65d348eab7b54680a23b0110`；发布 pointerRevision **2**；查询 `rawStatus=2` `totalRows=1` |
+| DWS 写入/发布 | **PASS** | 人工任务 `c78b474e59234e8b9091b8407932175b`，`stat_date=2026-12-06`，Doris `order_count_total=1`；发布 pointerRevision **2** |
+| DWS Data Service 查询 | **PASS（query v2）** | Pointer pin `contractVersion=v2` digest `d0564a27…`；`…/queries/…/versions/v2/execute` HTTP 200 `totalRows=1`，字段与 Doris Claim 行 `c78b474e…` 一致。手册旧命令 query **v1** 对当前 Pointer 返回 409 `PUBLISHED_CONTRACT_BINDING_CONFLICT`（v1 绑定历史 digest `761b2f5b…`），属查询版本钉错，不是字段映射失败。Catalog 现仅暴露 query v2（与 `CONTRACT_VERSION` 同步）；单元测试锁定该绑定 |
+| ADS | **PASS** | 人工任务 `c4ac54334ef141bea0db7f8de26006ec`；查询 `totalRows=1`，字段与 Doris 一致（1/0/1） |
+| 全链路同 Claim Executor 重试 | **未验证** | Task Control 无保持同一 Claim 四元组的再执行入口；`POST /internal/tasks` 与 `/attempts` 都会换 identity。不得用杀进程/改库/重放消息冒充 |
+| Writer 同 Claim（分层） | **PASS（Mock + 真实 Doris IT）** | 见 §A.5；**不是**全链路重试 |
+| Result Service 精确重复 | **PASS（测试 MySQL IT）** | 见 §A.5 |
+| Gateway + API Key | **PASS（Dev E2E）** | 后补 `java -jar` gateway：`8081` health 200。无 Key：HTTP **401** `UNAUTHORIZED`。带 Dev API Key：DWS query **v2** HTTP **200**，`totalRows=1`，`pointerRevision=2`，`datasetVersionId=version-7972fac034a82d41c38425cb560cbc92`，字段与内部 `8089` 及 Doris Claim `c78b474e…` 一致。Key 明文不入库 |
+
+历史 Pointer 未被删除：例如 ODS 订单从 rev 1 `version-379c5fbff56d3190d20bb1925e6968fc` 前进到 rev 2，旧版本仍在 `dataset_version`。
+
+### A.4 可重复执行要点
+
+- 换一组新的 `90000002912…` 订单号，避免幂等撞上本轮 `source_event_id`。
+- DWD/DIM 的 `ods-row://` version 必须是 `OdsRowReader.toJson` 的 SHA-256（§10.2 脚本），不能用 `raw_payload_sha256`。
+- DWS/ADS 输入：`dws-window://{statDate}`，version = `{"windowType":"STAT_DATE","statDate":"YYYY-MM-DD"}` 的 SHA-256（无换行）。
+- 美团 Validation 必须 `ruleSetVersion=1`。
+- DWS 查询必须用 Catalog 的 **query v2**（与 Pointer `contractVersion=v2` 同身份）。query v1 绑定历史 digest，对当前 Pointer 稳定 409，不得关掉绑定校验。
+- **不要**把 Pointer 前进理解成「覆盖删除旧业务行」；旧 Claim 行仍在 Doris。
+
+### A.5 分层自动化（不得与 §A.3 Dev E2E 混写）
+
+| 项 | 证据类型 | 结果 | 命令 / 类 |
+|---|---|---|---|
+| DWS Catalog 仅 query v2 | 单元 | PASS（2/0/0） | `DwsMeituanOrderStatusDailyReadModelTest`（工作区未提交） |
+| query v1 vs 已发布 v2 Pointer | 单元 Mock | PASS | `QueryExecutionServiceTest#shouldRejectStaleDwsQueryV1WhenPublishedPointerPinsContractV2` |
+| Writer 同 Claim 同内容跳过插入 | Mock | PASS | `DorisWorkerOutputWriterAdapterTest#skipsInsertWhenDorisAlreadyHasTheSameContent` |
+| Writer 同 Claim 不同内容冲突 | Mock | PASS | `DorisWorkerOutputWriterAdapterTest#rejectsDifferentExistingDorisContentBeforeRegistration` |
+| Writer 同 Claim 同内容 / 不同内容 | **真实 Doris IT** | PASS（3/0/0） | `DorisMeituanOrderWriterAdapterIntegrationTest`；`DORIS_IT_ENABLED=true`，`192.168.1.50:9030/data_platform_poc`；新 `task_id`，不 DELETE 历史行；冲突路径原金额 `17.25` 未覆盖 |
+| Result 精确重复提交 | **测试 MySQL IT** | PASS（1/0/0） | `ClaimAwareExecutionResultServiceIntegrationTest#commitsResultOutboxAndReportedStateTogetherAndSupportsExactRetry`：首次 `CREATED`，重复 `DUPLICATE`，Outbox 仍 1，work item `RESULT_REPORTED`。物理 Writer 为测试探针，**不是**业务 Doris 双写证明 |
+
+未跑硬编码 `192.168.0.198` 的 `DorisWorkerOutputWriterAdapterIntegrationTest` / `DorisOdsPaymentWriterAdapterIntegrationTest`（目标不是当前 Dev Doris）。
+
+### A.6 全仓 Maven（2026-12-29，当前 HEAD）
+
+命令（dev 测试库 + Kafka `192.168.1.51:9092` + `DORIS_IT_ENABLED=true`，**未**设 `SPRING_PROFILES_ACTIVE=dev`）：
+
+```bash
+./mvnw -B -ntp test --fail-never
+```
+
+**BUILD FAILURE**（platform-management、worker-runtime、ingestion、data-service）。
+
+**Tests run: 1913　Failures: 13　Errors: 190　Skipped: 1**
+
+通过模块示例：contracts、contracts-example、gateway、identity、pipeline（5）、scheduler、task-control（79，含 Kafka IT）。`QueryExecutionServiceTest` 21/21、`DwsMeituanOrderStatusDailyReadModelTest` 2/2 通过。失败**不能**归因于本次未提交的 DWS 注释/测试。
+
+| 类别 | 说明 |
+|---|---|
+| 环境 | ingestion 大量 IT：`Too many connections`（共享 dev MySQL 连接打满） |
+| 既有测试配置 | 一批 Doris IT 把目标写死为 `192.168.0.198`，dev 实际是 `192.168.1.50`，静态初始化失败；V2 verifier/reader 因此 `NOT_FOUND` |
+| 既有测试上下文 | worker 全量 `ApplicationContext`：test profile 关 Doris 后缺 ADS/DWS 相关 Bean |
+| 共享测试数据 | `FuiouPaymentCallbackServiceIntegrationTest.invalidSignatureDoesNotWriteStorage`：共享 `ingestion_test_db` 残留行 |
+| 门控跳过 | `Round6DorisPhysicalConnectivityTest`（未设 `PM_ROUND6_DORIS_PROBE`）→ Skipped 1 |
+
+**不得**把「部分模块绿」或「Writer IT 绿」写成全仓回归通过。
 
 ---
 
@@ -59,23 +170,16 @@ git rev-parse HEAD
 git status --porcelain=v1 --untracked-files=all
 ```
 
-**预期结果**（2026-12-24 实测基线）：
+**预期结果**（2026-12-29 当前基线）：
 
 ```
 feature/developer-edition-example
-b85761f019d7ae010dd2b2b61a84fcaeebfb3bab
- M services/platform-management/src/main/java/com/mtx/dataplatform/platformmanagement/publication/DatasetPublicationController.java
-?? deploy/dev/e5-01-03-inject.py
-?? deploy/dev/e5-01-03-ods-digest.py
-?? deploy/dev/e5-01-03-run-services.sh
-?? deploy/dev/e5-01-03-start-services.sh
-?? deploy/dev/e5-05-acceptance.py
-?? deploy/dev/e5-05-start-services.sh
+dbb5a6b92fd15bb4a48f9d35dffebef6b2af53c2
 ```
 
-**说明**：上述 1 个修改是 `DatasetPublicationController` 中一段 Javadoc 注释被删除（仅注释，无逻辑变化）；6 个未跟踪文件是历史验收临时脚本。**二者都必须原样保留**。
+工作区应 **clean**（无未提交业务改动）。2026-12-24 基线 `b85761f0` 及当时脏工作区 **不再作为停止条件**。
 
-> **停止条件**：若分支不是 `feature/developer-edition-example`，或 HEAD 与上述不一致，**停止执行**。不要在错误基线上做验收，也不要用 `git checkout` 切换分支。
+> **停止条件**：若分支不是 `feature/developer-edition-example`，或 HEAD 不是任务指定提交，**停止执行**。不要在错误基线上做验收，也不要用 `git checkout` 切换分支。
 
 ### 1.2 核验九服务进程与端口
 
@@ -204,7 +308,7 @@ echo "本次验收证据目录: $ACCEPT_DIR"
 
 ## 2. 能力现状总表（必须先读，避免误判）
 
-下表区分**已由代码实现**、**需实际运行才能验证**、**当前未实现**。`health UP` 与"配置文件存在"都不构成链路通过。
+下表是 **2026-12-24 编制时**的能力快照。行 10/15/16/21/23 相对当前 HEAD 已过期（ADS 已交付、退款观察 ODS 已交付、本轮 Dev 进程已开 runner/Manifest、Gateway 已用 Dev Key 查通）。**当前结论以 §A 为准**，本表不改写成 2026-12-29 结果。`health UP` 与"配置文件存在"都不构成链路通过。
 
 | # | 环节 | 代码状态 | 需要运行验证 | 依据 |
 |---|---|---|---|---|
@@ -1894,9 +1998,10 @@ curl -sS --noproxy '*' -m 30 -X POST \
   -H 'Content-Type: application/json' \
   -d "{\"parameterValues\":{\"rawStatus\":\"$E2E_STATUS\"},\"filterTemplateIds\":[\"raw-status-equals\"],\"sortTemplateIds\":[],\"pageNumber\":1,\"pageSize\":10}"
 
-# DWS：参数 statDate，模板 stat-date-equals
+# DWS：参数 statDate，模板 stat-date-equals。当前 Catalog 与 Pointer 均为 contract/query **v2**；
+# 调用 v1 会对当前 Pointer 返回 409 PUBLISHED_CONTRACT_BINDING_CONFLICT。
 curl -sS --noproxy '*' -m 30 -X POST \
-  "http://127.0.0.1:8089/internal/datasets/dataset.example.dws-meituan-order-status-daily/queries/dws-meituan-order-status-daily.search/versions/v1/execute" \
+  "http://127.0.0.1:8089/internal/datasets/dataset.example.dws-meituan-order-status-daily/queries/dws-meituan-order-status-daily.search/versions/v2/execute" \
   -H 'Content-Type: application/json' \
   -d "{\"parameterValues\":{\"statDate\":\"$STAT_DATE\"},\"filterTemplateIds\":[\"stat-date-equals\"],\"sortTemplateIds\":[],\"pageNumber\":1,\"pageSize\":10}"
 ```
@@ -1941,7 +2046,7 @@ curl -sS --noproxy '*' -m 10 \
 | `DATASET_NOT_PUBLISHED` | 404 | 该数据集还没有已发布版本 | 回 §11 |
 | `DATASET_VERSION_NOT_FOUND` | 404 | 指定版本不存在或跨数据集 | 用默认（不传 `datasetVersionId`） |
 | `QUERY_DEFINITION_NOT_FOUND` | 404 | `queryId`/`queryVersion` 错 | 对照 §12.3 的字面值 |
-| `PUBLISHED_CONTRACT_BINDING_CONFLICT` | 409 | 查询定义与已发布契约不匹配 | 属平台缺陷，记录并停止 |
+| `PUBLISHED_CONTRACT_BINDING_CONFLICT` | 409 | 查询定义与已发布 Pointer 的契约身份不完全相等 | 先核 Pointer 的 `contractVersion`/`contractDigest` 是否与 `queryVersion` 绑定身份一致。DWS 当前 Pointer 为 **v2**，手册旧命令 **v1** 会稳定 409，不是字段映射失败，也不得关闭校验 |
 | `PHYSICAL_READER_UNAVAILABLE` | 503 | Storage Profile 无 Reader | 检查 `application-dev.yml` 的 `storage-profiles` |
 | `PHYSICAL_READER_CONTRACT_VIOLATION` | 502 | 物理数据与契约不一致 | **不要重试**；记录并停止 |
 | `UNKNOWN_PARAMETER` / `UNKNOWN_FILTER_TEMPLATE` | 400 | 参数名/模板名错 | 对照 §12.3 |
@@ -1982,7 +2087,11 @@ printf 'no-key published-ver   -> %s\n' "$(curl -s --noproxy '*' -m 6 -o /dev/nu
 **预期**：两者均为 `401`（`UNAUTHORIZED`）。若返回 `200`，说明认证被绕过，**立即停止并上报**。
 （2026-12-24 实测：均为 `401`。）
 
-### 13.3 真正的 Gateway 查询：当前**无法执行**
+### 13.3 真正的 Gateway 查询
+
+**2026-12-29 Dev E2E**：已用 Dev API Key 完成 DWS query v2，见 §A.3。明文不入库、不写入本手册。
+
+**2026-12-24 编制时**当时无法执行的原因（历史，保留）：
 
 **原因（必须如实记录）**：Gateway 需要 `X-Api-Key: <keyId>.<secret>` 形式的**明文密钥**。而：
 
@@ -2119,20 +2228,20 @@ done
 
 | # | 限制 | 说明 |
 |---|---|---|
-| B5 | Gateway API Key 明文不可得 | 仓库只存 `secret-hash`；`identity_api_key.caller` 不存在。Gateway 路径无法在不索取明文的前提下验收 |
+| B5 | Gateway API Key 明文不可得（编制时） | 仓库只存 `secret-hash`。**2026-12-29** 已用 Dev 环境既有 Key 完成查询（§A.3）；明文仍不入库 |
 
 ### 17.3 能力性未实现（不属于阻塞，属于范围）
 
 | # | 项 | 状态 |
 |---|---|---|
-| N1 | ADS 层 | **未实现**（无表、无 Dataset、无 Reader） |
+| N1 | ADS 层 | **已实现**（2026-12-26 起代码存在；2026-12-29 HEAD Dev E2E 已发布并查询，见 §A） |
 | N2 | 调度（按日自动汇总） | **未实现**（`services/scheduler` 仅启动类）；DWS 靠手工建任务 |
 | N3 | DWD 数据冻结 / 快照隔离 | **未实现**；同一 `stat_date` 重跑可能得到不同计数 |
 | N4 | 一个版本含多个 Manifest 成员 | **未实现**；每个版本 `memberCount=1` |
 | N5 | 真实美团平台验签 | **未验证**（合成密钥，等级 `SYNTHETIC_TEST`；真实为 `UNVERIFIED`） |
 | N6 | query 参数参与签名 | **未实现**（当前只用 form 参数） |
 | N7 | `consumer_secret` URL 编码规则 | **未确定**（当前按原文拼接，不编码） |
-| N8 | 退款回调端到端 | **未实现**：美团退款业务实现已移除，`refund` 路径返回 `MEITUAN_CALLBACK_PATH_UNSUPPORTED` 且不落库；平台通用 `REFUND` 事件能力仍保留 |
+| N8 | 退款回调端到端 | **观察级 ODS 已实现**（part/agree，2026-12-29 Dev E2E PASS）。全额退款、`reject`/`cancelRefund`、退款 DWD **仍未实现** |
 | N9 | `/internal/**` 认证 | **未实现**（除 Worker 读原始报文一处）；不可暴露到不可信网络 |
 | N10 | CI 覆盖 | 当前 CI **不含 Doris**，且不覆盖 `feature/developer-edition-example` 分支 |
 
@@ -2180,25 +2289,12 @@ done
 
 | 日期 | 变更 | 依据 |
 |---|---|---|
+| 2026-12-29 | 当前 HEAD `dbb5a6b92`：§A 补齐五层 E2E、发布链、DWS v1/v2、Gateway Key、Writer/Result 分层、全仓 Maven 1913/13/190/1；全链路同 Claim 重试与真实验签仍未验证。未大规模重写历史步骤 | 本轮验收 |
 | 2026-12-24 | 首版。基于 `b85761f` 的代码、DDL 与 dev 实测环境编制 | 本文件 §1–§17 |
 
-### 19.1 待办：索引登记
+### 19.1 索引登记
 
-本文档按 `docs/README.md` 的治理规则应登记到索引的「业务接入文档」相邻位置（新增「验收操作手册」分组）。
-
-**本次编制未修改 `docs/README.md`**，因为任务边界明确限定"只允许新增上述手册，不得修改其它文件"。建议由文档负责人后续单独提交一次索引更新：
-
-```text
-docs/README.md → ### 业务接入文档 之后新增：
-
-### 验收操作手册
-
-- [美团订单端到端人工验收操作手册](meituan-order-e2e-manual.md)：派生操作手册。按执行顺序给出
-  「回调 → Ingestion → Kafka → Task Control → Worker → Doris ODS/DWD/DIM/DWS →
-  Manifest/Validation/Publication/Pointer → Data Service/Gateway」每一步的可复制命令、预期结果、
-  失败处理与安全停止条件；含运行时配置核验方法（证据表探针）、合成回调签名脚本、分层 SQL、
-  ADS 未实现声明与实测环境阻塞清单。不覆盖 ADS（未实现）与真实美团验签（UNVERIFIED）。
-```
+已登记于 [docs/README.md](../README.md)「端到端验收与派生操作材料」。当前索引描述编制基线 HEAD `dbb5a6b92` 与 §A 实测。
 
 ### 19.2 维护触发条件
 

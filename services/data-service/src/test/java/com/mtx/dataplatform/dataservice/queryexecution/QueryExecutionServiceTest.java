@@ -8,6 +8,8 @@ import com.mtx.dataplatform.contracts.PhysicalMapping;
 import com.mtx.dataplatform.contracts.QueryCapability;
 import com.mtx.dataplatform.contracts.QueryDefinition;
 import com.mtx.dataplatform.contracts.PublishedDatasetSnapshot;
+import com.mtx.dataplatform.contracts.example.DwsMeituanOrderStatusDailyReadModel;
+import com.mtx.dataplatform.contracts.example.DwsMeituanOrderStatusDailyRow;
 import com.mtx.dataplatform.dataservice.publication.PublishedDatasetReadResolutionService;
 import com.mtx.dataplatform.dataservice.publication.ResolvedDatasetReadContext;
 import com.mtx.dataplatform.dataservice.queryexecution.reader.PhysicalReadResult;
@@ -99,6 +101,55 @@ class QueryExecutionServiceTest {
 
         assertThatThrownBy(() -> service.execute("orders", "orders.search", "v1",
                 new QueryRequestValidator.QueryRequest(Map.of(), List.of(), List.of(), 1, 20)))
+                .isInstanceOf(QueryExecutionService.QueryDefinitionBindingException.class)
+                .hasMessageContaining("exact published read contract");
+        verify(reader, never()).read(any(), any(), any());
+    }
+
+    @Test
+    void shouldRejectStaleDwsQueryV1WhenPublishedPointerPinsContractV2() {
+        DatasetReadContract published = DwsMeituanOrderStatusDailyReadModel.datasetReadContract();
+        QueryDefinition currentQuery = DwsMeituanOrderStatusDailyReadModel.queryDefinition();
+        DatasetReadContractIdentity publishedIdentity = published.identity();
+        DatasetReadContractIdentity staleV1 = new DatasetReadContractIdentity(
+                publishedIdentity.datasetId(),
+                publishedIdentity.contractId(),
+                "v1",
+                publishedIdentity.schemaVersion(),
+                "761b2f5bc3666f883687bad8c27b48e0fd7408fe44be9aba86b5689197b658d3");
+        QueryDefinition staleQuery = new QueryDefinition(
+                currentQuery.queryId(),
+                "v1",
+                staleV1,
+                currentQuery.logicalObjectId(),
+                currentQuery.outputFieldIds(),
+                currentQuery.parameters(),
+                currentQuery.filterTemplates(),
+                currentQuery.sortTemplates(),
+                currentQuery.pagePolicy(),
+                currentQuery.executionLimits());
+
+        PublishedDatasetReadResolutionService publicationResolver = mock(PublishedDatasetReadResolutionService.class);
+        QueryDefinitionResolver definitionResolver = mock(QueryDefinitionResolver.class);
+        ResolvedDatasetReadContext context = dwsPublishedContext(published);
+        when(publicationResolver.resolveContext(eq(publishedIdentity.datasetId()), any(QueryExecutionDeadline.class)))
+                .thenReturn(context);
+        when(definitionResolver.resolveExact(
+                eq(publishedIdentity.datasetId()),
+                eq(currentQuery.queryId()),
+                eq("v1"),
+                any(QueryExecutionDeadline.class))).thenReturn(staleQuery);
+        PhysicalReader reader = mock(PhysicalReader.class);
+        QueryExecutionService service = new QueryExecutionService(
+                publicationResolver, definitionResolver, () -> reader);
+
+        assertThat(currentQuery.queryVersion()).isEqualTo("v2");
+        assertThat(publishedIdentity.contractVersion()).isEqualTo("v2");
+        assertThatThrownBy(() -> service.execute(
+                publishedIdentity.datasetId(),
+                currentQuery.queryId(),
+                "v1",
+                new QueryRequestValidator.QueryRequest(Map.of(), List.of(), List.of(), 1, 10)))
                 .isInstanceOf(QueryExecutionService.QueryDefinitionBindingException.class)
                 .hasMessageContaining("exact published read contract");
         verify(reader, never()).read(any(), any(), any());
@@ -540,6 +591,42 @@ class QueryExecutionServiceTest {
                 List.of("field.order-id"), List.of(), List.of(), List.of(),
                 new QueryDefinition.PagePolicy(20, 100),
                 new QueryDefinition.ExecutionLimits(maxResultRows, timeoutMillis, 0, 0));
+    }
+
+    private static ResolvedDatasetReadContext dwsPublishedContext(DatasetReadContract contract) {
+        DatasetReadContractIdentity identity = contract.identity();
+        var mapping = contract.logicalObjects().getFirst().physicalMapping();
+        PublishedDatasetSnapshot.Member member = new PublishedDatasetSnapshot.Member(
+                mapping.physicalObjectName(),
+                contract.logicalObjects().getFirst().logicalObjectId(),
+                "OBJECT",
+                "doris://data_platform_poc/dws_meituan_order_status_daily/task/attempt/1/1",
+                "sha256:" + "e".repeat(64),
+                mapping.schemaDigest(),
+                "e".repeat(64),
+                1L,
+                277L,
+                "DORIS",
+                DwsMeituanOrderStatusDailyRow.STORAGE_PROFILE_ID);
+        PublishedDatasetSnapshot snapshot = new PublishedDatasetSnapshot(
+                identity.datasetId(),
+                "version-7972fac034a82d41c38425cb560cbc92",
+                "intent-7972fac034a82d41c38425cb560cbc92",
+                "publication-7972fac034a82d41c38425cb560cbc92",
+                "PUBLISH",
+                2L,
+                "manifest-dws",
+                "f".repeat(64),
+                "2",
+                1L,
+                identity.schemaVersion(),
+                identity.contractId(),
+                identity.contractVersion(),
+                identity.contractDigest(),
+                1,
+                LocalDateTime.parse("2026-12-29T08:45:00"),
+                List.of(member));
+        return new ResolvedDatasetReadContext(snapshot, contract, identity);
     }
 
     private static ResolvedDatasetReadContext context() {

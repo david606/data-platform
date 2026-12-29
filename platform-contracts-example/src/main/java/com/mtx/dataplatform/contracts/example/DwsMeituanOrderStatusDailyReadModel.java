@@ -38,6 +38,10 @@ public final class DwsMeituanOrderStatusDailyReadModel {
     public static final String SCHEMA_VERSION = "dws-meituan-order-status-daily-v1";
     public static final String LOGICAL_OBJECT_ID = DwsMeituanOrderStatusDailyRow.LOGICAL_OBJECT_ID;
     public static final String QUERY_ID = "dws-meituan-order-status-daily.search";
+    /**
+     * 必须与 {@link #CONTRACT_VERSION} 同步。对已发布 Pointer（pin v2）调用 query v1
+     * 会在 {@code QueryExecutionService} 抛出契约绑定冲突（HTTP 409）。
+     */
     public static final String QUERY_VERSION = "v2";
     public static final String PHYSICAL_OBJECT_NAME = DwsMeituanOrderStatusDailyRow.TABLE;
     public static final String STORAGE_PROFILE_ID = DwsMeituanOrderStatusDailyRow.STORAGE_PROFILE_ID;
