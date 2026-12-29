@@ -3,6 +3,7 @@ package com.mtx.dataplatform.workerruntime.execution.ods;
 import com.mtx.dataplatform.contracts.TaskExecutionRequestedPayload.ImmutableReference;
 import com.mtx.dataplatform.workerruntime.execution.ExecutionRegistrationSnapshotLoader;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
 
 import java.time.Instant;
 import java.util.List;
@@ -50,6 +51,18 @@ class OdsRowInputResolverTest {
                 .hasMessageContaining("TABLE_NOT_ALLOWED");
 
         verify(reader, never()).readOne(any());
+    }
+
+    @Test
+    void failsClosedWhenReaderIsUnavailable() {
+        ObjectProvider<OdsRowReader> missingReader = mock(ObjectProvider.class);
+        when(missingReader.getIfAvailable()).thenReturn(null);
+        OdsRowInputResolver resolver = new OdsRowInputResolver(
+                missingReader, Set.of("ods_meituan_order"));
+
+        assertThatThrownBy(() -> resolver.resolve(snapshot(MEITUAN_REF, DIGEST)))
+                .isInstanceOf(OdsRowInputResolver.OdsRowResolutionException.class)
+                .hasMessage("ODS_ROW_READER_UNAVAILABLE");
     }
 
     @Test
