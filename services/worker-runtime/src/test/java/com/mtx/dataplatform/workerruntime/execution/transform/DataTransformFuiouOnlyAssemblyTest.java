@@ -18,7 +18,9 @@ import com.mtx.dataplatform.workerruntime.execution.taobao.TaobaoShangouOrderIte
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.FilterType;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -30,16 +32,18 @@ import static org.mockito.Mockito.mock;
 /**
  * 验证「只有富友 Lookup」时的真实 Spring 装配，不连 Doris / MySQL。
  *
- * <p>Lookup 是配置类 {@code @Bean}，Handler 也必须用配置类条件装配。
- * 本测试只提供富友 Lookup，证明淘宝/京东 Handler 不会因此被拉起，
- * 且 {@code DATA_TRANSFORM} Executor 仍可装配。</p>
+ * <p>Handler 以 {@code @Component} 按接口收集。本测试只提供富友 Lookup，
+ * 证明淘宝/京东 Handler 不会因此被拉起，且 {@code DATA_TRANSFORM} Executor 仍可装配。</p>
  */
 class DataTransformFuiouOnlyAssemblyTest {
 
     @Test
     void registersOnlyFuiouHandlerWhenOnlyFuiouLookupIsPresent() {
         new ApplicationContextRunner()
-                .withUserConfiguration(DataTransformConfiguration.class, FuiouOnlyConfiguration.class)
+                .withUserConfiguration(
+                        DataTransformConfiguration.class,
+                        HandlerScanConfiguration.class,
+                        FuiouOnlyConfiguration.class)
                 .run(context -> {
                     assertThat(context).hasNotFailed();
                     assertThat(context).hasSingleBean(DataTransformExecutor.class);
@@ -74,6 +78,20 @@ class DataTransformFuiouOnlyAssemblyTest {
         return executor.execute(new WorkerExecutionContext(snapshot, List.of(
                 new ResolvedExecutionInput(ref, version, "application/json",
                         content.getBytes(StandardCharsets.UTF_8)))));
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @ComponentScan(
+            basePackages = {
+                    "com.mtx.dataplatform.workerruntime.execution.taobao",
+                    "com.mtx.dataplatform.workerruntime.execution.jd",
+                    "com.mtx.dataplatform.workerruntime.execution.fuiou"
+            },
+            useDefaultFilters = false,
+            includeFilters = @ComponentScan.Filter(
+                    type = FilterType.ASSIGNABLE_TYPE,
+                    classes = DataTransformHandler.class))
+    static class HandlerScanConfiguration {
     }
 
     @Configuration(proxyBeanMethods = false)

@@ -6,6 +6,7 @@ import com.mtx.dataplatform.contracts.example.DwdFuiouCandidateOrderHeaderRow;
 import com.mtx.dataplatform.contracts.example.OdsFuiouOrderPushRow;
 import com.mtx.dataplatform.workerruntime.execution.executor.WorkerExecutionResult;
 import com.mtx.dataplatform.workerruntime.execution.transform.DataTransformHandler;
+import org.springframework.stereotype.Component;
 
 import java.util.List;
 import java.util.Locale;
@@ -14,6 +15,7 @@ import java.util.Objects;
 /**
  * 富友候选订单头 DWD：已发布订单推送 ODS，仅 {@code orderType=01} 进入。
  */
+@Component
 public final class FuiouCandidateOrderHeaderTransform implements DataTransformHandler {
 
     private static final String FAILURE_CATEGORY = "TRANSFORM_VALIDATION";

@@ -7,6 +7,9 @@ import com.mtx.dataplatform.workerruntime.execution.executor.WorkerExecutionResu
  *
  * <p>平台只按 {@code transformId} 分派。渠道规则、Lookup 与输出结构留在实现类中。
  * 实现不得接触 Claim、Writer 或发布控制。</p>
+ *
+ * <p>实现类声明为 Spring 组件（{@code @Component} 及其派生注解），由容器按本接口收集。
+ * 构造器必须是 {@code (ObjectMapper, Lookup)}；对应 Lookup Bean 不存在时不注册该 Handler。</p>
  */
 public interface DataTransformHandler {
 

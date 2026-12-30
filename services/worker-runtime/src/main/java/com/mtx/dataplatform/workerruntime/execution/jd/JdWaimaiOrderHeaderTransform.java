@@ -9,6 +9,7 @@ import com.mtx.dataplatform.contracts.example.OdsJdNewOrderRow;
 import com.mtx.dataplatform.contracts.example.OdsJdOrderDetailQueryRow;
 import com.mtx.dataplatform.workerruntime.execution.executor.WorkerExecutionResult;
 import com.mtx.dataplatform.workerruntime.execution.transform.DataTransformHandler;
+import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.util.List;
@@ -18,6 +19,7 @@ import java.util.Objects;
 /**
  * 京东外卖订单头 DWD：已发布 newOrder + order/es/query → {@code DWD_JD_WAIMAI_ORDER_HEADER_V1}。
  */
+@Component
 public final class JdWaimaiOrderHeaderTransform implements DataTransformHandler {
 
     private static final String FAILURE_CATEGORY = "TRANSFORM_VALIDATION";

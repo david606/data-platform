@@ -9,6 +9,7 @@ import com.mtx.dataplatform.contracts.example.DwdTaobaoShangouOrderItemRow;
 import com.mtx.dataplatform.contracts.example.OdsTaobaoOrderDetailQueryRow;
 import com.mtx.dataplatform.workerruntime.execution.executor.WorkerExecutionResult;
 import com.mtx.dataplatform.workerruntime.execution.transform.DataTransformHandler;
+import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.util.List;
@@ -18,6 +19,7 @@ import java.util.Objects;
 /**
  * 淘宝闪购订单商品明细 DWD：已发布订单头 + getOrder → 多行明细。
  */
+@Component
 public final class TaobaoShangouOrderItemTransform implements DataTransformHandler {
 
     private static final String FAILURE_CATEGORY = "TRANSFORM_VALIDATION";
