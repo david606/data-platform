@@ -25,10 +25,11 @@ import java.util.Objects;
  *   <li>{@link #insert}：写入物理行。返回行数不作为成功证据，调用方随后必须读回确认。</li>
  * </ol>
  *
- * <p>幂等语义（易误解行为）：本接口不负责幂等判定。适配器会先用 {@link #read} 判断是否已存在：
- * 已存在且内容相同则跳过 {@link #insert}，已存在但内容不同则抛
- * {@code OutputConflictException}。因此实现必须保证 {@link #insert} 只做一次精确插入，
- * 不应自行做「存在则更新」。</p>
+ * <p>幂等语义（易误解行为）：适配器会先用 {@link #read} 判断是否已存在：
+ * 已存在且内容相同则跳过 {@link #insert}。已存在但内容不同时，默认抛
+ * {@code OutputConflictException}；若 {@link #resumeIncompleteClaimWrite()} 为
+ * {@code true}，则进入 {@link #insert}，由实现核对已有行、补齐缺失行或失败关闭。
+ * 实现不得用覆盖写掩盖内容冲突。</p>
  */
 public interface ClaimOutputTypeWriter {
 
@@ -66,8 +67,29 @@ public interface ClaimOutputTypeWriter {
     /** 按完整 Claim 四元组读取；不存在返回 {@link ReadResult#notFound()}。 */
     ReadResult read(ClaimIdentity claimIdentity);
 
+    /**
+     * 本 Claim 对应的物理行数。默认 1，既有单行输出类型无需覆盖。
+     *
+     * <p>多行批次必须返回实际物理行数 N，且与 Manifest {@code rowCount} 一致。</p>
+     */
+    default long rowCount(CanonicalRow row) {
+        return 1L;
+    }
+
     /** 插入一行；调用方随后会用 {@link #read} 读回确认，因此这里不需要判断重复。 */
     void insert(CanonicalRow row);
+
+    /**
+     * 已存在物理内容与本次 Claim 输出不完全一致时，是否允许进入 {@link #insert} 做恢复。
+     *
+     * <p>默认 {@code false}：内容不同即冲突，保持单行输出类型的既有语义。
+     * 多行 Claim 批次在部分写入后，读回结果可能是合法但不完整的子集；此时必须返回
+     * {@code true}，由 {@link #insert} 核对已有行并只补缺失行。真正的内容冲突仍由
+     * {@link #insert} 失败关闭，不得覆盖已有行。</p>
+     */
+    default boolean resumeIncompleteClaimWrite() {
+        return false;
+    }
 
     /**
      * 物理定位符：指向本类型物理表中「恰好这一行」的受控 URI。
@@ -108,7 +130,8 @@ public interface ClaimOutputTypeWriter {
                 schema().storageProfileId(),
                 schema().table(),
                 schema().logicalObjectId(),
-                schema().schemaDigest());
+                schema().schemaDigest(),
+                rowCount(row));
         return new WorkerOutputWriter.OutputArtifact(
                 manifest.manifestRef(), resultDigest, manifest.manifestDigest());
     }

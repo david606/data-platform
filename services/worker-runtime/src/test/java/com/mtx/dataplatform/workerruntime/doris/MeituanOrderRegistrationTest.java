@@ -5,6 +5,7 @@ import com.mtx.dataplatform.contracts.ClaimOutputSchema;
 import com.mtx.dataplatform.contracts.example.AdsMeituanOrderDailyMetricRow;
 import com.mtx.dataplatform.contracts.example.DimMeituanOrderStatusRow;
 import com.mtx.dataplatform.contracts.example.DwdFuiouPaymentSourceRow;
+import com.mtx.dataplatform.contracts.example.DwdTaobaoShangouOrderItemRow;
 import com.mtx.dataplatform.contracts.example.DwdFuiouRefundSourceRow;
 import com.mtx.dataplatform.contracts.example.DwdMeituanOrderRow;
 import com.mtx.dataplatform.contracts.example.DwsMeituanOrderStatusDailyRow;
@@ -93,6 +94,7 @@ class MeituanOrderRegistrationTest {
                     OdsTaobaoShangouOrderRow.OUTPUT_TYPE,
                     OdsTaobaoOrderDetailQueryRow.OUTPUT_TYPE,
                     OdsTaobaoRefundFoodQueryRow.OUTPUT_TYPE,
+                    DwdTaobaoShangouOrderItemRow.OUTPUT_TYPE,
                     OdsFuiouOrderPushRow.OUTPUT_TYPE,
                     OdsFuiouPaymentPushRow.OUTPUT_TYPE,
                     DwdFuiouPaymentSourceRow.OUTPUT_TYPE,
@@ -146,6 +148,10 @@ class MeituanOrderRegistrationTest {
                     .isNotEqualTo(OdsTaobaoShangouOrderRow.STORAGE_PROFILE_ID);
             ClaimOutputTypeWriter taobaoRefundQuery = registry.resolve(OdsTaobaoRefundFoodQueryRow.OUTPUT_TYPE);
             assertThat(taobaoRefundQuery.schema().table()).isEqualTo("ods_taobao_refund_food_query");
+            ClaimOutputTypeWriter taobaoItems = registry.resolve(DwdTaobaoShangouOrderItemRow.OUTPUT_TYPE);
+            assertThat(taobaoItems.schema().table()).isEqualTo("dwd_taobao_shangou_order_item");
+            assertThat(taobaoItems.schema().storageProfileId())
+                    .isEqualTo("doris-example-dwd-taobao-shangou-order-item-v1");
             assertThat(taobaoRefundQuery.schema().storageProfileId())
                     .isEqualTo("doris-example-taobao-refund-food-query-v1")
                     .isNotEqualTo(OdsTaobaoOrderDetailQueryRow.STORAGE_PROFILE_ID);

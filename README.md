@@ -19,11 +19,12 @@
 
 POC 使用 CI 临时基础设施和 Mock Executor 生成的两条测试数据；不代表已接入真实业务数据源、Doris 或生产环境，也不代表完整数据平台能力已经交付。
 
-**当前已交付的数据层能力**（dev 环境真实跑通，非规划）：ODS（订单 / 支付 / 美团订单 / 美团代运营部分退款观察 / 美团非接单配送 440 观察 / 美团出餐 855 与 969 观察 / 淘宝闪购 217 订单生效观察 / 富友订单推送观察 / 京东 newOrder 观察）、DWD（美团订单；淘宝闪购订单头，见接入契约 §9；富友支付/退款来源事实，Dev E2E `DEV_E2E_ACCEPTED` 见支付契约 §11）、
+**当前已交付的数据层能力**（dev 环境真实跑通，非规划）：ODS（订单 / 支付 / 美团订单 / 美团代运营部分退款观察 / 美团非接单配送 440 观察 / 美团出餐 855 与 969 观察 / 淘宝闪购 217 订单生效观察 / 富友订单推送观察 / 京东 newOrder 观察）、DWD（美团订单；淘宝闪购订单头，见接入契约 §9；淘宝闪购订单商品明细，见接入契约 §10；富友支付/退款来源事实，Dev E2E `DEV_E2E_ACCEPTED` 见支付契约 §11）、
 DIM（美团订单状态）、DWS（美团订单按日状态汇总）、ADS（美团订单日订单量，单个指标）。
 调度（`services/scheduler` 仅有启动类）**未实现**。440 / 855 / 969 的 dev 端到端使用测试密钥重算验签，**不是**真实美团平台验签。855 与 969 在 Doris 中是两行独立观察；Data Service 当前 Pointer 一次只暴露最新发布的那一行。
 淘宝闪购 217 观察级 ODS 已在 2026-12-28 用合成样本完成 dev 端到端验收。该验收使用测试密钥重算验签，**不是**真实淘宝平台验签。
 淘宝闪购订单详情主动查询 ODS（`dataset.example.taobao-order-detail-query`）由 217 事件触发独立 `taskType=TAOBAO_SHANGOU_ORDER_DETAIL_QUERY`。2026-12-29 Dev E2E（本机 `java -jar` + Mock HTTP）已跑通独立 ODS 发布与 Data Service 按 `orderId` 查询，证据等级 `SYNTHETIC_TEST`。真实淘宝 `getOrder` **UNVERIFIED**。
+淘宝闪购订单商品明细 DWD（`dataset.example.dwd-taobao-shangou-order-item`）由手工 `DATA_TRANSFORM` `transformId=taobao-shangou-order-items` 读取已发布 getOrder ODS 与已发布订单头。2026-12-30 Dev E2E（本机 `java -jar` + Mock HTTP）已跑通套餐主行 + 5 个子项共 6 行发布与按 `orderId` 查询，证据等级 `SYNTHETIC_TEST`。真实淘宝 OpenAPI、官方字段和金额单位 **UNVERIFIED**。证据见 [淘宝接入契约](docs/integration/taobao-shangou-ingestion.md) §10。
 淘宝闪购退款商品累计快照查询 ODS（`dataset.example.taobao-refund-food-query`）由通知 23/25/33/35/37/39 触发独立 `taskType=TAOBAO_SHANGOU_REFUND_FOOD_QUERY`，且要求同订单已持久化 217。第一阶段无锚点不补偿。2026-12-29 Dev E2E（本机 `java -jar` + Mock HTTP）：33/35/39 闭环含 Data Service；23/25/37 闭环至独立入站、任务成功与 Doris ODS（Pointer 未更新）。证据等级 `SYNTHETIC_TEST`。真实淘宝 `queryRefundFoodInfos` **UNVERIFIED**。证据见 [淘宝接入契约](docs/integration/taobao-shangou-ingestion.md) §8。
 京东 newOrder 观察级 ODS 已接入独立 `sourceId=jd-waimai-new-order`；自动化测试与 2026-12-29 Dev E2E 均使用合成 Form 与测试密钥，证据等级 `SYNTHETIC_TEST`，**不是**真实京东平台验签。Dev E2E 结论为 `DEV_E2E_ACCEPTED`（见接入契约 §6）。真实京东验签、其余 21 类消息、主动查询均 **未实现**。
 富友支付推送观察级 ODS 已接入独立 `sourceId=fuiou-payment-push`、入口 `POST /payment/store-push`、表 `ods_fuiou_payment_push`。**不是**支付事实标准化，**不是**订单关联。自动化测试使用独立合成密钥，证据等级 `SYNTHETIC_TEST`，**不是**真实富友平台验签。Dev E2E 结论见 [富友支付推送接入契约](docs/integration/fuiou-payment-push-contract.md) §9。

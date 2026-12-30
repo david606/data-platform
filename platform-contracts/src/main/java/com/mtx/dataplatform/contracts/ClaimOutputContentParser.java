@@ -24,7 +24,8 @@ import java.util.Set;
  * </ol>
  *
  * <p>这是有意的窄契约，不是通用 Schema 框架：它只服务首期 POC 的「一行一个 Claim」语义。
- * 若未来需要多行或可选字段，应新增独立解析入口，而不是放宽本类并影响已发布数据。</p>
+ * 若未来需要多行或可选字段，应新增独立解析入口，而不是放宽本类并影响已发布数据。
+ * 多行批次走 {@link #parseRowsWithNullables}，不改变单行入口。</p>
  */
 public final class ClaimOutputContentParser {
 
@@ -126,6 +127,115 @@ public final class ClaimOutputContentParser {
         for (String column : businessColumns) {
             JsonNode value = row.get(column);
             // 字段缺失与显式 null 是两件事：缺失仍然拒绝。
+            if (value == null) {
+                missing.add(column);
+                continue;
+            }
+            boolean nullable = nullableColumns.contains(column);
+            if (value.isNull()) {
+                if (!nullable) {
+                    missing.add(column);
+                    continue;
+                }
+                values.put(column, null);
+                continue;
+            }
+            if (!value.isTextual()) {
+                missing.add(column);
+                continue;
+            }
+            String text = value.textValue();
+            if (text.isBlank()) {
+                if (!nullable) {
+                    missing.add(column);
+                    continue;
+                }
+                values.put(column, null);
+                continue;
+            }
+            values.put(column, text);
+        }
+        if (!missing.isEmpty()) {
+            throw new IllegalArgumentException(errorCodePrefix + "_OUTPUT_ROW_FIELD_REQUIRED:" + String.join(",", missing));
+        }
+        return values;
+    }
+
+    /**
+     * 解析同一 Claim 下的多行业务输出。
+     *
+     * <p>不放宽 {@link #parseSingleRowWithNullables}：既有单行类型仍要求恰好一行。
+     * 本入口要求 {@code rows} 为至少包含一个 object 的数组，每行字段规则与可空单行入口相同。</p>
+     */
+    public static List<Map<String, String>> parseRowsWithNullables(
+            ObjectMapper mapper,
+            String outputContent,
+            String outputType,
+            List<String> businessColumns,
+            Set<String> nullableColumns,
+            String errorCodePrefix
+    ) {
+        Objects.requireNonNull(mapper, "mapper");
+        Objects.requireNonNull(outputType, "outputType");
+        Objects.requireNonNull(businessColumns, "businessColumns");
+        Objects.requireNonNull(nullableColumns, "nullableColumns");
+        Objects.requireNonNull(errorCodePrefix, "errorCodePrefix");
+        if (businessColumns.isEmpty()) {
+            throw new IllegalArgumentException(errorCodePrefix + "_OUTPUT_COLUMNS_REQUIRED");
+        }
+        List<String> unknownNullable = nullableColumns.stream()
+                .filter(column -> !businessColumns.contains(column))
+                .sorted()
+                .toList();
+        if (!unknownNullable.isEmpty()) {
+            throw new IllegalArgumentException(errorCodePrefix
+                    + "_NULLABLE_COLUMN_NOT_DECLARED:" + String.join(",", unknownNullable));
+        }
+
+        final JsonNode root;
+        try {
+            root = mapper.readTree(outputContent);
+        } catch (IOException exception) {
+            throw new IllegalArgumentException(errorCodePrefix + "_OUTPUT_INVALID_JSON", exception);
+        }
+        if (root == null || !root.isObject()) {
+            throw new IllegalArgumentException(errorCodePrefix + "_OUTPUT_OBJECT_REQUIRED");
+        }
+        if (root.size() != 2) {
+            throw new IllegalArgumentException(errorCodePrefix + "_OUTPUT_SCHEMA_INVALID");
+        }
+        JsonNode declaredType = root.get("output_type");
+        if (declaredType == null || !declaredType.isTextual()
+                || !outputType.equals(declaredType.textValue())) {
+            throw new IllegalArgumentException(errorCodePrefix + "_OUTPUT_TYPE_MISMATCH");
+        }
+        JsonNode rows = root.get("rows");
+        if (rows == null || !rows.isArray() || rows.isEmpty()) {
+            throw new IllegalArgumentException(errorCodePrefix + "_OUTPUT_MUST_CONTAIN_ROWS");
+        }
+        List<Map<String, String>> parsed = new ArrayList<>();
+        for (JsonNode row : rows) {
+            if (row == null || !row.isObject()) {
+                throw new IllegalArgumentException(errorCodePrefix + "_OUTPUT_ROW_OBJECT_REQUIRED");
+            }
+            parsed.add(parseRowValues(row, businessColumns, nullableColumns, errorCodePrefix));
+        }
+        return List.copyOf(parsed);
+    }
+
+    private static Map<String, String> parseRowValues(
+            JsonNode row,
+            List<String> businessColumns,
+            Set<String> nullableColumns,
+            String errorCodePrefix
+    ) {
+        if (row.size() != businessColumns.size()) {
+            throw new IllegalArgumentException(errorCodePrefix + "_OUTPUT_ROW_SCHEMA_INVALID");
+        }
+        Map<String, String> values = new LinkedHashMap<>();
+        List<String> missing = new ArrayList<>();
+        for (String column : businessColumns) {
+            JsonNode value = row.get(column);
             if (value == null) {
                 missing.add(column);
                 continue;

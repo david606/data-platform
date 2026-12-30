@@ -169,7 +169,8 @@ public class DorisWorkerOutputWriterAdapter implements WorkerOutputWriter {
             CanonicalRow row
     ) {
         ClaimOutputTypeWriter.ReadResult existing = writer.read(identity);
-        if (existing.present() && !row.equals(existing.row())) {
+        boolean completeMatch = existing.present() && row.equals(existing.row());
+        if (existing.present() && !completeMatch && !writer.resumeIncompleteClaimWrite()) {
             throw new LocalWorkerOutputWriter.OutputConflictException(
                     "Doris " + writer.schema().outputType() + " row already exists with different content");
         }
@@ -178,7 +179,7 @@ public class DorisWorkerOutputWriterAdapter implements WorkerOutputWriter {
         registrationRepository.register(
                 identity.taskId(), identity.attemptId(),
                 identity.fencingToken(), identity.claimGeneration(), outputContent);
-        if (!existing.present()) {
+        if (!completeMatch) {
             insertAndConfirmTyped(writer, identity, row);
         }
 

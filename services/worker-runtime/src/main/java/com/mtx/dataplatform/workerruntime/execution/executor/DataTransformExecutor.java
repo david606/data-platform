@@ -5,10 +5,12 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mtx.dataplatform.contracts.example.DwdTaobaoShangouOrderHeaderRow;
+import com.mtx.dataplatform.contracts.example.DwdTaobaoShangouOrderItemRow;
 import com.mtx.dataplatform.contracts.example.OdsTaobaoOrderDetailQueryRow;
 import com.mtx.dataplatform.contracts.example.OdsTaobaoShangouOrderRow;
 import com.mtx.dataplatform.contracts.transform.DataTransformReference;
 import com.mtx.dataplatform.workerruntime.execution.taobao.PublishedTaobaoShangouOdsLookup;
+import com.mtx.dataplatform.workerruntime.execution.taobao.TaobaoShangouOrderItemTransformer;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
@@ -20,8 +22,10 @@ import java.util.Locale;
 /**
  * 通用 {@code DATA_TRANSFORM}。通过命令 JSON 的 {@code transformId} 选择白名单转换。
  *
- * <p>当前白名单仅 {@link DwdTaobaoShangouOrderHeaderRow#TRANSFORM_ID}。
- * 读取已发布 217 与已发布 getOrder，不走 {@code ods-row://} 未发布行。</p>
+ * <p>当前白名单：{@link DwdTaobaoShangouOrderHeaderRow#TRANSFORM_ID} 与
+ * {@link DwdTaobaoShangouOrderItemRow#TRANSFORM_ID}。
+ * 订单头读取已发布 217 与已发布 getOrder；商品明细读取已发布订单头与已发布 getOrder。
+ * 不走 {@code ods-row://} 未发布行，不读取退款 ODS。</p>
  */
 @Component
 @ConditionalOnBean(PublishedTaobaoShangouOdsLookup.class)
@@ -84,10 +88,13 @@ public class DataTransformExecutor implements WorkerExecutor {
         if (!expected.equals(new String(input.content(), java.nio.charset.StandardCharsets.UTF_8))) {
             return invalid("DATA_TRANSFORM_COMMAND_CANONICAL_MISMATCH");
         }
-        if (!DwdTaobaoShangouOrderHeaderRow.TRANSFORM_ID.equals(transformId)) {
-            return invalid("DATA_TRANSFORM_UNKNOWN");
+        if (DwdTaobaoShangouOrderHeaderRow.TRANSFORM_ID.equals(transformId)) {
+            return transformTaobaoOrderHeader(orderId);
         }
-        return transformTaobaoOrderHeader(orderId);
+        if (DwdTaobaoShangouOrderItemRow.TRANSFORM_ID.equals(transformId)) {
+            return transformTaobaoOrderItems(orderId);
+        }
+        return invalid("DATA_TRANSFORM_UNKNOWN");
     }
 
     private WorkerExecutionResult transformTaobaoOrderHeader(String orderId) {
@@ -164,6 +171,70 @@ public class DataTransformExecutor implements WorkerExecutor {
         }
     }
 
+    private WorkerExecutionResult transformTaobaoOrderItems(String orderId) {
+        final PublishedTaobaoShangouOdsLookup.PublishedRow<DwdTaobaoShangouOrderHeaderRow> header;
+        try {
+            header = lookup.requirePublishedHeader(orderId);
+        } catch (PublishedTaobaoShangouOdsLookup.LookupException exception) {
+            return invalid(safeCode(exception.getMessage()));
+        }
+        final PublishedTaobaoShangouOdsLookup.PublishedRow<OdsTaobaoOrderDetailQueryRow> detail;
+        try {
+            detail = lookup.requirePublishedGetOrder(orderId);
+        } catch (PublishedTaobaoShangouOdsLookup.LookupException exception) {
+            return invalid(safeCode(exception.getMessage()));
+        }
+        DwdTaobaoShangouOrderHeaderRow headerRow = header.row();
+        OdsTaobaoOrderDetailQueryRow detailRow = detail.row();
+        if (!orderId.equals(headerRow.orderId()) || !orderId.equals(detailRow.orderId())) {
+            return invalid("TAOBAO_DWD_ITEMS_ORDER_ID_MISMATCH");
+        }
+        if (!"200".equals(detailRow.queryHttpStatus())) {
+            return invalid("TAOBAO_DWD_ORDER_DETAIL_HTTP_INVALID");
+        }
+        final JsonNode body;
+        try {
+            body = mapper.reader()
+                    .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                    .readTree(detailRow.queryResponseJson());
+        } catch (IOException exception) {
+            return invalid("TAOBAO_DWD_ORDER_DETAIL_JSON_INVALID");
+        }
+        final List<DwdTaobaoShangouOrderItemRow> rows;
+        try {
+            rows = TaobaoShangouOrderItemTransformer.expand(
+                    orderId, body, headerRow, header.datasetVersionId(),
+                    detail.datasetVersionId(), detailRow.taskId(), detailRow.attemptId(),
+                    detailRow.fencingToken(), detailRow.claimGeneration(), detailRow.contentDigest(),
+                    "pending-task", "pending-attempt", 1L, 1L);
+        } catch (TaobaoShangouOrderItemTransformer.TransformException exception) {
+            return invalid(safeCode(exception.getMessage()));
+        }
+        try {
+            return WorkerExecutionResult.succeeded(mapper.writeValueAsString(
+                    new OutputEnvelope(DwdTaobaoShangouOrderItemRow.OUTPUT_TYPE, rows.stream()
+                            .map(DataTransformExecutor::toItemOutput)
+                            .toList())));
+        } catch (JsonProcessingException exception) {
+            throw new IllegalStateException("DATA_TRANSFORM_OUTPUT_SERIALIZATION_FAILED", exception);
+        }
+    }
+
+    private static ItemOutputRow toItemOutput(DwdTaobaoShangouOrderItemRow row) {
+        return new ItemOutputRow(
+                row.itemLineKey(), row.orderId(), Integer.toString(row.itemSeq()), row.parentItemLineKey(),
+                row.itemType(), row.itemTypeRule(), row.itemTypeEvidence(),
+                row.platformItemIdRaw(), row.platformSkuIdRaw(), row.uniqueIdRaw(),
+                row.rawFoodType(), row.rawGroupType(),
+                row.quantity(), row.unitPrice(), row.lineAmount(), row.userPayAmount(),
+                Boolean.toString(row.ownsOrderAmount()),
+                row.amountUnit(), row.amountSemantics(), row.amountEvidence(), row.joinRule(),
+                row.sourceHeaderDatasetVersionId(), row.sourceHeaderTaskId(), row.sourceHeaderAttemptId(),
+                row.sourceHeaderFencingToken(), row.sourceHeaderClaimGeneration(), row.sourceHeaderContentDigest(),
+                row.sourceDetailDatasetVersionId(), row.sourceDetailTaskId(), row.sourceDetailAttemptId(),
+                row.sourceDetailFencingToken(), row.sourceDetailClaimGeneration(), row.sourceDetailContentDigest());
+    }
+
     private static String text(JsonNode document, String field) {
         JsonNode node = document.get(field);
         if (node == null || node.isNull() || !node.isValueNode()) {
@@ -234,6 +305,43 @@ public class DataTransformExecutor implements WorkerExecutor {
             String source_217_fencing_token,
             String source_217_claim_generation,
             String source_217_content_digest,
+            String source_detail_dataset_version_id,
+            String source_detail_task_id,
+            String source_detail_attempt_id,
+            String source_detail_fencing_token,
+            String source_detail_claim_generation,
+            String source_detail_content_digest
+    ) {
+    }
+
+    private record ItemOutputRow(
+            String item_line_key,
+            String order_id,
+            String item_seq,
+            String parent_item_line_key,
+            String item_type,
+            String item_type_rule,
+            String item_type_evidence,
+            String platform_item_id_raw,
+            String platform_sku_id_raw,
+            String unique_id_raw,
+            String raw_food_type,
+            String raw_group_type,
+            String quantity,
+            String unit_price,
+            String line_amount,
+            String user_pay_amount,
+            String owns_order_amount,
+            String amount_unit,
+            String amount_semantics,
+            String amount_evidence,
+            String join_rule,
+            String source_header_dataset_version_id,
+            String source_header_task_id,
+            String source_header_attempt_id,
+            String source_header_fencing_token,
+            String source_header_claim_generation,
+            String source_header_content_digest,
             String source_detail_dataset_version_id,
             String source_detail_task_id,
             String source_detail_attempt_id,

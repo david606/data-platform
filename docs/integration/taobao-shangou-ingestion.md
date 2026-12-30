@@ -81,7 +81,7 @@ ODS 只保存已核实字段：`callback_type=217`、`order_id`、`source_app_id
 - 取消、配送通知，以及上述六种以外的退款/其它通知类型。
 - 逐笔退款 DWD、退款支付关联、退款业务宽表。
 - 无 217 锚点退款通知的自动补偿（见 §8）。
-- DWS、ADS 和业务指标。商品、优惠、支付、退款 DWD 与统一四渠道订单事实。
+- DWS、ADS 和业务指标。优惠、支付、退款 DWD 与统一四渠道订单事实。商品明细 DWD 见 §10。
 - 把 217 通知当成完整订单或支付事实。
 - 真实淘宝 OpenAPI 联调（当前 Token/getOrder/`queryRefundFoodInfos` 仅 Mock HTTP 验收，状态 `UNVERIFIED`）。
 
@@ -151,3 +151,26 @@ Data Service 查询：`taobao-order-detail-queries.search`，按 `orderId` 精�
 缺少已发布 217 或有效 getOrder 时任务失败，不写 DWD 行。重复执行同一 Claim 由既有 Writer 幂等。真实淘宝 OpenAPI / 真实验签 **UNVERIFIED**。Dev 验收使用合成样本 + Mock HTTP，证据等级 `SYNTHETIC_TEST`。
 
 **2026-12-30 Dev E2E（`DEV_E2E_ACCEPTED`；证据等级 `SYNTHETIC_TEST`）**：共享 Dev 基础设施；本机 `java -jar` 七服务（非 Docker）+ 进程内 Mock Token/getOrder。合成 217 `orderId=8097180360010136914` ACK `ok` → 已发布 217 ODS Pointer **3** 与 getOrder ODS Pointer **2**（Manifest schema v2、Validation `PASSED`、Publication `COMMITTED`）→ 手工 `DATA_TRANSFORM` `data-transform://taobao-shangou-order-header/{orderId}` SUCCEEDED → DWD Write Intent `071d28cdd6e9422dbb0d5347864672ad` Validation `PASSED` → Publication `publication-45bd83f36b0f4fea1cbbb0f9d7cc9d50` Pointer **1**。Data Service `dwd-taobao-shangou-order-headers.search` `totalRows=1`：`rawOrderStatus=valid`、`GETORDER_STATUS_PASSTHROUGH`、`totalPriceCent=12800`、`FEN`、`GETORDER_TOTAL_PRICE_NOT_SETTLEMENT`、`joinRule=ORDER_ID_EQUALS_217_AND_GETORDER`。重复 `DATA_TRANSFORM` 仍 `SUCCEEDED`。真实淘宝 OpenAPI / 真实验签：**UNVERIFIED**。
+
+## 10. 订单商品明细 DWD（最小闭环）
+
+手工任务 `taskType=DATA_TRANSFORM`，`inputRefs` 为
+`data-transform://taobao-shangou-order-items/{orderId}`（version 为命令 JSON SHA-256）。
+不新增渠道专属 taskType。
+
+| 项 | 值 |
+|---|---|
+| 目标表 | `dwd_taobao_shangou_order_item` |
+| datasetId | `dataset.example.dwd-taobao-shangou-order-item` |
+| 查询 | `dwd-taobao-shangou-order-items.search`，按 `orderId` |
+| 输入 | 仅已发布 getOrder ODS 与已发布订单头 DWD；不读取 217 原始观察行，不读取退款 ODS |
+| 展开 | `groups[].items[]` 与套餐 `foodGroup[][]`；`subFoodGroupItem` 不展开 |
+| 行类型 | `PRODUCT`、`PACKAGE_PARENT`、`PACKAGE_CHILD`、`PACKAGING` |
+| 行键 | 主行优先 `uniqueId`，否则 `id:skuId:itemIndex`；子行 `父键:PACKAGE_CHILD:groupId:id:skuId` |
+| 金额 | 保存源 JSON number 十进制值，单位 `SOURCE_JSON_NUMBER`，不转换为分；官方单位 `UNVERIFIED` |
+| 套餐子项 | `PACKAGE_CHILD` 的 `line_amount`/`user_pay_amount` 强制 NULL，`owns_order_amount=false`，不计入订单金额 |
+| 物理写入 | 一个 Claim 对应一个 ItemBatch 与 N 条物理行；Manifest `rowCount` 必须等于 N |
+
+缺少已发布订单头或有效 getOrder、`groups` 缺失/非数组/展开为空、同 Claim 行键重复、非法金额、负数量或负价格、`DECIMAL(18,6)` 无法无损表示时任务失败。缺主行 `id` 时跳过该主行及其子项；全部跳过则失败。不保存商品名称。真实淘宝 OpenAPI / 官方字段与金额单位 **UNVERIFIED**。Dev 验收使用合成样本 + Mock HTTP，证据等级 `SYNTHETIC_TEST`。
+
+**2026-12-30 Dev E2E（`DEV_E2E_ACCEPTED`；证据等级 `SYNTHETIC_TEST`）**：共享 Dev 基础设施；本机 `java -jar`（非 Docker）+ 进程内 Mock Token/getOrder。合成 217 `orderId=809718036012301230` ACK `ok` → 已发布 217 ODS Pointer **4** 与 getOrder ODS Pointer **3** → 订单头 `DATA_TRANSFORM` SUCCEEDED → Publication `publication-64377d8aa32cf451cb96215e3be83f47` Pointer **2** → 商品明细 `DATA_TRANSFORM` `data-transform://taobao-shangou-order-items/{orderId}` SUCCEEDED → Write Intent `023ed1368b0a4213972c86c629cf47a2` Manifest `rowCount=6`、Validation `PASSED` → Publication `publication-e62c3c9a3983914a8fdf262931a86570` Pointer **1**。Data Service `dwd-taobao-shangou-order-items.search` `totalRows=6`：1 条 `PACKAGE_PARENT`（`itemLineKey=syn-pkg-parent-1`，`lineAmount=12.5`，`ownsOrderAmount=true`）+ 5 条 `PACKAGE_CHILD`（`parentItemLineKey=syn-pkg-parent-1`，`lineAmount`/`userPayAmount` 为 NULL，`ownsOrderAmount=false`）。重复转换并发布后 Pointer **2**，查询仍 `totalRows=6`；该 Claim 物理行 6 条，Manifest `rowCount=6`。同订单退款 ODS 0 行。真实淘宝 OpenAPI / 真实验签：**UNVERIFIED**。

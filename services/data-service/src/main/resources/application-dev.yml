@@ -47,6 +47,8 @@ platform:
         storage-profile-id: doris-example-taobao-refund-food-query-v1
       - storage-engine: DORIS
         storage-profile-id: doris-example-dwd-taobao-shangou-order-header-v1
+      - storage-engine: DORIS
+        storage-profile-id: doris-example-dwd-taobao-shangou-order-item-v1
       # 富友订单推送 ODS 观察（独立 Profile，必须恰好对应一个 Reader）
       - storage-engine: DORIS
         storage-profile-id: doris-example-fuiou-order-push-v1

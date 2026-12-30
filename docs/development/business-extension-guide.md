@@ -582,7 +582,7 @@ TASKCONTROL_INGESTION_ROUTES_POS_TASKTYPE=PIPELINE_EXECUTION
 
 - **美团退款只交付代运营部分退款观察级 ODS**。`refund` 路径已接入独立 `sourceId=meituan-waimai-refund`、独立 `taskType=MEITUAN_REFUND_OBSERVATION`，ODS 表为 `ods_meituan_refund`。首期只接受已有样本的 `part` / `agree`；`agree` 只表示来源同意，不是到账成功。未实现：全额退款、`reject`/`cancelRefund`、接单 205、退款 DWD/指标、退款商品拆行、退款与原支付关联、支付交易号或到账状态。未知形态返回 `MEITUAN_REFUND_NOTIFY_TYPE_UNSUPPORTED`。历史调查见 [E5-07 退款链路可靠性核验](../investigation/developer-edition/E5-07-refund-message-reliability-review.md)（该文核验的旧实现已移除，当前实现是新的观察级切片）。
 - **真实验签未与美团平台比对**。验签实现与官方条文自洽，且用合成密钥有 10 项测试；但仓库无真实 `consumer_secret`，因此「与美团平台一致」**未验证**。
-- **淘宝闪购订单头 DWD 已交付最小闭环**（`DATA_TRANSFORM` + `transformId=taobao-shangou-order-header`），仍不含商品/优惠/支付/退款 DWD。取消、其余通知、真实 OpenAPI 未实现。仓库无真实淘宝密钥与脱敏样本，因此「与淘宝平台一致」**未验证**。
+- **淘宝闪购订单头 DWD 与商品明细 DWD 已交付最小闭环**（`DATA_TRANSFORM` + `transformId=taobao-shangou-order-header` / `taobao-shangou-order-items`），仍不含优惠/支付/退款 DWD。取消、其余通知、真实 OpenAPI 未实现。仓库无真实淘宝密钥与脱敏样本，因此「与淘宝平台一致」**未验证**。
 - **富友只交付订单推送观察级 ODS**。`payment/store-push`、会员同步、余额回查、SaaS 补查、DWD 与堂食标准化未实现。真实富友平台验签 **未验证**。不得把 `orderType=01/02/03` 写成已确认堂食/外卖/收银。
 - **855 / 969 不做 DWD 出餐状态映射或跨通知裁决**。观察级 ODS 已交付；不得把 969 当成 855 的完成态，也不得在本层发明履约状态机。
 
@@ -692,7 +692,7 @@ mysql -h <doris-fe-host> -P 9030 -u root -e "DESC data_platform_poc.ods_payment_
 
 `DESC` 结果必须与 `ClaimOutputSchema` 的列定义逐列一致（名称、类型、NULL、KEY），否则 Reader 与 Verifier 都会拒绝。
 
-**全量建表**：`deploy/dev/doris-poc-schema.sql` 当前包含 **15 张表**（与 `CREATE TABLE` 语句一致）：
+**全量建表**：`deploy/dev/doris-poc-schema.sql` 当前包含 **21 张表**（与 `CREATE TABLE` 语句一致）：
 
 | 分组 | 表 |
 |---|---|
@@ -702,7 +702,9 @@ mysql -h <doris-fe-host> -P 9030 -u root -e "DESC data_platform_poc.ods_payment_
 | 淘宝观察级 ODS | `ods_taobao_shangou_order` |
 | 淘宝订单详情查询 ODS | `ods_taobao_order_detail_query` |
 | 淘宝退款商品累计查询 ODS | `ods_taobao_refund_food_query` |
+| 淘宝订单头 / 商品明细 DWD | `dwd_taobao_shangou_order_header`、`dwd_taobao_shangou_order_item` |
 | 富友观察级 ODS | `ods_fuiou_order_push`、`ods_fuiou_payment_push` |
+| 富友支付/退款来源事实 DWD | `dwd_fuiou_payment_source`、`dwd_fuiou_refund_source` |
 | 京东观察级 ODS | `ods_jd_new_order` |
 
 对应单表 DDL 在 `deploy/compose/doris/*.sql`。注意 `deploy/dev/provision-doris.sh` 执行后 **只校验前 3 张 POC 表存在**，其余表虽会创建但脚本不做断言——缺表时脚本不会失败。

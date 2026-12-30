@@ -1,6 +1,8 @@
 package com.mtx.dataplatform.workerruntime.execution.taobao;
 
 import com.mtx.dataplatform.contracts.PublishedDatasetSnapshot;
+import com.mtx.dataplatform.contracts.example.DwdTaobaoShangouOrderHeaderReadModel;
+import com.mtx.dataplatform.contracts.example.DwdTaobaoShangouOrderHeaderRow;
 import com.mtx.dataplatform.contracts.example.OdsTaobaoOrderDetailQueryReadModel;
 import com.mtx.dataplatform.contracts.example.OdsTaobaoOrderDetailQueryRow;
 import com.mtx.dataplatform.contracts.example.OdsTaobaoShangouOrderReadModel;
@@ -17,7 +19,7 @@ import java.util.Optional;
 import java.util.regex.Pattern;
 
 /**
- * 只读已发布淘宝 217 ODS 与 getOrder ODS。不扫描未发布物理行。
+ * 只读已发布淘宝 217 ODS、getOrder ODS 与订单头 DWD。不扫描未发布物理行。
  */
 public class PublishedTaobaoShangouOdsLookup {
 
@@ -35,6 +37,19 @@ public class PublishedTaobaoShangouOdsLookup {
                    query_action, queried_at, query_http_status, query_response_json, query_response_sha256,
                    input_ref, input_version, input_content_type, raw_payload_sha256
             FROM data_platform_poc.ods_taobao_order_detail_query
+            WHERE task_id = ? AND attempt_id = ? AND fencing_token = ? AND claim_generation = ?
+            """;
+
+    static final String SELECT_HEADER_SQL = """
+            SELECT task_id, attempt_id, fencing_token, claim_generation,
+                   order_id, shop_id, source_app_id, raw_order_status,
+                   status_mapping_rule, status_mapping_evidence, total_price_cent,
+                   amount_unit, amount_semantics, amount_evidence, join_rule,
+                   source_217_dataset_version_id, source_217_task_id, source_217_attempt_id,
+                   source_217_fencing_token, source_217_claim_generation, source_217_content_digest,
+                   source_detail_dataset_version_id, source_detail_task_id, source_detail_attempt_id,
+                   source_detail_fencing_token, source_detail_claim_generation, source_detail_content_digest
+            FROM data_platform_poc.dwd_taobao_shangou_order_header
             WHERE task_id = ? AND attempt_id = ? AND fencing_token = ? AND claim_generation = ?
             """;
 
@@ -79,6 +94,19 @@ public class PublishedTaobaoShangouOdsLookup {
                 OdsTaobaoOrderDetailQueryRow.TABLE,
                 OdsTaobaoOrderDetailQueryRow.STORAGE_PROFILE_ID,
                 OdsTaobaoOrderDetailQueryRow.schemaDigest());
+    }
+
+    public PublishedRow<DwdTaobaoShangouOrderHeaderRow> requirePublishedHeader(String orderId) {
+        return requireOne(
+                DwdTaobaoShangouOrderHeaderReadModel.DATASET_ID,
+                orderId,
+                this::readHeader,
+                row -> orderId.equals(row.orderId()),
+                "TAOBAO_DWD_ORDER_HEADER_NOT_PUBLISHED",
+                "TAOBAO_DWD_ORDER_HEADER_AMBIGUOUS",
+                DwdTaobaoShangouOrderHeaderRow.TABLE,
+                DwdTaobaoShangouOrderHeaderRow.STORAGE_PROFILE_ID,
+                DwdTaobaoShangouOrderHeaderRow.schemaDigest());
     }
 
     private <T> PublishedRow<T> requireOne(
@@ -193,6 +221,25 @@ public class PublishedTaobaoShangouOdsLookup {
         return row;
     }
 
+    private DwdTaobaoShangouOrderHeaderRow readHeader(
+            PublishedDatasetSnapshot.Member member,
+            String table,
+            String storageProfileId,
+            String schemaDigest
+    ) {
+        Locator locator = parseLocator(member, table, storageProfileId, schemaDigest, "TAOBAO_DWD_HEADER");
+        List<DwdTaobaoShangouOrderHeaderRow> rows = jdbc.query(SELECT_HEADER_SQL, rowHeader(),
+                locator.taskId(), locator.attemptId(), locator.fencingToken(), locator.claimGeneration());
+        if (rows.size() != 1) {
+            throw new LookupException("TAOBAO_DWD_HEADER_CLAIM_NOT_FOUND");
+        }
+        DwdTaobaoShangouOrderHeaderRow row = rows.getFirst();
+        if (member.contentDigest() == null || !row.contentDigest().equalsIgnoreCase(member.contentDigest())) {
+            throw new LookupException("TAOBAO_DWD_HEADER_CONTENT_DIGEST_MISMATCH");
+        }
+        return row;
+    }
+
     private Locator parseLocator(
             PublishedDatasetSnapshot.Member member,
             String table,
@@ -241,6 +288,9 @@ public class PublishedTaobaoShangouOdsLookup {
         if (row instanceof OdsTaobaoOrderDetailQueryRow detailRow) {
             return detailRow.contentDigest();
         }
+        if (row instanceof DwdTaobaoShangouOrderHeaderRow headerRow) {
+            return headerRow.contentDigest();
+        }
         throw new LookupException("TAOBAO_DWD_CONTENT_DIGEST_UNSUPPORTED");
     }
 
@@ -280,6 +330,23 @@ public class PublishedTaobaoShangouOdsLookup {
                 rs.getString("query_response_sha256"), rs.getString("input_ref"),
                 rs.getString("input_version"), rs.getString("input_content_type"),
                 rs.getString("raw_payload_sha256"));
+    }
+
+    private static RowMapper<DwdTaobaoShangouOrderHeaderRow> rowHeader() {
+        return (rs, rowNum) -> new DwdTaobaoShangouOrderHeaderRow(
+                rs.getString("task_id"), rs.getString("attempt_id"),
+                rs.getLong("fencing_token"), rs.getLong("claim_generation"),
+                rs.getString("order_id"), rs.getString("shop_id"), rs.getString("source_app_id"),
+                rs.getString("raw_order_status"), rs.getString("status_mapping_rule"),
+                rs.getString("status_mapping_evidence"), rs.getObject("total_price_cent", Long.class),
+                rs.getString("amount_unit"), rs.getString("amount_semantics"),
+                rs.getString("amount_evidence"), rs.getString("join_rule"),
+                rs.getString("source_217_dataset_version_id"), rs.getString("source_217_task_id"),
+                rs.getString("source_217_attempt_id"), rs.getString("source_217_fencing_token"),
+                rs.getString("source_217_claim_generation"), rs.getString("source_217_content_digest"),
+                rs.getString("source_detail_dataset_version_id"), rs.getString("source_detail_task_id"),
+                rs.getString("source_detail_attempt_id"), rs.getString("source_detail_fencing_token"),
+                rs.getString("source_detail_claim_generation"), rs.getString("source_detail_content_digest"));
     }
 
     @FunctionalInterface

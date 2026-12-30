@@ -37,6 +37,21 @@ class NullableClaimOutputTest {
     // ---------------------------------------------------------------- 解析
 
     @Test
+    void shouldParseMultipleRowsWithoutRelaxingSingleRowEntry() {
+        String content = "{\"output_type\":\"SAMPLE_V1\",\"rows\":["
+                + "{\"order_id\":\"O-1\",\"amount\":\"1\",\"note\":null},"
+                + "{\"order_id\":\"O-2\",\"amount\":null,\"note\":\"n\"}]}";
+        List<Map<String, String>> rows = ClaimOutputContentParser.parseRowsWithNullables(
+                MAPPER, content, "SAMPLE_V1", COLUMNS, NULLABLE, "SAMPLE");
+        assertThat(rows).hasSize(2);
+        assertThat(rows.get(0).get("order_id")).isEqualTo("O-1");
+        assertThat(rows.get(1).get("amount")).isNull();
+        assertThatThrownBy(() -> ClaimOutputContentParser.parseSingleRowWithNullables(
+                MAPPER, content, "SAMPLE_V1", COLUMNS, NULLABLE, "SAMPLE"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void shouldMapJsonNullToNullForDeclaredNullableColumn() {
         Map<String, String> values = ClaimOutputContentParser.parseSingleRowWithNullables(
                 MAPPER, content("null", "\"x\""), "SAMPLE_V1", COLUMNS, NULLABLE, "SAMPLE");

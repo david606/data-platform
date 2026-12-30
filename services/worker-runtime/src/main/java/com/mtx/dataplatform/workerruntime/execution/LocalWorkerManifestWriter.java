@@ -127,10 +127,41 @@ final class LocalWorkerManifestWriter {
             String logicalObjectId,
             String schemaDigest
     ) throws IOException {
-        return writeManifest(
+        return writeClaimRowManifest(
                 attemptDirectory, taskId, attemptId, fencingToken, claimGeneration,
                 physicalLocator, contentDigest, byteSize, storageEngine, storageProfileId,
                 objectKey, logicalObjectId, schemaDigest, 1L);
+    }
+
+    /**
+     * 与单行入口相同，但允许 Manifest {@code rowCount} 等于该 Claim 实际物理行数。
+     *
+     * <p>既有单行输出继续走无 {@code rowCount} 参数的重载，行为保持为 1。
+     * 多行批次必须传入实际行数，且必须 ≥ 1。</p>
+     */
+    WrittenManifest writeClaimRowManifest(
+            Path attemptDirectory,
+            String taskId,
+            String attemptId,
+            long fencingToken,
+            long claimGeneration,
+            String physicalLocator,
+            String contentDigest,
+            long byteSize,
+            String storageEngine,
+            String storageProfileId,
+            String objectKey,
+            String logicalObjectId,
+            String schemaDigest,
+            long rowCount
+    ) throws IOException {
+        if (rowCount < 1L) {
+            throw new IllegalArgumentException("CLAIM_ROW_MANIFEST_ROW_COUNT_INVALID");
+        }
+        return writeManifest(
+                attemptDirectory, taskId, attemptId, fencingToken, claimGeneration,
+                physicalLocator, contentDigest, byteSize, storageEngine, storageProfileId,
+                objectKey, logicalObjectId, schemaDigest, rowCount);
     }
 
     private WrittenManifest writeManifest(

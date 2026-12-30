@@ -86,7 +86,9 @@ class PhysicalReaderRoutingSpringConfigurationTest {
                         "platform.data-service.storage-profiles[13].storage-engine=DORIS",
                         "platform.data-service.storage-profiles[13].storage-profile-id=doris-example-dwd-fuiou-refund-source-v1",
                         "platform.data-service.storage-profiles[16].storage-engine=DORIS",
-                        "platform.data-service.storage-profiles[16].storage-profile-id=doris-example-dwd-taobao-shangou-order-header-v1");
+                        "platform.data-service.storage-profiles[16].storage-profile-id=doris-example-dwd-taobao-shangou-order-header-v1",
+                        "platform.data-service.storage-profiles[17].storage-engine=DORIS",
+                        "platform.data-service.storage-profiles[17].storage-profile-id=doris-example-dwd-taobao-shangou-order-item-v1");
     }
 
     @Test
@@ -113,7 +115,7 @@ class PhysicalReaderRoutingSpringConfigurationTest {
     void registersLocalFileAndDorisReadersAndRoutesByProfile() {
         dualReaderRunner().run(context -> {
             assertThat(context).hasNotFailed();
-            assertThat(context.getBeansOfType(RoutedPhysicalReader.class)).hasSize(17);
+            assertThat(context.getBeansOfType(RoutedPhysicalReader.class)).hasSize(18);
 
             LocalFilePhysicalReader localReader = context.getBean(LocalFilePhysicalReader.class);
             DorisPhysicalReader dorisReader = context.getBean(DorisPhysicalReader.class);
@@ -146,6 +148,8 @@ class PhysicalReaderRoutingSpringConfigurationTest {
                     context.getBean(DorisDwdFuiouRefundSourcePhysicalReader.class);
             DorisDwdTaobaoShangouOrderHeaderPhysicalReader taobaoHeaderReader =
                     context.getBean(DorisDwdTaobaoShangouOrderHeaderPhysicalReader.class);
+            DorisDwdTaobaoShangouOrderItemPhysicalReader taobaoItemReader =
+                    context.getBean(DorisDwdTaobaoShangouOrderItemPhysicalReader.class);
             HikariDataSource dorisPool = context.getBean("dorisDataSource", HikariDataSource.class);
             assertThat(ReflectionTestUtils.getField(dorisReader, "dataSource")).isSameAs(dorisPool);
             assertThat(ReflectionTestUtils.getField(odsOrderReader, "dataSource")).isSameAs(dorisPool);
@@ -163,6 +167,7 @@ class PhysicalReaderRoutingSpringConfigurationTest {
             assertThat(ReflectionTestUtils.getField(paymentSourceReader, "dataSource")).isSameAs(dorisPool);
             assertThat(ReflectionTestUtils.getField(refundSourceReader, "dataSource")).isSameAs(dorisPool);
             assertThat(ReflectionTestUtils.getField(taobaoHeaderReader, "dataSource")).isSameAs(dorisPool);
+            assertThat(ReflectionTestUtils.getField(taobaoItemReader, "dataSource")).isSameAs(dorisPool);
 
             PhysicalReaderRegistry registry = context.getBean(PhysicalReaderRegistry.class);
             assertThat(registry.resolve(plan(member("LOCAL_FILE", "local-worker-output-v1"))))
@@ -201,6 +206,8 @@ class PhysicalReaderRoutingSpringConfigurationTest {
                     .isSameAs(refundSourceReader);
             assertThat(registry.resolve(plan(member("DORIS", "doris-example-dwd-taobao-shangou-order-header-v1"))))
                     .isSameAs(taobaoHeaderReader);
+            assertThat(registry.resolve(plan(member("DORIS", "doris-example-dwd-taobao-shangou-order-item-v1"))))
+                    .isSameAs(taobaoItemReader);
 
             context.close();
             assertThat(dorisPool.isClosed()).isTrue();
@@ -251,7 +258,8 @@ class PhysicalReaderRoutingSpringConfigurationTest {
             DorisFuiouPaymentPushPhysicalReader.class,
             DorisDwdFuiouPaymentSourcePhysicalReader.class,
             DorisDwdFuiouRefundSourcePhysicalReader.class,
-            DorisDwdTaobaoShangouOrderHeaderPhysicalReader.class})
+            DorisDwdTaobaoShangouOrderHeaderPhysicalReader.class,
+            DorisDwdTaobaoShangouOrderItemPhysicalReader.class})
     static class ReaderAssemblyConfiguration {
         @Bean
         ObjectMapper objectMapper() {
