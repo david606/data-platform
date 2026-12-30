@@ -25,6 +25,7 @@ public final class OdsFuiouOrderPushOutputTypeWriter implements ClaimOutputTypeW
 
     private static final List<String> BUSINESS_COLUMNS = List.of(
             "order_no", "order_type", "push_type", "rec_upd_tm", "mchnt_cd",
+            "shop_id", "order_state", "order_amt", "pay_amt", "crt_tm", "channel_type", "pay_ssn",
             "input_ref", "input_version", "input_content_type", "raw_payload_sha256");
 
     private final DorisFuiouOrderPushWriter dorisWriter;
@@ -71,6 +72,13 @@ public final class OdsFuiouOrderPushOutputTypeWriter implements ClaimOutputTypeW
                 values.get("push_type"),
                 values.get("rec_upd_tm"),
                 values.get("mchnt_cd"),
+                values.get("shop_id"),
+                values.get("order_state"),
+                values.get("order_amt"),
+                values.get("pay_amt"),
+                values.get("crt_tm"),
+                values.get("channel_type"),
+                values.get("pay_ssn"),
                 values.get("input_ref"),
                 values.get("input_version"),
                 values.get("input_content_type"),

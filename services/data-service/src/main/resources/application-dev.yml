@@ -53,6 +53,8 @@ platform:
       - storage-engine: DORIS
         storage-profile-id: doris-example-fuiou-order-push-v1
       - storage-engine: DORIS
+        storage-profile-id: doris-example-dwd-fuiou-candidate-order-header-v1
+      - storage-engine: DORIS
         storage-profile-id: doris-example-fuiou-payment-push-v1
       - storage-engine: DORIS
         storage-profile-id: doris-example-dwd-fuiou-payment-source-v1

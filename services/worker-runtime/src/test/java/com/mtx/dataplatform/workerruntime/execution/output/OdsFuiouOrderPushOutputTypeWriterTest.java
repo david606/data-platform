@@ -24,6 +24,8 @@ class OdsFuiouOrderPushOutputTypeWriterTest {
                 {"output_type":"ODS_FUIOU_ORDER_PUSH_V1","rows":[{
                   "order_no":"1000000001","order_type":"%s","push_type":"1",
                   "rec_upd_tm":"1798443730000","mchnt_cd":"REDACTED",
+                  "shop_id":"0","order_state":"03","order_amt":"2750","pay_amt":"2750",
+                  "crt_tm":"1798443729000","channel_type":"00","pay_ssn":"REDACTED",
                   "input_ref":"ingestion-record/1/raw-payload","input_version":"v1",
                   "input_content_type":"application/json","raw_payload_sha256":"%s"}]}
                 """.formatted(orderType, DIGEST);

@@ -105,10 +105,8 @@ public class FuiouCallbackService {
         }
 
         final FuiouOrderPushParser.ParsedCallback parsed;
-        final JsonNode originalOrder;
         try {
             parsed = parser.parse(rawBody);
-            originalOrder = objectMapper.readTree(rawBody);
         } catch (FuiouProtocolException exception) {
             rawCallbacks.markOutcome(rawCallbackId, signatureStatus, "PARSE_FAILED",
                     safeParamsJson(rawBody), evidenceOrderNo, evidenceMchntCd, exception.code());
@@ -122,7 +120,7 @@ public class FuiouCallbackService {
         final byte[] payload;
         try {
             ObjectNode mapped = mapper.map(
-                    parsed, originalOrder, parsed.occurredAt(),
+                    parsed, parsed.occurredAt(),
                     signatureOutcome == FuiouSignatureVerifier.Outcome.NOT_CONFIGURED
                             ? FuiouSignatureVerifier.Outcome.NOT_CONFIGURED
                             : FuiouSignatureVerifier.Outcome.VERIFIED);
@@ -164,7 +162,9 @@ public class FuiouCallbackService {
                 return null;
             }
             Map<String, String> safe = new LinkedHashMap<>();
-            for (String field : new String[] {"orderNo", "orderType", "pushType", "recUpdTm", "mchntCd"}) {
+            for (String field : new String[] {
+                    "orderNo", "orderType", "pushType", "recUpdTm", "mchntCd",
+                    "shopId", "orderState", "orderAmt", "payAmt", "crtTm", "channelType", "paySsn"}) {
                 JsonNode value = root.get(field);
                 if (value != null && value.isValueNode() && !value.isNull()) {
                     safe.put(field, value.asText());

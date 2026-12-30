@@ -11,6 +11,7 @@ import com.mtx.dataplatform.contracts.example.DwdMeituanOrderRow;
 import com.mtx.dataplatform.contracts.example.DwsMeituanOrderStatusDailyRow;
 import com.mtx.dataplatform.contracts.example.OdsFuiouOrderPushRow;
 import com.mtx.dataplatform.contracts.example.OdsFuiouPaymentPushRow;
+import com.mtx.dataplatform.contracts.example.DwdFuiouCandidateOrderHeaderRow;
 import com.mtx.dataplatform.contracts.example.DwdJdWaimaiOrderHeaderRow;
 import com.mtx.dataplatform.contracts.example.OdsJdNewOrderRow;
 import com.mtx.dataplatform.contracts.example.OdsJdOrderDetailQueryRow;
@@ -100,6 +101,7 @@ class MeituanOrderRegistrationTest {
                     OdsTaobaoRefundFoodQueryRow.OUTPUT_TYPE,
                     DwdTaobaoShangouOrderItemRow.OUTPUT_TYPE,
                     OdsFuiouOrderPushRow.OUTPUT_TYPE,
+                    DwdFuiouCandidateOrderHeaderRow.OUTPUT_TYPE,
                     OdsFuiouPaymentPushRow.OUTPUT_TYPE,
                     DwdFuiouPaymentSourceRow.OUTPUT_TYPE,
                     DwdFuiouRefundSourceRow.OUTPUT_TYPE,

@@ -39,6 +39,7 @@ public final class DorisFuiouOrderPushPhysicalReader implements RoutedPhysicalRe
     static final String SELECT_SQL = """
             SELECT task_id, attempt_id, fencing_token, claim_generation,
                    order_no, order_type, push_type, rec_upd_tm, mchnt_cd,
+                   shop_id, order_state, order_amt, pay_amt, crt_tm, channel_type, pay_ssn,
                    input_ref, input_version, input_content_type, raw_payload_sha256
             FROM data_platform_poc.ods_fuiou_order_push
             WHERE task_id = ?
@@ -66,6 +67,13 @@ public final class DorisFuiouOrderPushPhysicalReader implements RoutedPhysicalRe
             new ColumnSchema("push_type", "VARCHAR(16)", false, false),
             new ColumnSchema("rec_upd_tm", "VARCHAR(32)", false, false),
             new ColumnSchema("mchnt_cd", "VARCHAR(64)", false, false),
+            new ColumnSchema("shop_id", "VARCHAR(128)", false, false),
+            new ColumnSchema("order_state", "VARCHAR(16)", false, false),
+            new ColumnSchema("order_amt", "VARCHAR(64)", false, false),
+            new ColumnSchema("pay_amt", "VARCHAR(64)", false, false),
+            new ColumnSchema("crt_tm", "VARCHAR(32)", false, false),
+            new ColumnSchema("channel_type", "VARCHAR(16)", false, false),
+            new ColumnSchema("pay_ssn", "VARCHAR(128)", false, false),
             new ColumnSchema("input_ref", "VARCHAR(512)", false, false),
             new ColumnSchema("input_version", "VARCHAR(256)", false, false),
             new ColumnSchema("input_content_type", "VARCHAR(128)", false, false),
@@ -210,6 +218,13 @@ public final class DorisFuiouOrderPushPhysicalReader implements RoutedPhysicalRe
                 resultSet.getString("push_type"),
                 resultSet.getString("rec_upd_tm"),
                 resultSet.getString("mchnt_cd"),
+                resultSet.getString("shop_id"),
+                resultSet.getString("order_state"),
+                resultSet.getString("order_amt"),
+                resultSet.getString("pay_amt"),
+                resultSet.getString("crt_tm"),
+                resultSet.getString("channel_type"),
+                resultSet.getString("pay_ssn"),
                 resultSet.getString("input_ref"),
                 resultSet.getString("input_version"),
                 resultSet.getString("input_content_type"),
@@ -223,6 +238,13 @@ public final class DorisFuiouOrderPushPhysicalReader implements RoutedPhysicalRe
         values.put("push_type", row.pushType());
         values.put("rec_upd_tm", row.recUpdTm());
         values.put("mchnt_cd", row.mchntCd());
+        values.put("shop_id", row.shopId());
+        values.put("order_state", row.orderState());
+        values.put("order_amt", row.orderAmt());
+        values.put("pay_amt", row.payAmt());
+        values.put("crt_tm", row.crtTm());
+        values.put("channel_type", row.channelType());
+        values.put("pay_ssn", row.paySsn());
         return Collections.unmodifiableMap(new LinkedHashMap<>(values));
     }
 

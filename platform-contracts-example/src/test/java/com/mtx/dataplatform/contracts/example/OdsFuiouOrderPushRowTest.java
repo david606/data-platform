@@ -13,6 +13,7 @@ class OdsFuiouOrderPushRowTest {
         return new OdsFuiouOrderPushRow(
                 "task-1", "attempt-1", 7, 3,
                 "1000000001", orderType, "1", "1798443730000", "REDACTED",
+                "0", "03", "2750", "2750", "1798443729000", "00", "REDACTED",
                 "ingestion-record/1/raw-payload", "v1", "application/json", DIGEST);
     }
 
@@ -38,6 +39,7 @@ class OdsFuiouOrderPushRowTest {
         assertThat(OdsFuiouOrderPushRow.SCHEMA.columnNames()).containsExactly(
                 "task_id", "attempt_id", "fencing_token", "claim_generation",
                 "order_no", "order_type", "push_type", "rec_upd_tm", "mchnt_cd",
+                "shop_id", "order_state", "order_amt", "pay_amt", "crt_tm", "channel_type", "pay_ssn",
                 "input_ref", "input_version", "input_content_type", "raw_payload_sha256");
     }
 
@@ -46,6 +48,7 @@ class OdsFuiouOrderPushRowTest {
         assertThatThrownBy(() -> new OdsFuiouOrderPushRow(
                 "task-1", "attempt-1", 7, 3,
                 " ", "01", "1", "1798443730000", "REDACTED",
+                "0", "03", "2750", "2750", "1798443729000", "00", "REDACTED",
                 "ingestion-record/1/raw-payload", "v1", "application/json", DIGEST))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("ODS_FUIOU_ORDER_PUSH_ORDER_NO_INVALID");

@@ -35,7 +35,14 @@ class FuiouOrderPushExecutorTest {
                   "order_type": "%s",
                   "push_type": "%s",
                   "rec_upd_tm": "1798443730000",
-                  "mchnt_cd": "REDACTED"
+                  "mchnt_cd": "REDACTED",
+                  "shop_id": "0",
+                  "order_state": "03",
+                  "order_amt": "2750",
+                  "pay_amt": "2750",
+                  "crt_tm": "1798443729000",
+                  "channel_type": "00",
+                  "pay_ssn": "REDACTED"
                 }
                 """.formatted(orderNo, orderType, pushType);
     }

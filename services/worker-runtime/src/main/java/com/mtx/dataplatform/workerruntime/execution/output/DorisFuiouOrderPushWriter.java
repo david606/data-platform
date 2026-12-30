@@ -23,13 +23,15 @@ public final class DorisFuiouOrderPushWriter {
             INSERT INTO data_platform_poc.ods_fuiou_order_push (
                 task_id, attempt_id, fencing_token, claim_generation,
                 order_no, order_type, push_type, rec_upd_tm, mchnt_cd,
+                shop_id, order_state, order_amt, pay_amt, crt_tm, channel_type, pay_ssn,
                 input_ref, input_version, input_content_type, raw_payload_sha256
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """;
 
     static final String SELECT_SQL = """
             SELECT task_id, attempt_id, fencing_token, claim_generation,
                    order_no, order_type, push_type, rec_upd_tm, mchnt_cd,
+                   shop_id, order_state, order_amt, pay_amt, crt_tm, channel_type, pay_ssn,
                    input_ref, input_version, input_content_type, raw_payload_sha256
             FROM data_platform_poc.ods_fuiou_order_push
             WHERE task_id = ?
@@ -55,6 +57,8 @@ public final class DorisFuiouOrderPushWriter {
                 INSERT_SQL,
                 row.taskId(), row.attemptId(), row.fencingToken(), row.claimGeneration(),
                 row.orderNo(), row.orderType(), row.pushType(), row.recUpdTm(), row.mchntCd(),
+                row.shopId(), row.orderState(), row.orderAmt(), row.payAmt(), row.crtTm(),
+                row.channelType(), row.paySsn(),
                 row.inputRef(), row.inputVersion(), row.inputContentType(), row.rawPayloadSha256());
     }
 
@@ -83,6 +87,13 @@ public final class DorisFuiouOrderPushWriter {
                 rs.getString("push_type"),
                 rs.getString("rec_upd_tm"),
                 rs.getString("mchnt_cd"),
+                rs.getString("shop_id"),
+                rs.getString("order_state"),
+                rs.getString("order_amt"),
+                rs.getString("pay_amt"),
+                rs.getString("crt_tm"),
+                rs.getString("channel_type"),
+                rs.getString("pay_ssn"),
                 rs.getString("input_ref"),
                 rs.getString("input_version"),
                 rs.getString("input_content_type"),

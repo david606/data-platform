@@ -11,7 +11,9 @@ import java.util.regex.Pattern;
  *
  * <p>必填字段来自旧系统 {@code FuiouOrderPayloadParser} / {@code FuiouOrderMessageVersionRules}
  * 与 PE-43：{@code orderNo}、{@code keySign}、{@code pushType}、{@code recUpdTm}、{@code mchntCd}、
- * {@code orderType}。{@code pushType} 只接受 {@code 1} 与 {@code 3}，其它值显式失败。</p>
+ * {@code orderType}。另解析候选订单头所需原文：{@code shopId}、{@code orderState}、
+ * {@code orderAmt}、{@code payAmt}、{@code crtTm}、{@code channelType}、{@code paySsn}。
+ * {@code pushType} 只接受 {@code 1} 与 {@code 3}，其它值显式失败。</p>
  */
 public final class FuiouOrderPushParser {
 
@@ -48,6 +50,13 @@ public final class FuiouOrderPushParser {
         String pushType = requiredScalarText(root, "pushType", "FUIOU_PUSH_TYPE_MISSING");
         String recUpdTm = requiredScalarText(root, "recUpdTm", "FUIOU_REC_UPD_TM_MISSING");
         String mchntCd = requiredScalarText(root, "mchntCd", "FUIOU_MCHNT_CD_MISSING");
+        String shopId = requiredScalarText(root, "shopId", "FUIOU_SHOP_ID_MISSING");
+        String orderState = requiredScalarText(root, "orderState", "FUIOU_ORDER_STATE_MISSING");
+        String orderAmt = requiredScalarText(root, "orderAmt", "FUIOU_ORDER_AMT_MISSING");
+        String payAmt = requiredScalarText(root, "payAmt", "FUIOU_PAY_AMT_MISSING");
+        String crtTm = requiredScalarText(root, "crtTm", "FUIOU_CRT_TM_MISSING");
+        String channelType = requiredScalarText(root, "channelType", "FUIOU_CHANNEL_TYPE_MISSING");
+        String paySsn = requiredScalarText(root, "paySsn", "FUIOU_PAY_SSN_MISSING");
         String keySign = requiredScalarText(root, "keySign", "FUIOU_KEY_SIGN_MISSING");
 
         if (!PUSH_TYPE_PAYMENT_SUCCESS.equals(pushType) && !PUSH_TYPE_REFUND.equals(pushType)) {
@@ -64,7 +73,10 @@ public final class FuiouOrderPushParser {
             throw new FuiouProtocolException("FUIOU_REC_UPD_TM_INVALID", exception);
         }
 
-        return new ParsedCallback(orderNo, orderType, pushType, recUpdTm, mchntCd, keySign, occurredAt);
+        return new ParsedCallback(
+                orderNo, orderType, pushType, recUpdTm, mchntCd,
+                shopId, orderState, orderAmt, payAmt, crtTm, channelType, paySsn,
+                keySign, occurredAt);
     }
 
     public String bestEffortOrderNo(byte[] rawBody) {
@@ -125,6 +137,13 @@ public final class FuiouOrderPushParser {
             String pushType,
             String recUpdTm,
             String mchntCd,
+            String shopId,
+            String orderState,
+            String orderAmt,
+            String payAmt,
+            String crtTm,
+            String channelType,
+            String paySsn,
             String keySign,
             Instant occurredAt
     ) {

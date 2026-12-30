@@ -18,6 +18,13 @@ class FuiouOrderPushParserTest {
         assertThat(parsed.pushType()).isEqualTo("1");
         assertThat(parsed.recUpdTm()).isEqualTo("1798443730000");
         assertThat(parsed.mchntCd()).isEqualTo("REDACTED");
+        assertThat(parsed.shopId()).isEqualTo("0");
+        assertThat(parsed.orderState()).isEqualTo("03");
+        assertThat(parsed.orderAmt()).isEqualTo("2750");
+        assertThat(parsed.payAmt()).isEqualTo("2750");
+        assertThat(parsed.crtTm()).isEqualTo("1798443729000");
+        assertThat(parsed.channelType()).isEqualTo("00");
+        assertThat(parsed.paySsn()).isEqualTo("REDACTED");
         assertThat(parsed.sourceEventId()).hasSize(32);
     }
 

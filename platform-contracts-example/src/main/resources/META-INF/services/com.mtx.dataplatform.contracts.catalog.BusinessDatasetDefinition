@@ -16,6 +16,7 @@ com.mtx.dataplatform.contracts.example.DwdTaobaoShangouOrderItemDatasetDefinitio
 com.mtx.dataplatform.contracts.example.OdsTaobaoOrderDetailQueryDatasetDefinition
 com.mtx.dataplatform.contracts.example.OdsTaobaoRefundFoodQueryDatasetDefinition
 com.mtx.dataplatform.contracts.example.OdsFuiouOrderPushDatasetDefinition
+com.mtx.dataplatform.contracts.example.DwdFuiouCandidateOrderHeaderDatasetDefinition
 com.mtx.dataplatform.contracts.example.OdsFuiouPaymentPushDatasetDefinition
 com.mtx.dataplatform.contracts.example.DwdFuiouPaymentSourceDatasetDefinition
 com.mtx.dataplatform.contracts.example.DwdFuiouRefundSourceDatasetDefinition

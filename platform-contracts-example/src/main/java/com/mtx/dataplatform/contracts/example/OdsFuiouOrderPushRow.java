@@ -18,9 +18,8 @@ import java.util.regex.Pattern;
  * {@code orderType} 只保存报文原始值（生产可见 {@code 01}/{@code 02}/{@code 03}），
  * 不映射为堂食、外卖、收银等业务枚举，不推导统一订单状态。</p>
  *
- * <p><b>已核实字段</b>：依据 PE-43 生产 JSON。{@code orderNo} 在报文中是 number，
- * 本层按十进制文本保存。{@code recUpdTm} 保存来源数字原文，不把纪元换算成业务时间。
- * {@code mchntCd} 是商户号原文。</p>
+ * <p><b>已核实字段</b>：依据 PE-43 生产 JSON。数值字段按十进制文本保存原文，
+ * 不换算金额单位或时间纪元。不把完整 {@code structured.order} 写入本行。</p>
  *
  * <p><b>隔离性</b>：独立 datasetId、独立物理表、独立 Storage Profile、独立输出类型，
  * 不读写美团或淘宝 ODS 表，也不并入支付推送。</p>
@@ -35,6 +34,13 @@ public record OdsFuiouOrderPushRow(
         String pushType,
         String recUpdTm,
         String mchntCd,
+        String shopId,
+        String orderState,
+        String orderAmt,
+        String payAmt,
+        String crtTm,
+        String channelType,
+        String paySsn,
         String inputRef,
         String inputVersion,
         String inputContentType,
@@ -56,7 +62,7 @@ public record OdsFuiouOrderPushRow(
             LOGICAL_OBJECT_ID,
             STORAGE_PROFILE_ID,
             String.join("\n",
-                    "ods_fuiou_order_push/v1",
+                    "ods_fuiou_order_push/v2",
                     "task_id|VARCHAR(128)|NOT_NULL|KEY",
                     "attempt_id|VARCHAR(128)|NOT_NULL|KEY",
                     "fencing_token|BIGINT|NOT_NULL|KEY",
@@ -66,6 +72,13 @@ public record OdsFuiouOrderPushRow(
                     "push_type|VARCHAR(16)|NOT_NULL|VALUE",
                     "rec_upd_tm|VARCHAR(32)|NOT_NULL|VALUE",
                     "mchnt_cd|VARCHAR(64)|NOT_NULL|VALUE",
+                    "shop_id|VARCHAR(128)|NOT_NULL|VALUE",
+                    "order_state|VARCHAR(16)|NOT_NULL|VALUE",
+                    "order_amt|VARCHAR(64)|NOT_NULL|VALUE",
+                    "pay_amt|VARCHAR(64)|NOT_NULL|VALUE",
+                    "crt_tm|VARCHAR(32)|NOT_NULL|VALUE",
+                    "channel_type|VARCHAR(16)|NOT_NULL|VALUE",
+                    "pay_ssn|VARCHAR(128)|NOT_NULL|VALUE",
                     "input_ref|VARCHAR(512)|NOT_NULL|VALUE",
                     "input_version|VARCHAR(256)|NOT_NULL|VALUE",
                     "input_content_type|VARCHAR(128)|NOT_NULL|VALUE",
@@ -80,6 +93,13 @@ public record OdsFuiouOrderPushRow(
                     new ClaimOutputSchema.Column("push_type", "VARCHAR(16)", false, false),
                     new ClaimOutputSchema.Column("rec_upd_tm", "VARCHAR(32)", false, false),
                     new ClaimOutputSchema.Column("mchnt_cd", "VARCHAR(64)", false, false),
+                    new ClaimOutputSchema.Column("shop_id", "VARCHAR(128)", false, false),
+                    new ClaimOutputSchema.Column("order_state", "VARCHAR(16)", false, false),
+                    new ClaimOutputSchema.Column("order_amt", "VARCHAR(64)", false, false),
+                    new ClaimOutputSchema.Column("pay_amt", "VARCHAR(64)", false, false),
+                    new ClaimOutputSchema.Column("crt_tm", "VARCHAR(32)", false, false),
+                    new ClaimOutputSchema.Column("channel_type", "VARCHAR(16)", false, false),
+                    new ClaimOutputSchema.Column("pay_ssn", "VARCHAR(128)", false, false),
                     new ClaimOutputSchema.Column("input_ref", "VARCHAR(512)", false, false),
                     new ClaimOutputSchema.Column("input_version", "VARCHAR(256)", false, false),
                     new ClaimOutputSchema.Column("input_content_type", "VARCHAR(128)", false, false),
@@ -99,6 +119,13 @@ public record OdsFuiouOrderPushRow(
         requireText(pushType, "push_type", SCHEMA.maxCharacterLength("push_type"));
         requireText(recUpdTm, "rec_upd_tm", SCHEMA.maxCharacterLength("rec_upd_tm"));
         requireText(mchntCd, "mchnt_cd", SCHEMA.maxCharacterLength("mchnt_cd"));
+        requireText(shopId, "shop_id", SCHEMA.maxCharacterLength("shop_id"));
+        requireText(orderState, "order_state", SCHEMA.maxCharacterLength("order_state"));
+        requireText(orderAmt, "order_amt", SCHEMA.maxCharacterLength("order_amt"));
+        requireText(payAmt, "pay_amt", SCHEMA.maxCharacterLength("pay_amt"));
+        requireText(crtTm, "crt_tm", SCHEMA.maxCharacterLength("crt_tm"));
+        requireText(channelType, "channel_type", SCHEMA.maxCharacterLength("channel_type"));
+        requireText(paySsn, "pay_ssn", SCHEMA.maxCharacterLength("pay_ssn"));
         requireText(inputRef, "input_ref", SCHEMA.maxCharacterLength("input_ref"));
         requireText(inputVersion, "input_version", SCHEMA.maxCharacterLength("input_version"));
         requireText(inputContentType, "input_content_type", SCHEMA.maxCharacterLength("input_content_type"));
@@ -116,6 +143,7 @@ public record OdsFuiouOrderPushRow(
         return ClaimRowCanonicalizer.canonicalBytes(List.of(
                 taskId, attemptId, Long.toString(fencingToken), Long.toString(claimGeneration),
                 orderNo, orderType, pushType, recUpdTm, mchntCd,
+                shopId, orderState, orderAmt, payAmt, crtTm, channelType, paySsn,
                 inputRef, inputVersion, inputContentType, rawPayloadSha256));
     }
 

@@ -4,14 +4,17 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mtx.dataplatform.contracts.example.DwdFuiouCandidateOrderHeaderRow;
 import com.mtx.dataplatform.contracts.example.DwdJdWaimaiOrderHeaderRow;
 import com.mtx.dataplatform.contracts.example.DwdTaobaoShangouOrderHeaderRow;
 import com.mtx.dataplatform.contracts.example.DwdTaobaoShangouOrderItemRow;
+import com.mtx.dataplatform.contracts.example.OdsFuiouOrderPushRow;
 import com.mtx.dataplatform.contracts.example.OdsJdNewOrderRow;
 import com.mtx.dataplatform.contracts.example.OdsJdOrderDetailQueryRow;
 import com.mtx.dataplatform.contracts.example.OdsTaobaoOrderDetailQueryRow;
 import com.mtx.dataplatform.contracts.example.OdsTaobaoShangouOrderRow;
 import com.mtx.dataplatform.contracts.transform.DataTransformReference;
+import com.mtx.dataplatform.workerruntime.execution.fuiou.PublishedFuiouOrderLookup;
 import com.mtx.dataplatform.workerruntime.execution.jd.PublishedJdWaimaiOdsLookup;
 import com.mtx.dataplatform.workerruntime.execution.taobao.PublishedTaobaoShangouOdsLookup;
 import com.mtx.dataplatform.workerruntime.execution.taobao.TaobaoShangouOrderItemTransformer;
@@ -26,7 +29,7 @@ import java.util.Locale;
 /**
  * 通用 {@code DATA_TRANSFORM}。通过命令 JSON 的 {@code transformId} 选择白名单转换。
  *
- * <p>当前白名单：淘宝订单头/商品明细与京东订单头。
+ * <p>当前白名单：淘宝订单头/商品明细、京东订单头、富友候选订单头。
  * 不走 {@code ods-row://} 未发布行。</p>
  */
 @Component
@@ -45,17 +48,24 @@ public class DataTransformExecutor implements WorkerExecutor {
     private final ObjectMapper mapper;
     private final PublishedTaobaoShangouOdsLookup lookup;
     private final PublishedJdWaimaiOdsLookup jdLookup;
+    private final PublishedFuiouOrderLookup fuiouLookup;
 
     public DataTransformExecutor(ObjectMapper mapper, PublishedTaobaoShangouOdsLookup lookup) {
-        this(mapper, lookup, null);
+        this(mapper, lookup, null, null);
+    }
+
+    public DataTransformExecutor(ObjectMapper mapper, PublishedTaobaoShangouOdsLookup lookup,
+            PublishedJdWaimaiOdsLookup jdLookup) {
+        this(mapper, lookup, jdLookup, null);
     }
 
     @org.springframework.beans.factory.annotation.Autowired
     public DataTransformExecutor(ObjectMapper mapper, PublishedTaobaoShangouOdsLookup lookup,
-            PublishedJdWaimaiOdsLookup jdLookup) {
+            PublishedJdWaimaiOdsLookup jdLookup, PublishedFuiouOrderLookup fuiouLookup) {
         this.mapper = mapper;
         this.lookup = lookup;
         this.jdLookup = jdLookup;
+        this.fuiouLookup = fuiouLookup;
     }
 
     @Override
@@ -107,7 +117,56 @@ public class DataTransformExecutor implements WorkerExecutor {
         if (DwdJdWaimaiOrderHeaderRow.TRANSFORM_ID.equals(transformId)) {
             return transformJdOrderHeader(orderId);
         }
+        if (DwdFuiouCandidateOrderHeaderRow.TRANSFORM_ID.equals(transformId)) {
+            return transformFuiouCandidateOrderHeader(orderId);
+        }
         return invalid("DATA_TRANSFORM_UNKNOWN");
+    }
+
+    private WorkerExecutionResult transformFuiouCandidateOrderHeader(String orderNo) {
+        if (fuiouLookup == null) {
+            return invalid("DATA_TRANSFORM_UNKNOWN");
+        }
+        final PublishedFuiouOrderLookup.PublishedRow<OdsFuiouOrderPushRow> published;
+        try {
+            published = fuiouLookup.requirePublishedOrder(orderNo);
+        } catch (PublishedFuiouOrderLookup.LookupException exception) {
+            return invalid(safeCode(exception.getMessage()));
+        }
+        OdsFuiouOrderPushRow ods = published.row();
+        if (!orderNo.equals(ods.orderNo())) {
+            return invalid("FUIOU_DWD_ORDER_NO_MISMATCH");
+        }
+        String orderType = ods.orderType();
+        if (DwdFuiouCandidateOrderHeaderRow.ORDER_TYPE_EXCLUDED_02.equals(orderType)
+                || DwdFuiouCandidateOrderHeaderRow.ORDER_TYPE_EXCLUDED_03.equals(orderType)) {
+            return invalid("FUIOU_DWD_ORDER_TYPE_EXCLUDED");
+        }
+        if (!DwdFuiouCandidateOrderHeaderRow.ORDER_TYPE_CANDIDATE.equals(orderType)) {
+            return invalid("FUIOU_DWD_ORDER_TYPE_REJECTED");
+        }
+        FuiouCandidateRow row = new FuiouCandidateRow(
+                ods.orderNo(),
+                ods.shopId(),
+                ods.mchntCd(),
+                ods.orderType(),
+                ods.channelType(),
+                ods.pushType(),
+                ods.orderState(),
+                ods.orderAmt(),
+                ods.payAmt(),
+                DwdFuiouCandidateOrderHeaderRow.AMOUNT_UNIT,
+                ods.crtTm(),
+                DwdFuiouCandidateOrderHeaderRow.TIME_EPOCH,
+                DwdFuiouCandidateOrderHeaderRow.DINE_IN_RULE,
+                published.datasetVersionId(),
+                published.contentDigest());
+        try {
+            return WorkerExecutionResult.succeeded(mapper.writeValueAsString(
+                    new OutputEnvelope(DwdFuiouCandidateOrderHeaderRow.OUTPUT_TYPE, List.of(row))));
+        } catch (JsonProcessingException exception) {
+            throw new IllegalStateException("DATA_TRANSFORM_OUTPUT_SERIALIZATION_FAILED", exception);
+        }
     }
 
     private WorkerExecutionResult transformJdOrderHeader(String orderId) {
@@ -378,6 +437,25 @@ public class DataTransformExecutor implements WorkerExecutor {
     }
 
     private record OutputEnvelope(String output_type, List<?> rows) {
+    }
+
+    private record FuiouCandidateRow(
+            String order_no,
+            String shop_id,
+            String mchnt_cd,
+            String source_order_type,
+            String channel_type,
+            String push_type,
+            String raw_order_state,
+            String order_amt,
+            String pay_amt,
+            String amount_unit,
+            String crt_tm,
+            String time_epoch,
+            String dine_in_rule,
+            String ods_dataset_version_id,
+            String ods_content_digest
+    ) {
     }
 
     private record JdHeaderRow(

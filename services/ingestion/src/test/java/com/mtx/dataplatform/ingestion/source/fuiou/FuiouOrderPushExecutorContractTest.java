@@ -47,9 +47,8 @@ class FuiouOrderPushExecutorContractTest {
     private static byte[] mappedPayload(String unsignedJson) throws Exception {
         byte[] raw = unsignedJson.getBytes(StandardCharsets.UTF_8);
         var parsed = PARSER.parse(raw);
-        JsonNode originalOrder = JSON.readTree(raw);
         return JSON.writeValueAsBytes(MAPPER.map(
-                parsed, originalOrder, parsed.occurredAt(),
+                parsed, parsed.occurredAt(),
                 FuiouSignatureVerifier.Outcome.VERIFIED));
     }
 
@@ -79,6 +78,13 @@ class FuiouOrderPushExecutorContractTest {
         assertThat(row.pushType()).isEqualTo("1");
         assertThat(row.recUpdTm()).isEqualTo("1798443730000");
         assertThat(row.mchntCd()).isEqualTo(FuiouOrderPushSamples.MCHNT_CD);
+        assertThat(row.shopId()).isEqualTo("0");
+        assertThat(row.orderState()).isEqualTo("03");
+        assertThat(row.orderAmt()).isEqualTo("2750");
+        assertThat(row.payAmt()).isEqualTo("2750");
+        assertThat(row.crtTm()).isEqualTo("1798443729000");
+        assertThat(row.channelType()).isEqualTo("00");
+        assertThat(row.paySsn()).isEqualTo("REDACTED");
         assertThat(row.inputRef()).isEqualTo(INPUT_REF);
         assertThat(row.inputVersion()).isEqualTo(INPUT_VERSION);
         assertThat(row.inputContentType()).isEqualTo(CONTENT_TYPE);

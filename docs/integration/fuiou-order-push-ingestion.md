@@ -56,7 +56,7 @@
 | Storage Profile | `doris-example-fuiou-order-push-v1` |
 | 幂等键 | `sourceInstanceId=mchntCd`，`sourceEventId=keySign` |
 
-ODS 只保存：`order_no`、`order_type` 原始值、`push_type` 原始值、`rec_upd_tm` 数字原文、`mchnt_cd` 与输入溯源。查询只开放按 `orderNo` 精确过滤。
+ODS 保存 Claim 四元组、`order_no`、`order_type`/`push_type` 原始值、`rec_upd_tm` 数字原文、`mchnt_cd`，以及候选订单头所需原文：`shop_id`、`order_state`、`order_amt`、`pay_amt`、`crt_tm`、`channel_type`、`pay_ssn`。金额单位与时间纪元不换算。不复制完整 `structured.order`，不保存联系人/会员/商品明细。查询只开放按 `orderNo` 精确过滤。当前读契约为 `ods-fuiou-order-push-v2` / 查询 `fuiou-order-pushes.search` `v2`。
 
 ## 6. Dev 验收等级（必须分列，不得混用）
 
@@ -64,7 +64,7 @@ ODS 只保存：`order_no`、`order_type` 原始值、`push_type` 原始值、`r
 
 | 等级 | 状态 | 说明 |
 |---|---|---|
-| 自动化测试 | 已通过（实现会话记录） | PE-43 脱敏生产 JSON + 测试密钥 `synthetic-secret-not-from-fuiou`。证据等级 `SYNTHETIC_TEST`。**2026-12-29 本次未重跑** |
+| 自动化测试 | 已通过（2026-12-30 本轮） | PE-43 脱敏生产 JSON + 测试密钥 `synthetic-secret-not-from-fuiou`。证据等级 `SYNTHETIC_TEST`。覆盖 ODS 扩展字段、Published Lookup、候选订单头 Transformer/Writer |
 | Dev 环境 E2E | **2026-12-29 `DEV_E2E_ACCEPTED`**（最新实测） | 共享 Dev 基础设施；本机 `java -jar` 启动九个 Java 服务（**非 Docker**）；合成测试密钥；见下文「2026-12-29」。**2026-12-28 为历史验收，不得与本次混写** |
 | 真实富友平台验签 | **UNVERIFIED** | 不得把脱敏样本、合成测试密钥或 Dev ACK 描述成真实生产验签 |
 | Gateway 公网入口 | **UNVERIFIED** | 2026-12-29 查询走 Data Service **内部接口**；`X-Api-Key` 公网入口未验证 |
@@ -138,9 +138,29 @@ ODS 只保存：`order_no`、`order_type` 原始值、`push_type` 原始值、`r
 - **不得**描述为一次发布后当前 Pointer 同时查询到三种 `orderType`。
 - 查询历史发布版本必须显式传入对应 `datasetVersionId`；默认查询不会回退到上一版。
 
-## 7. 明确不做
+## 7. 候选订单头 DWD（orderType=01）
+
+手工任务 `taskType=DATA_TRANSFORM`，`inputRefs` 为
+`data-transform://fuiou-dine-in-candidate-order-type-01/{orderNo}`（version 为命令 JSON SHA-256）。
+Lookup 只读已发布订单推送 ODS Manifest 成员，扫描全部已发布版本（不只当前 Pointer）；无法用当前 schema 解读的历史成员会被跳过。无已发布 ODS 时失败关闭，不写 DWD。
+
+| 项 | 值 |
+|---|---|
+| 规则 ID | `FUIOU_DINE_IN_CANDIDATE_ORDER_TYPE_01` |
+| 过滤 | `orderType=01` 进入；`02`/`03` 排除（`FUIOU_DWD_ORDER_TYPE_EXCLUDED`）；其它值拒绝（`FUIOU_DWD_ORDER_TYPE_REJECTED`） |
+| 目标表 | `dwd_fuiou_candidate_order_header` |
+| datasetId | `dataset.example.dwd-fuiou-candidate-order-header` |
+| 查询 | `dwd-fuiou-candidate-order-headers.search` `v1`，按 `orderNo` |
+| 金额/时间 | `amount_unit`/`time_epoch` 固定 `UNCONFIRMED`；列保存 ODS 数字原文 |
+| 堂食语义 | `UNCONFIRMED`。**不得**描述为已确认堂食订单 |
+
+不把 `03` 合并到主单，不做支付关联、状态标准化或金额换算。
+
+**2026-12-30 Dev E2E（`DEV_E2E_ACCEPTED`；证据等级 `SYNTHETIC_TEST`）**：共享 Dev 基础设施（MySQL/Doris `192.168.1.50`，Kafka `192.168.1.51`）；本机 `java -jar`（非 Docker）。合成订单推送密钥 `synthetic-secret-not-from-fuiou`，**不是**真实富友验签。`orderNo=202612301501` `orderType=01` ACK `000000` → ODS 含 `shop_id=0`/`order_amt=2750` 等原文并发布 schema `ods-fuiou-order-push-v2` → `DATA_TRANSFORM` `SUCCEEDED`（任务 `4c18517b83b94243b88e6cfd59f6bf1d`）→ Validation `PASSED` → Publication `publication-676fe00598a47345dad650aa2ef360d5` Pointer **1**。Data Service `dwd-fuiou-candidate-order-headers.search` `totalRows=1`：`source-order-type=01`、`amount-unit=UNCONFIRMED`、`time-epoch=UNCONFIRMED`、`dine-in-rule=FUIOU_DINE_IN_CANDIDATE_ORDER_TYPE_01`。`202612301502`/`202612301503` 转换 `FAILED` / `FUIOU_DWD_ORDER_TYPE_EXCLUDED`，DWD 0 行。重复转换仍 `SUCCEEDED`；再发布 Pointer **2**，当前 Pointer 查询仍 `totalRows=1`（Doris 该订单号物理行 2 个 Claim）。默认 Pointer 只暴露当前发布版本；本次只验收按订单号查询。真实富友平台验签 **UNVERIFIED**。
+
+## 8. 明确不做
 
 - `payment/store-push`、`fzy/member_sync`、会员余额回查、富友 SaaS 主动补查。
-- DWD / DIM / DWS / ADS。
-- 堂食或外卖标准化、统一订单状态。
-- 统一 ACK 抽象、公共 Adapter 模板、G-1 / G-3、Scheduler。
+- 商品明细、支付关联、对账、退款、DWS/ADS、自动调度。
+- 堂食或外卖标准化、统一订单状态、金额换算、把 03 合并到主单。
+- 统一 ACK 抽象、通用 Lookup 框架、公共 Adapter 模板、Scheduler。

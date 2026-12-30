@@ -100,6 +100,13 @@ public final class OdsFuiouOrderPushVerificationPlugin implements PhysicalOutput
                 new DorisVerificationSupport.ColumnSchema("push_type", "VARCHAR(16)", false, false),
                 new DorisVerificationSupport.ColumnSchema("rec_upd_tm", "VARCHAR(32)", false, false),
                 new DorisVerificationSupport.ColumnSchema("mchnt_cd", "VARCHAR(64)", false, false),
+                new DorisVerificationSupport.ColumnSchema("shop_id", "VARCHAR(128)", false, false),
+                new DorisVerificationSupport.ColumnSchema("order_state", "VARCHAR(16)", false, false),
+                new DorisVerificationSupport.ColumnSchema("order_amt", "VARCHAR(64)", false, false),
+                new DorisVerificationSupport.ColumnSchema("pay_amt", "VARCHAR(64)", false, false),
+                new DorisVerificationSupport.ColumnSchema("crt_tm", "VARCHAR(32)", false, false),
+                new DorisVerificationSupport.ColumnSchema("channel_type", "VARCHAR(16)", false, false),
+                new DorisVerificationSupport.ColumnSchema("pay_ssn", "VARCHAR(128)", false, false),
                 new DorisVerificationSupport.ColumnSchema("input_ref", "VARCHAR(512)", false, false),
                 new DorisVerificationSupport.ColumnSchema("input_version", "VARCHAR(256)", false, false),
                 new DorisVerificationSupport.ColumnSchema("input_content_type", "VARCHAR(128)", false, false),
@@ -117,6 +124,13 @@ public final class OdsFuiouOrderPushVerificationPlugin implements PhysicalOutput
                 rs.getString("push_type"),
                 rs.getString("rec_upd_tm"),
                 rs.getString("mchnt_cd"),
+                rs.getString("shop_id"),
+                rs.getString("order_state"),
+                rs.getString("order_amt"),
+                rs.getString("pay_amt"),
+                rs.getString("crt_tm"),
+                rs.getString("channel_type"),
+                rs.getString("pay_ssn"),
                 rs.getString("input_ref"),
                 rs.getString("input_version"),
                 rs.getString("input_content_type"),
@@ -127,6 +141,7 @@ public final class OdsFuiouOrderPushVerificationPlugin implements PhysicalOutput
         private static final String SELECT_SQL = """
                 SELECT task_id, attempt_id, fencing_token, claim_generation,
                        order_no, order_type, push_type, rec_upd_tm, mchnt_cd,
+                       shop_id, order_state, order_amt, pay_amt, crt_tm, channel_type, pay_ssn,
                        input_ref, input_version, input_content_type, raw_payload_sha256
                 FROM data_platform_poc.ods_fuiou_order_push
                 WHERE task_id = ?

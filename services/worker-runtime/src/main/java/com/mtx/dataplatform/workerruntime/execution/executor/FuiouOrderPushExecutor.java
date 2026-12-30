@@ -18,8 +18,8 @@ import java.util.Locale;
 /**
  * 富友订单推送 ODS 的 Executor。
  *
- * <p>独立 taskType {@code FUIOU_ORDER_PUSH_OBSERVATION}。只保存 orderNo/orderType/pushType/
- * recUpdTm/mchntCd 的原始值与溯源字段。不映射堂食外卖收银，不合并支付推送。</p>
+ * <p>独立 taskType {@code FUIOU_ORDER_PUSH_OBSERVATION}。保存候选订单头所需观察字段原文
+ * 与 Claim、溯源信息。不映射堂食外卖收银，不换算金额或时间，不合并支付推送。</p>
  */
 @Component
 @ConditionalOnProperty(
@@ -36,6 +36,9 @@ public class FuiouOrderPushExecutor implements WorkerExecutor {
     private static final int MAX_TYPE_LENGTH = 16;
     private static final int MAX_REC_UPD_TM_LENGTH = 32;
     private static final int MAX_MCHNT_CD_LENGTH = 64;
+    private static final int MAX_SHOP_ID_LENGTH = 128;
+    private static final int MAX_AMOUNT_LENGTH = 64;
+    private static final int MAX_PAY_SSN_LENGTH = 128;
 
     private final ObjectMapper mapper;
 
@@ -86,6 +89,13 @@ public class FuiouOrderPushExecutor implements WorkerExecutor {
         String pushType = requiredText(document, "push_type", MAX_TYPE_LENGTH);
         String recUpdTm = requiredText(document, "rec_upd_tm", MAX_REC_UPD_TM_LENGTH);
         String mchntCd = requiredText(document, "mchnt_cd", MAX_MCHNT_CD_LENGTH);
+        String shopId = requiredText(document, "shop_id", MAX_SHOP_ID_LENGTH);
+        String orderState = requiredText(document, "order_state", MAX_TYPE_LENGTH);
+        String orderAmt = requiredText(document, "order_amt", MAX_AMOUNT_LENGTH);
+        String payAmt = requiredText(document, "pay_amt", MAX_AMOUNT_LENGTH);
+        String crtTm = requiredText(document, "crt_tm", MAX_REC_UPD_TM_LENGTH);
+        String channelType = requiredText(document, "channel_type", MAX_TYPE_LENGTH);
+        String paySsn = requiredText(document, "pay_ssn", MAX_PAY_SSN_LENGTH);
         if (orderNo == null) {
             return invalid("FUIOU_ORDER_PUSH_ORDER_NO_INVALID");
         }
@@ -101,6 +111,27 @@ public class FuiouOrderPushExecutor implements WorkerExecutor {
         if (mchntCd == null) {
             return invalid("FUIOU_ORDER_PUSH_MCHNT_CD_INVALID");
         }
+        if (shopId == null) {
+            return invalid("FUIOU_ORDER_PUSH_SHOP_ID_INVALID");
+        }
+        if (orderState == null) {
+            return invalid("FUIOU_ORDER_PUSH_ORDER_STATE_INVALID");
+        }
+        if (orderAmt == null) {
+            return invalid("FUIOU_ORDER_PUSH_ORDER_AMT_INVALID");
+        }
+        if (payAmt == null) {
+            return invalid("FUIOU_ORDER_PUSH_PAY_AMT_INVALID");
+        }
+        if (crtTm == null) {
+            return invalid("FUIOU_ORDER_PUSH_CRT_TM_INVALID");
+        }
+        if (channelType == null) {
+            return invalid("FUIOU_ORDER_PUSH_CHANNEL_TYPE_INVALID");
+        }
+        if (paySsn == null) {
+            return invalid("FUIOU_ORDER_PUSH_PAY_SSN_INVALID");
+        }
         if (!"1".equals(pushType) && !"3".equals(pushType)) {
             return invalid("FUIOU_ORDER_PUSH_PUSH_TYPE_UNSUPPORTED_" + safeCode(pushType));
         }
@@ -109,6 +140,7 @@ public class FuiouOrderPushExecutor implements WorkerExecutor {
         try {
             FuiouOrderPushRow row = new FuiouOrderPushRow(
                     orderNo, orderType, pushType, recUpdTm, mchntCd,
+                    shopId, orderState, orderAmt, payAmt, crtTm, channelType, paySsn,
                     input.ref(), input.version(), input.contentType(), sha256(rawPayload));
             return WorkerExecutionResult.succeeded(mapper.writeValueAsString(
                     new FuiouOrderPushOutput(OdsFuiouOrderPushRow.OUTPUT_TYPE, List.of(row))));
@@ -171,6 +203,13 @@ public class FuiouOrderPushExecutor implements WorkerExecutor {
             String push_type,
             String rec_upd_tm,
             String mchnt_cd,
+            String shop_id,
+            String order_state,
+            String order_amt,
+            String pay_amt,
+            String crt_tm,
+            String channel_type,
+            String pay_ssn,
             String input_ref,
             String input_version,
             String input_content_type,
