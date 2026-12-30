@@ -11,6 +11,7 @@ com.mtx.dataplatform.contracts.example.OdsMeituanRefundDatasetDefinition
 com.mtx.dataplatform.contracts.example.OdsMeituanDeliveryDatasetDefinition
 com.mtx.dataplatform.contracts.example.OdsMeituanMealDatasetDefinition
 com.mtx.dataplatform.contracts.example.OdsTaobaoShangouOrderDatasetDefinition
+com.mtx.dataplatform.contracts.example.DwdTaobaoShangouOrderHeaderDatasetDefinition
 com.mtx.dataplatform.contracts.example.OdsTaobaoOrderDetailQueryDatasetDefinition
 com.mtx.dataplatform.contracts.example.OdsTaobaoRefundFoodQueryDatasetDefinition
 com.mtx.dataplatform.contracts.example.OdsFuiouOrderPushDatasetDefinition

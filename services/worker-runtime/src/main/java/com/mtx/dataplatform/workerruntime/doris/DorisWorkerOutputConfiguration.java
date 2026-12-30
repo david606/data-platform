@@ -97,6 +97,16 @@ public class DorisWorkerOutputConfiguration {
                 dorisDataSource, publishedDatasetVersionClient);
     }
 
+    @Bean
+    public com.mtx.dataplatform.workerruntime.execution.taobao.PublishedTaobaoShangouOdsLookup
+            publishedTaobaoShangouOdsLookup(
+                    @Qualifier("dorisDataSource") DataSource dorisDataSource,
+                    PublishedDatasetVersionClient publishedDatasetVersionClient
+            ) {
+        return new com.mtx.dataplatform.workerruntime.execution.taobao.PublishedTaobaoShangouOdsLookup(
+                dorisDataSource, publishedDatasetVersionClient);
+    }
+
     /**
      * 输出类型注册表：收集本容器内全部 {@link ClaimOutputTypeWriter} Bean。
      *

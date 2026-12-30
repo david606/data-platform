@@ -9,6 +9,7 @@ import com.mtx.dataplatform.workerruntime.execution.executor.WorkerExecutionResu
 import com.mtx.dataplatform.workerruntime.execution.executor.WorkerExecutor;
 import com.mtx.dataplatform.workerruntime.execution.executor.WorkerExecutorRegistry;
 import com.mtx.dataplatform.workerruntime.execution.ods.OdsRowInputResolver;
+import com.mtx.dataplatform.workerruntime.execution.transform.DataTransformInputResolver;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
@@ -38,6 +39,7 @@ public class WorkerExecutionRunner {
     private final IngestionRawPayloadResolver rawPayloadResolver;
     private final OdsRowInputResolver odsRowInputResolver;
     private final DwsWindowInputResolver dwsWindowInputResolver;
+    private final DataTransformInputResolver dataTransformInputResolver;
     private final ClaimAwareExecutionResultService results;
 
     public WorkerExecutionRunner(
@@ -47,6 +49,7 @@ public class WorkerExecutionRunner {
             IngestionRawPayloadResolver rawPayloadResolver,
             OdsRowInputResolver odsRowInputResolver,
             DwsWindowInputResolver dwsWindowInputResolver,
+            DataTransformInputResolver dataTransformInputResolver,
             ClaimAwareExecutionResultService results) {
         this.claims = claims;
         this.snapshots = snapshots;
@@ -54,6 +57,7 @@ public class WorkerExecutionRunner {
         this.rawPayloadResolver = rawPayloadResolver;
         this.odsRowInputResolver = odsRowInputResolver;
         this.dwsWindowInputResolver = dwsWindowInputResolver;
+        this.dataTransformInputResolver = dataTransformInputResolver;
         this.results = results;
     }
 
@@ -121,6 +125,7 @@ public class WorkerExecutionRunner {
             //   ingestion-record/.../raw-payload → 从 Ingestion HTTP 拉原始报文（既有行为）
             //   ods-row://...                     → 从 Doris ODS 读一行（DWD/DIM 转换使用）
             //   dws-window://...                  → 物化一个统计窗口参数（DWS 聚合使用，E5-01-03）
+            //   data-transform://...              → 物化 DATA_TRANSFORM 命令（transformId + orderId）
             // 三个解析器互不干扰；未知 scheme 由原始报文解析器按其原有错误码拒绝，
             // 保持既有 ODS 链路的失败语义不变。
             var resolvedInputs = resolveInputs(snapshot);
@@ -160,6 +165,9 @@ public class WorkerExecutionRunner {
             }
             if (first != null && DwsWindowInputResolver.supports(first.ref())) {
                 return dwsWindowInputResolver.resolve(snapshot);
+            }
+            if (first != null && DataTransformInputResolver.supports(first.ref())) {
+                return dataTransformInputResolver.resolve(snapshot);
             }
         }
         return rawPayloadResolver.resolve(snapshot);

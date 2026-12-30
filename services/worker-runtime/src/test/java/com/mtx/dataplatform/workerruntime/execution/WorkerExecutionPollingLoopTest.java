@@ -184,6 +184,7 @@ class WorkerExecutionPollingLoopTest {
                 mock(IngestionRawPayloadResolver.class),
                 mock(com.mtx.dataplatform.workerruntime.execution.ods.OdsRowInputResolver.class),
                 mock(com.mtx.dataplatform.workerruntime.execution.dws.DwsWindowInputResolver.class),
+                mock(com.mtx.dataplatform.workerruntime.execution.transform.DataTransformInputResolver.class),
                 mock(ClaimAwareExecutionResultService.class));
         WorkerExecutionPollingLoop loop = new WorkerExecutionPollingLoop(
                 runner, Duration.ofMillis(30), 1,

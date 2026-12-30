@@ -81,7 +81,7 @@ ODS 只保存已核实字段：`callback_type=217`、`order_id`、`source_app_id
 - 取消、配送通知，以及上述六种以外的退款/其它通知类型。
 - 逐笔退款 DWD、退款支付关联、退款业务宽表。
 - 无 217 锚点退款通知的自动补偿（见 §8）。
-- DWD、DWS、ADS 和业务指标。
+- DWS、ADS 和业务指标。商品、优惠、支付、退款 DWD 与统一四渠道订单事实。
 - 把 217 通知当成完整订单或支付事实。
 - 真实淘宝 OpenAPI 联调（当前 Token/getOrder/`queryRefundFoodInfos` 仅 Mock HTTP 验收，状态 `UNVERIFIED`）。
 
@@ -129,3 +129,23 @@ Data Service 查询：`taobao-order-detail-queries.search`，按 `orderId` 精�
 **2026-12-29 Dev E2E（33/35/39；`DEV_E2E_ACCEPTED`；证据等级 `SYNTHETIC_TEST`）**：共享 Dev 基础设施（MySQL/Nacos/Doris `192.168.1.50`，Kafka `192.168.1.51`）；本机 `java -jar`（非 Docker）+ 进程内 Mock Token/`queryRefundFoodInfos`。先 217 再 33：ACK `{"message":"ok"}` → 独立 `taobao-shangou-refund-food-query` 入站 1 条 → `TAOBAO_SHANGOU_REFUND_FOOD_QUERY` SUCCEEDED → Dev Doris `ods_taobao_refund_food_query` 1 行（合成 `goodsList`）→ Manifest 登记 → Validation `PASSED` → Publication `COMMITTED` → Pointer revision **1**。Data Service `taobao-refund-food-queries.search` 按 `orderId` `totalRows=1`。重复 33 后 ingestion 仍 1 条。无 217 订单号 ACK 成功、`TAOBAO_REFUND_QUERY_SKIPPED_NO_ORDER_ANCHOR`、不建查询任务、Doris 0 行。217 仍同时写入独立 getOrder 入站（兼容）。真实淘宝 `queryRefundFoodInfos`：**UNVERIFIED**。
 
 **2026-12-29 Dev E2E（补齐 23/25/37；`DEV_E2E_ACCEPTED` 至 Doris ODS；证据等级 `SYNTHETIC_TEST`）**：本机 `java -jar` 重启 ingestion/worker-runtime（非 Docker）+ 进程内 Mock Token/`queryRefundFoodInfos`。订单号 `80971803600232537`：先 217 再 23/25/37，ACK 均为 `{"message":"ok"}`；独立 `taobao-shangou-refund-food-query` 入站各 1 条且 `ACCEPTED`；`TAOBAO_SHANGOU_REFUND_FOOD_QUERY` 近窗 3 条 `SUCCEEDED`；Dev Doris `ods_taobao_refund_food_query` 三种 `trigger_notify_type` 各 1 行（合成 `goodsList`）。重复 23 后 ingestion 仍 1 条。无 217 订单号 `80971803600999023` ACK 成功、`TAOBAO_REFUND_QUERY_SKIPPED_NO_ORDER_ANCHOR`、查询入站 0、Doris 0 行。类型 12 ACK `{"message":"fail."}`。Data Service 当前 Pointer 仍为既有 revision **1**（2026-12-29 08:08 的 33 样本版本），按新订单号查询 `totalRows=0`，本轮未再提交 Write Intent/Publication。真实淘宝 `queryRefundFoodInfos`：**UNVERIFIED**。
+
+## 9. 订单头 DWD（最小闭环）
+
+手工任务 `taskType=DATA_TRANSFORM`，`inputRefs` 为
+`data-transform://taobao-shangou-order-header/{orderId}`（version 为命令 JSON SHA-256）。
+不新增渠道专属 taskType。
+
+| 项 | 值 |
+|---|---|
+| 目标表 | `dwd_taobao_shangou_order_header` |
+| datasetId | `dataset.example.dwd-taobao-shangou-order-header` |
+| 查询 | `dwd-taobao-shangou-order-headers.search`，按 `orderId` |
+| 关联规则 | 命令 `orderId`、已发布 217 ODS `order_id`（`message.id`）、已发布 getOrder ODS `order_id` 三者全等；217 `callback_type=217`；getOrder `query_action=getOrder` 且 HTTP `200` |
+| 状态 | `raw_order_status` = getOrder JSON `status` 原文；映射规则 `GETORDER_STATUS_PASSTHROUGH`；证据 `UNVERIFIED` |
+| 金额 | `total_price_cent` = getOrder JSON `totalPrice` 整数；单位记为分（`FEN`），官方单位 `UNVERIFIED`；口径 `GETORDER_TOTAL_PRICE_NOT_SETTLEMENT`，不是清算到账 |
+| 读取边界 | 只读已发布 Manifest 成员（同富友/ADS），不走未发布 `ods-row://` |
+
+缺少已发布 217 或有效 getOrder 时任务失败，不写 DWD 行。重复执行同一 Claim 由既有 Writer 幂等。真实淘宝 OpenAPI / 真实验签 **UNVERIFIED**。Dev 验收使用合成样本 + Mock HTTP，证据等级 `SYNTHETIC_TEST`。
+
+**2026-12-30 Dev E2E（`DEV_E2E_ACCEPTED`；证据等级 `SYNTHETIC_TEST`）**：共享 Dev 基础设施；本机 `java -jar` 七服务（非 Docker）+ 进程内 Mock Token/getOrder。合成 217 `orderId=8097180360010136914` ACK `ok` → 已发布 217 ODS Pointer **3** 与 getOrder ODS Pointer **2**（Manifest schema v2、Validation `PASSED`、Publication `COMMITTED`）→ 手工 `DATA_TRANSFORM` `data-transform://taobao-shangou-order-header/{orderId}` SUCCEEDED → DWD Write Intent `071d28cdd6e9422dbb0d5347864672ad` Validation `PASSED` → Publication `publication-45bd83f36b0f4fea1cbbb0f9d7cc9d50` Pointer **1**。Data Service `dwd-taobao-shangou-order-headers.search` `totalRows=1`：`rawOrderStatus=valid`、`GETORDER_STATUS_PASSTHROUGH`、`totalPriceCent=12800`、`FEN`、`GETORDER_TOTAL_PRICE_NOT_SETTLEMENT`、`joinRule=ORDER_ID_EQUALS_217_AND_GETORDER`。重复 `DATA_TRANSFORM` 仍 `SUCCEEDED`。真实淘宝 OpenAPI / 真实验签：**UNVERIFIED**。

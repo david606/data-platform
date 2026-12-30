@@ -28,7 +28,7 @@ public class TaobaoOrderQueryMockServer {
     private static final Logger log = LoggerFactory.getLogger(TaobaoOrderQueryMockServer.class);
 
     static final String TOKEN_BODY = "{\"access_token\":\"synthetic-taobao-token\",\"expires_in\":3600,\"token_type\":\"Bearer\"}";
-    static final String ORDER_BODY = "{\"id\":\"8097180360010136914\",\"onlinePaid\":true,\"totalPrice\":12800}";
+    static final String ORDER_BODY = "{\"id\":\"8097180360010136914\",\"status\":\"valid\",\"onlinePaid\":true,\"totalPrice\":12800}";
     static final String REFUND_BODY = "{\"goodsList\":[{\"uniqueId\":\"synthetic-sku-1\",\"refundedUnit\":1}]}";
 
     private final int port;

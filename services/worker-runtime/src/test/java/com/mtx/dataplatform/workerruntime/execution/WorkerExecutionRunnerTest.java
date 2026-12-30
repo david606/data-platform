@@ -49,7 +49,9 @@ class WorkerExecutionRunnerTest {
                 com.mtx.dataplatform.workerruntime.execution.dws.DwsWindowInputResolver.class);
         results = mock(ClaimAwareExecutionResultService.class);
         runner = new WorkerExecutionRunner(claims, snapshots, executors, rawPayloadResolver,
-                odsRowInputResolver, dwsWindowInputResolver, results);
+                odsRowInputResolver, dwsWindowInputResolver,
+                mock(com.mtx.dataplatform.workerruntime.execution.transform.DataTransformInputResolver.class),
+                results);
         claim = new Claim(41, "task-41", "attempt-41", 7, 1, "claim-token",
                 "runner-test", Instant.parse("2026-12-10T00:01:00Z"));
         snapshot = new ExecutionRegistrationSnapshotLoader.ExecutionSnapshot(

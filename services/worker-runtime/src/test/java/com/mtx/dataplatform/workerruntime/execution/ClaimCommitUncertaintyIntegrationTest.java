@@ -74,6 +74,7 @@ class ClaimCommitUncertaintyIntegrationTest implements DisableWorkerRunner {
                         mock(IngestionRawPayloadResolver.class),
                         mock(com.mtx.dataplatform.workerruntime.execution.ods.OdsRowInputResolver.class),
                         mock(com.mtx.dataplatform.workerruntime.execution.dws.DwsWindowInputResolver.class),
+                        mock(com.mtx.dataplatform.workerruntime.execution.transform.DataTransformInputResolver.class),
                         mock(ClaimAwareExecutionResultService.class));
                 RunnerClaimBudget budget = new RunnerClaimBudget(1);
 
