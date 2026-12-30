@@ -1,5 +1,6 @@
 package com.mtx.dataplatform.workerruntime.doris;
 
+import com.mtx.dataplatform.workerruntime.execution.ads.PublishedDatasetVersionClient;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisWorkerOutputWriter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -12,10 +13,14 @@ import java.sql.ResultSet;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 
 /**
  * 真实 Doris 写入验证。未设置 DORIS_IT_ENABLED=true 时整个测试跳过，不创建连接。
  * 只写入 data_platform_poc.poc_events 的一条专用身份。本任务未重新确认 UNIQUE KEY DELETE 语义，所以不清理该行。
+ *
+ * <p>切片只导入 {@link DorisWorkerOutputConfiguration}，不扫描 ads 包，因此用 mock
+ * 补齐 {@link PublishedDatasetVersionClient}。本测试不调用该客户端。</p>
  */
 @EnabledIfEnvironmentVariable(named = "DORIS_IT_ENABLED", matches = "true")
 class DorisWorkerOutputWriterIntegrationTest {
@@ -34,6 +39,10 @@ class DorisWorkerOutputWriterIntegrationTest {
 
         new ApplicationContextRunner()
                 .withUserConfiguration(DorisDataSourceConfiguration.class, DorisWorkerOutputConfiguration.class)
+                .withBean(
+                        "publishedDatasetVersionClient",
+                        PublishedDatasetVersionClient.class,
+                        () -> mock(PublishedDatasetVersionClient.class))
                 .withPropertyValues(
                         "platform.doris.enabled=true",
                         "platform.doris.datasource.url=" + url,
