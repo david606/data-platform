@@ -23,10 +23,10 @@ import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.beans.factory.support.BeanDefinitionRegistry;
 import org.springframework.beans.factory.support.BeanDefinitionRegistryPostProcessor;
 import org.springframework.beans.factory.support.RootBeanDefinition;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.ComponentScan;
-import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.FilterType;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -43,7 +43,8 @@ class DataTransformHandlerAssemblyTest {
                 .withUserConfiguration(
                         DataTransformConfiguration.class,
                         HandlerScanConfiguration.class,
-                        AllLookupsConfiguration.class)
+                        AllLookupsConfiguration.class,
+                        FuiouLookupConfiguration.class)
                 .run(context -> {
                     assertThat(context).hasNotFailed();
                     assertThat(context).hasSingleBean(TaobaoShangouOrderHeaderTransform.class);
@@ -170,7 +171,7 @@ class DataTransformHandlerAssemblyTest {
                 });
     }
 
-    @Configuration(proxyBeanMethods = false)
+    @TestConfiguration(proxyBeanMethods = false)
     @ComponentScan(
             basePackages = {
                     "com.mtx.dataplatform.workerruntime.execution.taobao",
@@ -184,13 +185,8 @@ class DataTransformHandlerAssemblyTest {
     static class HandlerScanConfiguration {
     }
 
-    @Configuration(proxyBeanMethods = false)
+    @TestConfiguration(proxyBeanMethods = false)
     static class AllLookupsConfiguration {
-        @Bean
-        ObjectMapper objectMapper() {
-            return new ObjectMapper();
-        }
-
         @Bean
         PublishedTaobaoShangouOdsLookup publishedTaobaoShangouOdsLookup() {
             return mock(PublishedTaobaoShangouOdsLookup.class);
@@ -200,14 +196,9 @@ class DataTransformHandlerAssemblyTest {
         PublishedJdWaimaiOdsLookup publishedJdWaimaiOdsLookup() {
             return mock(PublishedJdWaimaiOdsLookup.class);
         }
-
-        @Bean
-        PublishedFuiouOrderLookup publishedFuiouOrderLookup() {
-            return mock(PublishedFuiouOrderLookup.class);
-        }
     }
 
-    @Configuration(proxyBeanMethods = false)
+    @TestConfiguration(proxyBeanMethods = false)
     static class MapperOnlyConfiguration {
         @Bean
         ObjectMapper objectMapper() {
@@ -215,16 +206,11 @@ class DataTransformHandlerAssemblyTest {
         }
     }
 
-    @Configuration(proxyBeanMethods = false)
+    @TestConfiguration(proxyBeanMethods = false)
     static class DuplicateHandlerConfiguration {
         @Bean
         ObjectMapper objectMapper() {
             return new ObjectMapper();
-        }
-
-        @Bean
-        PublishedFuiouOrderLookup publishedFuiouOrderLookup() {
-            return mock(PublishedFuiouOrderLookup.class);
         }
 
         @Bean
@@ -238,7 +224,7 @@ class DataTransformHandlerAssemblyTest {
         }
     }
 
-    @Configuration(proxyBeanMethods = false)
+    @TestConfiguration(proxyBeanMethods = false)
     static class DuplicateLookupConfiguration {
         @Bean
         ObjectMapper objectMapper() {
@@ -246,17 +232,32 @@ class DataTransformHandlerAssemblyTest {
         }
 
         @Bean
-        PublishedFuiouOrderLookup firstFuiouLookup() {
-            return mock(PublishedFuiouOrderLookup.class);
-        }
-
-        @Bean
-        PublishedFuiouOrderLookup secondFuiouLookup() {
-            return mock(PublishedFuiouOrderLookup.class);
+        static BeanDefinitionRegistryPostProcessor duplicateFuiouLookupRegistrar() {
+            return new DuplicateFuiouLookupRegistrar();
         }
     }
 
-    @Configuration(proxyBeanMethods = false)
+    static final class DuplicateFuiouLookupRegistrar implements BeanDefinitionRegistryPostProcessor {
+        @Override
+        public void postProcessBeanDefinitionRegistry(BeanDefinitionRegistry registry) {
+            registerLookup(registry, "firstFuiouLookup");
+            registerLookup(registry, "secondFuiouLookup");
+        }
+
+        @Override
+        public void postProcessBeanFactory(ConfigurableListableBeanFactory beanFactory)
+                throws BeansException {
+            // 重复 Lookup 已在 registry 阶段登记，供过滤器在 factory 阶段发现。
+        }
+
+        private static void registerLookup(BeanDefinitionRegistry registry, String beanName) {
+            RootBeanDefinition definition = new RootBeanDefinition(PublishedFuiouOrderLookup.class);
+            definition.setInstanceSupplier(() -> mock(PublishedFuiouOrderLookup.class));
+            registry.registerBeanDefinition(beanName, definition);
+        }
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
     @ComponentScan(
             basePackages = "com.mtx.dataplatform.workerruntime.execution.transform.scanfixtures.duplicate",
             useDefaultFilters = false,
@@ -266,7 +267,7 @@ class DataTransformHandlerAssemblyTest {
     static class DuplicateScanConfiguration {
     }
 
-    @Configuration(proxyBeanMethods = false)
+    @TestConfiguration(proxyBeanMethods = false)
     @ComponentScan(
             basePackages = "com.mtx.dataplatform.workerruntime.execution.transform.scanfixtures.service",
             useDefaultFilters = false,
@@ -276,7 +277,7 @@ class DataTransformHandlerAssemblyTest {
     static class ServiceScanConfiguration {
     }
 
-    @Configuration(proxyBeanMethods = false)
+    @TestConfiguration(proxyBeanMethods = false)
     static class FuiouLookupConfiguration {
         @Bean
         ObjectMapper objectMapper() {
@@ -289,7 +290,7 @@ class DataTransformHandlerAssemblyTest {
         }
     }
 
-    @Configuration(proxyBeanMethods = false)
+    @TestConfiguration(proxyBeanMethods = false)
     static class LateLookupRegistrarConfiguration {
         @Bean
         ObjectMapper objectMapper() {

@@ -16,10 +16,10 @@ import com.mtx.dataplatform.workerruntime.execution.jd.JdWaimaiOrderHeaderTransf
 import com.mtx.dataplatform.workerruntime.execution.taobao.TaobaoShangouOrderHeaderTransform;
 import com.mtx.dataplatform.workerruntime.execution.taobao.TaobaoShangouOrderItemTransform;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.ComponentScan;
-import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.FilterType;
 
 import java.nio.charset.StandardCharsets;
@@ -80,7 +80,7 @@ class DataTransformFuiouOnlyAssemblyTest {
                         content.getBytes(StandardCharsets.UTF_8)))));
     }
 
-    @Configuration(proxyBeanMethods = false)
+    @TestConfiguration(proxyBeanMethods = false)
     @ComponentScan(
             basePackages = {
                     "com.mtx.dataplatform.workerruntime.execution.taobao",
@@ -94,7 +94,7 @@ class DataTransformFuiouOnlyAssemblyTest {
     static class HandlerScanConfiguration {
     }
 
-    @Configuration(proxyBeanMethods = false)
+    @TestConfiguration(proxyBeanMethods = false)
     static class FuiouOnlyConfiguration {
         @Bean
         ObjectMapper objectMapper() {
