@@ -333,7 +333,7 @@ public class MyExecutor implements WorkerExecutor {
 
 **依据**：[Worker Executor SPI 最小实施说明](../architecture/09-worker-executor-spi-implementation.md) §2/§4 与 [Worker Runner 编排实现说明](../architecture/10-worker-runner-orchestrator-implementation.md) §3 已明确「Executor 不接触数据库、Repository、Claim 凭证」。本节只澄清「注入领域服务」属于允许形态，**不放宽**上述约束，也不需要修订 09 / 10。
 
-**已实现的先例（请以真实代码为准，不要以类名猜测能力）**：`OdsRowInputResolver` + `OdsRowReader` 是当前唯一落地的形态——解析器把受控 ref 变成经摘要校验的输入字节；**允许 ODS 表名**在 Worker Runtime 的 `worker-runtime.ods-row.allowed-tables` 配置，`OdsRowReader` 的 **26 列列清单**仍固定为美团订单结构，Claim 四元组只作绑定参数。需要跨行聚合时，业务领域服务可持有 `JdbcTemplate`（同一形态），但 Executor 本身仍不得注入 `DataSource` / `JdbcTemplate`。订单 DWS 的 `DwdOrderDailyAggregateSource`（领域服务）+ `MeituanOrderDwsDailyAggregateExecutor`（Executor）即按此形态实现。
+**已实现的先例（请以真实代码为准，不要以类名猜测能力）**：`OdsRowInputResolver` + `OdsRowReader` 是当前唯一落地的 `ods-row://` 形态——解析器把受控 ref 变成经摘要校验的输入字节；**允许 ODS 表名**在 Worker Runtime 的 `worker-runtime.ods-row.allowed-tables` 配置。`OdsRowReader` 按 `OdsRowTableSource` 分派 SELECT（当前显式装配美团订单 26 列与富友支付推送 Source，**不是**自动收集）。Claim 四元组只作绑定参数。需要跨行聚合时，业务领域服务可持有 `JdbcTemplate`（同一形态），但 Executor 本身仍不得注入 `DataSource` / `JdbcTemplate`。订单 DWS 的 `DwdOrderDailyAggregateSource`（领域服务）+ `MeituanOrderDwsDailyAggregateExecutor`（Executor）即按此形态实现。
 
 ### 5.2 taskType 必须唯一——这里有一个必须知道的陷阱
 
@@ -593,7 +593,7 @@ TASKCONTROL_INGESTION_ROUTES_POS_TASKTYPE=PIPELINE_EXECUTION
 | 限制 | 影响 | 现状 |
 |---|---|---|
 | **Platform Management 物理核验：已改为插件注册表，不再是「按表硬编码」** | 新增一张按表核验的表，只需新增一个 `PhysicalOutputVerifierPlugin` 实现并注册为 Bean；**不需要**改 `DorisPhysicalOutputVerifier` 的分派链，也**不需要**改任何白名单常量 | **已抽象（2026-12-25 `0bc6092` 起）**。`PhysicalOutputVerifierPluginRegistry` 按 `plugin.table()` 索引插件，`DorisPhysicalLocators` 的表名白名单由 `allowedLocatorTables()` 派生，本类已**不持有**任何静态表名。**2026-12-26 P1-A4 实证**：新增 `ads_meituan_order_daily_metric` 只新增 `AdsMeituanOrderDailyMetricVerificationPlugin`（业务包 `manifest/meituan/`）一个类，`DorisPhysicalLocators` 与分派链零改动，Validation 真实通过（`PHYSICAL_OUTPUT_INTEGRITY` PASSED、`diagnostic_code` 为空）。E5-08 记录的「七处 verify 方法 / `ALLOWED_TABLES` 7 张表」描述的是 `0bc6092` **之前**的状态，已作废 |
-| **`ods-row://` 允许表必须在 Worker Runtime 显式声明** | 新业务若要用 `ods-row://` 读一张 ODS 表，在**会执行该任务的 Profile** 的 `worker-runtime.ods-row.allowed-tables` 加入表名（`local` / `dev` / `prod` 各自按需配置）。**不要**改 `platform-contracts`。Java 默认是空集合，未声明则全部拒绝 | **已参数化**。`OdsRowReference.parse(ref, allowedTables)` 不再内置表名；`application-local.yml` 与 `application-dev.yml` 已声明 `[ods_meituan_order]`（美团 DWD/DIM）。`application-prod.yml` **未内置**表名——prod 若跑 `ods-row://` 任务须在部署配置中显式声明。该列表**不是**物理核验插件白名单，二者不得混用。`OdsRowReader` 列集仍固定为美团订单 26 列，列结构不同的表还需要专用 Reader |
+| **`ods-row://` 允许表必须在 Worker Runtime 显式声明** | 新业务若要用 `ods-row://` 读一张 ODS 表，在**会执行该任务的 Profile** 的 `worker-runtime.ods-row.allowed-tables` 加入表名（`local` / `dev` / `prod` 各自按需配置）。**不要**改 `platform-contracts`。Java 默认是空集合，未声明则全部拒绝 | **已参数化**。`OdsRowReference.parse(ref, allowedTables)` 不再内置表名；`application-local.yml` 与 `application-dev.yml` 已声明 `[ods_meituan_order, ods_fuiou_payment_push]`。`application-prod.yml` **未内置**表名。该列表**不是**物理核验插件白名单。列集在 `OdsRowTableSource`；当前 2 个 Source 由 `DorisWorkerOutputConfiguration` 显式 `@Bean`。新表还要新增 Source 并注册，不能只改 YAML |
 | **可空列需要平台层三处协同** | 声明 NULL 需要同时改 `ClaimOutputSchema`、DDL 与 Writer 的 `nullableColumns()`；Reader 还必须避免 `Map.copyOf` 与 `getLong` | 已有可用模板（§3.6），但没有编译期强制「三处一致」，只能靠 `DESC` 核验与测试兜住 |
 | Worker 结果 Topic 与执行请求 Topic 曾硬编码 | 无法做完全隔离的部署 | 本轮已改为可配置（`worker-runtime.outbox.publisher.succeeded-topic`、`task-control.kafka.execution-requested-topic`），默认值保持不变 |
 | 非 Doris 集成测试需要真实 MySQL + Kafka | 干净机器上 `./mvnw verify` 会失败 | 既有状况，未在本轮改变；运行方法见 §11 |
@@ -692,7 +692,7 @@ mysql -h <doris-fe-host> -P 9030 -u root -e "DESC data_platform_poc.ods_payment_
 
 `DESC` 结果必须与 `ClaimOutputSchema` 的列定义逐列一致（名称、类型、NULL、KEY），否则 Reader 与 Verifier 都会拒绝。
 
-**全量建表**：`deploy/dev/doris-poc-schema.sql` 当前包含 **21 张表**（与 `CREATE TABLE` 语句一致）：
+**全量建表**：`deploy/dev/doris-poc-schema.sql` 当前包含 **24 张表**（与 `CREATE TABLE` 语句一致）：
 
 | 分组 | 表 |
 |---|---|
@@ -705,7 +705,10 @@ mysql -h <doris-fe-host> -P 9030 -u root -e "DESC data_platform_poc.ods_payment_
 | 淘宝订单头 / 商品明细 DWD | `dwd_taobao_shangou_order_header`、`dwd_taobao_shangou_order_item` |
 | 富友观察级 ODS | `ods_fuiou_order_push`、`ods_fuiou_payment_push` |
 | 富友支付/退款来源事实 DWD | `dwd_fuiou_payment_source`、`dwd_fuiou_refund_source` |
+| 富友候选订单头 DWD | `dwd_fuiou_candidate_order_header` |
 | 京东观察级 ODS | `ods_jd_new_order` |
+| 京东订单详情查询 ODS | `ods_jd_order_detail_query` |
+| 京东订单头 DWD | `dwd_jd_waimai_order_header` |
 
 对应单表 DDL 在 `deploy/compose/doris/*.sql`。注意 `deploy/dev/provision-doris.sh` 执行后 **只校验前 3 张 POC 表存在**，其余表虽会创建但脚本不做断言——缺表时脚本不会失败。
 

@@ -2,9 +2,9 @@
 
 > 文档类型：**工程开发派生文档**（能力清单与边界说明）。不是架构权威文档，不冻结架构决策，不替代 `docs/architecture/`、`docs/decisions/` 中的权威内容。
 > 状态：**Draft（待人工验收）**。本文只记录核验到的事实与边界判断，不含新决策。
-> 版本：**V7（2026-12-30）**。对照 HEAD `c7eb18efb49fdbce927a43d7bb2c96ce8d827d2c` 更新四渠道 Developer Edition 阶段性交付现状，并记录 2026-12-30 模块回归。V6 及更早修订点见 §11。
+> 版本：**V8（2026-12-30）**。对照 HEAD `8aa7f143edbf210c3871e1a52bc285f2246feee4` 同步表白名单、`OdsRowTableSource`、Handler 收集与各项数量。V7 及更早修订点见 §11。
 > **配套文档**：[旧系统业务迁移矩阵](legacy-business-migration-matrix.md)（规划对照；新平台富友承接以本文与 [富友接入契约](../integration/fuiou-order-push-ingestion.md) 为准，不按堂食标准化业务计）。
-> 核验基线：分支 `feature/developer-edition-example`（**尚未合并 `main`**），HEAD `c7eb18efb49fdbce927a43d7bb2c96ce8d827d2c`。V7 **只改本文件**，未改代码 / DDL / 配置 / 测试，未提交 Git。
+> 核验基线：分支 `feature/developer-edition-example`（**尚未合并 `main`**），HEAD `8aa7f143edbf210c3871e1a52bc285f2246feee4`。V8 **只改本文件与业务扩展指南**，未改代码 / DDL / 配置 / 测试，未提交 Git。
 > 运行环境：**dev**（`192.168.1.50` 的 MySQL / Nacos / Doris，`192.168.1.51` 的 Kafka），以 `application-dev.yml` 与 `docs/acceptance/`、`docs/integration/` 中的记录为准。
 > 上位依据：[业务扩展开发指南](business-extension-guide.md)（权威）、[应用架构](../architecture/02-application-architecture.md)、[工程结构](01-engineering-structure.md)。
 > **业务事实**：四渠道以当前 HEAD、`application-dev.yml`、[美团](../integration/meituan-waimai-ingestion.md)、[淘宝闪购](../integration/taobao-shangou-ingestion.md)、[京东外卖](../integration/jd-new-order-ingestion.md)、[富友订单推送](../integration/fuiou-order-push-ingestion.md) 及根 [README.md](../../README.md) 为准。美团 441 五层手工链路另见 P1-A4 / E2–E5。《美团订单业务闭环现状核验报告》中与后续提交冲突的条目（仅 441、退款未实现、淘宝未接入）**不再作为当前事实**。
@@ -254,7 +254,7 @@ dev 路由（`services/task-control/src/main/resources/application-dev.yml`）�
 - **业务扩展能力**：由程序员在业务模块实现，平台只提供扩展点契约。
 - **平台缺口**：当前影响**多个**业务接入、处理、发布或查询的真实缺失能力。
 
-判定依据是代码中的真实约束，不是文档描述。例如 `WorkerOutputTypeRegistry` 以 `output_type` 查表分派、`PhysicalOutputVerifierPluginRegistry` 以 `table()` 派生白名单 —— 这两处已无业务分支，故计为通用能力。`OdsRowReference` 表白名单已改为调用方传入的集合（Worker Runtime `worker-runtime.ods-row.allowed-tables`）；剩余缺口是 `OdsRowReader` 列集仍锁美团订单 26 列（详见 §3 G-1）。
+判定依据是代码中的真实约束，不是文档描述。例如 `WorkerOutputTypeRegistry` 以 `output_type` 查表分派、`PhysicalOutputVerifierPluginRegistry` 以 `table()` 派生白名单 —— 这两处已无业务分支，故计为通用能力。`OdsRowReference` 表白名单已改为调用方传入的集合（Worker Runtime `worker-runtime.ods-row.allowed-tables`）。`OdsRowReader` 列集已下沉到 `OdsRowTableSource`；新表仍须新增 Source 并由 `DorisWorkerOutputConfiguration` 显式装配（详见 §3 G-1）。
 
 ---
 
@@ -265,14 +265,14 @@ dev 路由（`services/task-control/src/main/resources/application-dev.yml`）�
 | 部署单元 | 模块 | main 类数 | 业务引用情况 |
 |---|---|---|---|
 | `platform-common-core` | 共享模块 | 1 | 零业务引用 |
-| `platform-contracts` | 共享契约 | 40 | 表白名单已参数化；`OdsRowReader` 列集仍锁美团订单，见 §3 G-1 |
-| `platform-contracts-example` | 业务契约（示例） | 32 | 100% 业务（美团五层 + 退款/配送/出餐 ODS + 淘宝 217 ODS + 富友订单推送 ODS） |
+| `platform-contracts` | 共享契约 | 42 | 表白名单已参数化；`OdsRowReader` 列集已下沉到 `OdsRowTableSource`，见 §3 G-1 |
+| `platform-contracts-example` | 业务契约（示例） | 66 | 100% 业务（美团五层 + 观察 ODS + 淘宝/京东/富友 ODS 与 DWD 行契约） |
 | `platform-observability-starter` | 共享模块 | 2 | 零业务引用 |
 | `ingestion` | 执行面 | 39 | 通用入口 + `source/meituan/` 9 个类 + `source/taobao/` 8 个类 + `source/fuiou/` 8 个类 |
 | `task-control` | 控制面 | 19 | Java 层零来源名引用 |
-| `worker-runtime` | 执行面 | 79 | 框架 + 美团五层/退款/配送/出餐/支付观察 Executor + 淘宝 217 / 富友订单推送 Executor 及对应 Writer |
-| `platform-management` | 控制面 | 81 | 状态机 + `manifest/meituan/` 8 个插件 + `manifest/taobao/` 1 个 + `manifest/fuiou/` 1 个 + POC 插件 |
-| `data-service` | 数据服务 | 46 | 框架 + 12 个业务 `Doris*PhysicalReader`（含淘宝 217、富友订单推送） |
+| `worker-runtime` | 执行面 | 132 | 框架 + 渠道 Executor/Writer + `DATA_TRANSFORM` Handler 收集；Lookup 与 ODS Source 仍由配置类显式装配 |
+| `platform-management` | 控制面 | 92 | 状态机 + 按表核验插件 `@Component` 收集（见 C-10） |
+| `data-service` | 数据服务 | 57 | 框架 + **21** 个业务 `Doris*PhysicalReader` + 2 个 POC Reader + 1 个公共 `DorisPhysicalReader` + `LocalFilePhysicalReader` |
 | `gateway` | 入口 | 5 | 零业务引用 |
 | `identity` | 控制面 | 6 | 零业务引用 |
 | `pipeline` | 执行面 | 5 | 零业务引用 |
@@ -404,6 +404,8 @@ dev 路由（`services/task-control/src/main/resources/application-dev.yml`）�
   1. **`PIPELINE_EXECUTION` 陷阱**：`MockWorkerExecutor` 与 `OrderWorkerExecutor` 共用该 taskType，靠 `worker-runtime.executor.mock.enabled` 互斥。新业务必须用独立 taskType。
   2. Executor 允许注入「无状态领域服务」，该服务可持有 `JdbcTemplate`（先例 `DwdOrderDailyAggregateSource`）。**这条边界靠约定与代码评审维持，无编译期强制**。
   3. P1-A4 核验当时 6 个美团 Executor **零** `DataSource` / `JdbcTemplate` 真实注入。后续观察 Executor / 淘宝 Executor **V4 未逐个重核注入**，以代码评审约定为准。
+  4. **`DATA_TRANSFORM` Handler 按接口收集**：生产 4 个 `DataTransformHandler`（淘宝头/明细、京东头、富友候选头）声明为 `@Component`；`DataTransformConfiguration` 收集 `List<DataTransformHandler>`。`DataTransformHandlerLookupFilter` 在全部 `BeanDefinitionRegistryPostProcessor` 完成注册后、实例化前按 Lookup **定义**是否存在决定是否保留该 Handler；缺少 Lookup 则移除并打日志，不阻止 Executor 装配。未注册 `transformId` 仍由 Executor 失败关闭为 `DATA_TRANSFORM_UNKNOWN`。**不是**开放任意转换引擎。
+  5. **Lookup 与 ODS Source 仍显式装配**：`DorisWorkerOutputConfiguration` 仍 `@Bean` 声明淘宝/京东/富友 Lookup 以及 `MeituanOrderOdsRowSource` / `FuiouPaymentOdsRowSource`。不得把 Handler 收集写成「所有业务组件均已自动收集」。
 
 ---
 
@@ -421,14 +423,14 @@ dev 路由（`services/task-control/src/main/resources/application-dev.yml`）�
 
 - **关键机制**：
   - 三个解析器**互不干扰**；未知 scheme 交给原始报文解析器，返回既有 `INGESTION_INPUT_REFERENCE_UNSUPPORTED`，不改变既有失败语义
-  - **表白名单**由 Worker Runtime `worker-runtime.ods-row.allowed-tables` 配置（`local` / `dev` 已声明 `ods_meituan_order` 以支撑美团 DWD/DIM；`prod` / `test` 须按实际任务显式配置，未声明则全部拒绝）。增加白名单**不需要**修改硬编码表名
-  - `OdsRowReader` 的 **26 列列清单**仍在代码中固定为美团订单 ODS 结构；允许表名 ≠ 可读任意列结构。不同列结构的新 ODS 表仍可能需要新增或扩展 Reader。Claim 四元组只作绑定参数，**不存在拼接**；0 行 → `ODS_ROW_NOT_FOUND`，多行 → `ODS_ROW_AMBIGUOUS`（不静默取第一行）
+  - **表白名单**由 Worker Runtime `worker-runtime.ods-row.allowed-tables` 配置（`local` / `dev` 已声明 `[ods_meituan_order, ods_fuiou_payment_push]`；`prod` / `test` 须按实际任务显式配置，未声明则全部拒绝）。增加白名单**不需要**修改硬编码表名
+  - `OdsRowReader` **不再持有**固定 SELECT。列集由注入的 `OdsRowTableSource` 提供；当前显式装配 **2** 个 Source：`MeituanOrderOdsRowSource`（美团订单 26 列）、`FuiouPaymentOdsRowSource`（富友支付推送）。允许表名 ≠ 已有 Source。新表须新增 Source 并在 `DorisWorkerOutputConfiguration` 显式 `@Bean`。Claim 四元组只作绑定参数，**不存在拼接**；0 行 → `ODS_ROW_NOT_FOUND`，多行 → `ODS_ROW_AMBIGUOUS`（不静默取第一行）
   - `DwsWindowReference` 刻意**不含表名、不含规则版本、不含业务标识**，只认识 `windowType=STAT_DATE`
 - **证据**：**L1** + **L2**（`OdsRowReferenceTest` 9、`OdsRowPropertiesConfigurationTest`、`OdsRowInputResolverTest`、`DwsWindowReferenceTest` 8、`DwsWindowInputResolverTest`、`IngestionRawPayloadResolverTest` 10）+ **L4-限**（`ods-row://` 与 `dws-window://` 在 dev DWD/DWS 真实执行中使用过；报告 R-1 确认 Worker Runtime 有真实运行证据。**本次未复现**）
   - **等级说明**：`ingestion-record/.../raw-payload` 已被美团与淘宝 217 使用。`ods-row://` 与 `dws-window://` 仍主要服务美团订单后续层。淘宝 217 **不使用** `ods-row://`（故不撞 G-1）。
 - **当前限制**：
-  1. **`OdsRowReference` 表白名单已参数化**：`parse(String, Set<String>)`，`null`/空集合失败关闭；允许表由 Worker Runtime `worker-runtime.ods-row.allowed-tables` 声明（`application-local.yml` / `application-dev.yml` 已列出 `ods_meituan_order`）。**每个 Profile 须按实际会执行的 `ods-row://` 任务显式配置**；未配置则失败关闭。增加白名单**不需要**修改硬编码表名，也**不再改** `platform-contracts`。
-  2. `OdsRowReader` 的列清单硬编码为 `ods_meituan_order` 的 26 列（`OdsRowReader.SELECT_SQL`）。表名可变，**列集不可变**。不同列结构的新 ODS 表即使已加入白名单，仍可能需要新增或扩展 Reader，不能复用当前 `OdsRowReader`。
+  1. **`OdsRowReference` 表白名单已参数化**：`parse(String, Set<String>)`，`null`/空集合失败关闭；允许表由 Worker Runtime `worker-runtime.ods-row.allowed-tables` 声明（`application-local.yml` / `application-dev.yml` 已列出 `ods_meituan_order` 与 `ods_fuiou_payment_push`）。**每个 Profile 须按实际会执行的 `ods-row://` 任务显式配置**；未配置则失败关闭。增加白名单**不需要**修改硬编码表名，也**不再改** `platform-contracts`。
+  2. **列集已下沉**：`OdsRowReader` 按表分派 `OdsRowTableSource.selectSql()`。当前仅 2 个 Source，由 `DorisWorkerOutputConfiguration` **显式** `@Bean`，**不是**组件扫描。白名单中的表若没有对应 Source，读取时 `ODS_ROW_TABLE_UNSUPPORTED`。
   3. `dws-window://` 只支持 `STAT_DATE` 一种窗口类型，新增窗口类型必须显式扩展。
 
 ---
@@ -453,10 +455,10 @@ dev 路由（`services/task-control/src/main/resources/application-dev.yml`）�
   | Writer | 覆盖 `nullableColumns()` |
   - 编码必须用 `ClaimRowCanonicalizer.canonicalBytesNullable`（`-1` 长度前缀）
   - **语义三分**：字段缺失 → 报错；JSON `null` / 空串 → NULL；可空声明**不得**扩大到 Claim 四元组、输入证据列或订单必备事实
-- **证据**：**L1** + 测试类存在（**本次未执行，不得写成 L2 通过**）：`WorkerOutputTypeRegistryTest`、`NullableClaimOutputTest`、`ClaimOutputSchemaTest`、`ClaimOutputContentParserTest`、`ClaimRowCanonicalizer` 相关测试；业务侧现有 Writer 单测 `OdsMeituanOrderOutputTypeWriterTest`、`OdsMeituanRefundOutputTypeWriterTest`、`OdsMeituanDeliveryOutputTypeWriterTest`、`OdsMeituanMealOutputTypeWriterTest`、`DimMeituanOrderStatusOutputTypeWriterTest`、`DwsMeituanOrderStatusDailyOutputTypeWriterTest`、`AdsMeituanOrderDailyMetricOutputTypeWriterTest`、`OdsTaobaoShangouOrderOutputTypeWriterTest`、`OdsFuiouOrderPushOutputTypeWriterTest`。仓库中**没有** `DwdMeituanOrderOutputTypeWriterTest`，也**没有** POC `OdsOrderOutputTypeWriterTest` / `OdsPaymentOutputTypeWriterTest`。 **L4-限**（报告 R-1 确认 Worker Runtime 有真实运行证据。当前 `platform.doris.enabled=true` 时，`WorkerOutputTypeRegistry` 实际收集 **12** 个 `@Component` `ClaimOutputTypeWriter`：POC `ODS_ORDER_POC_V1` / `ODS_PAYMENT_OBSERVATION_POC_V1`；美团 `ODS_MEITUAN_ORDER_V1` / `ODS_MEITUAN_REFUND_V1` / `ODS_MEITUAN_DELIVERY_V1` / `ODS_MEITUAN_MEAL_V1` / `DWD_MEITUAN_ORDER_V1` / `DIM_MEITUAN_ORDER_STATUS_V1` / `DWS_MEITUAN_ORDER_STATUS_DAILY_V1` / `ADS_MEITUAN_ORDER_DAILY_METRIC_V1`；淘宝 `ODS_TAOBAO_SHANGOU_ORDER_V1`；富友 `ODS_FUIOU_ORDER_PUSH_V1`。旧文「6 个输出类型」是过期统计，不得沿用。上述 12 个类型是否都有 Dev 写入并读回确认，以各接入契约与历史记录为准；**本次未复现、未重跑测试**）
+- **证据**：**L1** + 测试类存在（**本次未执行，不得写成 L2 通过**）：`WorkerOutputTypeRegistryTest`、`NullableClaimOutputTest`、`ClaimOutputSchemaTest`、`ClaimOutputContentParserTest`、`ClaimRowCanonicalizer` 相关测试；业务侧现有 Writer 单测 `OdsMeituanOrderOutputTypeWriterTest`、`OdsMeituanRefundOutputTypeWriterTest`、`OdsMeituanDeliveryOutputTypeWriterTest`、`OdsMeituanMealOutputTypeWriterTest`、`DimMeituanOrderStatusOutputTypeWriterTest`、`DwsMeituanOrderStatusDailyOutputTypeWriterTest`、`AdsMeituanOrderDailyMetricOutputTypeWriterTest`、`OdsTaobaoShangouOrderOutputTypeWriterTest`、`OdsFuiouOrderPushOutputTypeWriterTest`。仓库中**没有** `DwdMeituanOrderOutputTypeWriterTest`，也**没有** POC `OdsOrderOutputTypeWriterTest` / `OdsPaymentOutputTypeWriterTest`。 **L4-限**（报告 R-1 确认 Worker Runtime 有真实运行证据。`execution/output` 下 `implements ClaimOutputTypeWriter` 共 **23** 个类（含 2 个 POC），均 `@Component`，由 `DorisWorkerOutputConfiguration` 扫描收集进 `WorkerOutputTypeRegistry`；对应 `Doris*Writer` 物理端口 **23** 个。旧文「6 / 12 个输出类型」过期，不得沿用。各类型是否都有 Dev 写入并读回，以接入契约为准；**本次未复现、未重跑测试**）
   - **等级说明**：重试幂等与内容冲突判定的真实路径只有 `DorisOdsPaymentWriterAdapterIntegrationTest`（`DORIS_IT_ENABLED` 门控，E5-06 记录）与美团链路。**ADS 全链路重试幂等未验证**（P1-A4 遗留 G-3）。
 - **当前限制**：
-  1. **新增输出类型不再改平台配置类**：业务 Writer 以 `@Component` 自动注册；`DorisWorkerOutputConfiguration` 只保留平台通用 Bean。淘宝 217 与富友 Writer 已按自动收集装配。
+  1. **Writer 不再改配置类逐个声明**：`ClaimOutputTypeWriter` 与物理 `Doris*Writer` 以 `@Component` 自动收集。`DorisWorkerOutputConfiguration` **仍显式**装配 Lookup、`OdsRowTableSource`、DWS/ADS 只读领域服务 —— **不是**所有业务组件都已自动收集。
   2. 可空列三处一致**无编译期强制**，只能靠 `DESC` 核验与测试兜住。
   3. `insert` 的幂等由适配器保证，业务 Writer 若自行实现 upsert 会破坏语义 —— 无机制阻止。
 
@@ -494,7 +496,7 @@ dev 路由（`services/task-control/src/main/resources/application-dev.yml`）�
 #### C-10 按表物理核验插件（`PhysicalOutputVerifierPlugin` SPI）
 
 - **所属模块**：`services/platform-management`
-- **实现位置**：`PhysicalOutputVerifierPlugin`（接口）、`PhysicalOutputVerifierPluginRegistry`、`DorisPhysicalLocators`、`manifest/meituan/` 8 个插件、`manifest/taobao/` 1 个、`manifest/fuiou/` 1 个，另有 POC 插件
+- **实现位置**：`PhysicalOutputVerifierPlugin`（接口）、`PhysicalOutputVerifierPluginRegistry`、`DorisPhysicalLocators`。`implements PhysicalOutputVerifierPlugin` 共 **24** 个类：`@Component` 插件 **23** 个（`manifest/meituan/` 8、`taobao/` 5、`fuiou/` 5、`jd/` 3、POC 包 2），由 `DorisVerificationPluginConfiguration` 收集 `List` 进注册表；`LegacyPocEventVerificationPlugin` **不是**容器 Bean，由 `DorisPhysicalOutputVerifier` 直接 `new`。
 - **程序员如何使用**：在业务包内新增一个 `implements PhysicalOutputVerifierPlugin` 的 `@Component`（`@ConditionalOnProperty(platform.doris.enabled)`），`table()` 返回物理表名。**不改** `DorisPhysicalOutputVerifier` 分派链，**不改**任何白名单常量。
 - **关键机制**（这是本仓库最干净的一处抽象，值得作为其他缺口的模板）：
   - `PhysicalOutputVerifierPluginRegistry` 按 `plugin.table()` 索引；重复注册**直接启动失败**
@@ -538,9 +540,9 @@ dev 路由（`services/task-control/src/main/resources/application-dev.yml`）�
   5. 契约 digest 与自身内容不符
   6. Query 未绑定本定义声明的契约，或超出契约字段能力（复用 `QueryDefinitionContractValidator`）
   7. 定义没有任何契约
-- **模块拆分已落地**：`platform-contracts` 注册 4 个 POC 数据集，`platform-contracts-example` 注册 **10** 个业务数据集（美团订单五层 + 退款/配送/出餐 ODS + 淘宝 217 ODS + 富友订单推送 ODS）。ServiceLoader 会发现 classpath 上同名文件的**全部副本**。只有依赖 `platform-contracts-example` 的服务才能发现业务数据集。
+- **模块拆分已落地**：`platform-contracts` 的 services 文件登记 **4** 个 POC 数据集；`platform-contracts-example` 登记 **21** 个业务数据集。ServiceLoader 会发现 classpath 上同名文件的**全部副本**。只有依赖 `platform-contracts-example` 的服务才能发现业务数据集。
 - **证据**：**L1** + **L2**（`DatasetCatalogTest` 8、`OdsPaymentPocReadModelTest` 6、`OdsOrderPocReadModelTest` 3、`OdsMeituanOrderReadModelTest` 10 等）+ **L4-限**（`platform.poc.bootstrap.enabled=true` 时两个服务启动期自动登记并发布契约与查询，dev 环境已实际发生。**本次未复现**）
-  - **等级说明**：POC 4 个 + 业务 10 个数据集声明已在 classpath。跨来源（美团 + 淘宝 + 富友订单推送）已通过 ServiceLoader 共存；**不**等于任意新来源自动具备查询契约。
+  - **等级说明**：POC 4 个 + 业务 21 个数据集声明已在 classpath。跨来源已通过 ServiceLoader 共存；**不**等于任意新来源自动具备查询契约。
 - **当前限制**：
   1. **Contract Digest 不可原地升级**：字段集合、物理映射、`queryCapabilities` 全部参与 Digest；`dataset_version` 发布时已 pin 当时 Digest；`QueryExecutionService` 要求「已发布快照身份 == Query 绑定契约身份」**严格相等**。因此**不能**给已发布数据集加字段或加过滤算子，必须新建独立 datasetId。
   2. **`contractVersion` 与 `queryVersion` 是两个独立版本维度**，且 `QueryDefinition` 内嵌 `contractIdentity` —— 契约版本提升会连带改变 Query 内容摘要，`queryVersion` 必须一并提升。这是**最易遗漏**的一项（已导致 P1-A4 遗留 G-4）。
@@ -588,7 +590,7 @@ dev 路由（`services/task-control/src/main/resources/application-dev.yml`）�
 - **证据**：**L1** + **L2**（`PhysicalReaderRegistryTest`、`PhysicalReaderRoutingSpringConfigurationTest`、`StorageProfileSpringConfigurationTest`、`MockPhysicalReaderTest`、`PhysicalReadResultTest`）+ **L4-限**（E5-05 真实 HTTP 查询经 `RoutedPhysicalReader` 读取；P1-A4 五层查询均经 Reader。**本次未复现**）
   - **等级说明**：真实运行证据覆盖 Doris 与 LOCAL_FILE 两条路由，**未覆盖跨存储引擎或第三类存储**。
 - **当前限制**：
-  1. **Reader 存在大量语义副本（G-10）**：`queryexecution/reader/` 下 **13** 个 `Doris*.java`（1 个公共 `DorisPhysicalReader` + **12** 个业务 Reader）。当年「第 8 个 Reader 前抽取基类」的门禁**已被超过，仍未抽取**。这是重复实现，**不阻塞**新表接入。
+  1. **Reader 存在大量语义副本（G-10）**：`queryexecution/reader/` 下 **24** 个 `Doris*.java`（1 个公共 `DorisPhysicalReader` + **2** 个 POC Reader + **21** 个业务 Reader）。另有 `LocalFilePhysicalReader`。当年「第 8 个 Reader 前抽取基类」的门禁**已被超过，仍未抽取**。这是重复实现，**不阻塞**新表接入。
   2. `SPRING_APPLICATION_JSON` 会**整体替换**列表而非追加，新增 Profile 必须列全已有项。
   3. 投影值类型必须与契约声明一致（契约 `DECIMAL` 则投影必须 `BigDecimal`），否则数值过滤永远匹配不上 —— 无编译期检查。
 
@@ -669,13 +671,13 @@ dev 路由（`services/task-control/src/main/resources/application-dev.yml`）�
 | C-03 来源路由 | 配置 | 1 段 YAML / sourceId | **L4-限** | dev **11 条**路由；一个 sourceId 仍单 taskType | `application-dev.yml` |
 | C-04 任务权威状态 | 零改动 | 0 | **L4-限** | 主路径已验证；DLT 路径待复核 | 报告 R-1 + E5-07 实现已移除 |
 | C-05 Worker 框架 | 零改动 | 0 | **L4-限** | 主路径已验证；**轮询 opt-in 默认关闭** | 报告 R-1 + 代码 |
-| C-06 Executor | **SPI** | 1 个类 | **L4-限** | 注册表已被四渠道 + `DATA_TRANSFORM` 白名单使用；map 逻辑来源专属 | §0.5 |
-| C-07 输入 scheme | **SPI + 配置** | 新 ODS 表走 `ods-row://`：只在 `worker-runtime.ods-row.allowed-tables` 增加表名，**不改**硬编码表名；列结构不同于美团订单 26 列时，仍可能需要新增或扩展 Reader | **L4-限** | 表白名单已参数化；`OdsRowReader` 列集仍锁美团订单 26 列 | C-07 正文 + G-1 |
-| C-08 输出类型 Writer | **SPI（`@Component` 自动收集）** | 3 个类（行契约 + 物理写入端口 + OutputTypeWriter） | **L4-限** | 美团多层 + 淘宝/京东/富友观察与 DWD 行类型已登记；**不再改配置类 Bean**；ADS 重试幂等未验证 | C-08 正文 + §0.5 |
+| C-06 Executor | **SPI** | 1 个类 | **L4-限** | 注册表已被四渠道 + `DATA_TRANSFORM` 使用；Handler 按接口收集，Lookup 缺失则不注册 | §0.5 + C-06 |
+| C-07 输入 scheme | **SPI + 配置** | 新 ODS 表走 `ods-row://`：配置允许表 + 新增 `OdsRowTableSource` 并显式 `@Bean` | **L4-限** | 表白名单已参数化；列集已下沉，Source 仍显式装配 | C-07 正文 + G-1 |
+| C-08 输出类型 Writer | **SPI（`@Component` 自动收集）** | 3 个类（行契约 + 物理写入端口 + OutputTypeWriter） | **L4-限** | 23 个 `ClaimOutputTypeWriter`；Lookup/ODS Source **仍显式** `@Bean`；ADS 重试幂等未验证 | C-08 正文 + §0.5 |
 | C-09 发布状态机 | 调用 API | 6 次 HTTP | **L4-限** | 单数据集单成员手工逐层；**自动编排未实现** | 报告 R-3/R-5/R-6 |
 | C-10 按表核验插件 | **SPI（最干净）** | 1 个类，**零平台改动** | **L4-限** | 美团多表 + 淘宝/京东/富友相关表已挂插件；核验逻辑仍复制 | 代码 + 合成/脱敏 e2e |
 | C-11 质量规则 | **SPI + 规则集登记** | 1 个类 + 登记 | **L2** | **零业务规则实现** | 代码核验 |
-| C-12 数据集声明 | **SPI + services 一行** | 1–3 个类 + 1 行 | **L4-限** | 4 POC + 10 业务数据集 | `platform-contracts-example` |
+| C-12 数据集声明 | **SPI + services 一行** | 1–3 个类 + 1 行 | **L4-限** | 4 POC + 21 业务数据集 | `platform-contracts-example` |
 | C-13 受治理查询 | 声明式 | 声明 QueryDefinition | **L4-限** | 6/8 场景通过；2 场景未验证；Gateway 未验证 | E5-05 + P1-A4 G-1 |
 | C-14 读取路由 | **SPI + 配置** | 1 个类（约 380 行）+ 1 段 YAML | **L4-限** | Doris + LOCAL_FILE 两条路由 | E5-05 + P1-A4 |
 | C-15 Gateway | 零改动 | 0（新数据集自动可达） | **L4-限** | 美团 DWS query v2 有 2026-12-29 Dev Gateway+API Key 证据；淘宝/京东/富友 Gateway **UNVERIFIED**；**不是**生产公网 | 美团验收手册 §A + §0.5 |
@@ -711,14 +713,14 @@ dev 路由（`services/task-control/src/main/resources/application-dev.yml`）�
 
 ---
 
-### G-1 ODS→DWD 输入通道：表白名单已参数化，列集仍锁美团订单
+### G-1 ODS→DWD 输入通道：表白名单已参数化，列集已下沉到 Source
 
-> **现状订正**：表白名单已从 `platform-contracts` 静态常量改为 `parse(ref, allowedTables)` + Worker Runtime `worker-runtime.ods-row.allowed-tables`。Java 默认空集合（失败关闭）；`local` / `dev` 显式声明 `ods_meituan_order`（保留美团 DWD/DIM）；`prod` / `test` **未内置**表名，部署侧须按任务需求配置。**剩余缺口**是 `OdsRowReader` 的 26 列仍锁美团订单。
+> **现状订正**：表白名单已从 `platform-contracts` 静态常量改为 `parse(ref, allowedTables)` + Worker Runtime `worker-runtime.ods-row.allowed-tables`。Java 默认空集合（失败关闭）；`local` / `dev` 显式声明 `ods_meituan_order`、`ods_fuiou_payment_push`；`prod` / `test` **未内置**表名。`OdsRowReader` 不再持有 `SELECT_SQL`；列集在 `OdsRowTableSource` 实现中。**剩余缺口**：新表仍须新增 Source，并由 `DorisWorkerOutputConfiguration` 显式 `@Bean`（当前仅美团订单与富友支付推送 2 个）。
 
 | 项 | 内容 |
 |---|---|
-| **五问复核** | ① 表名硬编码 **已解除**。② 列集仍属平台读取器硬编码，仅在「`ods-row://` + 列结构不同于美团订单」时阻塞。③ 观察级 raw-payload 仍不走该通道。 |
-| **结论** | 新增 ODS 表走 `ods-row://` **不再改** `platform-contracts`，只需在 Worker Runtime 配置声明表名。列结构不同仍需专用 Reader 或下沉列清单。 |
+| **五问复核** | ① 表名硬编码 **已解除**。② 列集已下沉到 Source，但 Source **不是**自动收集。③ 观察级 raw-payload 仍不走该通道。 |
+| **结论** | 新增 ODS 表走 `ods-row://` **不再改** `platform-contracts`：配置允许表 + 实现 `OdsRowTableSource` + 在 `DorisWorkerOutputConfiguration` 显式注册。 |
 | **为什么仍登记** | 防止任意表被 SELECT 的平台约束仍在，但允许表集合改由运行时显式声明；不得复用物理核验插件白名单。 |
 
 #### G-1 逐业务影响（A2 核心：不泛化）
@@ -730,7 +732,7 @@ dev 路由（`services/task-control/src/main/resources/application-dev.yml`）�
 | 业务 | 是否涉及新增 ODS 表？ | 是否走 ODS→DWD？ | G-1 是否阻塞？ | 依据 |
 |---|---|---|---|---|
 | **美团**（已承接） | 已建 `ods_meituan_order` | 是（`MeituanOrderDwdExecutor`） | **否**（已在白名单内） | 代码 |
-| **京东外卖** | 已建 newOrder / `order/es/query` ODS | 订单头 DWD 走 **`DATA_TRANSFORM` 白名单**，不走美团 `ods-row://` 26 列 Reader | **当前不阻塞** G-1 列集；金额拆分/AFS **未做** | §0.5 |
+| **京东外卖** | 已建 newOrder / `order/es/query` ODS | 订单头 DWD 走 **`DATA_TRANSFORM`**，不走 `ods-row://` | **当前不阻塞** G-1；金额拆分/AFS **未做** | §0.5 |
 | **淘宝闪购** | 已建 217 / getOrder / 退款商品 ODS | 头/明细 DWD 走 **`DATA_TRANSFORM` 白名单** | **当前不阻塞** G-1 列集；其余 51 类未迁 | §0.5 |
 | **富友 `orderType=01` 候选头** | 已建订单推送 ODS | 候选头 DWD 走 **`DATA_TRANSFORM`**；`02`/`03` 排除 | **当前不阻塞** G-1 列集；堂食语义 UNCONFIRMED | §0.5 |
 | **美团团购 / 抖音团购**（未来新增） | 大概率是 | 大概率是 | **是**（但属未来业务，非当前迁移） | 推断 |
@@ -739,25 +741,25 @@ dev 路由（`services/task-control/src/main/resources/application-dev.yml`）�
 
 1. **`ods-row://` 只是三种输入 scheme 之一**。`WorkerExecutionRunner.resolveInputs` 按 scheme 分派：`ingestion-record/.../raw-payload`（读原始报文）、`ods-row://`（读 ODS 一行）、`dws-window://`（统计窗口）。**新业务可以只用第一种 scheme**，直接从原始报文转换，完全不触发 `OdsRowReference`，因此**不撞 G-1**。
 2. **`OdsRowReference` 的用途是「DWD 读 ODS 一行」**，不是接入本身。若某业务的 DWD 转换不需要读 ODS（例如一次性从原文解析出全部字段），G-1 不适用。
-3. **`OdsRowReader` 的列清单是第二个更硬的约束** —— 即使表名参数化，列集仍固定为 `ods_meituan_order` 的 26 列。因此**「参数化白名单」只能解决表名，不能解决列结构差异**。若新业务 ODS 列结构与美团不同，仍需改 `OdsRowReader` 或新增专用 Reader。
+3. **列集已下沉，装配仍显式** —— `OdsRowReader` 按表查找 `OdsRowTableSource`。美团 26 列只存在于 `MeituanOrderOdsRowSource`，不是 Reader 全局锁。新表不能只改白名单，还要新增 Source 并显式注册。
 
 **逐业务的实际影响（结论）：**
 
 | 业务 | 实际影响 | 是否必须改平台核心代码 |
 |---|---|---|
-| 京东外卖 | 观察 ODS + 详情查询 ODS 已绕过 G-1 列集。头 DWD 用 `DataTransformExecutor` + 渠道 Reader，**不是**美团 26 列 `OdsRowReader`。金额拆分二次查询与 AFS **未实现** | **当前切片不必须改契约** |
+| 京东外卖 | 观察 ODS + 详情查询 ODS 已绕过 `ods-row://`。头 DWD 用 `DataTransformExecutor` + 渠道 Lookup。金额拆分二次查询与 AFS **未实现** | **当前切片不必须改契约** |
 | 淘宝闪购 | 217 / getOrder / 退款查询同样绕过 G-1 列集；头/明细 DWD 走白名单 `DATA_TRANSFORM` | **当前切片不必须改契约** |
 | 富友候选头 | 订单推送 ODS 走 raw-payload；候选头 DWD 走 `DATA_TRANSFORM`。支付/会员 **未并入本闭环** | **当前切片不必须改契约** |
 
-> **现状**：表白名单参数化 **① 已实施**。淘宝 217 仍证明观察级 raw-payload 可以不走 `ods-row://`。要用 `ods-row://` 读新表时改 `worker-runtime.ods-row.allowed-tables`，**不再改** `platform-contracts`。
+> **现状**：表白名单参数化 **① 已实施**。列集下沉到 `OdsRowTableSource` **② 已实施**。淘宝 217 仍证明观察级 raw-payload 可以不走 `ods-row://`。
 >
-> **剩余**：`OdsRowReader` 26 列仍锁美团订单。列结构不同的 ODS 表不能复用该 Reader。
+> **剩余**：新 `ods-row://` 表须新增 Source 并在 `DorisWorkerOutputConfiguration` 显式装配；不得写成 Source 已自动收集。
 
 | 项 | 内容 |
 |---|---|
-| **已实施** | `OdsRowReference.parse(String, Set<String>)`；`null`/空集合失败关闭；dev 配置声明 `ods_meituan_order`。 |
-| **剩余缺口** | `OdsRowReader.SELECT_SQL` 的 26 列硬编码。列清单下沉仍未做。 |
-| **优先级** | 表名：**已关闭**。列集：P1，仅在列结构不同的 ODS 走 `ods-row://` 时升级。 |
+| **已实施** | `OdsRowReference.parse(String, Set<String>)`；`OdsRowReader` 按 `OdsRowTableSource` 分派；dev 配置声明 `ods_meituan_order`、`ods_fuiou_payment_push`。 |
+| **剩余缺口** | Source 仍由配置类显式 `@Bean`（当前 2 个）。新表不能只改 YAML。 |
+| **优先级** | 表名与 Reader 内硬编码列集：**已关闭**。显式 Source 装配：P2 效率项，不阻塞当前切片。 |
 | **证据** | L1（代码改动）。L2 以本次实施测试为准，不得沿用 V3/V4 计数。 |
 
 ---
@@ -878,12 +880,12 @@ dev 路由（`services/task-control/src/main/resources/application-dev.yml`）�
 | 项 | 内容 |
 |---|---|
 | **五问复核** | ① **影响多个业务？是** —— 每类业务的每层转换都受影响。② **属平台通用机制？是** —— 骨架属平台，具体 map 属业务。③ **只是某业务未实现？否** —— 是平台缺少可复用结构。④ **第二类业务一定需要？不一定** —— 可以照抄美团逐层实现（虽然成本高）。⑤ **最小方案？** 两件小事（见下）。 |
-| **结论（V4）** | **确认属效率债，非接入阻塞。** 「第 8 个 Reader 前抽取」门禁**已被超过**（当前 12 个业务 `Doris*PhysicalReader`），**仍未抽取**。淘宝 217 与富友订单推送继续复制 Reader/Writer/插件完成接入。 |
+| **结论（V4）** | **确认属效率债，非接入阻塞。** 「第 8 个 Reader 前抽取」门禁**已被超过**（当前 **21** 个业务 `Doris*PhysicalReader`），**仍未抽取**。四渠道继续复制 Reader/Writer/插件完成接入。 |
 | **为什么属于平台能力** | 每次新表仍是「新 taskType + Executor + Writer + 插件 + Reader + 数据集」。平台提供零件，不是转换骨架。 |
 | **影响哪些业务** | 全部的**实现效率**，不决定能否接入。 |
 | **最小实现方案** | 仍不建议通用 `DATA_TRANSFORM`。抽 `AbstractDorisSnapshotReader` 属重构，**不与业务接入混做**。 |
 | **优先级** | **P2，非当前必须。** 门禁过期不等于现在必须抽。 |
-| **证据** | L1：`queryexecution/reader/` 13 个 `Doris*.java`（1 公共 + 12 业务）。 |
+| **证据** | L1：`queryexecution/reader/` 24 个 `Doris*.java`（1 公共 + 2 POC + 21 业务）。 |
 
 > **关于「每类业务约 30 个新类」的说明**：V1 曾在「影响哪些业务」中写「每个来源约 30 个新类」。该数字**已删除**，理由与替代口径见 §6.7。此处只保留「无骨架导致重复劳动」这一**定性结论**，不再给出未经证实的确定数字。
 
@@ -915,7 +917,7 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 
 | 编号 | 缺口 | 复核结论 | 优先级 | 阻塞第二类业务接入 | 阻塞生产上线 |
 |---|---|---|---|---|---|
-| **G-1** | ODS→DWD：表白名单已参数化；`OdsRowReader` 列集仍锁美团订单 | **表名已关闭**；列结构不同的 `ods-row://` 仍阻塞 | **P1**（列集；表名不再升 P0） | **条件性（仅列结构）** | 否 |
+| **G-1** | ODS→DWD：表白名单已参数化；列集已下沉到 Source | **表名与 Reader 内列集已关闭**；新表仍须显式 Source | **P2**（装配方式） | **条件性（仅新 `ods-row://` 表）** | 否 |
 | **G-5** | 内部写端点无认证 | **确认平台缺口** | **P0** | 否 | **是** |
 | **G-6** | PII 明文与生命周期 | **确认平台缺口** | **P0** | 否 | **是** |
 | **G-2** | 回调无统一模板 | **暂不抽取**（两来源已平行实现） | 不排期 | 否 | 否 |
@@ -948,7 +950,7 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 | 440/855/969 无订单头级标准化 | **业务边界** | 已有独立观察 ODS；**不得**并入 441 订单状态 | §5.4 |
 | 淘宝未迁其余事件族 | **业务边界** | 217/getOrder/退款查询/头明细 DWD 已有；其余未迁 | §6.2 |
 | 恒等式校验写在 Executor 里 | **业务缺口**（位置问题） | 平台 `ValidationRule` 机制已就绪；业务未使用 | G-4 |
-| `OdsRowReader` 列集锁美团订单 | **平台缺口（剩余）** | 表白名单已参数化；列结构不同仍不能复用 Reader | G-1 |
+| 新 `ods-row://` 表须显式 `OdsRowTableSource` | **平台缺口（剩余）** | 列集已下沉；Source 未自动收集 | G-1 |
 | 内部写端点无认证 | **平台缺口** | 平台安全基础能力 | G-5 |
 | PII 无生命周期 | **平台缺口** | 平台治理职责 | G-6 |
 | 无调度 | **平台缺口** | 平台控制面职责 | G-7 |
@@ -1038,14 +1040,14 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 | B-04 | **回调类型识别与必要字段校验** | 无（业务自定） | 美团 `MeituanNotifyType`；淘宝仅接受 217 | `ingestion` |
 | B-05 | **业务字段映射（来源 → 平台内部 JSON）** | `IngestionEventService.ingest` | `MeituanEventMapper.map` | `ingestion` |
 | B-06 | **业务数据模型与物理行契约** | `CanonicalRow` + `ClaimOutputSchema` | `OdsMeituanOrderRow`、`DwdMeituanOrderRow`、`DimMeituanOrderStatusRow`、`DwsMeituanOrderStatusDailyRow`、`AdsMeituanOrderDailyMetricRow` | `platform-contracts-example` |
-| B-07 | **业务 DDL** | 无（业务自定） | `deploy/compose/doris/*.sql` + `deploy/dev/doris-poc-schema.sql`（8 张表，两处必须一致） | 部署 |
+| B-07 | **业务 DDL** | 无（业务自定） | `deploy/compose/doris/*.sql` + `deploy/dev/doris-poc-schema.sql`（**24** 张 `CREATE TABLE`，两处必须一致） | 部署 |
 | B-08 | **ODS / DWD / DIM / DWS / ADS 转换逻辑** | `WorkerExecutor` | 美团五层 + 退款/配送/出餐观察 + 淘宝 217 + 支付观察 | `worker-runtime` |
 | B-09 | **转换所需的只读领域服务** | 允许注入（C-06 边界） | `DwdOrderDailyAggregateSource`、`AdsPublishedDwsOrderDailySource` | `worker-runtime` |
-| B-10 | **物理写入端口** | `ClaimOutputTypeWriter` | 6 个 OutputTypeWriter + 6 个 Doris Writer | `worker-runtime` |
+| B-10 | **物理写入端口** | `ClaimOutputTypeWriter` | **23** 个 `@Component` OutputTypeWriter + **23** 个 Doris Writer | `worker-runtime` |
 | B-11 | **业务质量规则** | `ValidationRule`（C-11，**当前为空**） | 目前内联在 Executor 中，**未**上移为规则 | — |
-| B-12 | **按表物理核验** | `PhysicalOutputVerifierPlugin` | 美团 8 + 淘宝 1 + 富友 1（另 3 个 POC 插件不计） | `platform-management` |
-| B-13 | **物理读取** | `RoutedPhysicalReader` | 12 个业务 Reader（含淘宝、富友；另 1 个公共 `DorisPhysicalReader`） | `data-service` |
-| B-14 | **Dataset Contract + Query Definition** | `BusinessDatasetDefinition` | 10 个业务 `*DatasetDefinition`（另 4 个 POC） | `platform-contracts-example` |
+| B-12 | **按表物理核验** | `PhysicalOutputVerifierPlugin` | **23** 个 `@Component` 插件（美团 8 + 淘宝 5 + 富友 5 + 京东 3 + POC 包 2）；Legacy `poc_events` 非 Bean | `platform-management` |
+| B-13 | **物理读取** | `RoutedPhysicalReader` | **21** 个业务 Doris Reader + 2 POC + 1 公共 `DorisPhysicalReader` + `LocalFilePhysicalReader` | `data-service` |
+| B-14 | **Dataset Contract + Query Definition** | `BusinessDatasetDefinition` | **21** 个业务 `*DatasetDefinition`（另 4 个 POC） | `platform-contracts-example` |
 | B-15 | **业务指标定义** | 声明式（QueryDefinition 投影） | `AdsMeituanOrderDailyMetricReadModel` | `platform-contracts-example` |
 | B-16 | **状态语义映射** | 无（业务自定） | `MeituanOrderStatusMapping`（封闭 5 值 + 证据等级） | `platform-contracts-example` |
 | B-17 | **来源路由登记** | 配置 | `application-dev.yml` **11 条**（4 美团 + 3 淘宝 + 2 富友 + 2 京东） | `task-control` |
@@ -1054,16 +1056,16 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 
 - 任何来源名称、业务域名词、业务字段名出现在 `platform-contracts`、`platform-common-core`、`platform-observability-starter`、`gateway`、`identity`、`pipeline`、`scheduler`。
 - 平台分派代码中出现 `if (type.equals("MEITUAN"))` 这类分支。已核验：`WorkerOutputTypeRegistry`、`PhysicalOutputVerifierPluginRegistry`、`PhysicalReaderRegistry`、`WorkerExecutorRegistry`、`ValidationRuleRegistry` 五处注册表**均已无业务分支**。
-- 平台模块直接访问业务物理表（除 `OdsRowReader` 的已知列硬编码，见 G-1）。
+- 平台模块直接访问业务物理表（除各 `OdsRowTableSource` 内的 SELECT，见 G-1）。
 
 ### 4.4 当前边界的真实薄弱点（如实记录）
 
 | # | 薄弱点 | 位置 | 性质 |
 |---|---|---|---|
-| I-1 | `ods-row://` 允许表 | `OdsRowReference.parse(ref, allowedTables)` + `worker-runtime.ods-row.allowed-tables` | **已参数化**。剩余：`OdsRowReader` 列集 → G-1 |
-| I-2 | 新增输出类型曾需改平台配置类 | `DorisWorkerOutputConfiguration` | 已改为 `@Component` 自动收集；配置类不再引用具体业务 Writer |
+| I-1 | `ods-row://` 允许表 | `OdsRowReference.parse(ref, allowedTables)` + `worker-runtime.ods-row.allowed-tables` | **已参数化**。剩余：显式 `OdsRowTableSource` → G-1 |
+| I-2 | 新增输出类型曾需改平台配置类 | `DorisWorkerOutputConfiguration` | Writer 已 `@Component` 收集；**Lookup 与 ODS Source 仍显式 `@Bean`** |
 | I-3 | 业务代码物理位于平台服务包内 | `worker-runtime/execution/*`、`data-service/queryexecution/reader`、`manifest/meituan` 与 `manifest/taobao` | 目录级耦合（依赖方向正确） |
-| I-4 | Reader 语义副本 | `queryexecution/reader/` 13 个 `Doris*`（1 公共 + 12 业务） | 重复实现 → G-10 |
+| I-4 | Reader 语义副本 | `queryexecution/reader/` 24 个 `Doris*`（1 公共 + 2 POC + 21 业务） | 重复实现 → G-10 |
 | I-5 | 业务契约与平台契约同模块 | `platform-contracts` 含 4 个 POC 数据集 | 已缓解（`platform-contracts-example` 已拆分业务数据集，ServiceLoader 按模块发现） |
 
 ---
@@ -1141,12 +1143,12 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 |---|---|---|
 | `WorkerExecutor` | 美团多层 + 观察切片（见代码 `TASK_TYPE`） | 否 |
 | `ClaimOutputTypeWriter` | 每表一套 | 否（`@Component` 自动收集） |
-| `PhysicalOutputVerifierPlugin` | 美团 8 + 淘宝 1 + 富友 1 | **否**（注册表分派） |
-| `RoutedPhysicalReader` | 12 个业务 Reader | 否（+ YAML Profile） |
-| `BusinessDatasetDefinition` | 10 个业务数据集 | 否（+ services 一行） |
+| `PhysicalOutputVerifierPlugin` | 美团 8 + 淘宝 5 + 富友 5 + 京东 3（全仓 `@Component` 23，含 2 个 POC 包插件） | **否**（注册表分派） |
+| `RoutedPhysicalReader` | **21** 个业务 Doris Reader | 否（+ YAML Profile） |
+| `BusinessDatasetDefinition` | **21** 个业务数据集 | 否（+ services 一行） |
 | `ValidationRule` | **0 个业务规则** | — |
 | 来源路由 | 11 条 YAML | 否 |
-| `OdsRowReference` 白名单 | 由 Worker Runtime 配置声明（dev：`ods_meituan_order`） | **否**（表名）；列集仍锁美团订单 |
+| `OdsRowReference` 白名单 | 由 Worker Runtime 配置声明（dev：`ods_meituan_order`、`ods_fuiou_payment_push`） | **否**（表名）；Source 仍显式装配 |
 
 ### 5.3 美团示例已证明的平台价值（**V2 校准：区分「证明了什么」与「没证明什么」**）
 
@@ -1187,7 +1189,7 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 
 | 暴露点 | 对应缺口 | 归类 |
 |---|---|---|
-| 列结构不同的 `ods-row://` 仍锁美团 26 列 | G-1 | 平台剩余缺口；淘宝/京东/富友 DWD 已走 `DATA_TRANSFORM` 绕过 |
+| 新 `ods-row://` 表须显式 Source | G-1 | 列集已下沉；淘宝/京东/富友 DWD 已走 `DATA_TRANSFORM` 绕过 |
 | 回调无统一模板 | G-2 | **暂不抽取**（淘宝已平行实现） |
 | 一个 sourceId 仍只能一个 taskType | G-3 | 平台模型限制（美团已拆 sourceId） |
 | 无业务质量规则，恒等式写在 Executor 里 | G-4 | 平台机制 + 业务未用 |
@@ -1237,7 +1239,7 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 | **已共同验证的平台能力** | 与美团共用控制面骨架；getOrder / 退款查询为**渠道专属** Executor + Mock HTTP（Dev）。 |
 | **来源专属（不可平台化）** | JSON 协议、验签、ACK、`message.id`、217 锚点语义。 |
 | **明确未实现** | 其余事件族、真实 Token/OpenAPI、DIM/DWS/ADS。**不得**表述为全量迁移完成。 |
-| **G-1 / G-2 / G-3** | 观察 ODS 与 `DATA_TRANSFORM` DWD **不撞**美团 26 列 `OdsRowReader`。G-2 未抽取。全量四族才会重新碰到 G-3。 |
+| **G-1 / G-2 / G-3** | 观察 ODS 与 `DATA_TRANSFORM` DWD **不走** `ods-row://`。G-2 未抽取。全量四族才会重新碰到 G-3。 |
 | **不可假设相同的语义** | 无 217 的退款查询不得独立成立。不得把 217 当成完整支付事实。 |
 | **证据边界** | 代码 + 模块回归 + 合成 Dev E2E。**真实淘宝验签/OpenAPI UNVERIFIED**。DWD 与发布**手工**触发。 |
 
@@ -1396,7 +1398,7 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 | 9 | **G-10a `AbstractDorisSnapshotReader` 抽取** | 重构 | 1 基类 + 现有 Reader 改造 | **已超过第 8 个 Reader，仍未抽**；不与接入混做 | 抽取后行为不变；既有 Doris IT 全通过 |
 | 10 | **G-4 业务质量规则上移** | 规则实现 | 3–4 个 Rule + 1 RuleSet 版本 | 无 | 金额非负、状态封闭集、恒等式、时间戳格式由 Validation 层校验；Executor 内联断言不重复 |
 | 11 | **G-10b 单行转换骨架** | 抽象 | 1 骨架 + 试点 | 第二个来源接入后 | 新转换只需提供 `map` 纯函数 |
-| 12 | **G-1 附带：`OdsRowReader` 列集完全下沉** | 重构 | 1 类 | 阶段 0 第 1 项 | 新业务 ODS 列结构不同时零平台改动 |
+| 12 | **G-1 附带：`OdsRowTableSource` 自动收集** | 重构 | 配置类 | 列集下沉 **已完成** | 新 `ods-row://` 表不必改 `DorisWorkerOutputConfiguration` |
 
 ### 阶段 3：明确不做（P3，需记录原因以防反复提议）
 
@@ -1473,3 +1475,4 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 | 2026-12-28 | **V5** | 对照 HEAD `e31f2d7` + 未提交 P5：纠正 Dataset=10、业务 Reader=12、业务 Verifier=10、路由=6（4 美团+1 淘宝+1 富友）；富友订单推送观察 ODS 已接入且 Dev E2E 完成（测试密钥，非真实验签；Pointer 分别发布查询）；不把本切片计为堂食标准化 | 工作区代码、`application-dev.yml`、[富友接入契约](../integration/fuiou-order-push-ingestion.md)、根 README |
 | 2026-12-29 | **V6** | 对照 HEAD `bc05a33`：C-02 补 `FuiouOrderPushController` 与三来源 ACK；C-06/C-10 覆盖美团+淘宝+富友；C-08 汇总表改为 `@Component` 自动收集（去掉过期「平台 @Bean / 仍须改配置类」） | 当前代码、[业务扩展指南](business-extension-guide.md)、接入契约 |
 | 2026-12-30 | **V7** | 对照 HEAD `c7eb18e`（`feature/developer-edition-example`，**未合入 `main`**）：四渠道 Developer Edition 现状（美团 441 五层+观察 ODS；淘宝 217/getOrder/退款查询+头明细 DWD；京东 newOrder/详情查询+头 DWD；富友观察 ODS+`orderType=01` 候选头）；记录 2026-12-30 模块回归 1828/80 Skip SUCCESS；纠正「京东未接入/暂缓」「淘宝仅 217」「富友无 DWD」「路由 6 条」；明确合成≠真实验签、候选头≠堂食模型、DWD/发布手工、Pointer 当前版本、Doris IT 未跑 | 当前代码、DDL、四渠道接入契约、美团验收手册、2026-12-30 模块测试 |
+| 2026-12-30 | **V8** | 对照 HEAD `8aa7f14`：表白名单已参数化；`OdsRowReader` 列集下沉到 `OdsRowTableSource`（2 个显式 Source）；`platform-contracts-example` 66 类 / 21 业务数据集；data-service 21 业务 Reader + 2 POC + 1 公共；Writer 23 + 核验插件 23 `@Component`；`DATA_TRANSFORM` Handler 按接口收集、缺 Lookup 不注册；Lookup/ODS Source **仍**由 `DorisWorkerOutputConfiguration` 显式装配；DDL 24 张表。未把计划写成已实现 | 当前源码、`application-*.yml`、`deploy/dev/doris-poc-schema.sql` |
