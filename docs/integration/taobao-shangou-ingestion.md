@@ -119,6 +119,8 @@ Data Service 查询：`taobao-order-detail-queries.search`，按 `orderId` 精�
 | queryAction | `queryRefundFoodInfos` |
 | ODS 表 | `ods_taobao_refund_food_query` |
 | datasetId | `dataset.example.taobao-refund-food-query` |
+| contractId / version | `example.taobao-refund-food-query` / **v2**（Compatibility 扩到 23/25/33/35/37/39 后 Digest 变化，v1 保留不覆盖；物理 `schemaVersion` 仍为 `ods-taobao-refund-food-query-v1`） |
+| query | `taobao-refund-food-queries.search` **v2**（内嵌契约身份，与 contract v2 同步） |
 | Storage Profile | `doris-example-taobao-refund-food-query-v1` |
 | 幂等键 | `sourceInstanceId=appId`，`sourceEventId={orderId}:{type}:{timestamp}` |
 

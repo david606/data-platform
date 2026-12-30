@@ -22,11 +22,19 @@ public final class OdsTaobaoRefundFoodQueryReadModel {
 
     public static final String DATASET_ID = "dataset.example.taobao-refund-food-query";
     public static final String CONTRACT_ID = "example.taobao-refund-food-query";
-    public static final String CONTRACT_VERSION = "v1";
+    /**
+     * dbb5a6b 把 Compatibility 文本从 33/35/39 扩到 23/25/33/35/37/39 后 Digest 变化，
+     * 同一 {@code v1} 无法幂等登记。物理列未变，{@link #SCHEMA_VERSION} 保持 v1。
+     */
+    public static final String CONTRACT_VERSION = "v2";
     public static final String SCHEMA_VERSION = "ods-taobao-refund-food-query-v1";
     public static final String LOGICAL_OBJECT_ID = OdsTaobaoRefundFoodQueryRow.LOGICAL_OBJECT_ID;
     public static final String QUERY_ID = "taobao-refund-food-queries.search";
-    public static final String QUERY_VERSION = "v1";
+    /**
+     * 必须与 {@link #CONTRACT_VERSION} 同步。Query Definition 内嵌契约身份，
+     * 契约升 v2 后同一 {@code queryVersion=v1} 会在 Data Service bootstrap 冲突。
+     */
+    public static final String QUERY_VERSION = "v2";
     public static final String PHYSICAL_OBJECT_NAME = OdsTaobaoRefundFoodQueryRow.TABLE;
     public static final String STORAGE_PROFILE_ID = OdsTaobaoRefundFoodQueryRow.STORAGE_PROFILE_ID;
 
