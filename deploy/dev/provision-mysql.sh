@@ -68,6 +68,8 @@ CREATE DATABASE IF NOT EXISTS worker_runtime_db
   CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 CREATE DATABASE IF NOT EXISTS worker_runtime_test_db
   CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+CREATE DATABASE IF NOT EXISTS worker_runtime_claim_aware_it_db
+  CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 CREATE DATABASE IF NOT EXISTS platform_management_db
   CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 CREATE DATABASE IF NOT EXISTS platform_management_test_db
@@ -108,6 +110,7 @@ GRANT ALL PRIVILEGES ON task_control_db.* TO 'task_control_app'@'%';
 GRANT ALL PRIVILEGES ON task_control_test_db.* TO 'task_control_app'@'%';
 GRANT ALL PRIVILEGES ON worker_runtime_db.* TO 'worker_runtime_app'@'%';
 GRANT ALL PRIVILEGES ON worker_runtime_test_db.* TO 'worker_runtime_app'@'%';
+GRANT ALL PRIVILEGES ON worker_runtime_claim_aware_it_db.* TO 'worker_runtime_app'@'%';
 GRANT ALL PRIVILEGES ON platform_management_db.* TO 'platform_management_app'@'%';
 GRANT ALL PRIVILEGES ON platform_management_test_db.* TO 'platform_management_test_app'@'%';
 GRANT ALL PRIVILEGES ON data_service_db.* TO 'data_service_app'@'%';
