@@ -2,6 +2,10 @@ package com.mtx.dataplatform.workerruntime.doris;
 
 import com.mtx.dataplatform.workerruntime.execution.ClaimOutputTypeWriter;
 import com.mtx.dataplatform.workerruntime.execution.ads.PublishedDatasetVersionClient;
+import com.mtx.dataplatform.workerruntime.execution.ods.FuiouPaymentOdsRowSource;
+import com.mtx.dataplatform.workerruntime.execution.ods.MeituanOrderOdsRowSource;
+import com.mtx.dataplatform.workerruntime.execution.ods.OdsRowReader;
+import com.mtx.dataplatform.workerruntime.execution.ods.OdsRowTableSource;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisWorkerOutputWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.WorkerOutputTypeRegistry;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -45,16 +49,28 @@ public class DorisWorkerOutputConfiguration {
         return new DorisWorkerOutputWriter(dorisDataSource);
     }
 
+    @Bean
+    public MeituanOrderOdsRowSource meituanOrderOdsRowSource() {
+        return new MeituanOrderOdsRowSource();
+    }
+
+    @Bean
+    public FuiouPaymentOdsRowSource fuiouPaymentOdsRowSource() {
+        return new FuiouPaymentOdsRowSource();
+    }
+
     /**
      * ODS 单行读取器（E3-01）。供 DWD 转换读取 ODS 一行。
      *
-     * <p>共用同一个 {@code dorisDataSource}，不创建第二套连接池。只读，不写任何表。</p>
+     * <p>共用同一个 {@code dorisDataSource}，不创建第二套连接池。只读，不写任何表。
+     * 列集由注入的 {@link OdsRowTableSource} 提供；重复表名在 Reader 构造时失败关闭。</p>
      */
     @Bean
-    public com.mtx.dataplatform.workerruntime.execution.ods.OdsRowReader odsRowReader(
-            @Qualifier("dorisDataSource") DataSource dorisDataSource
+    public OdsRowReader odsRowReader(
+            @Qualifier("dorisDataSource") DataSource dorisDataSource,
+            List<OdsRowTableSource> sources
     ) {
-        return new com.mtx.dataplatform.workerruntime.execution.ods.OdsRowReader(dorisDataSource);
+        return new OdsRowReader(dorisDataSource, sources);
     }
 
     /**
