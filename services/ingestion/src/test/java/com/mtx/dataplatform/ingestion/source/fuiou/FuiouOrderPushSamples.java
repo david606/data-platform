@@ -48,4 +48,16 @@ final class FuiouOrderPushSamples {
         String signed = unsignedJson.replace(parts.keySign(), keySign);
         return signed.getBytes(StandardCharsets.UTF_8);
     }
+
+    /** 把已签名正文的 keySign 改成明显错误值；必须匹配原文空白，否则篡改会静默失败。 */
+    static String tamperKeySign(byte[] signedBody) {
+        String signed = new String(signedBody, StandardCharsets.UTF_8);
+        String tampered = signed.replaceAll(
+                "\"keySign\"\\s*:\\s*\"[0-9a-fA-F]{32}\"",
+                "\"keySign\":\"ffffffffffffffffffffffffffffffff\"");
+        if (tampered.equals(signed)) {
+            throw new IllegalStateException("keySign field not found for tamper");
+        }
+        return tampered;
+    }
 }

@@ -20,7 +20,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "ingestion.internal-auth.worker-token="
 })
 @AutoConfigureMockMvc
-class UnconfiguredTokenIT {
+class UnconfiguredTokenIntegrationTest {
 
     @Autowired private MockMvc mockMvc;
 

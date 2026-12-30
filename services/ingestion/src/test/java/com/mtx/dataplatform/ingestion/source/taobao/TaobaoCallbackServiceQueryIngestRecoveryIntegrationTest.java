@@ -3,6 +3,7 @@ package com.mtx.dataplatform.ingestion.source.taobao;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mtx.dataplatform.ingestion.event.IngestionEventService;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -45,18 +46,23 @@ class TaobaoCallbackServiceQueryIngestRecoveryIntegrationTest {
     @Autowired private ObjectMapper objectMapper;
     @MockitoSpyBean private IngestionEventService ingestion;
 
+    @BeforeEach
     @AfterEach
     void cleanFixtures() {
         reset(ingestion);
         jdbc.update("""
                 DELETE FROM ingestion_event_outbox WHERE event_id IN (
                     SELECT event_id FROM ingestion_record
-                    WHERE source_id IN (?, ?))
-                """, OBSERVATION_SOURCE, QUERY_SOURCE);
-        jdbc.update("DELETE FROM ingestion_record WHERE source_id IN (?, ?)",
-                OBSERVATION_SOURCE, QUERY_SOURCE);
-        jdbc.update("DELETE FROM ingestion_source_raw_callback WHERE source_id = ?",
-                OBSERVATION_SOURCE);
+                    WHERE source_id IN (?, ?) AND source_event_id = ?)
+                """, OBSERVATION_SOURCE, QUERY_SOURCE, SOURCE_EVENT_ID);
+        jdbc.update("""
+                DELETE FROM ingestion_record
+                WHERE source_id IN (?, ?) AND source_event_id = ?
+                """, OBSERVATION_SOURCE, QUERY_SOURCE, SOURCE_EVENT_ID);
+        jdbc.update("""
+                DELETE FROM ingestion_source_raw_callback
+                WHERE source_id IN (?, ?) AND business_key = ?
+                """, OBSERVATION_SOURCE, QUERY_SOURCE, "8097180360010136914");
     }
 
     @Test

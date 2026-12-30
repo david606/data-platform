@@ -25,8 +25,7 @@ class FuiouSignatureVerifierTest {
     void tamperedSignatureIsRejected() {
         FuiouSignatureVerifier verifier = new FuiouSignatureVerifier(FuiouOrderPushSamples.SECRET, MAPPER);
         String signed = new String(FuiouOrderPushSamples.signed("order-push-01.json"), StandardCharsets.UTF_8);
-        String tampered = signed.replaceAll("\"keySign\":\"[0-9a-fA-F]{32}\"",
-                "\"keySign\":\"ffffffffffffffffffffffffffffffff\"");
+        String tampered = FuiouOrderPushSamples.tamperKeySign(signed.getBytes(StandardCharsets.UTF_8));
         assertThat(verifier.verify(tampered)).isEqualTo(FuiouSignatureVerifier.Outcome.REJECTED);
     }
 

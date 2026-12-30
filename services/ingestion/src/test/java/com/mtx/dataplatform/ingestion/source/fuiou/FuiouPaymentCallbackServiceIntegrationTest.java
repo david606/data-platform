@@ -95,8 +95,7 @@ class FuiouPaymentCallbackServiceIntegrationTest {
     @DisplayName("SYNTHETIC_TEST: 错误签名拒绝，不写 ingestion_record")
     void invalidSignatureDoesNotWriteStorage() {
         byte[] body = FuiouPaymentPushSamples.signed("payment-push-paystate-1.json");
-        String tampered = new String(body, StandardCharsets.UTF_8)
-                .replaceAll("\"keySign\":\"[0-9a-fA-F]{32}\"", "\"keySign\":\"ffffffffffffffffffffffffffffffff\"");
+        String tampered = FuiouPaymentPushSamples.tamperKeySign(body);
         long before = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM ingestion_record WHERE source_id = 'fuiou-payment-push'", Long.class);
 

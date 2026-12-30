@@ -4,6 +4,13 @@ spring:
     url: ${INGESTION_TEST_DB_URL:jdbc:mysql://127.0.0.1:3306/ingestion_test_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8}
     username: ${INGESTION_TEST_DB_USERNAME:ingestion_app}
     password: ${INGESTION_DB_PASSWORD}
+    hikari:
+      # 多个互不共享的 @SpringBootTest 上下文会同时驻留默认缓存（32），
+      # 每个上下文一个 Hikari 池。默认 maximumPoolSize=10 时，仅本模块即可打满
+      # 共享 dev MySQL（max_connections=151），表现为 Flyway 启动期 Too many connections。
+      maximum-pool-size: 2
+      minimum-idle: 0
+      connection-timeout: 5000
   flyway:
     # 只扫描本服务的迁移文件，避免与测试 classpath 上其他模块的同版本号脚本冲突。
     #
