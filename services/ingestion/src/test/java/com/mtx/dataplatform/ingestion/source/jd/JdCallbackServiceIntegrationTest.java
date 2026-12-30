@@ -45,7 +45,12 @@ class JdCallbackServiceIntegrationTest {
             jdbc.update("DELETE FROM ingestion_record WHERE ingestion_id = ?", ingestionId);
         }
         touchedIngestionIds.clear();
-        jdbc.update("DELETE FROM ingestion_source_raw_callback WHERE source_id = 'jd-waimai-new-order'");
+        jdbc.update("""
+                DELETE FROM ingestion_event_outbox WHERE event_id IN (
+                    SELECT event_id FROM ingestion_record WHERE source_id = 'jd-waimai-order-detail-query')
+                """);
+        jdbc.update("DELETE FROM ingestion_record WHERE source_id = 'jd-waimai-order-detail-query'");
+        jdbc.update("DELETE FROM ingestion_source_raw_callback WHERE source_id IN ('jd-waimai-new-order','jd-waimai-order-detail-query')");
     }
 
     private void track(String ingestionId) {
@@ -67,6 +72,9 @@ class JdCallbackServiceIntegrationTest {
         assertThat(jdbc.queryForObject(
                 "SELECT source_id FROM ingestion_record WHERE ingestion_id = ?",
                 String.class, result.ingestionId())).isEqualTo("jd-waimai-new-order");
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM ingestion_record WHERE source_id = 'jd-waimai-order-detail-query' AND source_event_id = (SELECT source_event_id FROM ingestion_record WHERE ingestion_id = ?)",
+                Long.class, result.ingestionId())).isEqualTo(1L);
         var evidence = rawCallbacks.find(JdNewOrderSamples.BILL_ID, "newOrder");
         assertThat(evidence.parseStatus()).isEqualTo("INGESTED");
         assertThat(evidence.ingestionId()).isEqualTo(result.ingestionId());
@@ -140,6 +148,10 @@ class JdCallbackServiceIntegrationTest {
         assertThat(jdbc.queryForObject(
                 "SELECT COUNT(*) FROM ingestion_record WHERE source_id = ? AND source_instance_id = ?",
                 Integer.class, "jd-waimai-new-order", JdNewOrderSamples.APP_KEY))
+                .isEqualTo(1);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM ingestion_record WHERE source_id = ? AND source_instance_id = ?",
+                Integer.class, "jd-waimai-order-detail-query", JdNewOrderSamples.APP_KEY))
                 .isEqualTo(1);
     }
 

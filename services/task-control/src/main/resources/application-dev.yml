@@ -54,3 +54,7 @@ task-control:
         pipeline-id: 203cdb3f-0a84-430a-9973-c227736524e2
         pipeline-version: v1
         task-type: JD_NEWORDER_OBSERVATION
+      jd-waimai-order-detail-query:
+        pipeline-id: 203cdb3f-0a84-430a-9973-c227736524e2
+        pipeline-version: v1
+        task-type: JD_WAIMAI_ORDER_DETAIL_QUERY

@@ -53,4 +53,23 @@ public final class JdEventMapper {
         structured.set("param", param);
         return root;
     }
+
+    /**
+     * 由 newOrder 入站派生的独立 order/es/query 任务载荷。
+     *
+     * <p>查询 Executor 只认 {@code queryAction=orderEsQuery}。
+     * 重复 newOrder 使用同一 {@code sourceEventId}（sign），由独立 sourceId 保证幂等。</p>
+     */
+    public ObjectNode mapQueryTask(JdNewOrderParser.ParsedCallback parsed, String sourceEventId) {
+        ObjectNode root = mapper.createObjectNode();
+        root.put("queryAction", "orderEsQuery");
+        root.put("notifyType", JdNewOrderParser.MESSAGE_TYPE);
+        root.put("sourceEventId", sourceEventId);
+        root.put("order_id", parsed.billId());
+        ObjectNode fields = root.putObject("fields");
+        fields.put("appKey", parsed.appKey());
+        fields.put("requestId", parsed.timestamp());
+        fields.put("timestamp", parsed.timestamp());
+        return root;
+    }
 }

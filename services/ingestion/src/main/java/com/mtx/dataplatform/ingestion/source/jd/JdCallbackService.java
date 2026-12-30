@@ -185,6 +185,20 @@ public class JdCallbackService {
             return CallbackResult.retry(safeCode(exception), rawCallbackId);
         }
 
+        try {
+            byte[] queryPayload = objectMapper.writeValueAsBytes(
+                    mapper.mapQueryTask(parsed, parsed.sourceEventId()));
+            ingestion.ingest(
+                    JdNewOrderParser.QUERY_SOURCE_ID, parsed.sourceInstanceId(), parsed.sourceEventId(),
+                    BusinessEventType.ORDER, parsed.occurredAt(),
+                    "application/json; charset=utf-8", "jd-query-" + rawCallbackId, queryPayload);
+        } catch (JsonProcessingException | RuntimeException exception) {
+            log.error("京东订单详情查询任务入站失败 rawCallbackId={} sourceEventId={}",
+                    rawCallbackId, parsed.sourceEventId(), exception);
+            return CallbackResult.retry(exception instanceof RuntimeException runtime
+                    ? safeCode(runtime) : "JD_QUERY_TASK_INGESTION_FAILED", rawCallbackId);
+        }
+
         rawCallbacks.markIngested(rawCallbackId, receipt.ingestionId());
         return CallbackResult.accepted(rawCallbackId, receipt);
     }

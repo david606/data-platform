@@ -11,7 +11,9 @@ import com.mtx.dataplatform.contracts.example.DwdMeituanOrderRow;
 import com.mtx.dataplatform.contracts.example.DwsMeituanOrderStatusDailyRow;
 import com.mtx.dataplatform.contracts.example.OdsFuiouOrderPushRow;
 import com.mtx.dataplatform.contracts.example.OdsFuiouPaymentPushRow;
+import com.mtx.dataplatform.contracts.example.DwdJdWaimaiOrderHeaderRow;
 import com.mtx.dataplatform.contracts.example.OdsJdNewOrderRow;
+import com.mtx.dataplatform.contracts.example.OdsJdOrderDetailQueryRow;
 import com.mtx.dataplatform.contracts.example.OdsMeituanDeliveryRow;
 import com.mtx.dataplatform.contracts.example.OdsMeituanMealRow;
 import com.mtx.dataplatform.contracts.example.OdsMeituanOrderRow;
@@ -30,6 +32,8 @@ import com.mtx.dataplatform.workerruntime.execution.executor.FuiouPaymentPushExe
 import com.mtx.dataplatform.workerruntime.execution.executor.FuiouPaymentSourceFactExecutor;
 import com.mtx.dataplatform.workerruntime.execution.fuiou.PublishedFuiouPaymentLookup;
 import com.mtx.dataplatform.workerruntime.execution.executor.JdNewOrderExecutor;
+import com.mtx.dataplatform.workerruntime.execution.executor.JdWaimaiOrderDetailQueryExecutor;
+import com.mtx.dataplatform.workerruntime.execution.jd.JdOrderQueryClient;
 import com.mtx.dataplatform.workerruntime.execution.executor.TaobaoShangouOrderDetailQueryExecutor;
 import com.mtx.dataplatform.workerruntime.execution.executor.TaobaoShangouOrderExecutor;
 import com.mtx.dataplatform.workerruntime.execution.executor.TaobaoShangouRefundFoodQueryExecutor;
@@ -99,7 +103,9 @@ class MeituanOrderRegistrationTest {
                     OdsFuiouPaymentPushRow.OUTPUT_TYPE,
                     DwdFuiouPaymentSourceRow.OUTPUT_TYPE,
                     DwdFuiouRefundSourceRow.OUTPUT_TYPE,
-                    OdsJdNewOrderRow.OUTPUT_TYPE);
+                    OdsJdNewOrderRow.OUTPUT_TYPE,
+                    OdsJdOrderDetailQueryRow.OUTPUT_TYPE,
+                    DwdJdWaimaiOrderHeaderRow.OUTPUT_TYPE);
 
             ClaimOutputTypeWriter meituan = registry.resolve(OdsMeituanOrderRow.OUTPUT_TYPE);
             // 可空声明必须经注册表可读，否则适配器会退回严格入口。
@@ -239,7 +245,10 @@ class MeituanOrderRegistrationTest {
                 new FuiouPaymentSourceFactExecutor(
                         new com.fasterxml.jackson.databind.ObjectMapper(),
                         mock(PublishedFuiouPaymentLookup.class)),
-                new JdNewOrderExecutor(new com.fasterxml.jackson.databind.ObjectMapper())));
+                new JdNewOrderExecutor(new com.fasterxml.jackson.databind.ObjectMapper()),
+                new JdWaimaiOrderDetailQueryExecutor(
+                        new com.fasterxml.jackson.databind.ObjectMapper(),
+                        mock(JdOrderQueryClient.class))));
 
         assertThat(registry.taskTypes()).containsExactlyInAnyOrder(
                 "PIPELINE_EXECUTION", "PAYMENT_OBSERVATION",
@@ -251,7 +260,8 @@ class MeituanOrderRegistrationTest {
                 FuiouOrderPushExecutor.TASK_TYPE,
                 FuiouPaymentPushExecutor.TASK_TYPE,
                 FuiouPaymentSourceFactExecutor.TASK_TYPE,
-                JdNewOrderExecutor.TASK_TYPE);
+                JdNewOrderExecutor.TASK_TYPE,
+                JdWaimaiOrderDetailQueryExecutor.TASK_TYPE);
         assertThat(registry.resolve(MeituanOrderExecutor.TASK_TYPE))
                 .isInstanceOf(MeituanOrderExecutor.class);
         assertThat(registry.resolve(MeituanRefundExecutor.TASK_TYPE))
@@ -283,6 +293,9 @@ class MeituanOrderRegistrationTest {
         assertThat(registry.resolve(JdNewOrderExecutor.TASK_TYPE))
                 .isInstanceOf(JdNewOrderExecutor.class);
         assertThat(JdNewOrderExecutor.TASK_TYPE).isNotEqualTo(FuiouOrderPushExecutor.TASK_TYPE);
+        assertThat(registry.resolve(JdWaimaiOrderDetailQueryExecutor.TASK_TYPE))
+                .isInstanceOf(JdWaimaiOrderDetailQueryExecutor.class);
+        assertThat(JdWaimaiOrderDetailQueryExecutor.TASK_TYPE).isNotEqualTo(JdNewOrderExecutor.TASK_TYPE);
     }
 
     @Test

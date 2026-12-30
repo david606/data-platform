@@ -1,0 +1,310 @@
+package com.mtx.dataplatform.workerruntime.execution.jd;
+
+import com.mtx.dataplatform.contracts.PublishedDatasetSnapshot;
+import com.mtx.dataplatform.contracts.example.OdsJdNewOrderReadModel;
+import com.mtx.dataplatform.contracts.example.OdsJdNewOrderRow;
+import com.mtx.dataplatform.contracts.example.OdsJdOrderDetailQueryReadModel;
+import com.mtx.dataplatform.contracts.example.OdsJdOrderDetailQueryRow;
+import com.mtx.dataplatform.workerruntime.execution.ads.PublishedDatasetVersionClient;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
+
+import javax.sql.DataSource;
+import java.net.URI;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.regex.Pattern;
+
+/**
+ * 只读已发布京东 newOrder ODS 与 order/es/query ODS。不扫描未发布物理行。
+ */
+public class PublishedJdWaimaiOdsLookup {
+
+    static final String SELECT_NEW_ORDER_SQL = """
+            SELECT task_id, attempt_id, fencing_token, claim_generation,
+                   bill_id, source_status, source_timestamp, message_type, app_key, encrypted,
+                   input_ref, input_version, input_content_type, raw_payload_sha256
+            FROM data_platform_poc.ods_jd_new_order
+            WHERE task_id = ? AND attempt_id = ? AND fencing_token = ? AND claim_generation = ?
+            """;
+
+    static final String SELECT_DETAIL_SQL = """
+            SELECT task_id, attempt_id, fencing_token, claim_generation,
+                   order_id, trigger_source_event_id, trigger_request_id, source_app_key,
+                   query_action, queried_at, query_http_status, query_response_json, query_response_sha256,
+                   input_ref, input_version, input_content_type, raw_payload_sha256
+            FROM data_platform_poc.ods_jd_order_detail_query
+            WHERE task_id = ? AND attempt_id = ? AND fencing_token = ? AND claim_generation = ?
+            """;
+
+    private static final String DATABASE = "data_platform_poc";
+    private static final Pattern SAFE_SEGMENT = Pattern.compile("[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}");
+    private static final Pattern POSITIVE_INTEGER = Pattern.compile("[1-9][0-9]{0,18}");
+
+    private final JdbcTemplate jdbc;
+    private final PublishedDatasetVersionClient publishedClient;
+
+    public PublishedJdWaimaiOdsLookup(DataSource dataSource, PublishedDatasetVersionClient publishedClient) {
+        this(new JdbcTemplate(Objects.requireNonNull(dataSource, "dataSource")), publishedClient);
+    }
+
+    PublishedJdWaimaiOdsLookup(JdbcTemplate jdbc, PublishedDatasetVersionClient publishedClient) {
+        this.jdbc = Objects.requireNonNull(jdbc, "jdbc");
+        this.publishedClient = Objects.requireNonNull(publishedClient, "publishedClient");
+    }
+
+    public PublishedRow<OdsJdNewOrderRow> requirePublishedNewOrder(String orderId) {
+        return requireOne(
+                OdsJdNewOrderReadModel.DATASET_ID,
+                orderId,
+                this::readNewOrder,
+                row -> "newOrder".equals(row.messageType()) && orderId.equals(row.billId()),
+                "JD_DWD_NEW_ORDER_NOT_PUBLISHED",
+                "JD_DWD_NEW_ORDER_AMBIGUOUS",
+                OdsJdNewOrderRow.TABLE,
+                OdsJdNewOrderRow.STORAGE_PROFILE_ID,
+                OdsJdNewOrderRow.schemaDigest());
+    }
+
+    public PublishedRow<OdsJdOrderDetailQueryRow> requirePublishedDetail(String orderId) {
+        return requireOne(
+                OdsJdOrderDetailQueryReadModel.DATASET_ID,
+                orderId,
+                this::readDetail,
+                row -> OdsJdOrderDetailQueryRow.QUERY_ACTION_ORDER_ES_QUERY.equals(row.queryAction())
+                        && orderId.equals(row.orderId()),
+                "JD_DWD_ORDER_DETAIL_NOT_PUBLISHED",
+                "JD_DWD_ORDER_DETAIL_AMBIGUOUS",
+                OdsJdOrderDetailQueryRow.TABLE,
+                OdsJdOrderDetailQueryRow.STORAGE_PROFILE_ID,
+                OdsJdOrderDetailQueryRow.schemaDigest());
+    }
+
+    private <T> PublishedRow<T> requireOne(
+            String datasetId,
+            String orderId,
+            MemberReader<T> reader,
+            java.util.function.Predicate<T> match,
+            String missingCode,
+            String ambiguousCode,
+            String table,
+            String storageProfileId,
+            String schemaDigest
+    ) {
+        if (orderId == null || orderId.isBlank()) {
+            throw new LookupException("JD_DWD_ORDER_ID_REQUIRED");
+        }
+        final List<String> versionIds;
+        try {
+            versionIds = publishedClient.listPublishedVersionIds(datasetId);
+        } catch (RuntimeException exception) {
+            throw new LookupException("JD_DWD_PUBLICATION_UNAVAILABLE", exception);
+        }
+        PublishedRow<T> found = null;
+        for (String versionId : versionIds) {
+            Optional<PublishedRow<T>> matchInVersion = findInVersion(
+                    datasetId, versionId, reader, match, table, storageProfileId, schemaDigest);
+            if (matchInVersion.isEmpty()) {
+                continue;
+            }
+            PublishedRow<T> candidate = matchInVersion.get();
+            if (found == null) {
+                found = candidate;
+                continue;
+            }
+            if (!found.contentDigest().equals(candidate.contentDigest())) {
+                throw new LookupException(ambiguousCode);
+            }
+        }
+        if (found == null) {
+            throw new LookupException(missingCode);
+        }
+        return found;
+    }
+
+    private <T> Optional<PublishedRow<T>> findInVersion(
+            String datasetId,
+            String versionId,
+            MemberReader<T> reader,
+            java.util.function.Predicate<T> match,
+            String table,
+            String storageProfileId,
+            String schemaDigest
+    ) {
+        PublishedDatasetSnapshot snapshot;
+        try {
+            snapshot = publishedClient.findPublished(datasetId, versionId).orElse(null);
+        } catch (RuntimeException exception) {
+            throw new LookupException("JD_DWD_VERSION_REJECTED", exception);
+        }
+        if (snapshot == null) {
+            return Optional.empty();
+        }
+        PublishedRow<T> matchRow = null;
+        for (PublishedDatasetSnapshot.Member member : snapshot.members()) {
+            T row = reader.read(member, table, storageProfileId, schemaDigest);
+            if (!match.test(row)) {
+                continue;
+            }
+            if (matchRow != null) {
+                throw new LookupException("JD_DWD_PUBLISHED_MEMBER_AMBIGUOUS");
+            }
+            matchRow = new PublishedRow<>(versionId, row, contentDigest(row));
+        }
+        return Optional.ofNullable(matchRow);
+    }
+
+    private OdsJdNewOrderRow readNewOrder(
+            PublishedDatasetSnapshot.Member member,
+            String table,
+            String storageProfileId,
+            String schemaDigest
+    ) {
+        Locator locator = parseLocator(member, table, storageProfileId, schemaDigest, "JD_DWD_NEW_ORDER");
+        List<OdsJdNewOrderRow> rows = jdbc.query(SELECT_NEW_ORDER_SQL, rowNewOrder(),
+                locator.taskId(), locator.attemptId(), locator.fencingToken(), locator.claimGeneration());
+        if (rows.size() != 1) {
+            throw new LookupException("JD_DWD_NEW_ORDER_CLAIM_NOT_FOUND");
+        }
+        OdsJdNewOrderRow row = rows.getFirst();
+        if (member.contentDigest() == null || !row.contentDigest().equalsIgnoreCase(member.contentDigest())) {
+            throw new LookupException("JD_DWD_NEW_ORDER_CONTENT_DIGEST_MISMATCH");
+        }
+        return row;
+    }
+
+    private OdsJdOrderDetailQueryRow readDetail(
+            PublishedDatasetSnapshot.Member member,
+            String table,
+            String storageProfileId,
+            String schemaDigest
+    ) {
+        Locator locator = parseLocator(member, table, storageProfileId, schemaDigest, "JD_DWD_DETAIL");
+        List<OdsJdOrderDetailQueryRow> rows = jdbc.query(SELECT_DETAIL_SQL, rowDetail(),
+                locator.taskId(), locator.attemptId(), locator.fencingToken(), locator.claimGeneration());
+        if (rows.size() != 1) {
+            throw new LookupException("JD_DWD_DETAIL_CLAIM_NOT_FOUND");
+        }
+        OdsJdOrderDetailQueryRow row = rows.getFirst();
+        if (member.contentDigest() == null || !row.contentDigest().equalsIgnoreCase(member.contentDigest())) {
+            throw new LookupException("JD_DWD_DETAIL_CONTENT_DIGEST_MISMATCH");
+        }
+        return row;
+    }
+
+    private Locator parseLocator(
+            PublishedDatasetSnapshot.Member member,
+            String table,
+            String storageProfileId,
+            String schemaDigest,
+            String prefix
+    ) {
+        if (!"DORIS".equals(member.storageEngine()) || !storageProfileId.equals(member.storageProfileId())) {
+            throw new LookupException(prefix + "_STORAGE_PROFILE_MISMATCH");
+        }
+        if (!schemaDigest.equalsIgnoreCase(member.schemaDigest())) {
+            throw new LookupException(prefix + "_SCHEMA_DIGEST_MISMATCH");
+        }
+        try {
+            URI uri = URI.create(member.physicalLocator());
+            if (!"doris".equals(uri.getScheme())
+                    || !DATABASE.equals(uri.getRawAuthority())
+                    || uri.getRawUserInfo() != null
+                    || uri.getPort() != -1
+                    || uri.getRawQuery() != null
+                    || uri.getRawFragment() != null) {
+                throw new IllegalArgumentException("locator authority");
+            }
+            String path = uri.getRawPath();
+            if (path == null || !path.startsWith("/") || path.endsWith("/") || path.contains("%")) {
+                throw new IllegalArgumentException("locator path");
+            }
+            String[] segments = path.substring(1).split("/", -1);
+            if (segments.length != 5 || !table.equals(segments[0])) {
+                throw new IllegalArgumentException("locator table");
+            }
+            return new Locator(
+                    safeSegment(segments[1]),
+                    safeSegment(segments[2]),
+                    positiveLong(segments[3]),
+                    positiveLong(segments[4]));
+        } catch (RuntimeException exception) {
+            throw new LookupException(prefix + "_PHYSICAL_LOCATOR_INVALID", exception);
+        }
+    }
+
+    private static String contentDigest(Object row) {
+        if (row instanceof OdsJdNewOrderRow orderRow) {
+            return orderRow.contentDigest();
+        }
+        if (row instanceof OdsJdOrderDetailQueryRow detailRow) {
+            return detailRow.contentDigest();
+        }
+        throw new LookupException("JD_DWD_CONTENT_DIGEST_UNSUPPORTED");
+    }
+
+    private static String safeSegment(String value) {
+        if (value == null || !SAFE_SEGMENT.matcher(value).matches()) {
+            throw new IllegalArgumentException("Unsafe locator segment");
+        }
+        return value;
+    }
+
+    private static long positiveLong(String value) {
+        if (value == null || !POSITIVE_INTEGER.matcher(value).matches()) {
+            throw new IllegalArgumentException("Claim identity must be positive");
+        }
+        return Long.parseLong(value);
+    }
+
+    private static RowMapper<OdsJdNewOrderRow> rowNewOrder() {
+        return (rs, rowNum) -> new OdsJdNewOrderRow(
+                rs.getString("task_id"), rs.getString("attempt_id"),
+                rs.getLong("fencing_token"), rs.getLong("claim_generation"),
+                rs.getString("bill_id"), rs.getString("source_status"),
+                rs.getString("source_timestamp"), rs.getString("message_type"),
+                rs.getString("app_key"), rs.getString("encrypted"),
+                rs.getString("input_ref"), rs.getString("input_version"),
+                rs.getString("input_content_type"), rs.getString("raw_payload_sha256"));
+    }
+
+    private static RowMapper<OdsJdOrderDetailQueryRow> rowDetail() {
+        return (rs, rowNum) -> new OdsJdOrderDetailQueryRow(
+                rs.getString("task_id"), rs.getString("attempt_id"),
+                rs.getLong("fencing_token"), rs.getLong("claim_generation"),
+                rs.getString("order_id"), rs.getString("trigger_source_event_id"),
+                rs.getString("trigger_request_id"), rs.getString("source_app_key"),
+                rs.getString("query_action"), rs.getString("queried_at"),
+                rs.getString("query_http_status"), rs.getString("query_response_json"),
+                rs.getString("query_response_sha256"), rs.getString("input_ref"),
+                rs.getString("input_version"), rs.getString("input_content_type"),
+                rs.getString("raw_payload_sha256"));
+    }
+
+    @FunctionalInterface
+    private interface MemberReader<T> {
+        T read(PublishedDatasetSnapshot.Member member, String table, String storageProfileId, String schemaDigest);
+    }
+
+    private record Locator(String taskId, String attemptId, long fencingToken, long claimGeneration) {
+    }
+
+    public record PublishedRow<T>(String datasetVersionId, T row, String contentDigest) {
+        public PublishedRow {
+            Objects.requireNonNull(datasetVersionId, "datasetVersionId");
+            Objects.requireNonNull(row, "row");
+            Objects.requireNonNull(contentDigest, "contentDigest");
+        }
+    }
+
+    public static class LookupException extends RuntimeException {
+        public LookupException(String message) {
+            super(message);
+        }
+
+        public LookupException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+}

@@ -12,7 +12,9 @@ import com.mtx.dataplatform.contracts.example.OdsMeituanOrderRow;
 import com.mtx.dataplatform.contracts.example.OdsMeituanRefundRow;
 import com.mtx.dataplatform.contracts.example.OdsFuiouOrderPushRow;
 import com.mtx.dataplatform.contracts.example.OdsFuiouPaymentPushRow;
+import com.mtx.dataplatform.contracts.example.DwdJdWaimaiOrderHeaderRow;
 import com.mtx.dataplatform.contracts.example.OdsJdNewOrderRow;
+import com.mtx.dataplatform.contracts.example.OdsJdOrderDetailQueryRow;
 import com.mtx.dataplatform.contracts.example.OdsTaobaoOrderDetailQueryRow;
 import com.mtx.dataplatform.contracts.example.OdsTaobaoRefundFoodQueryRow;
 import com.mtx.dataplatform.contracts.example.DwdTaobaoShangouOrderHeaderRow;
@@ -32,7 +34,9 @@ import com.mtx.dataplatform.platformmanagement.publication.manifest.fuiou.OdsFui
 import com.mtx.dataplatform.platformmanagement.publication.manifest.fuiou.DwdFuiouPaymentSourceVerificationPlugin;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.fuiou.DwdFuiouRefundSourceVerificationPlugin;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.fuiou.OdsFuiouPaymentPushVerificationPlugin;
+import com.mtx.dataplatform.platformmanagement.publication.manifest.jd.DwdJdWaimaiOrderHeaderVerificationPlugin;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.jd.OdsJdNewOrderVerificationPlugin;
+import com.mtx.dataplatform.platformmanagement.publication.manifest.jd.OdsJdOrderDetailQueryVerificationPlugin;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.taobao.OdsTaobaoOrderDetailQueryVerificationPlugin;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.taobao.OdsTaobaoRefundFoodQueryVerificationPlugin;
 import com.mtx.dataplatform.platformmanagement.publication.manifest.taobao.DwdTaobaoShangouOrderHeaderVerificationPlugin;
@@ -255,6 +259,10 @@ class PhysicalOutputVerifierPluginRegistryTest {
                 .isEqualTo(DwdFuiouRefundSourceRow.TABLE);
         assertThat(new OdsJdNewOrderVerificationPlugin(jdbc).table())
                 .isEqualTo(OdsJdNewOrderRow.TABLE);
+        assertThat(new OdsJdOrderDetailQueryVerificationPlugin(jdbc).table())
+                .isEqualTo(OdsJdOrderDetailQueryRow.TABLE);
+        assertThat(new DwdJdWaimaiOrderHeaderVerificationPlugin(jdbc).table())
+                .isEqualTo(DwdJdWaimaiOrderHeaderRow.TABLE);
         assertThat(new DwdMeituanOrderVerificationPlugin(jdbc).table()).isEqualTo(DwdMeituanOrderRow.TABLE);
         assertThat(new DimMeituanOrderStatusVerificationPlugin(jdbc).table())
                 .isEqualTo(DimMeituanOrderStatusRow.TABLE);
@@ -305,6 +313,10 @@ class PhysicalOutputVerifierPluginRegistryTest {
                 .isEqualTo("com.mtx.dataplatform.platformmanagement.publication.manifest.fuiou");
         assertThat(OdsJdNewOrderVerificationPlugin.class.getPackageName())
                 .isEqualTo("com.mtx.dataplatform.platformmanagement.publication.manifest.jd");
+        assertThat(OdsJdOrderDetailQueryVerificationPlugin.class.getPackageName())
+                .isEqualTo("com.mtx.dataplatform.platformmanagement.publication.manifest.jd");
+        assertThat(DwdJdWaimaiOrderHeaderVerificationPlugin.class.getPackageName())
+                .isEqualTo("com.mtx.dataplatform.platformmanagement.publication.manifest.jd");
     }
 
     private List<PhysicalOutputVerifierPlugin> allPlugins() {
@@ -325,6 +337,8 @@ class PhysicalOutputVerifierPluginRegistryTest {
                 new DwdFuiouPaymentSourceVerificationPlugin(jdbc),
                 new DwdFuiouRefundSourceVerificationPlugin(jdbc),
                 new OdsJdNewOrderVerificationPlugin(jdbc),
+                new OdsJdOrderDetailQueryVerificationPlugin(jdbc),
+                new DwdJdWaimaiOrderHeaderVerificationPlugin(jdbc),
                 new DwdMeituanOrderVerificationPlugin(jdbc),
                 new DimMeituanOrderStatusVerificationPlugin(jdbc),
                 new DwsMeituanOrderStatusDailyVerificationPlugin(jdbc),

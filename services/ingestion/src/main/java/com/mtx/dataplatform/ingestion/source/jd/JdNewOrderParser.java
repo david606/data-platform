@@ -21,6 +21,7 @@ import java.util.regex.Pattern;
 public final class JdNewOrderParser {
 
     public static final String SOURCE_ID = "jd-waimai-new-order";
+    public static final String QUERY_SOURCE_ID = "jd-waimai-order-detail-query";
     public static final String MESSAGE_TYPE = "newOrder";
     public static final String CALLBACK_PATH = "/jd/djsw/newOrder";
 

@@ -78,6 +78,15 @@ worker-runtime:
       execution-requested-topic: ${WORKER_RUNTIME_EXECUTION_REQUESTED_TOPIC:dp.task.execution-requested.v1}
       execution-requested-group: ${WORKER_RUNTIME_EXECUTION_REQUESTED_GROUP:worker-runtime.task-execution-requested}
       retry-backoff-ms: ${WORKER_RUNTIME_KAFKA_RETRY_BACKOFF_MS:1000}
+  jd:
+    order-query:
+      order-url: ${WORKER_JD_ORDER_URL:}
+      app-key: ${WORKER_JD_APP_KEY:}
+      app-secret: ${WORKER_JD_APP_SECRET:}
+      timeout-ms: ${WORKER_JD_ORDER_QUERY_TIMEOUT_MS:5000}
+      mock-server:
+        enabled: ${WORKER_JD_ORDER_QUERY_MOCK_SERVER_ENABLED:false}
+        port: ${WORKER_JD_ORDER_QUERY_MOCK_SERVER_PORT:18082}
   taobao:
     order-query:
       token-url: ${WORKER_TAOBAO_TOKEN_URL:}

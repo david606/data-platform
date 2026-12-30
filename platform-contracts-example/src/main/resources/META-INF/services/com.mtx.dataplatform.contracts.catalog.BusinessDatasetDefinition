@@ -20,6 +20,8 @@ com.mtx.dataplatform.contracts.example.OdsFuiouPaymentPushDatasetDefinition
 com.mtx.dataplatform.contracts.example.DwdFuiouPaymentSourceDatasetDefinition
 com.mtx.dataplatform.contracts.example.DwdFuiouRefundSourceDatasetDefinition
 com.mtx.dataplatform.contracts.example.OdsJdNewOrderDatasetDefinition
+com.mtx.dataplatform.contracts.example.OdsJdOrderDetailQueryDatasetDefinition
+com.mtx.dataplatform.contracts.example.DwdJdWaimaiOrderHeaderDatasetDefinition
 com.mtx.dataplatform.contracts.example.DwdMeituanOrderDatasetDefinition
 com.mtx.dataplatform.contracts.example.DimMeituanOrderStatusDatasetDefinition
 com.mtx.dataplatform.contracts.example.DwsMeituanOrderStatusDailyDatasetDefinition

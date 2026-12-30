@@ -4,11 +4,11 @@
 - 主题归属：`docs/integration/`
 - 权威性：权威。调查证据见 [PE-39 京东外卖协议与报文完整性审查](../investigation/production-evidence/39-jd-waimai-protocol-and-payload-audit.md)，该调查记录不是本契约。
 - 维护责任：工程负责人。回调路径、验签、ACK、字段或实现范围变化时必须同步本文。
-- 适用范围：Developer Edition 观察级 ODS。只处理 `newOrder`。不是订单事实、不是配送、不是售后、不是主动查询。
+- 适用范围：Developer Edition。`newOrder` 观察级 ODS、由 newOrder 触发的独立 `order/es/query` ODS，以及订单头 DWD。不是配送、不是售后、不是金额拆分、不是应结金额。
 
 ## 1. 已核验业务含义
 
-本切片只保存一次来源 `POST /jd/djsw/newOrder` 的观察事实。订单号取 `billId`，状态与时间取报文 `statusId`、`timestamp` 原文。`timestamp` 按旧系统合同为 `uuuu-MM-dd HH:mm:ss`。不映射平台订单状态，不触发订单详情/金额拆分查询，不生成订单事实。
+本切片保存一次来源 `POST /jd/djsw/newOrder` 的观察事实。订单号取 `billId`，状态与时间取报文 `statusId`、`timestamp` 原文。`timestamp` 按旧系统合同为 `uuuu-MM-dd HH:mm:ss`。观察 ODS 不映射平台订单状态。同一回调另外触发独立 `order/es/query`（§8）；订单头 DWD 见 §9。不拆金额、不查应结、不生成支付/退款事实。
 
 证据等级：入口、验签算法、AES、ACK 来自旧 `trade-flow` 代码（`VERIFIED_CODE` / R2 / PE-39）。仓库内没有脱敏真实 `newOrder` form（`NOT_FOUND`）。官方开放平台页面本轮未打开（`BLOCKED`）。
 
@@ -101,13 +101,54 @@ ODS 只保存：`bill_id`、`source_status`（报文 `statusId` 原文）、`sou
 | 11 | Publication / Pointer | PASS（revision 1） |
 | 12 | Data Service `jd-new-orders.search` | PASS（`totalRows=1`，按 `billId` 精确查询） |
 
-本次未验证：真实京东平台验签；AES 密文路径 Dev 入口；`pushDeliveryStatus`；主动查询；订单事实。
+2026-12-29 未验证：真实京东平台验签；AES 密文路径 Dev 入口；`pushDeliveryStatus`。主动查询 ODS 与订单头 DWD 见 §8 / §9，验收证据等级以当次 Dev 实测为准。
 
 ## 7. 明确不做
 
 - `pushDeliveryStatus` 及其余 20 类消息进入观察 ODS。
-- 京东主动查询、Token、限流。
-- 订单、支付、退款事实层。
-- DWD / DIM / DWS / ADS。
+- 金额拆分、应结金额、AFS、商品明细、支付、退款。
+- Redis 冷却与 RPM 许可（查询失败走既有任务重试）。
 - 通用插件、SPI、统一 ACK 抽象。
-- 生产切流及真实京东验签。
+- 生产切流及真实京东验签 / 真实 OpenAPI。
+
+## 8. 订单详情主动查询观察 ODS
+
+由 `newOrder` 事件触发，与原始观察解耦。
+
+| 项 | 值 |
+|---|---|
+| sourceId | `jd-waimai-order-detail-query` |
+| taskType | `JD_WAIMAI_ORDER_DETAIL_QUERY` |
+| ODS 表 | `ods_jd_order_detail_query` |
+| datasetId | `dataset.example.jd-order-detail-query` |
+| Storage Profile | `doris-example-jd-order-detail-query-v1` |
+| 查询动作 | `orderEsQuery`（旧系统 `order/es/query`） |
+| 幂等键 | `sourceInstanceId=app_key`，`sourceEventId=sign`（与 newOrder 相同） |
+
+触发方式：newOrder `ingest` 成功后，同一回调处理再写入独立查询入站记录，成功 ACK 发生在两条记录都提交之后。查询执行失败走既有任务重试，不再改写已返回的 ACK。
+
+查询客户端：HTTP POST JSON `{"orderId":...}` 到配置的 `order-url`。`appKey/appSecret` 来自 `WORKER_JD_APP_KEY` / `WORKER_JD_APP_SECRET`，不写入代码或日志。自动化测试与 Dev E2E 使用 Mock HTTP，真实京东 OpenAPI `UNVERIFIED`。
+
+Data Service 查询：`jd-order-detail-queries.search`，按 `orderId` 精确过滤。Pointer 与 `dataset.example.jd-new-order` 相互独立。
+
+**2026-12-30 Dev E2E（`DEV_E2E_ACCEPTED`；证据等级 `SYNTHETIC_TEST`）**：共享 Dev 基础设施（MySQL/Nacos/Doris `192.168.1.50`，Kafka `192.168.1.51`）；本机 `java -jar`（非 Docker）+ 进程内 Mock `order/es/query`（`127.0.0.1:18082`）。合成 newOrder `billId=JD20261230E2E001` ACK `code=0` → 独立入站 `jd-waimai-order-detail-query` → `JD_WAIMAI_ORDER_DETAIL_QUERY` `SUCCEEDED` → Doris `ods_jd_order_detail_query` 1 行（HTTP 200，响应含 `orderStatus=32000`、`orderTotalMoney=12800`）→ Validation `PASSED` → Publication Pointer **1**。Data Service `jd-order-detail-queries.search` `totalRows=1`。真实京东 OpenAPI **UNVERIFIED**。
+
+## 9. 订单头 DWD（最小闭环）
+
+手工任务 `taskType=DATA_TRANSFORM`，`inputRefs` 为
+`data-transform://jd-waimai-order-header/{orderId}`（version 为命令 JSON SHA-256）。
+不新增渠道专属 taskType。
+
+| 项 | 值 |
+|---|---|
+| 目标表 | `dwd_jd_waimai_order_header` |
+| datasetId | `dataset.example.dwd-jd-waimai-order-header` |
+| 查询 | `dwd-jd-waimai-order-headers.search`，按 `orderId` |
+| 关联规则 | 命令 `orderId`、已发布 newOrder ODS `bill_id`、已发布详情 ODS `order_id` 与详情 JSON `orderId` 字符串全等 |
+| 状态 | `raw_order_status` = 详情 JSON `orderStatus` 原文；映射规则 `ORDER_ES_QUERY_STATUS_PASSTHROUGH`；不得使用回调 `statusId` |
+| 金额 | `total_price_cent` = 详情 JSON `orderTotalMoney`；单位分（`FEN`），证据 `VERIFIED_CODE`（旧系统 `JdMapperSupport.cents`）；口径 `ORDER_ES_QUERY_TOTAL_MONEY_NOT_SETTLEMENT`，不是应结金额 |
+| 读取边界 | 只读已发布 Manifest 成员，不走未发布 `ods-row://` |
+
+缺少已发布 newOrder 或有效详情、或 `billId` 与 `orderId` 不一致时任务失败，不写 DWD 行。重复执行同一 Claim 由既有 Writer 幂等。真实京东 OpenAPI **UNVERIFIED**。Dev 验收使用合成样本 + Mock HTTP，证据等级 `SYNTHETIC_TEST`。
+
+**2026-12-30 Dev E2E（`DEV_E2E_ACCEPTED`；证据等级 `SYNTHETIC_TEST`）**：在 §8 已发布 newOrder Pointer **2** 与详情 Pointer **1** 之后，手工 `DATA_TRANSFORM` `data-transform://jd-waimai-order-header/JD20261230E2E001` `SUCCEEDED` → Validation `PASSED` → Publication `publication-05247e4aa6884c1646e756e215866910` Pointer **1**。Data Service `dwd-jd-waimai-order-headers.search`：`rawOrderStatus=32000`（详情 `orderStatus` 原文，不是回调单独当作状态机）、`ORDER_ES_QUERY_STATUS_PASSTHROUGH`、`totalPriceCent=12800`、`FEN`、`ORDER_ES_QUERY_TOTAL_MONEY_NOT_SETTLEMENT`、`VERIFIED_CODE`、`joinRule=BILL_ID_EQUALS_ORDER_ID`。重复转换仍 `SUCCEEDED`；再发布后 Pointer **2**，当前 Pointer 查询仍 `totalRows=1`（Doris 物理行 2 个不同 Claim）。对未发布订单号 `JD-MISMATCH-999` 转换失败 `JD_DWD_NEW_ORDER_NOT_PUBLISHED`。JSON `orderId` 与 `billId` 全等失败由单元测试覆盖（`DataTransformExecutorJdTest`）。真实京东 OpenAPI **UNVERIFIED**。

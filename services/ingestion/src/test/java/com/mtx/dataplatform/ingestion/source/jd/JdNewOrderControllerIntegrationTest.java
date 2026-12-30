@@ -36,10 +36,11 @@ class JdNewOrderControllerIntegrationTest {
     void cleanFixtures() {
         jdbc.update("""
                 DELETE FROM ingestion_event_outbox WHERE event_id IN (
-                    SELECT event_id FROM ingestion_record WHERE source_id = 'jd-waimai-new-order')
+                    SELECT event_id FROM ingestion_record WHERE source_id IN (
+                        'jd-waimai-new-order','jd-waimai-order-detail-query'))
                 """);
-        jdbc.update("DELETE FROM ingestion_record WHERE source_id = 'jd-waimai-new-order'");
-        jdbc.update("DELETE FROM ingestion_source_raw_callback WHERE source_id = 'jd-waimai-new-order'");
+        jdbc.update("DELETE FROM ingestion_record WHERE source_id IN ('jd-waimai-new-order','jd-waimai-order-detail-query')");
+        jdbc.update("DELETE FROM ingestion_source_raw_callback WHERE source_id IN ('jd-waimai-new-order','jd-waimai-order-detail-query')");
     }
 
     @Test
