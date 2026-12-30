@@ -8,8 +8,9 @@ import com.mtx.dataplatform.contracts.example.OdsJdNewOrderRow;
 import com.mtx.dataplatform.contracts.example.OdsJdOrderDetailQueryRow;
 import com.mtx.dataplatform.contracts.transform.DataTransformReference;
 import com.mtx.dataplatform.workerruntime.execution.ExecutionRegistrationSnapshotLoader.ExecutionSnapshot;
+import com.mtx.dataplatform.workerruntime.execution.jd.JdWaimaiOrderHeaderTransform;
 import com.mtx.dataplatform.workerruntime.execution.jd.PublishedJdWaimaiOdsLookup;
-import com.mtx.dataplatform.workerruntime.execution.taobao.PublishedTaobaoShangouOdsLookup;
+import com.mtx.dataplatform.workerruntime.execution.transform.DataTransformRegistry;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -30,7 +31,8 @@ class DataTransformExecutorJdTest {
     private final ObjectMapper mapper = new ObjectMapper();
     private final PublishedJdWaimaiOdsLookup jdLookup = mock(PublishedJdWaimaiOdsLookup.class);
     private final DataTransformExecutor executor = new DataTransformExecutor(
-            mapper, mock(PublishedTaobaoShangouOdsLookup.class), jdLookup);
+            mapper, new DataTransformRegistry(List.of(
+                    new JdWaimaiOrderHeaderTransform(mapper, jdLookup))));
 
     @Test
     void convertsPublishedNewOrderAndDetailIntoHeader() throws Exception {

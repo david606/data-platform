@@ -10,6 +10,8 @@ import com.mtx.dataplatform.contracts.example.OdsTaobaoShangouOrderRow;
 import com.mtx.dataplatform.contracts.transform.DataTransformReference;
 import com.mtx.dataplatform.workerruntime.execution.ExecutionRegistrationSnapshotLoader.ExecutionSnapshot;
 import com.mtx.dataplatform.workerruntime.execution.taobao.PublishedTaobaoShangouOdsLookup;
+import com.mtx.dataplatform.workerruntime.execution.taobao.TaobaoShangouOrderHeaderTransform;
+import com.mtx.dataplatform.workerruntime.execution.transform.DataTransformRegistry;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -29,7 +31,9 @@ class DataTransformExecutorTest {
 
     private final ObjectMapper mapper = new ObjectMapper();
     private final PublishedTaobaoShangouOdsLookup lookup = mock(PublishedTaobaoShangouOdsLookup.class);
-    private final DataTransformExecutor executor = new DataTransformExecutor(mapper, lookup);
+    private final DataTransformExecutor executor = new DataTransformExecutor(
+            mapper, new DataTransformRegistry(List.of(
+                    new TaobaoShangouOrderHeaderTransform(mapper, lookup))));
 
     @Test
     void convertsPublished217AndGetOrderIntoOrderHeader() throws Exception {

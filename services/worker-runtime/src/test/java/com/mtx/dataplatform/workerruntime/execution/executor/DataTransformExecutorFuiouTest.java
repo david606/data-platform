@@ -7,9 +7,9 @@ import com.mtx.dataplatform.contracts.example.DwdFuiouCandidateOrderHeaderRow;
 import com.mtx.dataplatform.contracts.example.OdsFuiouOrderPushRow;
 import com.mtx.dataplatform.contracts.transform.DataTransformReference;
 import com.mtx.dataplatform.workerruntime.execution.ExecutionRegistrationSnapshotLoader.ExecutionSnapshot;
+import com.mtx.dataplatform.workerruntime.execution.fuiou.FuiouCandidateOrderHeaderTransform;
 import com.mtx.dataplatform.workerruntime.execution.fuiou.PublishedFuiouOrderLookup;
-import com.mtx.dataplatform.workerruntime.execution.jd.PublishedJdWaimaiOdsLookup;
-import com.mtx.dataplatform.workerruntime.execution.taobao.PublishedTaobaoShangouOdsLookup;
+import com.mtx.dataplatform.workerruntime.execution.transform.DataTransformRegistry;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -29,8 +29,8 @@ class DataTransformExecutorFuiouTest {
     private final ObjectMapper mapper = new ObjectMapper();
     private final PublishedFuiouOrderLookup fuiouLookup = mock(PublishedFuiouOrderLookup.class);
     private final DataTransformExecutor executor = new DataTransformExecutor(
-            mapper, mock(PublishedTaobaoShangouOdsLookup.class),
-            mock(PublishedJdWaimaiOdsLookup.class), fuiouLookup);
+            mapper, new DataTransformRegistry(List.of(
+                    new FuiouCandidateOrderHeaderTransform(mapper, fuiouLookup))));
 
     @Test
     void convertsPublishedOrderType01IntoCandidateHeader() throws Exception {
