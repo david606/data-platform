@@ -2,9 +2,12 @@ package com.mtx.dataplatform.workerruntime.execution.executor;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.mtx.dataplatform.contracts.example.OdsFuiouOrderPushRow;
 import com.mtx.dataplatform.workerruntime.execution.ExecutionRegistrationSnapshotLoader.ExecutionSnapshot;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -73,9 +76,17 @@ class FuiouOrderPushExecutorTest {
         JsonNode row = output.path("rows").get(0);
         assertThat(output.path("output_type").asText()).isEqualTo(OdsFuiouOrderPushRow.OUTPUT_TYPE);
         assertThat(row.path("order_no").asText()).isEqualTo("1000000001");
+        assertThat(row.path("order_type").asText()).isEqualTo("01");
         assertThat(row.path("push_type").asText()).isEqualTo("1");
         assertThat(row.path("rec_upd_tm").asText()).isEqualTo("1798443730000");
         assertThat(row.path("mchnt_cd").asText()).isEqualTo("REDACTED");
+        assertThat(row.path("shop_id").asText()).isEqualTo("0");
+        assertThat(row.path("order_state").asText()).isEqualTo("03");
+        assertThat(row.path("order_amt").asText()).isEqualTo("2750");
+        assertThat(row.path("pay_amt").asText()).isEqualTo("2750");
+        assertThat(row.path("crt_tm").asText()).isEqualTo("1798443729000");
+        assertThat(row.path("channel_type").asText()).isEqualTo("00");
+        assertThat(row.path("pay_ssn").asText()).isEqualTo("REDACTED");
         String json = payload("1000000001", "01");
         assertThat(row.path("input_ref").asText()).isEqualTo(INPUT_REF);
         assertThat(row.path("input_version").asText()).isEqualTo(INPUT_VERSION);
@@ -93,18 +104,52 @@ class FuiouOrderPushExecutorTest {
         assertThat(row.path("push_type").asText()).isNotEqualTo("03");
     }
 
+    @ParameterizedTest
+    @CsvSource({
+            "order_no,FUIOU_ORDER_PUSH_ORDER_NO_INVALID",
+            "order_type,FUIOU_ORDER_PUSH_ORDER_TYPE_INVALID",
+            "push_type,FUIOU_ORDER_PUSH_PUSH_TYPE_INVALID",
+            "rec_upd_tm,FUIOU_ORDER_PUSH_REC_UPD_TM_INVALID",
+            "mchnt_cd,FUIOU_ORDER_PUSH_MCHNT_CD_INVALID",
+            "shop_id,FUIOU_ORDER_PUSH_SHOP_ID_INVALID",
+            "order_state,FUIOU_ORDER_PUSH_ORDER_STATE_INVALID",
+            "order_amt,FUIOU_ORDER_PUSH_ORDER_AMT_INVALID",
+            "pay_amt,FUIOU_ORDER_PUSH_PAY_AMT_INVALID",
+            "crt_tm,FUIOU_ORDER_PUSH_CRT_TM_INVALID",
+            "channel_type,FUIOU_ORDER_PUSH_CHANNEL_TYPE_INVALID",
+            "pay_ssn,FUIOU_ORDER_PUSH_PAY_SSN_INVALID"
+    })
+    void shouldRejectEachMissingRequiredField(String missingField, String errorCode) throws Exception {
+        ObjectNode document = (ObjectNode) mapper.readTree(payload("1000000001", "01"));
+        document.remove(missingField);
+        assertThat(document.has(missingField)).isFalse();
+        assertThat(document.size()).isEqualTo(11);
+
+        assertThat(execute(mapper.writeValueAsString(document))).isEqualTo(
+                WorkerExecutionResult.failed("INPUT_VALIDATION", errorCode));
+    }
+
     @Test
-    void shouldRejectMissingOrderNo() {
-        String json = """
-                {
-                  "order_type": "01",
-                  "push_type": "1",
-                  "rec_upd_tm": "1798443730000",
-                  "mchnt_cd": "REDACTED"
-                }
-                """;
-        assertThat(execute(json)).isEqualTo(
-                WorkerExecutionResult.failed("INPUT_VALIDATION", "FUIOU_ORDER_PUSH_ORDER_NO_INVALID"));
+    void shouldRejectWhenInputCountIsNotOne() {
+        ResolvedExecutionInput input = new ResolvedExecutionInput(
+                INPUT_REF, INPUT_VERSION, "application/json",
+                payload("1000000001", "01").getBytes(StandardCharsets.UTF_8));
+        assertThat(executor.execute(new WorkerExecutionContext(snapshot(), List.of())))
+                .isEqualTo(WorkerExecutionResult.failed(
+                        "INPUT_VALIDATION", "FUIOU_ORDER_PUSH_INPUT_REFERENCE_COUNT_INVALID"));
+        assertThat(executor.execute(new WorkerExecutionContext(snapshot(), List.of(input, input))))
+                .isEqualTo(WorkerExecutionResult.failed(
+                        "INPUT_VALIDATION", "FUIOU_ORDER_PUSH_INPUT_REFERENCE_COUNT_INVALID"));
+    }
+
+    @Test
+    void shouldRejectUnsupportedContentType() {
+        ResolvedExecutionInput input = new ResolvedExecutionInput(
+                INPUT_REF, INPUT_VERSION, "text/plain",
+                payload("1000000001", "01").getBytes(StandardCharsets.UTF_8));
+        assertThat(executor.execute(new WorkerExecutionContext(snapshot(), List.of(input))))
+                .isEqualTo(WorkerExecutionResult.failed(
+                        "INPUT_VALIDATION", "FUIOU_ORDER_PUSH_INPUT_UNSUPPORTED_CONTENT_TYPE"));
     }
 
     @Test
