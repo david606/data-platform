@@ -65,7 +65,9 @@ services:
           dp.task.execution-dead-letter.v1 \
           dp.ingestion.record-accepted.v1 \
           dp.ingestion.record-accepted-dead-letter.v1 \
-          dp.ingestion.business-event.v1; do
+          dp.ingestion.business-event.v1 \
+          dp.dataset.publication-committed.v1 \
+          dp.dataset.publication-committed-dead-letter.v1; do
           /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists \
             --topic "$$topic" \
             --partitions "$$TASK_EXECUTION_REQUEST_TOPIC_PARTITIONS" \

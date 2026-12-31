@@ -92,6 +92,21 @@ task-control:
     #     task-type: PAYMENT_OBSERVATION
     routes: {}
 
+  meituan-order-dwd:
+    # 仅美团 441 ODS Publication COMMITTED 后自动创建 MEITUAN_ORDER_DWD_TRANSFORM。
+    # 未配置 pipeline-id 时消费失败关闭，不会静默丢事件。
+    pipeline-id: ${TASK_CONTROL_MEITUAN_DWD_PIPELINE_ID:}
+    pipeline-version: ${TASK_CONTROL_MEITUAN_DWD_PIPELINE_VERSION:v1}
+    publication-trigger:
+      enabled: ${TASK_CONTROL_MEITUAN_DWD_PUBLICATION_ENABLED:true}
+      poll-delay: ${TASK_CONTROL_MEITUAN_DWD_PUBLICATION_POLL_DELAY:2000}
+      retry-delay: ${TASK_CONTROL_MEITUAN_DWD_PUBLICATION_RETRY_DELAY:10s}
+  integrations:
+    platform-management:
+      base-url: ${PLATFORM_MANAGEMENT_BASE_URL:http://127.0.0.1:8083}
+      connect-timeout: ${TASK_CONTROL_PLATFORM_MANAGEMENT_CONNECT_TIMEOUT:2s}
+      read-timeout: ${TASK_CONTROL_PLATFORM_MANAGEMENT_READ_TIMEOUT:5s}
+
   kafka:
     consumer-instance-id: ${TASK_CONTROL_CONSUMER_INSTANCE_ID:${HOSTNAME:task-control}}
     # 执行请求 Topic：写入 Outbox 与投递使用同一属性，避免目标漂移。
@@ -116,6 +131,13 @@ task-control:
       topic: ${TASK_CONTROL_DLT_TOPIC:dp.task.execution-dead-letter.v1}
     ingestion-dlt:
       topic: ${TASK_CONTROL_INGESTION_DLT_TOPIC:dp.ingestion.record-accepted-dead-letter.v1}
+    publication-committed-listener:
+      topic: ${TASK_CONTROL_PUBLICATION_COMMITTED_TOPIC:dp.dataset.publication-committed.v1}
+      group-id: ${TASK_CONTROL_PUBLICATION_COMMITTED_GROUP:task-control.publication-committed}
+      concurrency: ${TASK_CONTROL_PUBLICATION_COMMITTED_CONCURRENCY:3}
+      auto-startup: ${TASK_CONTROL_PUBLICATION_COMMITTED_AUTO_STARTUP:true}
+    publication-committed-dlt:
+      topic: ${TASK_CONTROL_PUBLICATION_COMMITTED_DLT_TOPIC:dp.dataset.publication-committed-dead-letter.v1}
     retry:
       max-attempts: ${TASK_CONTROL_KAFKA_MAX_ATTEMPTS:5}
       lease-duration: ${TASK_CONTROL_KAFKA_LEASE_DURATION:2m}

@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.mtx.example/events/dataset.publication.committed/v1.schema.json",
+  "title": "Dataset Publication Committed Payload",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "publicationId",
+    "datasetId",
+    "datasetVersionId",
+    "odsRowRef"
+  ],
+  "properties": {
+    "publicationId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    },
+    "datasetId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    },
+    "datasetVersionId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    },
+    "odsRowRef": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "^ods-row://ods_meituan_order/[A-Za-z0-9._-]{1,128}/[A-Za-z0-9._-]{1,128}/[1-9][0-9]{0,18}/[1-9][0-9]{0,18}$"
+    }
+  }
+}

@@ -29,6 +29,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -180,6 +185,50 @@ class WriteIntentServiceIntegrationTest {
         verify(taskControlClient, times(1)).findAccepted(
                 command.taskId(), command.attemptId(), command.fencingToken(), command.eventId()
         );
+    }
+
+    /**
+     * <pre>
+     * 同一 Dataset/Task/Attempt 并发创建只落一条 Intent。
+     * 唯一约束冲突后必须回读原记录，不得插入第二条。
+     * </pre>
+     */
+    @Test
+    void concurrentSameExecutionCreatesExactlyOneIntent() throws Exception {
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            Future<WriteIntentService.WriteIntentResult> first = executor.submit(() -> {
+                awaitStart(start);
+                return writeIntentService.create(command);
+            });
+            Future<WriteIntentService.WriteIntentResult> second = executor.submit(() -> {
+                awaitStart(start);
+                return writeIntentService.create(command);
+            });
+            start.countDown();
+            WriteIntentService.WriteIntentResult left = first.get(15, TimeUnit.SECONDS);
+            WriteIntentService.WriteIntentResult right = second.get(15, TimeUnit.SECONDS);
+            assertThat(left.writeIntentId()).isEqualTo(right.writeIntentId());
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT COUNT(*) FROM dataset_write_intent
+                    WHERE dataset_id = ? AND task_id = ? AND attempt_id = ?
+                    """, Integer.class, command.datasetId(), command.taskId(), command.attemptId()))
+                    .isEqualTo(1);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private static void awaitStart(CountDownLatch start) {
+        try {
+            if (!start.await(5, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("start latch timed out");
+            }
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(exception);
+        }
     }
 
     /**

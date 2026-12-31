@@ -33,6 +33,7 @@ public class DatasetPublicationService {
     private final JdbcTemplate jdbcTemplate;
     private final TransactionTemplate transactionTemplate;
     private final PublishedPointerRepository pointerRepository;
+    private final MeituanOdsDwdTriggerOutboxWriter meituanOdsDwdTriggerOutboxWriter;
 
     /**
      * <pre>
@@ -43,11 +44,13 @@ public class DatasetPublicationService {
     public DatasetPublicationService(
             JdbcTemplate jdbcTemplate,
             PlatformTransactionManager transactionManager,
-            PublishedPointerRepository pointerRepository
+            PublishedPointerRepository pointerRepository,
+            MeituanOdsDwdTriggerOutboxWriter meituanOdsDwdTriggerOutboxWriter
     ) {
         this.jdbcTemplate = jdbcTemplate;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.pointerRepository = pointerRepository;
+        this.meituanOdsDwdTriggerOutboxWriter = meituanOdsDwdTriggerOutboxWriter;
     }
 
     /**
@@ -464,6 +467,11 @@ public class DatasetPublicationService {
         if (committedAt == null) {
             throw new IllegalStateException("committed Publication has no committed_at timestamp");
         }
+        meituanOdsDwdTriggerOutboxWriter.enqueueIfMeituanOrderOds(
+                publicationId,
+                publication.datasetId(),
+                version.datasetVersionId(),
+                intent.writeIntentId());
         return new PublishResult(
                 publicationId,
                 publication.datasetId(),

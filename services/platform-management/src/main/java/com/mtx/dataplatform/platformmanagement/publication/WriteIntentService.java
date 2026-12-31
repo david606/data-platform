@@ -300,7 +300,7 @@ public class WriteIntentService {
      * 同一执行身份不能通过更换幂等键重复开启第二个发布意图。
      * </pre>
      */
-    private Optional<WriteIntentResult> findByExecution(String datasetId, String taskId, String attemptId) {
+    public Optional<WriteIntentResult> findByExecution(String datasetId, String taskId, String attemptId) {
         return queryIntent("""
                 SELECT write_intent_id, dataset_id, task_id, attempt_id, fencing_token,
                        accepted_event_id, expected_pointer_revision, expected_dataset_version_id,

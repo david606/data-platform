@@ -7,6 +7,18 @@ spring:
       connection-timeout: 5000
   application:
     name: platform-management
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:127.0.0.1:19092}
+    properties:
+      reconnect.backoff.ms: ${KAFKA_RECONNECT_BACKOFF_MS:1000}
+      reconnect.backoff.max.ms: ${KAFKA_RECONNECT_BACKOFF_MAX_MS:10000}
+      retry.backoff.ms: ${KAFKA_RETRY_BACKOFF_MS:1000}
+    producer:
+      acks: all
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.ByteArraySerializer
+      properties:
+        enable.idempotence: true
   cloud:
     nacos:
       discovery:
@@ -23,6 +35,14 @@ platform:
     task-control:
       base-url: ${TASK_CONTROL_BASE_URL:http://127.0.0.1:8087}
   publication:
+    committed-outbox:
+      topic: ${PLATFORM_PUBLICATION_COMMITTED_TOPIC:dp.dataset.publication-committed.v1}
+      publisher:
+        enabled: ${PLATFORM_PUBLICATION_COMMITTED_OUTBOX_ENABLED:true}
+        poll-delay: ${PLATFORM_PUBLICATION_COMMITTED_OUTBOX_POLL_DELAY:1000}
+        lease-duration: ${PLATFORM_PUBLICATION_COMMITTED_OUTBOX_LEASE:30s}
+        send-timeout: ${PLATFORM_PUBLICATION_COMMITTED_OUTBOX_SEND_TIMEOUT:10s}
+        batch-size: ${PLATFORM_PUBLICATION_COMMITTED_OUTBOX_BATCH:20}
     manifest-registration:
       enabled: ${PLATFORM_MANIFEST_REGISTRATION_ENABLED:false}
       local:

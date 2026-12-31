@@ -40,6 +40,17 @@ class OdsRowInputResolverTest {
     }
 
     @Test
+    void acceptsIdentityPinOfOdsRowRefForAutomaticDwdTrigger() {
+        OdsRowReader reader = mock(OdsRowReader.class);
+        when(reader.readOne(any())).thenReturn(new OdsRowReader.ReadResult("{}", DIGEST));
+        OdsRowInputResolver resolver = new OdsRowInputResolver(reader, Set.of("ods_meituan_order"));
+
+        resolver.resolve(snapshot(MEITUAN_REF, OdsRowReader.sha256(MEITUAN_REF)));
+
+        verify(reader).readOne(any());
+    }
+
+    @Test
     void rejectsUndeclaredMeituanTableWithoutReading() {
         OdsRowReader reader = mock(OdsRowReader.class);
         OdsRowInputResolver resolver = new OdsRowInputResolver(

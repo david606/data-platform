@@ -1,0 +1,6 @@
+{
+  "publicationId": "publication-meituan-ods-001",
+  "datasetId": "dataset.example.meituan-order",
+  "datasetVersionId": "version-meituan-ods-001",
+  "odsRowRef": "ods-row://ods_taobao_shangou_order/task-1/attempt-1/1/1"
+}

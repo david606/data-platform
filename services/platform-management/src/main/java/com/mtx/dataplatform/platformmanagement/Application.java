@@ -1,9 +1,8 @@
-package 
- 
- com.mtx.dataplatform.platformmanagement;
+package com.mtx.dataplatform.platformmanagement;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
  * <pre>
@@ -13,6 +12,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
  * 2. 本服务通过内部集成客户端读取 Task Control 的 Accepted Result，不共享跨服务本地事务。
  * </pre>
  */
+@EnableScheduling
 @SpringBootApplication
 public class Application {
     /**

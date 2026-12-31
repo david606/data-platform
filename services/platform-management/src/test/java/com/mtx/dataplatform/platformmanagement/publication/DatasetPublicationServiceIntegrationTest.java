@@ -5,8 +5,10 @@ import com.mtx.dataplatform.platformmanagement.publication.pointer.PublishedPoin
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import com.mtx.dataplatform.platformmanagement.JacksonObjectMapperTestConfiguration;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -26,6 +28,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * </pre>
  */
 @ActiveProfiles("test")
+@Import(JacksonObjectMapperTestConfiguration.class)
 @SpringBootTest(properties = "spring.cloud.nacos.discovery.enabled=false")
 class DatasetPublicationServiceIntegrationTest {
 
@@ -213,6 +216,8 @@ class DatasetPublicationServiceIntegrationTest {
                    OR (aggregate_type = 'PUBLICATION' AND aggregate_id = ?)
                    OR (aggregate_type = 'WRITE_INTENT' AND aggregate_id = ?)
                 """, datasetId, publicationId, intentId);
+        jdbcTemplate.update("DELETE FROM dataset_publication_event_outbox WHERE publication_id IN (?, ?)",
+                publicationId, competingPublicationId);
         jdbcTemplate.update("DELETE FROM dataset_published_pointer WHERE dataset_id = ?", datasetId);
         jdbcTemplate.update("DELETE FROM dataset_publication WHERE publication_id IN (?, ?)", publicationId, competingPublicationId);
         jdbcTemplate.update("DELETE FROM dataset_version WHERE dataset_version_id = ?", versionId);
@@ -437,6 +442,9 @@ class DatasetPublicationServiceIntegrationTest {
                    OR (aggregate_type = 'PUBLICATION' AND aggregate_id = ? AND transition_no = 1)
                    OR (aggregate_type = 'WRITE_INTENT' AND aggregate_id = ? AND transition_no = 5)
                 """, Integer.class, datasetId, publicationId, intentId)).isEqualTo(3);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM dataset_publication_event_outbox WHERE publication_id = ?",
+                Integer.class, publicationId)).isZero();
     }
 
     /**

@@ -1,4 +1,8 @@
 spring:
+  autoconfigure:
+    exclude: org.springframework.boot.autoconfigure.kafka.KafkaAutoConfiguration
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:127.0.0.1:19092}
   datasource:
     url: ${PLATFORM_MANAGEMENT_TEST_DB_URL:jdbc:mysql://127.0.0.1:3306/platform_management_test_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8}
     username: platform_management_test_app
@@ -11,6 +15,9 @@ spring:
         enabled: false
 platform:
   publication:
+    committed-outbox:
+      publisher:
+        enabled: false
     manifest-registration:
       # Full Reactor 默认不启用生产 Manifest 注册；专项测试可显式开启。
       enabled: false

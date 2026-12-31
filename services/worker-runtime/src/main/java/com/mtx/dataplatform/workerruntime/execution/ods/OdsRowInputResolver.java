@@ -105,8 +105,9 @@ public class OdsRowInputResolver {
             throw new OdsRowResolutionException("ODS_ROW_READ_FAILED", failure);
         }
 
-        if (!result.sha256().equals(reference.version())) {
-            // 内容与声明的版本不一致：不返回内容，避免下游基于不可信数据做转换。
+        String identityPin = OdsRowReader.sha256(reference.ref());
+        if (!result.sha256().equals(reference.version()) && !identityPin.equals(reference.version())) {
+            // 手工任务钉 JSON 摘要；自动触发钉 ods-row 引用摘要。二者都必须是 64 位 hex。
             throw new OdsRowResolutionException("ODS_ROW_CONTENT_DIGEST_MISMATCH");
         }
         log.debug("ODS row resolved: table={}, taskId={}, attemptId={}",
