@@ -34,6 +34,7 @@ public class DatasetPublicationService {
     private final TransactionTemplate transactionTemplate;
     private final PublishedPointerRepository pointerRepository;
     private final MeituanOdsDwdTriggerOutboxWriter meituanOdsDwdTriggerOutboxWriter;
+    private final MeituanDwdDimTriggerOutboxWriter meituanDwdDimTriggerOutboxWriter;
     private final MeituanDwsAdsTriggerOutboxWriter meituanDwsAdsTriggerOutboxWriter;
 
     /**
@@ -47,12 +48,14 @@ public class DatasetPublicationService {
             PlatformTransactionManager transactionManager,
             PublishedPointerRepository pointerRepository,
             MeituanOdsDwdTriggerOutboxWriter meituanOdsDwdTriggerOutboxWriter,
+            MeituanDwdDimTriggerOutboxWriter meituanDwdDimTriggerOutboxWriter,
             MeituanDwsAdsTriggerOutboxWriter meituanDwsAdsTriggerOutboxWriter
     ) {
         this.jdbcTemplate = jdbcTemplate;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.pointerRepository = pointerRepository;
         this.meituanOdsDwdTriggerOutboxWriter = meituanOdsDwdTriggerOutboxWriter;
+        this.meituanDwdDimTriggerOutboxWriter = meituanDwdDimTriggerOutboxWriter;
         this.meituanDwsAdsTriggerOutboxWriter = meituanDwsAdsTriggerOutboxWriter;
     }
 
@@ -475,7 +478,13 @@ public class DatasetPublicationService {
                 publication.datasetId(),
                 version.datasetVersionId(),
                 intent.writeIntentId());
-        // DWS 与 ODS 的写入器按 datasetId 互斥：同一个 Publication 只会命中其中一个。
+        // DWD → DIM：输入事实就是 DWD 发布登记的 ODS 行引用，DIM 执行器可直接消费。
+        meituanDwdDimTriggerOutboxWriter.enqueueIfMeituanOrderDwd(
+                publicationId,
+                publication.datasetId(),
+                version.datasetVersionId(),
+                intent.writeIntentId());
+        // DWS 与 ODS/DWD 的写入器按 datasetId 互斥：同一个 Publication 只会命中其中一个。
         meituanDwsAdsTriggerOutboxWriter.enqueueIfMeituanOrderDws(
                 publicationId,
                 publication.datasetId(),

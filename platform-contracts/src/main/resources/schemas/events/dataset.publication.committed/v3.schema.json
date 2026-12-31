@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.mtx.example/events/dataset.publication.committed/v3.schema.json",
+  "title": "Dataset Publication Committed Payload V3 (ODS 行引用 + 发布摘要)",
+  "description": "v3 只承载「以一条 ODS 物理行为输入」的数据集（美团订单 DWD）的下游触发事实：既给出 Claim 四元组定位的 ODS 行引用，也给出上游发布时登记的输入摘要。v1（odsRowRef，ODS→DWD）与 v2（dws-window，DWS→ADS）保持原样、永不修改；三个版本按消息声明的 schemaVersion 精确选择，互不兼容解析。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "publicationId",
+    "datasetId",
+    "datasetVersionId",
+    "odsRowRef",
+    "inputManifestDigest"
+  ],
+  "properties": {
+    "publicationId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    },
+    "datasetId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    },
+    "datasetVersionId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    },
+    "odsRowRef": {
+      "description": "直接取自 dataset_write_intent.input_manifest_ref，不重新推导。必须是既有 OdsRowReference 规则认可的 ODS 行引用（表名固定为 ods_meituan_order，后四段为 Claim 四元组）。",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "^ods-row://ods_meituan_order/[A-Za-z0-9._-]{1,128}/[A-Za-z0-9._-]{1,128}/[1-9][0-9]{0,18}/[1-9][0-9]{0,18}$"
+    },
+    "inputManifestDigest": {
+      "description": "直接取自 dataset_write_intent.input_manifest_digest（小写十六进制）。它是该 ODS 行引用的版本钉：等于 ODS 行内容 SHA-256，或等于 odsRowRef 自身的 SHA-256（身份钉）；两种形态都被 Worker 的 ODS 行解析器接受。",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  }
+}

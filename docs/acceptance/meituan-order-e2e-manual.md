@@ -13,6 +13,8 @@
 
 ## A. 2026-12-29 当前 HEAD Dev E2E 实测（必须先读）
 
+> **2026-12-31 追加：DWD → DIM 自动建任务 Dev E2E 证据**见 §A.7（本节其余内容为 2026-12-29 基线，未改动）。
+
 本轮只跑 **Dev**，本机已有 `java -jar` 服务（ingestion/worker/task-control/platform-management/data-service/identity/pipeline 在验收开始时已 UP；gateway 后补启动；scheduler 未作为业务依赖）。**未访问生产库**。DWS query v2 契约注释与单元测试为工作区未提交改动，不改变发布链业务逻辑。测试订单号独立，未删除既有 Doris 行；发布会 **前进 Pointer**，历史版本仍可通过 `datasetVersionId` 查询。
 
 | 等级 | 本轮结论 |
@@ -142,6 +144,62 @@ curl -sS --noproxy '*' -m 20 \
 | 门控跳过 | `Round6DorisPhysicalConnectivityTest`（未设 `PM_ROUND6_DORIS_PROBE`）→ Skipped 1 |
 
 **不得**把「部分模块绿」或「Writer IT 绿」写成全仓回归通过。
+
+### A.7 DWD → DIM 自动建任务 Dev E2E（2026-12-31，非 Docker）
+
+**范围**：`feat(dim): auto-create task from dwd publication`。只验证 DWD Publication COMMITTED
+自动创建 `MEITUAN_ORDER_STATUS_DIM_TRANSFORM`；DIM → DWS 不在本次范围。
+
+**运行态**：本机 `java -jar`（task-control 8087、platform-management 8083、worker-runtime 8088、
+ingestion 8084 已 UP），MySQL `192.168.1.50`、Kafka `192.168.1.51:9092`、Doris `192.168.1.50`。
+**未使用 Docker / Docker Compose**。`task-control` 重启后 Flyway 应用 `V15`（`create task dim downstream creation`）。
+
+**触发方式**：只发送真实美团 441 回调（`POST /internal/ingestion/meituan/callbacks/order-status`，
+MD5 验签通过）。**未人工调用任何 Task 创建 API 或 Publication API**；ODS→DWD→DIM 全部由既有触发器
+与新消费者自动完成。
+
+| 环节 | 证据 |
+|---|---|
+| 回调 ACK | `HTTP 200 {"data":"ok"}` |
+| ODS Task | `0301d192324e4931ad47a79d1de21de1` `MEITUAN_ORDER_OBSERVATION` → `SUCCEEDED` |
+| DWD Task（自动） | `3615eb3455164ad68470d0072f6359ad` `MEITUAN_ORDER_DWD_TRANSFORM` → `SUCCEEDED` |
+| DWD Publication（自动） | `publication-0d1a4eb1342375f375485de41e95296c` → `COMMITTED` |
+| DWD 登记输入事实 | `ods-row://ods_meituan_order/0301d192.../79ef2176.../1/1`，digest `d6e692eeb7135ab5...` |
+| DIM Task（本次新增，自动） | `cb13f91bf6644b94867dc43cead0b27b` `MEITUAN_ORDER_STATUS_DIM_TRANSFORM` → `SUCCEEDED` |
+| DIM Task 输入 | **逐字等于** DWD 登记输入（同一 ref，同一 digest `d6e692ee...`），pipeline `203cdb3f...` / `v1` |
+| DIM 幂等账本 | `task_dim_downstream_creation`：`(MEITUAN_ORDER_STATUS_DIM_TRANSFORM, ods-row://.../1/1)` → `TASK_CREATED` |
+| DIM Publication（复用既有触发器） | `publication-36b79bff425009dca1113d98ce6bb210` → `COMMITTED`；`task_dim_publication_progress` = `COMPLETED` |
+
+**重复投递 / 同一 ods_row_ref 被不同 DWD Publication 引用**：向真实 dev Kafka 投递一条
+`schemaVersion=3` 事件，`publicationId=publication-e2e-dup-1798714047`、**相同** `ods_row_ref`。
+
+| 观察项 | 结果 |
+|---|---|
+| 消费重试账本 | partition 0 / offset 3 → `PROCESSED`，`attempt_count=1`，`last_error_code=NULL` |
+| `task_dim_downstream_creation` | 仍 **1** 行（`upstream_publication_id` 保留首次触发的 `publication-0d1a4eb1...`，仅审计） |
+| DIM Task 数 | 仍 **4**（未新增） |
+
+另用一条**不同** `ods_row_ref` 投递（`publication-e2e-noconfig-1798714068`）验证不过度去重：
+新建 1 条账本行 + 1 个 DIM Task，总数变 5/6。证明幂等粒度是 `ods_row_ref` 而非「全局只建一个」。
+
+**失败关闭（Pipeline 未配置）**：以 `TASK_CONTROL_MEITUAN_DIM_TASK_CREATION_PIPELINE_ID=""` 重启
+task-control，再投递一条新 `ods_row_ref` 的 v3 事件（partition 2 / offset 5）：
+
+| 观察项 | 结果 |
+|---|---|
+| 消费错误码 | `MEITUAN_ORDER_DIM_ROUTE_NOT_CONFIGURED`（失败关闭，未静默跳过） |
+| 重试后状态 | `DLT_PENDING` → `task_execution_dead_letter` `forwarding_status=CONFIRMED`（11:04:30） |
+| 该 `ods_row_ref` 的账本行 | **0**（未留下错误账本记录） |
+| 新增 DIM Task | **0** |
+
+**既有链路回归（同一 Dev 环境）**：ODS→DWD 与 DWS→ADS 的既有事件在同一次运行中全部
+`PROCESSED`（partition 0 的 4 条、partition 1 的 5 条），无新增 DLT。
+`dp.dataset.publication-committed.v1` 唯一一条历史 DLT（partition 2 / offset 4，
+`MEITUAN_ORDER_ADS_ROUTE_NOT_CONFIGURED`，09:53:53）**早于本次变更**，与本次无关。
+
+**未覆盖 / 风险**：Dev E2E 只走 441 单条回调，未覆盖多订单批量与跨分区并发；「进程重启恢复」
+在自动化 IT 中以新建服务实例验证，Dev 侧只做了服务重启后账本仍判重复的间接观察；
+DIM → DWS 仍为手工，本次未实现也未验收。
 
 ---
 

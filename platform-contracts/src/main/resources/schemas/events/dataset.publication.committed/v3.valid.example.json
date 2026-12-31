@@ -1,0 +1,7 @@
+{
+  "publicationId": "publication-dwd-meituan-001",
+  "datasetId": "dataset.example.dwd-meituan-order",
+  "datasetVersionId": "version-dwd-meituan-001",
+  "odsRowRef": "ods-row://ods_meituan_order/task-dwd-1/attempt-dwd-1/1/1",
+  "inputManifestDigest": "377dcee0381a4f25af63323a3214a4adf553e65e289211642e53d4bd393e8c3b"
+}

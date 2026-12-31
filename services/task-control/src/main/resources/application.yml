@@ -112,6 +112,11 @@ task-control:
     # 仅美团订单状态维度 Task（MEITUAN_ORDER_STATUS_DIM_TRANSFORM）成功后自动补齐 DIM 发布
     # （WriteIntent → Manifest → Validation → Prepare → Publication）。
     # 关闭时扫描不执行，已成功的 Task 保持 OPEN，不会静默丢事件。
+    task-creation:
+      # DWD Publication COMMITTED 自动创建 DIM 任务时使用的不可变 Pipeline 版本。
+      # 未配置 pipeline-id 时消费失败关闭（重试 → 死信），不会静默跳过，也不会创建不完整的任务。
+      pipeline-id: ${TASK_CONTROL_MEITUAN_DIM_PIPELINE_ID:}
+      pipeline-version: ${TASK_CONTROL_MEITUAN_DIM_PIPELINE_VERSION:v1}
     publication-trigger:
       enabled: ${TASK_CONTROL_MEITUAN_DIM_PUBLICATION_ENABLED:true}
       poll-delay: ${TASK_CONTROL_MEITUAN_DIM_PUBLICATION_POLL_DELAY:2000}

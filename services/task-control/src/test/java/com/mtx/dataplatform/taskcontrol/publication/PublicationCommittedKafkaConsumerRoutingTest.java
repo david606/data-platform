@@ -31,8 +31,8 @@ import static org.mockito.Mockito.when;
  * 同一个 Topic 内按 {@code schemaVersion} 路由到正确下游服务的约束。
  *
  * <p>这是「扩展事件契约不破坏已验收链路」在消费侧的可执行证明：
- * v1 必须仍然走 ODS→DWD 服务，v2 必须走 DWS→ADS 服务，两者互不串台；
- * 未知版本不得按任一形态猜测解析。</p>
+ * v1 必须仍然走 ODS→DWD 服务，v2 必须走 DWS→ADS 服务，v3 必须走 DWD→DIM 服务，
+ * 三者互不串台；未知版本不得按任一形态猜测解析。</p>
  */
 @ExtendWith(MockitoExtension.class)
 class PublicationCommittedKafkaConsumerRoutingTest {
@@ -42,6 +42,7 @@ class PublicationCommittedKafkaConsumerRoutingTest {
     @Mock private KafkaRecordIdentityResolver identityResolver;
     @Mock private TaskExecutionConsumerRetryService retryService;
     @Mock private PublicationCommittedService dwdService;
+    @Mock private PublicationCommittedDwdDimService dwdDimService;
     @Mock private PublicationCommittedDwsAdsService dwsAdsService;
     @Mock private TaskExecutionDeadLetterService deadLetterService;
     @Mock private Acknowledgment acknowledgment;
@@ -51,7 +52,7 @@ class PublicationCommittedKafkaConsumerRoutingTest {
     @BeforeEach
     void setUp() {
         consumer = new PublicationCommittedKafkaConsumer(
-                new ObjectMapper(), identityResolver, retryService, dwdService, dwsAdsService,
+                new ObjectMapper(), identityResolver, retryService, dwdService, dwdDimService, dwsAdsService,
                 deadLetterService, TOPIC + "-dlt", "test-owner", 5, Duration.ofMinutes(2));
         when(identityResolver.resolve(anyString())).thenReturn(
                 new KafkaRecordIdentityResolver.KafkaPhysicalIdentity("cluster", "topic-id"));
@@ -67,6 +68,7 @@ class PublicationCommittedKafkaConsumerRoutingTest {
         consumer.consume(record(payload), acknowledgment);
 
         verify(dwdService).processClaimed(eq(payload), any(), eq(3L));
+        verify(dwdDimService, never()).processClaimed(any(), any(), anyLong());
         verify(dwsAdsService, never()).processClaimed(any(), any(), anyLong());
         verify(acknowledgment).acknowledge();
     }
@@ -81,12 +83,27 @@ class PublicationCommittedKafkaConsumerRoutingTest {
 
         verify(dwsAdsService).processClaimed(eq(payload), any(), eq(3L));
         verify(dwdService, never()).processClaimed(any(), any(), anyLong());
+        verify(dwdDimService, never()).processClaimed(any(), any(), anyLong());
+        verify(acknowledgment).acknowledge();
+    }
+
+    @Test
+    void routesVersionThreeToDwdToDimService() {
+        byte[] payload = message(3, "dataset.example.dwd-meituan-order", """
+                "odsRowRef":"ods-row://ods_meituan_order/t/a/1/1",
+                 "inputManifestDigest":"377dcee0381a4f25af63323a3214a4adf553e65e289211642e53d4bd393e8c3b\"""");
+
+        consumer.consume(record(payload), acknowledgment);
+
+        verify(dwdDimService).processClaimed(eq(payload), any(), eq(3L));
+        verify(dwdService, never()).processClaimed(any(), any(), anyLong());
+        verify(dwsAdsService, never()).processClaimed(any(), any(), anyLong());
         verify(acknowledgment).acknowledge();
     }
 
     @Test
     void unknownSchemaVersionIsNotGuessedAndDoesNotAck() {
-        byte[] payload = message(3, "dataset.example.dws-meituan-order-status-daily", """
+        byte[] payload = message(4, "dataset.example.dws-meituan-order-status-daily", """
                 "inputManifestRef":"dws-window://2026-12-31",
                  "inputManifestDigest":"73b9159d3e174731704d69e59a6f844e6bb9fa617725d954cf0580d981eb790c\"""");
 
@@ -95,6 +112,7 @@ class PublicationCommittedKafkaConsumerRoutingTest {
                 .hasMessage("PUBLICATION_SCHEMA_VERSION_UNSUPPORTED");
 
         verify(dwdService, never()).processClaimed(any(), any(), anyLong());
+        verify(dwdDimService, never()).processClaimed(any(), any(), anyLong());
         verify(dwsAdsService, never()).processClaimed(any(), any(), anyLong());
         verify(acknowledgment, never()).acknowledge();
         verify(retryService).markRetry(any(), eq(3L), eq("PUBLICATION_PROCESSING"), anyString(), any(), anyInt());
@@ -113,6 +131,7 @@ class PublicationCommittedKafkaConsumerRoutingTest {
                 .hasMessage("PUBLICATION_EVENT_SCHEMA_VERSION_MISSING");
 
         verify(dwdService, never()).processClaimed(any(), any(), anyLong());
+        verify(dwdDimService, never()).processClaimed(any(), any(), anyLong());
         verify(dwsAdsService, never()).processClaimed(any(), any(), anyLong());
         verify(acknowledgment, never()).acknowledge();
     }
@@ -127,7 +146,7 @@ class PublicationCommittedKafkaConsumerRoutingTest {
 
         consumer.consume(record(payload), acknowledgment);
 
-        verifyNoInteractions(dwdService, dwsAdsService);
+        verifyNoInteractions(dwdService, dwdDimService, dwsAdsService);
         verify(acknowledgment).acknowledge();
     }
 

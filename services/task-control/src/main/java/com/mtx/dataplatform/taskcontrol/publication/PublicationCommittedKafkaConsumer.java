@@ -20,16 +20,17 @@ import java.time.Duration;
  *
  * <p><b>为什么按版本路由而不是拆新 Topic</b>：事件契约规定 Payload 结构变化新建
  * {@code schemaVersion}、Topic 主版本不变，消费者必须在同一 Topic 内按声明版本分支处理。
- * 因此本消费者同时支持两条链路：</p>
+ * 因此本消费者同时支持三条链路：</p>
  * <ul>
  *   <li>{@code schemaVersion=1}（{@code odsRowRef} 形态）→ 美团 441 ODS → DWD，行为与验收时完全一致；</li>
- *   <li>{@code schemaVersion=2}（{@code inputManifestRef/Digest} 形态）→ DWS → ADS。</li>
+ *   <li>{@code schemaVersion=2}（{@code inputManifestRef/Digest} 形态）→ DWS → ADS；</li>
+ *   <li>{@code schemaVersion=3}（{@code odsRowRef + inputManifestDigest} 形态）→ DWD → DIM。</li>
  * </ul>
  *
- * <p><b>未知版本不得猜测</b>：既不按 v1 解析，也不静默丢弃；抛异常进入既有重试账本，
+ * <p><b>未知版本不得猜测</b>：既不按已有版本解析，也不静默丢弃；抛异常进入既有重试账本，
  * 重试耗尽后进死信保留原始记录，等待消费者升级或生产者回滚。</p>
  *
- * <p>消费组、重试账本与死信机制对两条链路共用：一条 Kafka 记录只属于一个版本，
+ * <p>消费组、重试账本与死信机制对三条链路共用：一条 Kafka 记录只属于一个版本，
  * 因此一次处理只会命中一个下游服务，不会重复确认。</p>
  */
 @Component
@@ -44,6 +45,7 @@ public class PublicationCommittedKafkaConsumer {
     private final KafkaRecordIdentityResolver identityResolver;
     private final TaskExecutionConsumerRetryService retryService;
     private final PublicationCommittedService publicationService;
+    private final PublicationCommittedDwdDimService dwdDimService;
     private final PublicationCommittedDwsAdsService dwsAdsService;
     private final TaskExecutionDeadLetterService deadLetterService;
     private final String deadLetterTopic;
@@ -59,6 +61,7 @@ public class PublicationCommittedKafkaConsumer {
             KafkaRecordIdentityResolver identityResolver,
             TaskExecutionConsumerRetryService retryService,
             PublicationCommittedService publicationService,
+            PublicationCommittedDwdDimService dwdDimService,
             PublicationCommittedDwsAdsService dwsAdsService,
             TaskExecutionDeadLetterService deadLetterService,
             @Value("${task-control.kafka.publication-committed-dlt.topic:"
@@ -70,6 +73,7 @@ public class PublicationCommittedKafkaConsumer {
         this.identityResolver = identityResolver;
         this.retryService = retryService;
         this.publicationService = publicationService;
+        this.dwdDimService = dwdDimService;
         this.dwsAdsService = dwsAdsService;
         this.deadLetterService = deadLetterService;
         this.deadLetterTopic = deadLetterTopic;
@@ -141,6 +145,7 @@ public class PublicationCommittedKafkaConsumer {
         switch (schemaVersion) {
             case 1 -> publicationService.processClaimed(record.value(), identity, claimToken);
             case 2 -> dwsAdsService.processClaimed(record.value(), identity, claimToken);
+            case 3 -> dwdDimService.processClaimed(record.value(), identity, claimToken);
             default -> throw new IllegalStateException("PUBLICATION_SCHEMA_VERSION_UNSUPPORTED");
         }
     }
