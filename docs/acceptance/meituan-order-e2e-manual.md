@@ -41,7 +41,17 @@
 > 由 Platform Management 复用同一套 WriteIntent → Manifest → Validation → Prepare → Publish 完成 ODS 发布，
 > 并把进度写回 `task_ingestion_event_inbox.ods_publication_status`。因此**本节的 441 ODS 手工发布步骤不再是必需**，
 > 仅在排障或需要显式重放时使用；手工再调一次不会产生第二条 Publication（幂等键与 Pointer CAS 兜底）。
-> 其它观察层（440/855/969/退款）与 DIM/DWS/ADS **仍未自动发布**，仍按本节手工执行。
+
+> **2026-12-31 更新（DIM / DWS / ADS 发布已自动，任务创建仍手工）**：`MEITUAN_ORDER_STATUS_DIM_TRANSFORM`、
+> `MEITUAN_ORDER_DWS_DAILY_AGGREGATE`、`MEITUAN_ORDER_ADS_DAILY_METRIC` 成功后，分别由
+> `MeituanDimPublicationTrigger` / `MeituanDwsPublicationTrigger` / `MeituanAdsPublicationTrigger`
+> 自动调用 `POST /internal/meituan-{dim,dws,ads}-publications` 完成发布，进度分别记录在
+> `task_dim_publication_progress` / `task_dws_publication_progress` / `task_ads_publication_progress`。
+> **任务创建仍是手工**：DWD / DWS 的 Publication COMMITTED 都不会自动创建下游 Task，
+> 所以本节「`POST /internal/tasks` 建 DWD/DIM/DWS/ADS 任务」这一步仍然必需。
+> 每层的 WriteIntent → Manifest → Validation → Prepare → Publish 手工链路已不再必需，
+> 仅在排障或需要显式重放时使用；重复触发不会产生第二条 Publication。
+> 其它观察层（440/855/969/退款）**仍未自动发布**，仍按本节手工执行。
 
 签名：用 `INGESTION_MEITUAN_CONSUMER_SECRET` 与 **配置中的** `INGESTION_MEITUAN_REQUEST_URL`（当前为 `http://127.0.0.1:8084/internal/ingestion/meituan/callbacks/order-status`，**所有路径共用这一 URL 参与 MD5**）替换样本 `sig=REDACTED`。实现与 `MeituanSignatureVerifier` 一致：参数名排序、值两次解码、`url + "?" + joined + secret`。
 
@@ -315,7 +325,7 @@ echo "本次验收证据目录: $ACCEPT_DIR"
 
 ## 2. 能力现状总表（必须先读，避免误判）
 
-下表是 **2026-12-24 编制时**的能力快照。行 10/15/16/21/23 相对当前 HEAD 已过期（ADS 已交付、退款观察 ODS 已交付、本轮 Dev 进程已开 runner/Manifest、Gateway 已用 Dev Key 查通）。**当前结论以 §A 为准**，本表不改写成 2026-12-29 结果。`health UP` 与"配置文件存在"都不构成链路通过。
+下表是 **2026-12-24 编制时**的能力快照。**2026-12-31 起第 15 行（ADS）已按当前 HEAD 更新为「已实现 + 任务成功后自动发布」**，其余行仍保留编制时口径。行 10/16/21/23 相对当前 HEAD 已过期（退款观察 ODS 已交付、本轮 Dev 进程已开 runner/Manifest、Gateway 已用 Dev Key 查通）。**当前结论以 §A 与 §10.6 为准**，本表其余行不改写成 2026-12-29 结果。`health UP` 与"配置文件存在"都不构成链路通过。
 
 | # | 环节 | 代码状态 | 需要运行验证 | 依据 |
 |---|---|---|---|---|
@@ -333,7 +343,7 @@ echo "本次验收证据目录: $ACCEPT_DIR"
 | 12 | DWD 写 Doris | 已实现 | 是（**需手工建任务**，见 §10） | `MeituanOrderDwdExecutor`，taskType `MEITUAN_ORDER_DWD_TRANSFORM` |
 | 13 | DIM 写 Doris | 已实现 | 是（**需手工建任务**） | `MeituanOrderStatusDimExecutor`，taskType `MEITUAN_ORDER_STATUS_DIM_TRANSFORM` |
 | 14 | DWS 写 Doris | 已实现 | 是（**需手工建任务**；任务成功后自动发布，见 §10.5） | `MeituanOrderDwsDailyAggregateExecutor`，taskType `MEITUAN_ORDER_DWS_DAILY_AGGREGATE` |
-| 15 | **ADS** | **未实现** | — | 全仓库无 `ads_*` 表、无 ADS Dataset、无 ADS Reader（见 §14） |
+| 15 | **ADS** | **已实现** | 是（**需手工建任务**；任务成功后自动发布，见 §10.6） | `MeituanOrderAdsDailyMetricExecutor`，taskType `MEITUAN_ORDER_ADS_DAILY_METRIC` |
 | 16 | Manifest 登记 | 已实现 | 是（**当前进程未启用**，见 §3.4） | `ManifestRegistrationController` 受 `platform.publication.manifest-registration.enabled` 门控 |
 | 17 | Validation | 已实现 | 是（同上） | `ValidationRunExecutionController`，Rule Set `DATA_PLATFORM_POC/2` |
 | 18 | Publication 提交 | 已实现 | 是 | `DatasetPublicationController` `POST /internal/publications/{id}/publish` |
@@ -1592,7 +1602,43 @@ curl -sS --noproxy '*' -m 10 -X POST "http://127.0.0.1:8087/internal/tasks" \
   }" | tee "$ACCEPT_DIR/s6-dws-task.json" | python3 -m json.tool
 ```
 
-### 10.6 分层数据核对
+### 10.6 创建 ADS 任务（会产生业务数据）
+
+**副作用**：新增 1 行 `ads_meituan_order_daily_metric`（`stat_date` 为统计日）。该 Executor **只读已发布的 DWS**
+（`AdsPublishedDwsOrderDailySource`：只按 DWS 已发布 Manifest 成员精确读取，并核验 schema/content 摘要），
+因此必须先有**已发布**的 DWS 行，否则会以 `MEITUAN_ADS_NO_PUBLISHED_DWS_INPUT` 失败
+（失败关闭，绝不产出 `order_count_total=0` 的虚假零值）。未发布的 DWS 物理行不参与指标计算。
+
+**任务成功后会自动发布**：`MeituanAdsPublicationTrigger` 扫描到 SUCCEEDED 且结果已被接受的 ADS 任务后，
+会请求 `POST /internal/meituan-ads-publications`，走既有 WriteIntent → Manifest → Validation → Prepare → Publish
+链路，进度记录在 `task_ads_publication_progress`。
+**注意：DWS Publication COMMITTED 目前不会自动创建 ADS 任务**，本任务仍需手工创建。
+
+```bash
+curl -sS --noproxy '*' -m 10 -X POST "http://127.0.0.1:8087/internal/tasks" \
+  -H 'Content-Type: application/json' \
+  -d "{
+    \"taskType\": \"MEITUAN_ORDER_ADS_DAILY_METRIC\",
+    \"pipelineId\": \"203cdb3f-0a84-430a-9973-c227736524e2\",
+    \"pipelineVersion\": \"v1\",
+    \"inputRefs\": [{\"ref\": \"dws-window://$STAT_DATE\", \"version\": \"$WINDOW_VERSION\"}],
+    \"resourceRefs\": [],
+    \"correlationId\": \"e2e-ads-$E2E_ORDER_ID\"
+  }" | tee "$ACCEPT_DIR/s7-ads-task.json" | python3 -m json.tool
+```
+
+**ADS 自动发布进度核对**：
+
+```bash
+q_tc "SELECT task_id, attempt_id, status, attempts, next_attempt_at
+      FROM task_ads_publication_progress ORDER BY created_at DESC LIMIT 5"
+```
+
+预期：该 ADS 任务一行，`status='COMPLETED'`，`attempts=0`。
+若仍为 `OPEN` 且 `attempts>0`，说明 Platform Management 侧发布未通过，
+应先查 `dataset_write_intent.status` 与 Validation 结果，而不是重试任务。
+
+### 10.7 分层数据核对
 
 ```bash
 # ODS
@@ -1641,7 +1687,7 @@ qd "SELECT stat_date,
 
 **预期**：`status_sum = order_count_total` 且 `usability_sum = order_count_total`。任一不成立即为缺陷，停止并记录。
 
-### 10.7 重要限制（必须如实记录，不得当成通过）
+### 10.8 重要限制（必须如实记录，不得当成通过）
 
 1. **DWS 不保证可复现**：DWD 是可变表，同一 `stat_date` 在不同时刻重跑可能得到不同计数。本阶段**没有** DWD 冻结或快照隔离。`source_evidence_digest` + `dwd_row_count` + `latest_source_event_at` 只是让差异**可审计**。
 2. **同一 `stat_date` 可能有多行**（重跑）。平台**没有**可靠的跨独立运行排序依据：`claim_generation` 只在同一 work_item 内递增，`task_id` 是随机 UUID。**不得**把任意一行描述为"最新有效结果"。
@@ -2066,7 +2112,7 @@ curl -sS --noproxy '*' -m 10 \
 
 | 状态 | 判定依据 | 本次结论 |
 |---|---|---|
-| 数据已写入 Doris | §9.1 / §10.6 能查到行 | 由执行结果填写 |
+| 数据已写入 Doris | §9.1 / §10.7 能查到行 | 由执行结果填写 |
 | 数据已发布 | §11.8 的 `COMMITTED` + `AVAILABLE` + `pointer_revision+1` | 由执行结果填写 |
 | 数据可通过服务查询 | §12.3 返回 `totalRows >= 1` 且字段正确 | 由执行结果填写 |
 
@@ -2317,8 +2363,8 @@ done
 | `ingestion_source_raw_callback` 表结构变化 | §3.3、§6.1 |
 | Kafka Topic 名称变化 | §6.3、§7.1、§7.4 |
 | Task Control 路由配置（`application-dev.yml`）变化 | §7.3、§10 |
-| Worker Executor 的 `taskType` 或 `inputRefs` scheme 变化 | §10.2–§10.5 |
-| Doris 四层表结构变化 | §9.1、§10.6 |
+| Worker Executor 的 `taskType` 或 `inputRefs` scheme 变化 | §10.2–§10.6 |
+| Doris 四层表结构变化 | §9.1、§10.7 |
 | 发布控制面接口路径或规则集版本变化 | §11.4–§11.7 |
 | Dataset / QueryId / 参数名变化 | §12.3 |
 | Gateway 路由白名单或认证方式变化 | §13 |

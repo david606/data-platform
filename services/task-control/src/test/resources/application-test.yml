@@ -40,3 +40,6 @@ task-control:
   meituan-dws:
     publication-trigger:
       enabled: false
+  meituan-ads:
+    publication-trigger:
+      enabled: false

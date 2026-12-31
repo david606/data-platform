@@ -125,6 +125,15 @@ task-control:
       enabled: ${TASK_CONTROL_MEITUAN_DWS_PUBLICATION_ENABLED:true}
       poll-delay: ${TASK_CONTROL_MEITUAN_DWS_PUBLICATION_POLL_DELAY:2000}
       retry-delay: ${TASK_CONTROL_MEITUAN_DWS_PUBLICATION_RETRY_DELAY:10s}
+  meituan-ads:
+    # 仅美团订单日订单量指标 Task（MEITUAN_ORDER_ADS_DAILY_METRIC）成功后自动补齐 ADS 发布
+    # （WriteIntent → Manifest → Validation → Prepare → Publication）。
+    # 注意：DWS Publication COMMITTED 目前不会自动创建 ADS Task，本触发器只负责「任务成功后发布」。
+    # 关闭时扫描不执行，已成功的 Task 保持 OPEN，不会静默丢事件。
+    publication-trigger:
+      enabled: ${TASK_CONTROL_MEITUAN_ADS_PUBLICATION_ENABLED:true}
+      poll-delay: ${TASK_CONTROL_MEITUAN_ADS_PUBLICATION_POLL_DELAY:2000}
+      retry-delay: ${TASK_CONTROL_MEITUAN_ADS_PUBLICATION_RETRY_DELAY:10s}
   integrations:
     platform-management:
       base-url: ${PLATFORM_MANAGEMENT_BASE_URL:http://127.0.0.1:8083}

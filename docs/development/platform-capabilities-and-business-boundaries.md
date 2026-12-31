@@ -489,7 +489,7 @@ dev 路由（`services/task-control/src/main/resources/application-dev.yml`）�
   2. **Doris 物理版本隔离未完成**，PREPARED 恢复未完成（`docs/README.md` 对 06 号文档的状态标注）。
   3. Pointer 为**单值**：按日数据集每次发布覆盖前一天（P1-A4 §2「多日趋势未实现」）。历史版本可查（E5-04）但「当前版本」只保留一个。**报告 R-7 确认多日版本管理存在限制。**
   4. **发布编排存在业务专用限制（报告 R-6）**：`OdsPublicationOrchestrator` 硬编码 ODS v1 datasetId，发布脚本只能发布 ODS v1；新数据集需手工调接口。这意味着**发布编排本身不是数据集无关的**，与「控制面状态机数据集无关」是两件事 —— 前者是编排脚本，后者是状态机。
-  5. **完整自动触发链路未实现（报告 R-5）**：ODS → ADS 需逐层手工调用 6 个内部接口，无调度驱动的端到端自动发布。**V3 更新（2026-12-31）**：美团 441 的 **ODS Task 成功 → ODS Publication COMMITTED** 已由 Task Control `MeituanOdsPublicationTrigger` 自动完成，COMMITTED 之后经 Outbox/Kafka 自动创建 DWD Task 并由 `MeituanDwdPublicationTrigger` 自动发布 DWD；DIM 由 `MeituanDimPublicationTrigger`、DWS 由 `MeituanDwsPublicationTrigger` 在**任务成功后**自动发布。**但 DWD → DIM/DWS/ADS 的任务创建仍为手工**（DWD COMMITTED 不会自动创建 DIM/DWS Task），ADS 自动发布未实现，因此「ODS → ADS 全自动」仍不成立。
+  5. **完整自动触发链路未实现（报告 R-5）**：ODS → ADS 需逐层手工调用 6 个内部接口，无调度驱动的端到端自动发布。**V3 更新（2026-12-31）**：美团 441 的 **ODS Task 成功 → ODS Publication COMMITTED** 已由 Task Control `MeituanOdsPublicationTrigger` 自动完成，COMMITTED 之后经 Outbox/Kafka 自动创建 DWD Task 并由 `MeituanDwdPublicationTrigger` 自动发布 DWD；DIM 由 `MeituanDimPublicationTrigger`、DWS 由 `MeituanDwsPublicationTrigger`、ADS 由 `MeituanAdsPublicationTrigger` 在**任务成功后**自动发布。**但 DWD → DIM/DWS/ADS 与 DWS → ADS 的任务创建仍为手工**（DWD / DWS 的 Publication COMMITTED 都不会自动创建下游 Task），因此「ODS → ADS 全自动」仍不成立：缺的是**任务创建**这一环，不是发布这一环。
 
 ---
 
