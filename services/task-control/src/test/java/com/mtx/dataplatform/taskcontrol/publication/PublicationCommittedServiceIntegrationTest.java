@@ -2,6 +2,7 @@ package com.mtx.dataplatform.taskcontrol.publication;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mtx.dataplatform.taskcontrol.execution.TaskExecutionService;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -28,6 +29,33 @@ class PublicationCommittedServiceIntegrationTest {
     @Autowired private TaskExecutionService taskExecutionService;
     @Autowired private ObjectMapper objectMapper;
 
+    private final java.util.List<String> createdTaskIds = new java.util.ArrayList<>();
+    private final java.util.List<String> createdPublicationIds = new java.util.ArrayList<>();
+
+    /**
+     * 清理本测试创建的 DWD Task 与 Inbox。
+     *
+     * <p>测试库由多个 IT 共用。遗留的执行请求 Outbox 行（PENDING/IN_FLIGHT）会被其它用例的
+     * {@code claimNext} 抢到，导致与本用例无关的断言失败，因此必须按外键顺序删干净。</p>
+     */
+    @AfterEach
+    void cleanFixtures() {
+        for (String taskId : createdTaskIds) {
+            jdbc.update("DELETE FROM task_execution_request_outbox WHERE task_id = ?", taskId);
+            jdbc.update("DELETE FROM task_execution_context_snapshot WHERE task_id = ?", taskId);
+            jdbc.update("DELETE FROM task_execution_result_report WHERE task_id = ?", taskId);
+            jdbc.update("DELETE FROM task_accepted_execution_result WHERE task_id = ?", taskId);
+            jdbc.update("DELETE FROM task_attempt WHERE task_id = ?", taskId);
+            jdbc.update("DELETE FROM task_publication_committed_inbox WHERE task_id = ?", taskId);
+            jdbc.update("DELETE FROM task_instance WHERE task_id = ?", taskId);
+        }
+        for (String publicationId : createdPublicationIds) {
+            jdbc.update("DELETE FROM task_publication_committed_inbox WHERE publication_id = ?", publicationId);
+        }
+        createdTaskIds.clear();
+        createdPublicationIds.clear();
+    }
+
     @Test
     void secondDeliveryOfSamePublicationDoesNotCreateSecondDwdTask() {
         String eventId = UUID.randomUUID().toString();
@@ -47,6 +75,8 @@ class PublicationCommittedServiceIntegrationTest {
 
         var first = service.process(message.getBytes(StandardCharsets.UTF_8));
         var second = service.process(message.getBytes(StandardCharsets.UTF_8));
+        createdPublicationIds.add(publicationId);
+        createdTaskIds.add(first.taskId());
 
         assertThat(first.disposition()).isEqualTo("TASK_CREATED");
         assertThat(second.disposition()).isEqualTo("DUPLICATE");
@@ -72,6 +102,8 @@ class PublicationCommittedServiceIntegrationTest {
 
         var first = service.process(message(firstEventId, publicationId, odsTask).getBytes(StandardCharsets.UTF_8));
         var second = service.process(message(secondEventId, publicationId, odsTask).getBytes(StandardCharsets.UTF_8));
+        createdPublicationIds.add(publicationId);
+        createdTaskIds.add(first.taskId());
 
         assertThat(first.disposition()).isEqualTo("TASK_CREATED");
         assertThat(second.disposition()).isEqualTo("DUPLICATE");
@@ -93,6 +125,7 @@ class PublicationCommittedServiceIntegrationTest {
                 VALUES (?, ?, ?, 'dataset.example.meituan-order', ?, NULL, 'PROCESSING', UTC_TIMESTAMP(6))
                 """, UUID.randomUUID().toString(), "a".repeat(64), publicationId,
                 "ods-row://ods_meituan_order/" + odsTask + "/" + odsTask + "-attempt/1/1");
+        createdPublicationIds.add(publicationId);
 
         assertThatThrownBy(() -> newService().process(
                 message(eventId, publicationId, odsTask).getBytes(StandardCharsets.UTF_8)))

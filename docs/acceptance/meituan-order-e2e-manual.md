@@ -36,6 +36,13 @@
    - 441 DWD/DIM/DWS/ADS：`POST http://127.0.0.1:8087/internal/tasks`。
    - 每层发布：`POST /internal/write-intents` → `/manifest` → `/validation`（`ruleSetVersion=1`）→ `/prepare-publication` → `/internal/publications/{id}/publish`。
 
+> **2026-12-31 更新（441 订单 ODS 发布已自动）**：`MEITUAN_ORDER_OBSERVATION` 成功后，Task Control 的
+> `MeituanOdsPublicationTrigger` 会自动调用 `POST http://127.0.0.1:8083/internal/meituan-ods-publications`，
+> 由 Platform Management 复用同一套 WriteIntent → Manifest → Validation → Prepare → Publish 完成 ODS 发布，
+> 并把进度写回 `task_ingestion_event_inbox.ods_publication_status`。因此**本节的 441 ODS 手工发布步骤不再是必需**，
+> 仅在排障或需要显式重放时使用；手工再调一次不会产生第二条 Publication（幂等键与 Pointer CAS 兜底）。
+> 其它观察层（440/855/969/退款）与 DIM/DWS/ADS **仍未自动发布**，仍按本节手工执行。
+
 签名：用 `INGESTION_MEITUAN_CONSUMER_SECRET` 与 **配置中的** `INGESTION_MEITUAN_REQUEST_URL`（当前为 `http://127.0.0.1:8084/internal/ingestion/meituan/callbacks/order-status`，**所有路径共用这一 URL 参与 MD5**）替换样本 `sig=REDACTED`。实现与 `MeituanSignatureVerifier` 一致：参数名排序、值两次解码、`url + "?" + joined + secret`。
 
 ### A.2 回调命令模板

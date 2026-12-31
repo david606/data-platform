@@ -92,6 +92,13 @@ task-control:
     #     task-type: PAYMENT_OBSERVATION
     routes: {}
 
+  meituan-order-ods:
+    # 仅美团 441 ODS Task 成功后自动补齐 ODS 发布（WriteIntent → Manifest → Validation → Publication）。
+    # 关闭时扫描不执行，已成功的 Task 保持 OPEN，不会静默丢事件。
+    publication-trigger:
+      enabled: ${TASK_CONTROL_MEITUAN_ODS_PUBLICATION_ENABLED:true}
+      poll-delay: ${TASK_CONTROL_MEITUAN_ODS_PUBLICATION_POLL_DELAY:2000}
+      retry-delay: ${TASK_CONTROL_MEITUAN_ODS_PUBLICATION_RETRY_DELAY:10s}
   meituan-order-dwd:
     # 仅美团 441 ODS Publication COMMITTED 后自动创建 MEITUAN_ORDER_DWD_TRANSFORM。
     # 未配置 pipeline-id 时消费失败关闭，不会静默丢事件。

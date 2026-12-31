@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mtx.dataplatform.contracts.TaskExecutionRequestedPayload;
 import com.mtx.dataplatform.contracts.TaskExecutionResultPayload;
 import com.mtx.dataplatform.taskcontrol.execution.TaskExecutionService;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -43,6 +44,28 @@ class MeituanDwdPublicationTriggerIntegrationTest {
     @Autowired private TransactionTemplate transaction;
     @Autowired private TaskExecutionService taskExecutionService;
     @Autowired private ObjectMapper objectMapper;
+
+    private final java.util.List<String> createdTaskIds = new java.util.ArrayList<>();
+
+    /**
+     * 清理本测试创建的 Task 全链路数据。
+     *
+     * <p>测试库由多个 IT 共用。遗留的 PENDING/IN_FLIGHT 执行请求 Outbox 行会被其它用例的
+     * {@code claimNext} 抢到，导致与本用例无关的断言失败，因此必须按外键顺序删干净。</p>
+     */
+    @AfterEach
+    void cleanFixtures() {
+        for (String taskId : createdTaskIds) {
+            jdbc.update("DELETE FROM task_publication_committed_inbox WHERE task_id = ?", taskId);
+            jdbc.update("DELETE FROM task_execution_request_outbox WHERE task_id = ?", taskId);
+            jdbc.update("DELETE FROM task_execution_context_snapshot WHERE task_id = ?", taskId);
+            jdbc.update("DELETE FROM task_execution_result_report WHERE task_id = ?", taskId);
+            jdbc.update("DELETE FROM task_accepted_execution_result WHERE task_id = ?", taskId);
+            jdbc.update("DELETE FROM task_attempt WHERE task_id = ?", taskId);
+            jdbc.update("DELETE FROM task_instance WHERE task_id = ?", taskId);
+        }
+        createdTaskIds.clear();
+    }
 
     @Test
     void auto441SucceededTaskIsCandidateAndManualOrCompletedAreNot() {
@@ -197,6 +220,7 @@ class MeituanDwdPublicationTriggerIntegrationTest {
         PublicationCommittedService service = new PublicationCommittedService(
                 objectMapper, jdbc, transaction, taskExecutionService, null, PIPELINE, "v1");
         String taskId = service.process(message.getBytes(StandardCharsets.UTF_8)).taskId();
+        createdTaskIds.add(taskId);
         acceptSuccess(taskId);
         return taskId;
     }
@@ -211,6 +235,7 @@ class MeituanDwdPublicationTriggerIntegrationTest {
                                 "ods-row://ods_meituan_order/manual/manual-attempt/1/1", DIGEST)),
                         List.of(),
                         UUID.randomUUID().toString()));
+        createdTaskIds.add(assignment.taskId());
         acceptSuccess(assignment.taskId());
         return assignment.taskId();
     }

@@ -95,7 +95,7 @@ V3（HEAD `7f0f0cc`）当时仅执行单元测试（不启动服务、不连 dev
 | R-2 | 订单解析与标准化**仅部分实现**，当时**不能认为所有订单类型都已接入** | **V4 仍成立「订单未全覆盖」**；但已不能写成「只有 441」。当前另有 440/855/969/退款 part·agree **观察级 ODS**（非统一订单状态、非全仓层） |
 | R-3 | ODS/DWD/DIM/DWS/ADS **有过真实 dev 链路证据**，但**不能据此认定自动编排已经实现** | 五层闭环标注为「**手工触发的链路验证**」，非「自动编排」 |
 | R-4 | **Scheduler 尚无实际调度实现** | C-18 / G-7 结论不变，但提升为「已被报告确认」而非「代码推断」 |
-| R-5 | **ODS 到 ADS 的完整自动触发链路尚未实现** | §5.3「五层端到端闭环成立」必须限定为「**逐层手工触发**下成立」 |
+| R-5 | **ODS 到 ADS 的完整自动触发链路尚未实现** | §5.3「五层端到端闭环成立」必须限定为「**逐层手工触发**下成立」。**V3 更新**：441 的 **ODS → DWD 已实现自动发布**（Task Control 触发，见 §5.4），DWD → DIM/DWS/ADS 仍为手工逐层 |
 | R-6 | **Publication 编排仍有业务专用限制** | C-09 限制项需补充「发布编排存在业务专用耦合」（`OdsPublicationOrchestrator` 硬编码 ODS v1） |
 | R-7 | **DWS 输入发布边界、跨运行仲裁、多日版本管理存在限制** | G-8 维持；C-13 限制项补充「跨运行仲裁缺失」 |
 | R-8 | **支付与退款业务不能认定为完整实现** | **V4**：支付仍是观察、非流水；退款已有 **代运营部分退款 part/agree 观察级 ODS**，仍**不能**认定为完整退款业务 |
@@ -489,7 +489,7 @@ dev 路由（`services/task-control/src/main/resources/application-dev.yml`）�
   2. **Doris 物理版本隔离未完成**，PREPARED 恢复未完成（`docs/README.md` 对 06 号文档的状态标注）。
   3. Pointer 为**单值**：按日数据集每次发布覆盖前一天（P1-A4 §2「多日趋势未实现」）。历史版本可查（E5-04）但「当前版本」只保留一个。**报告 R-7 确认多日版本管理存在限制。**
   4. **发布编排存在业务专用限制（报告 R-6）**：`OdsPublicationOrchestrator` 硬编码 ODS v1 datasetId，发布脚本只能发布 ODS v1；新数据集需手工调接口。这意味着**发布编排本身不是数据集无关的**，与「控制面状态机数据集无关」是两件事 —— 前者是编排脚本，后者是状态机。
-  5. **完整自动触发链路未实现（报告 R-5）**：ODS → ADS 需逐层手工调用 6 个内部接口，无调度驱动的端到端自动发布。
+  5. **完整自动触发链路未实现（报告 R-5）**：ODS → ADS 需逐层手工调用 6 个内部接口，无调度驱动的端到端自动发布。**V3 更新（2026-12-31）**：美团 441 的 **ODS Task 成功 → ODS Publication COMMITTED** 已由 Task Control `MeituanOdsPublicationTrigger` 自动完成，COMMITTED 之后经 Outbox/Kafka 自动创建 DWD Task 并由 `MeituanDwdPublicationTrigger` 自动发布 DWD；**DWD → DIM/DWS/ADS 仍为手工逐层触发**，因此「ODS → ADS 全自动」仍不成立。
 
 ---
 
@@ -1157,7 +1157,7 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 | 控制面（Write Intent → Pointer）**数据集无关**，新增业务不改控制面 | 美团多层 + 观察切片 + 淘宝 217 复用同一状态机 | **状态机**数据集无关成立；**发布编排脚本**仍硬编码 ODS v1（C-09 / R-6） |
 | `PhysicalOutputVerifierPlugin` 抽象**成立** | 新表只加插件类，分派链零改动 | 美团多表 + 淘宝 217 已挂插件；核验逻辑仍复制 |
 | Executor 不接触数据库的约束**可遵守** | 业务 Executor 约定不注入 `DataSource` | 靠约定维持，无编译期强制 |
-| 五层（ODS→DWD→DIM→DWS→ADS）**链路可走通** | P1-A4：26 项断言全 PASS，含真实 Doris 写入、Manifest、Validation、Publication、Pointer、Data Service 查询 | **V1 曾写「端到端真实闭环成立」，V2 按报告 R-3/R-5 改为「链路可走通」** —— 全部为**手工逐层触发**，自动编排未实现 |
+| 五层（ODS→DWD→DIM→DWS→ADS）**链路可走通** | P1-A4：26 项断言全 PASS，含真实 Doris 写入、Manifest、Validation、Publication、Pointer、Data Service 查询 | **V1 曾写「端到端真实闭环成立」，V2 按报告 R-3/R-5 改为「链路可走通」** —— 全部为**手工逐层触发**，自动编排未实现。**V3（2026-12-31）**：441 的 ODS→DWD 两段已自动（`MeituanOdsPublicationTrigger` / `MeituanDwdPublicationTrigger`），DIM/DWS/ADS 仍手工 |
 | 业务代码可集中在 `platform-contracts-example` | 17 个业务契约类已迁出 `platform-contracts` | 成立 |
 
 > **V2 关键修正**：V1 的「五层端到端真实闭环成立」易被读成「自动编排可用」。按报告 R-3「不能据此认定自动编排已经实现」与 R-5「ODS 到 ADS 完整自动触发链路尚未实现」，V2 改为「链路可走通（手工逐层触发）」。这不是否定 P1-A4 的验收结论 —— P1-A4 验收的确实是数据链路，**不含调度编排**。
@@ -1172,14 +1172,14 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 | Task Control | 有 | 有 | **有** | 美团 4 个 sourceId（855/969 共用 meal） |
 | Worker Runtime | 有 | 有 | **有** | 轮询 opt-in 默认关闭 |
 | 订单头解析与标准化 | 部分 | 有 | 部分 | **仅 441** 进入订单 ODS/DWD；不能认为所有订单类型已接入 |
-| 441 ODS 及后续层 | 有 | 有 | **有**（P1-A4） | 手工逐层；自动编排无 |
+| 441 ODS 及后续层 | 有 | 有 | **有**（P1-A4） | 手工逐层；自动编排无 | **V3**：441 ODS→DWD 两段已自动（Task Control 触发），DIM/DWS/ADS 仍手工 |
 | 440 配送观察 ODS | 有 | 有 | Dev 合成 e2e（README，测试密钥） | 独立 sourceId/表；`logistics_status` 原样；**非**订单状态 |
 | 855/969 出餐观察 ODS | 有 | 有 | Dev 合成 e2e（README，测试密钥） | 共用 meal sourceId；Doris 两行独立；Pointer 只暴露最新一行；**不得**把 969 当 855 完成态 |
 | DWD | 有 | 有 | **有**（报告 R-3） | **仅 441 订单 ODS→DWD**；1 行；status=2 → UNVERIFIED |
 | DIM | 有 | 有 | **有**（报告 R-3） | 2 行；门店维被真实数据否决 |
 | DWS | 有 | 有 | **有**（报告 R-3） | 2 行；单版本单成员；跨运行仲裁缺失（R-7） |
 | ADS | 有 | 有 | **有**（报告 R-3） | 1 行；仅「日订单量」一个指标 |
-| **自动编排（ODS→ADS）** | **无** | — | **无** | 报告 R-5：需逐层手工触发 |
+| **自动编排（ODS→ADS）** | **部分** | 有 | **无**（本次仅单元/集成测试） | **V3（2026-12-31）**：ODS→DWD 两段自动发布已实现（`MeituanOdsPublicationTrigger` 扫描 ODS Task 成功 → `POST /internal/meituan-ods-publications`；COMMITTED 后 Outbox→Kafka→DWD Task→`MeituanDwdPublicationTrigger`）；**DWD→DIM/DWS/ADS 仍未自动**，故 ODS→ADS 全自动仍不成立。Dev 运行态 E2E 尚未执行 |
 | 查询（Data Service） | 有 | 有 | **有** | 默认当前 Pointer。美团 DWS query v2 Gateway+API Key：2026-12-29 Dev E2E；**不是**生产公网 |
 | **支付业务** | 观察 | 有 | 有（观察） | **报告 R-8：不能认定为完整实现**。只有「支付观察」，非支付流水；美团报文无支付交易号 |
 | **退款业务** | 观察 ODS | 有 | Dev 合成 e2e（README） | **仅**代运营 `part`/`agree`；`agree`≠到账；无全额/`reject`/与原支付关联。E5-07 旧实现已移除 |

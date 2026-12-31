@@ -28,6 +28,9 @@ task-control:
   outbox:
     publisher:
       enabled: false
+  meituan-order-ods:
+    publication-trigger:
+      enabled: false
   meituan-order-dwd:
     publication-trigger:
       enabled: false
