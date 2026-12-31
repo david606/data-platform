@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.mtx.example/events/dataset.publication.committed/v2.schema.json",
+  "title": "Dataset Publication Committed Payload V2 (统计窗口输入)",
+  "description": "v2 只承载「按统计窗口发布」的数据集（DWS）的下游触发事实。v1 的 odsRowRef 形态保持原样、永不修改：两个版本按消息声明的 schemaVersion 精确选择，不互相兼容解析。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "publicationId",
+    "datasetId",
+    "datasetVersionId",
+    "inputManifestRef",
+    "inputManifestDigest"
+  ],
+  "properties": {
+    "publicationId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    },
+    "datasetId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    },
+    "datasetVersionId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    },
+    "inputManifestRef": {
+      "description": "直接取自 dataset_write_intent.input_manifest_ref，不重新推导。只接受既有 DwsWindowReference 规则认可的统计窗口引用。",
+      "type": "string",
+      "minLength": 15,
+      "maxLength": 512,
+      "pattern": "^dws-window://[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "inputManifestDigest": {
+      "description": "直接取自 dataset_write_intent.input_manifest_digest（小写十六进制）。必须等于该统计窗口描述的 SHA-256。",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  }
+}

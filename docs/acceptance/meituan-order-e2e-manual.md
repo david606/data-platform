@@ -47,11 +47,18 @@
 > `MeituanDimPublicationTrigger` / `MeituanDwsPublicationTrigger` / `MeituanAdsPublicationTrigger`
 > 自动调用 `POST /internal/meituan-{dim,dws,ads}-publications` 完成发布，进度分别记录在
 > `task_dim_publication_progress` / `task_dws_publication_progress` / `task_ads_publication_progress`。
-> **任务创建仍是手工**：DWD / DWS 的 Publication COMMITTED 都不会自动创建下游 Task，
-> 所以本节「`POST /internal/tasks` 建 DWD/DIM/DWS/ADS 任务」这一步仍然必需。
 > 每层的 WriteIntent → Manifest → Validation → Prepare → Publish 手工链路已不再必需，
 > 仅在排障或需要显式重放时使用；重复触发不会产生第二条 Publication。
 > 其它观察层（440/855/969/退款）**仍未自动发布**，仍按本节手工执行。
+
+> **2026-12-31 更新（DWS → ADS 任务创建已自动）**：DWS Publication COMMITTED 现在会在**发布事务内**
+> 写入 `dataset_publication_event_outbox`（`schemaVersion=2`），经 Kafka 由 Task Control 的
+> `PublicationCommittedDwsAdsService` 自动创建一条 `MEITUAN_ORDER_ADS_DAILY_METRIC` 任务，
+> 再由既有 `MeituanAdsPublicationTrigger` 自动发布。
+> 因此**「DWS → ADS」这一段不再需要手工 `POST /internal/tasks`**；
+> 幂等账本为 `task_publication_downstream_creation`，唯一身份 `(下游任务类型, upstream_publication_id)`。
+> **仍未自动**：DWD → DIM 与 DIM → DWS 的任务创建，仍按本节手工执行。
+> 相关配置：`task-control.meituan-order-ads.pipeline-id`（未配置时消费失败关闭并重试，不会静默跳过）。
 
 签名：用 `INGESTION_MEITUAN_CONSUMER_SECRET` 与 **配置中的** `INGESTION_MEITUAN_REQUEST_URL`（当前为 `http://127.0.0.1:8084/internal/ingestion/meituan/callbacks/order-status`，**所有路径共用这一 URL 参与 MD5**）替换样本 `sig=REDACTED`。实现与 `MeituanSignatureVerifier` 一致：参数名排序、值两次解码、`url + "?" + joined + secret`。
 
@@ -1612,7 +1619,33 @@ curl -sS --noproxy '*' -m 10 -X POST "http://127.0.0.1:8087/internal/tasks" \
 **任务成功后会自动发布**：`MeituanAdsPublicationTrigger` 扫描到 SUCCEEDED 且结果已被接受的 ADS 任务后，
 会请求 `POST /internal/meituan-ads-publications`，走既有 WriteIntent → Manifest → Validation → Prepare → Publish
 链路，进度记录在 `task_ads_publication_progress`。
-**注意：DWS Publication COMMITTED 目前不会自动创建 ADS 任务**，本任务仍需手工创建。
+
+**任务本身也已自动创建（2026-12-31 起）**：DWS Publication COMMITTED 会在发布事务内写入
+`dataset_publication_event_outbox`（`schemaVersion=2`），经 Kafka 由 Task Control 的
+`PublicationCommittedDwsAdsService` 自动创建 ADS 任务。因此**本节手工创建命令不再是必需**，
+仅用于排障或需要显式重放。自动创建的关键事实：
+
+- `correlationId` 等于上游 `publicationId`；
+- `inputRefs` 直接取自上游 `dataset_write_intent.input_manifest_ref` 与 `input_manifest_digest`，
+  即 `dws-window://{statDate}` 与该窗口描述的 SHA-256，**不重新推导**；
+- 幂等账本 `task_publication_downstream_creation`，唯一身份 `(MEITUAN_ORDER_ADS_DAILY_METRIC, publicationId)`，
+  按 Publication 去重而不是按日期；重复投递、并发消费与进程重启都不会产生第二个任务。
+
+**自动创建核对**：
+
+```bash
+q_tc "SELECT downstream_task_type, upstream_publication_id, disposition, task_id, received_at, processed_at
+      FROM task_publication_downstream_creation ORDER BY received_at DESC LIMIT 5"
+q_tc "SELECT i.task_id, i.task_type, i.status, s.correlation_id, s.input_refs_json
+      FROM task_instance i JOIN task_execution_context_snapshot s ON s.task_id = i.task_id
+      WHERE i.task_type = 'MEITUAN_ORDER_ADS_DAILY_METRIC'
+      ORDER BY i.created_at DESC LIMIT 3"
+```
+
+预期：每个 DWS Publication 恰好一行账本，`disposition='TASK_CREATED'` 且 `task_id` 非空；
+`correlation_id` 等于该 Publication 的 `publication_id`。
+
+手工创建命令（排障/重放用，与自动创建等价，重复执行不会产生第二个任务）：
 
 ```bash
 curl -sS --noproxy '*' -m 10 -X POST "http://127.0.0.1:8087/internal/tasks" \

@@ -34,6 +34,7 @@ public class DatasetPublicationService {
     private final TransactionTemplate transactionTemplate;
     private final PublishedPointerRepository pointerRepository;
     private final MeituanOdsDwdTriggerOutboxWriter meituanOdsDwdTriggerOutboxWriter;
+    private final MeituanDwsAdsTriggerOutboxWriter meituanDwsAdsTriggerOutboxWriter;
 
     /**
      * <pre>
@@ -45,12 +46,14 @@ public class DatasetPublicationService {
             JdbcTemplate jdbcTemplate,
             PlatformTransactionManager transactionManager,
             PublishedPointerRepository pointerRepository,
-            MeituanOdsDwdTriggerOutboxWriter meituanOdsDwdTriggerOutboxWriter
+            MeituanOdsDwdTriggerOutboxWriter meituanOdsDwdTriggerOutboxWriter,
+            MeituanDwsAdsTriggerOutboxWriter meituanDwsAdsTriggerOutboxWriter
     ) {
         this.jdbcTemplate = jdbcTemplate;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.pointerRepository = pointerRepository;
         this.meituanOdsDwdTriggerOutboxWriter = meituanOdsDwdTriggerOutboxWriter;
+        this.meituanDwsAdsTriggerOutboxWriter = meituanDwsAdsTriggerOutboxWriter;
     }
 
     /**
@@ -468,6 +471,12 @@ public class DatasetPublicationService {
             throw new IllegalStateException("committed Publication has no committed_at timestamp");
         }
         meituanOdsDwdTriggerOutboxWriter.enqueueIfMeituanOrderOds(
+                publicationId,
+                publication.datasetId(),
+                version.datasetVersionId(),
+                intent.writeIntentId());
+        // DWS 与 ODS 的写入器按 datasetId 互斥：同一个 Publication 只会命中其中一个。
+        meituanDwsAdsTriggerOutboxWriter.enqueueIfMeituanOrderDws(
                 publicationId,
                 publication.datasetId(),
                 version.datasetVersionId(),

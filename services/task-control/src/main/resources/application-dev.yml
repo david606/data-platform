@@ -62,3 +62,7 @@ task-control:
   meituan-order-dwd:
     pipeline-id: 203cdb3f-0a84-430a-9973-c227736524e2
     pipeline-version: v1
+  meituan-order-ads:
+    # DWS Publication COMMITTED 自动创建 ADS 任务时使用的不可变 Pipeline 版本。
+    pipeline-id: 203cdb3f-0a84-430a-9973-c227736524e2
+    pipeline-version: v1

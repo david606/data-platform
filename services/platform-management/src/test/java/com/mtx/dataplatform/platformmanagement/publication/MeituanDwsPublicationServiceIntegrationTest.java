@@ -2,6 +2,7 @@ package com.mtx.dataplatform.platformmanagement.publication;
 
 import com.mtx.dataplatform.contracts.AcceptedExecutionResult;
 import com.mtx.dataplatform.contracts.example.DwsMeituanOrderStatusDailyReadModel;
+import com.mtx.dataplatform.contracts.window.DwsWindowReference;
 import com.mtx.dataplatform.platformmanagement.metadata.DatasetReadContractRegistryService;
 import com.mtx.dataplatform.platformmanagement.taskcontrol.TaskControlAcceptedExecutionResultClient;
 import org.junit.jupiter.api.AfterEach;
@@ -62,6 +63,8 @@ class MeituanDwsPublicationServiceIntegrationTest {
     private static final String SCHEMA_DIGEST = sha256Hex(
             "worker-runtime-simulation-output/v1".getBytes(StandardCharsets.UTF_8));
     private static final String DATASET_ID = DwsMeituanOrderStatusDailyReadModel.DATASET_ID;
+    /** DWS 发布意图使用的统计日；与 command() 的窗口引用保持一致。 */
+    private static final String STAT_DATE = "2026-12-23";
 
     @DynamicPropertySource
     static void outputRoot(DynamicPropertyRegistry registry) {
@@ -170,10 +173,18 @@ class MeituanDwsPublicationServiceIntegrationTest {
                 SELECT current_dataset_version_id IS NOT NULL AND current_publication_id = ?
                 FROM dataset_published_pointer WHERE dataset_id = ?
                 """, Boolean.class, publicationId, DATASET_ID)).isTrue();
-        // DWS 本次不新增下游触发：不得写入 publication committed Outbox。
+        // DWS COMMITTED 现在会在同一事务写入 ADS 触发 Outbox（schemaVersion=2）。
+        // 这里只核对事件身份；写入原子性与失败回滚由
+        // MeituanDwsAdsTriggerPublicationIntegrationTest 专项覆盖。
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM dataset_publication_event_outbox WHERE publication_id = ?
-                """, Integer.class, publicationId)).isZero();
+                """, Integer.class, publicationId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("""
+                SELECT event_payload FROM dataset_publication_event_outbox WHERE publication_id = ?
+                """, String.class, publicationId))
+                .contains("\"schemaVersion\":2")
+                .contains("\"inputManifestRef\":\"" + DwsWindowReference.format(STAT_DATE) + "\"")
+                .contains("\"inputManifestDigest\":\"" + DwsWindowReference.version(STAT_DATE) + "\"");
     }
 
     @Test
@@ -366,7 +377,7 @@ class MeituanDwsPublicationServiceIntegrationTest {
         return new MeituanDwsPublicationService.Command(
                 taskId, attemptId, 1L, eventId,
                 "203cdb3f-0a84-430a-9973-c227736524e2", "v1",
-                "dws-window://2026-12-23", "c".repeat(64));
+                DwsWindowReference.format(STAT_DATE), DwsWindowReference.version(STAT_DATE));
     }
 
     private static String sha256Hex(byte[] content) {

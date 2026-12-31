@@ -15,7 +15,23 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 
-/** 消费 Publication COMMITTED 事件并创建美团 441 DWD 任务。 */
+/**
+ * 消费 Publication COMMITTED 事件，按 {@code schemaVersion} 路由到对应的下游建任务服务。
+ *
+ * <p><b>为什么按版本路由而不是拆新 Topic</b>：事件契约规定 Payload 结构变化新建
+ * {@code schemaVersion}、Topic 主版本不变，消费者必须在同一 Topic 内按声明版本分支处理。
+ * 因此本消费者同时支持两条链路：</p>
+ * <ul>
+ *   <li>{@code schemaVersion=1}（{@code odsRowRef} 形态）→ 美团 441 ODS → DWD，行为与验收时完全一致；</li>
+ *   <li>{@code schemaVersion=2}（{@code inputManifestRef/Digest} 形态）→ DWS → ADS。</li>
+ * </ul>
+ *
+ * <p><b>未知版本不得猜测</b>：既不按 v1 解析，也不静默丢弃；抛异常进入既有重试账本，
+ * 重试耗尽后进死信保留原始记录，等待消费者升级或生产者回滚。</p>
+ *
+ * <p>消费组、重试账本与死信机制对两条链路共用：一条 Kafka 记录只属于一个版本，
+ * 因此一次处理只会命中一个下游服务，不会重复确认。</p>
+ */
 @Component
 public class PublicationCommittedKafkaConsumer {
 
@@ -28,6 +44,7 @@ public class PublicationCommittedKafkaConsumer {
     private final KafkaRecordIdentityResolver identityResolver;
     private final TaskExecutionConsumerRetryService retryService;
     private final PublicationCommittedService publicationService;
+    private final PublicationCommittedDwsAdsService dwsAdsService;
     private final TaskExecutionDeadLetterService deadLetterService;
     private final String deadLetterTopic;
     private final String leaseOwner;
@@ -42,6 +59,7 @@ public class PublicationCommittedKafkaConsumer {
             KafkaRecordIdentityResolver identityResolver,
             TaskExecutionConsumerRetryService retryService,
             PublicationCommittedService publicationService,
+            PublicationCommittedDwsAdsService dwsAdsService,
             TaskExecutionDeadLetterService deadLetterService,
             @Value("${task-control.kafka.publication-committed-dlt.topic:"
                     + "dp.dataset.publication-committed-dead-letter.v1}") String deadLetterTopic,
@@ -52,6 +70,7 @@ public class PublicationCommittedKafkaConsumer {
         this.identityResolver = identityResolver;
         this.retryService = retryService;
         this.publicationService = publicationService;
+        this.dwsAdsService = dwsAdsService;
         this.deadLetterService = deadLetterService;
         this.deadLetterTopic = deadLetterTopic;
         this.leaseOwner = leaseOwner;
@@ -96,7 +115,7 @@ public class PublicationCommittedKafkaConsumer {
         }
 
         try {
-            publicationService.processClaimed(record.value(), identity, claim.claimToken());
+            processBySchemaVersion(record, identity, claim.claimToken());
         } catch (RuntimeException exception) {
             String errorCode = safeErrorCode(exception);
             log.warn("Publication committed event processing failed: topic={}, partition={}, offset={}, eventId={}, errorCode={}, exceptionType={}",
@@ -107,6 +126,41 @@ public class PublicationCommittedKafkaConsumer {
             throw exception;
         }
         acknowledgment.acknowledge();
+    }
+
+    /**
+     * 按 {@code schemaVersion} 选择下游建任务服务。
+     *
+     * <p>版本判定先于任何业务解析：无法识别版本时不得按任一形态强行解析。</p>
+     */
+    private void processBySchemaVersion(
+            ConsumerRecord<String, byte[]> record,
+            TaskExecutionConsumerRetryService.RecordIdentity identity,
+            long claimToken) {
+        int schemaVersion = extractSchemaVersion(record.value());
+        switch (schemaVersion) {
+            case 1 -> publicationService.processClaimed(record.value(), identity, claimToken);
+            case 2 -> dwsAdsService.processClaimed(record.value(), identity, claimToken);
+            default -> throw new IllegalStateException("PUBLICATION_SCHEMA_VERSION_UNSUPPORTED");
+        }
+    }
+
+    private int extractSchemaVersion(byte[] value) {
+        if (value == null || value.length == 0) {
+            throw new IllegalArgumentException("event body is required");
+        }
+        try {
+            JsonNode root = objectMapper.readTree(value);
+            JsonNode version = root == null ? null : root.get("schemaVersion");
+            if (version == null || !version.isIntegralNumber() || !version.canConvertToInt()) {
+                throw new IllegalArgumentException("PUBLICATION_EVENT_SCHEMA_VERSION_MISSING");
+            }
+            return version.asInt();
+        } catch (IllegalArgumentException exception) {
+            throw exception;
+        } catch (Exception exception) {
+            throw new IllegalArgumentException("PUBLICATION_EVENT_INVALID_JSON", exception);
+        }
     }
 
     private void forwardToDeadLetter(

@@ -206,6 +206,21 @@ Topic major   = Kafka 传输契约、分区 Key 或顺序承诺的主版本
 | `dp.task.execution-requested.v1` | `task.execution.requested` | Task Control | Worker Runtime | `taskId` | 同一任务的多次分发保持相对顺序 |
 | `dp.task.execution-succeeded.v1` | `task.execution.succeeded` | Worker Runtime | Task Control | `taskId` | 同一任务的成功报告保持相对顺序 |
 | `dp.task.execution-failed.v1` | `task.execution.failed` | Worker Runtime | Task Control | `taskId` | 同一任务的失败报告保持相对顺序 |
+| `dp.dataset.publication-committed.v1` | `dataset.publication.committed` | Platform Management | Task Control | `publicationId` | 同一 Publication 的重复投递不承诺顺序；幂等由 `publicationId` 与消费账本保证 |
+
+**`dataset.publication.committed` 的多版本共存（2026-12-31 登记）**
+
+该事件在**同一 Topic** 内并存两个 Payload 版本，消费者按消息声明的 `schemaVersion` 精确选择，
+不得互相兼容解析（Topic 主版本不变，因为 Key、分区与顺序承诺均未变化）：
+
+| `schemaVersion` | 输入形态 | 触发下游 | 必填字段 |
+|---|---|---|---|
+| 1 | `odsRowRef`（按 Claim 四元组读恰好一行） | ODS → DWD 任务创建 | `publicationId`、`datasetId`、`datasetVersionId`、`odsRowRef` |
+| 2 | `inputManifestRef` + `inputManifestDigest`（按统计窗口） | DWS → ADS 任务创建 | `publicationId`、`datasetId`、`datasetVersionId`、`inputManifestRef`、`inputManifestDigest` |
+
+两版都以 `additionalProperties: false` 约束自身结构，因此 v1 载荷声明 `schemaVersion=2`、
+或 v2 载荷声明 `schemaVersion=1` 都会被 Schema 闸门拒绝。v2 的 `inputManifestRef` 必须符合
+既有 `DwsWindowReference` 规则（`dws-window://{YYYY-MM-DD}`），`inputManifestDigest` 必须等于该窗口描述的 SHA-256。
 
 这四个 Key 都必须是非空 UTF-8 字符串。Key 的业务标识先按其规范字符串形式编码为 UTF-8 字节；生产者不得对同一标识进行大小写转换、去空格、数值重格式化或其他不一致的规范化。Topic 清单必须记录实际使用的分区器及其版本/配置。由于本表对每个 Topic 都承诺同一 Key 内保序，Topic 创建后分区数、Key 字节编码和分区器行为必须保持不变；增加分区数可能改变 Key 到分区的映射，不能作为透明扩容。需要改变时必须创建新 Topic 主版本并执行显式迁移、排空和顺序验证。分区数的初始值仍由部署与容量评估确定，不在本专项中预先指定。
 
@@ -217,6 +232,7 @@ Topic major   = Kafka 传输契约、分区 Key 或顺序承诺的主版本
 | `dp.task.execution-requested.v1` | `worker-runtime.task-execution-requested` |
 | `dp.task.execution-succeeded.v1` | `task-control.task-execution-succeeded` |
 | `dp.task.execution-failed.v1` | `task-control.task-execution-failed` |
+| `dp.dataset.publication-committed.v1` | `task-control.publication-committed`（支持 `schemaVersion` 1 与 2） |
 
 另一个服务如果也要读取同一 Topic，必须使用自己的消费组，不能加入上表中的组。
 

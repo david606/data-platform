@@ -1,0 +1,7 @@
+{
+  "publicationId": "publication-dws-meituan-001",
+  "datasetId": "dataset.example.dws-meituan-order-status-daily",
+  "datasetVersionId": "version-dws-meituan-001",
+  "inputManifestRef": "ods-row://ods_meituan_order/task-1/attempt-1/1/1",
+  "inputManifestDigest": "73b9159d3e174731704d69e59a6f844e6bb9fa617725d954cf0580d981eb790c"
+}
