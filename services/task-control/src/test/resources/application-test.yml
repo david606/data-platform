@@ -37,3 +37,6 @@ task-control:
   meituan-dim:
     publication-trigger:
       enabled: false
+  meituan-dws:
+    publication-trigger:
+      enabled: false

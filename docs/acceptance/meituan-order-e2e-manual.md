@@ -332,7 +332,7 @@ echo "本次验收证据目录: $ACCEPT_DIR"
 | 11 | ODS 写 Doris | 已实现 | 是 | `MeituanOrderExecutor` → `DorisMeituanOrderWriter` |
 | 12 | DWD 写 Doris | 已实现 | 是（**需手工建任务**，见 §10） | `MeituanOrderDwdExecutor`，taskType `MEITUAN_ORDER_DWD_TRANSFORM` |
 | 13 | DIM 写 Doris | 已实现 | 是（**需手工建任务**） | `MeituanOrderStatusDimExecutor`，taskType `MEITUAN_ORDER_STATUS_DIM_TRANSFORM` |
-| 14 | DWS 写 Doris | 已实现 | 是（**需手工建任务**） | `MeituanOrderDwsDailyAggregateExecutor`，taskType `MEITUAN_ORDER_DWS_DAILY_AGGREGATE` |
+| 14 | DWS 写 Doris | 已实现 | 是（**需手工建任务**；任务成功后自动发布，见 §10.5） | `MeituanOrderDwsDailyAggregateExecutor`，taskType `MEITUAN_ORDER_DWS_DAILY_AGGREGATE` |
 | 15 | **ADS** | **未实现** | — | 全仓库无 `ads_*` 表、无 ADS Dataset、无 ADS Reader（见 §14） |
 | 16 | Manifest 登记 | 已实现 | 是（**当前进程未启用**，见 §3.4） | `ManifestRegistrationController` 受 `platform.publication.manifest-registration.enabled` 门控 |
 | 17 | Validation | 已实现 | 是（同上） | `ValidationRunExecutionController`，Rule Set `DATA_PLATFORM_POC/2` |
@@ -1556,7 +1556,9 @@ curl -sS --noproxy '*' -m 10 -X POST "http://127.0.0.1:8087/internal/tasks" \
 
 ### 10.5 创建 DWS 任务（会产生业务数据）
 
-**副作用**：新增 1 行 `dws_meituan_order_status_daily`（`stat_date` 为汇总日）。该 Executor **只读 DWD**，因此必须先有 DWD 行，否则会以 `MEITUAN_DWS_NO_DWD_ROWS_FOR_DATE` 失败（失败关闭，不产出 0 行事实）。
+**副作用**：新增 1 行 `dws_meituan_order_status_daily`（`stat_date` 为汇总日）。该 Executor **只读已发布的 DWD**（`PublishedDwdOrderDailySource`：只按 DWD 已发布 Manifest 成员精确读取，并核验 schema/content 摘要），因此必须先有**已发布**的 DWD 行，否则会以 `MEITUAN_DWS_NO_PUBLISHED_DWD_ROWS_FOR_DATE` 失败（失败关闭，不产出 0 行事实）。未发布的 DWD 物理行不参与汇总。
+
+**任务成功后会自动发布**：`MeituanDwsPublicationTrigger` 扫描到 SUCCEEDED 且结果已被接受的 DWS 任务后，会请求 `POST /internal/meituan-dws-publications`，走既有 WriteIntent → Manifest → Validation → Prepare → Publish 链路，进度记录在 `task_dws_publication_progress`。**注意：DWD Publication COMMITTED 目前不会自动创建 DWS 任务**，本任务仍需手工创建。
 
 ```bash
 # 统计日 = 订单创建时间（ISO-8601 UTC）换算到 Asia/Shanghai 的自然日

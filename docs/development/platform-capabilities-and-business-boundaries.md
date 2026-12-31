@@ -97,7 +97,7 @@ V3（HEAD `7f0f0cc`）当时仅执行单元测试（不启动服务、不连 dev
 | R-4 | **Scheduler 尚无实际调度实现** | C-18 / G-7 结论不变，但提升为「已被报告确认」而非「代码推断」 |
 | R-5 | **ODS 到 ADS 的完整自动触发链路尚未实现** | §5.3「五层端到端闭环成立」必须限定为「**逐层手工触发**下成立」。**V3 更新**：441 的 **ODS → DWD 已实现自动发布**（Task Control 触发，见 §5.4），DWD → DIM/DWS/ADS 仍为手工逐层 |
 | R-6 | **Publication 编排仍有业务专用限制** | C-09 限制项需补充「发布编排存在业务专用耦合」（`OdsPublicationOrchestrator` 硬编码 ODS v1） |
-| R-7 | **DWS 输入发布边界、跨运行仲裁、多日版本管理存在限制** | G-8 维持；C-13 限制项补充「跨运行仲裁缺失」 |
+| R-7 | **DWS 输入发布边界、跨运行仲裁、多日版本管理存在限制** | G-8 维持；C-13 限制项补充「跨运行仲裁缺失」。**V9 更新**：DWS 输入已改为只读**已发布** DWD Manifest 成员（`PublishedDwdOrderDailySource`），未发布 DWD 行不再可见；跨运行仲裁与多日版本限制仍在 |
 | R-8 | **支付与退款业务不能认定为完整实现** | **V4**：支付仍是观察、非流水；退款已有 **代运营部分退款 part/agree 观察级 ODS**，仍**不能**认定为完整退款业务 |
 | R-9 | **历史测试报告不能替代本次真实运行验证** | §0.2 的 L3/L4 结论必须标注「引用历史记录，本次未复现」 |
 
@@ -402,7 +402,7 @@ dev 路由（`services/task-control/src/main/resources/application-dev.yml`）�
   - **等级说明**：Executor **注册表**已被四渠道使用（不改控制面状态机）。具体 map 逻辑仍来源专属。不得把富友候选头写成已确认堂食模型。
 - **当前限制**：
   1. **`PIPELINE_EXECUTION` 陷阱**：`MockWorkerExecutor` 与 `OrderWorkerExecutor` 共用该 taskType，靠 `worker-runtime.executor.mock.enabled` 互斥。新业务必须用独立 taskType。
-  2. Executor 允许注入「无状态领域服务」，该服务可持有 `JdbcTemplate`（先例 `DwdOrderDailyAggregateSource`）。**这条边界靠约定与代码评审维持，无编译期强制**。
+  2. Executor 允许注入「无状态领域服务」，该服务可持有 `JdbcTemplate`（先例 `PublishedDwdOrderDailySource`、`AdsPublishedDwsOrderDailySource`）。**这条边界靠约定与代码评审维持，无编译期强制**。
   3. P1-A4 核验当时 6 个美团 Executor **零** `DataSource` / `JdbcTemplate` 真实注入。后续观察 Executor / 淘宝 Executor **V4 未逐个重核注入**，以代码评审约定为准。
   4. **`DATA_TRANSFORM` Handler 按接口收集**：生产 4 个 `DataTransformHandler`（淘宝头/明细、京东头、富友候选头）声明为 `@Component`；`DataTransformConfiguration` 收集 `List<DataTransformHandler>`。`DataTransformHandlerLookupFilter` 在全部 `BeanDefinitionRegistryPostProcessor` 完成注册后、实例化前按 Lookup **定义**是否存在决定是否保留该 Handler；缺少 Lookup 则移除并打日志，不阻止 Executor 装配。未注册 `transformId` 仍由 Executor 失败关闭为 `DATA_TRANSFORM_UNKNOWN`。**不是**开放任意转换引擎。
   5. **Lookup 与 ODS Source 仍显式装配**：`DorisWorkerOutputConfiguration` 仍 `@Bean` 声明淘宝/京东/富友 Lookup 以及 `MeituanOrderOdsRowSource` / `FuiouPaymentOdsRowSource`。不得把 Handler 收集写成「所有业务组件均已自动收集」。
@@ -489,7 +489,7 @@ dev 路由（`services/task-control/src/main/resources/application-dev.yml`）�
   2. **Doris 物理版本隔离未完成**，PREPARED 恢复未完成（`docs/README.md` 对 06 号文档的状态标注）。
   3. Pointer 为**单值**：按日数据集每次发布覆盖前一天（P1-A4 §2「多日趋势未实现」）。历史版本可查（E5-04）但「当前版本」只保留一个。**报告 R-7 确认多日版本管理存在限制。**
   4. **发布编排存在业务专用限制（报告 R-6）**：`OdsPublicationOrchestrator` 硬编码 ODS v1 datasetId，发布脚本只能发布 ODS v1；新数据集需手工调接口。这意味着**发布编排本身不是数据集无关的**，与「控制面状态机数据集无关」是两件事 —— 前者是编排脚本，后者是状态机。
-  5. **完整自动触发链路未实现（报告 R-5）**：ODS → ADS 需逐层手工调用 6 个内部接口，无调度驱动的端到端自动发布。**V3 更新（2026-12-31）**：美团 441 的 **ODS Task 成功 → ODS Publication COMMITTED** 已由 Task Control `MeituanOdsPublicationTrigger` 自动完成，COMMITTED 之后经 Outbox/Kafka 自动创建 DWD Task 并由 `MeituanDwdPublicationTrigger` 自动发布 DWD；**DWD → DIM/DWS/ADS 仍为手工逐层触发**，因此「ODS → ADS 全自动」仍不成立。
+  5. **完整自动触发链路未实现（报告 R-5）**：ODS → ADS 需逐层手工调用 6 个内部接口，无调度驱动的端到端自动发布。**V3 更新（2026-12-31）**：美团 441 的 **ODS Task 成功 → ODS Publication COMMITTED** 已由 Task Control `MeituanOdsPublicationTrigger` 自动完成，COMMITTED 之后经 Outbox/Kafka 自动创建 DWD Task 并由 `MeituanDwdPublicationTrigger` 自动发布 DWD；DIM 由 `MeituanDimPublicationTrigger`、DWS 由 `MeituanDwsPublicationTrigger` 在**任务成功后**自动发布。**但 DWD → DIM/DWS/ADS 的任务创建仍为手工**（DWD COMMITTED 不会自动创建 DIM/DWS Task），ADS 自动发布未实现，因此「ODS → ADS 全自动」仍不成立。
 
 ---
 
@@ -1042,7 +1042,7 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 | B-06 | **业务数据模型与物理行契约** | `CanonicalRow` + `ClaimOutputSchema` | `OdsMeituanOrderRow`、`DwdMeituanOrderRow`、`DimMeituanOrderStatusRow`、`DwsMeituanOrderStatusDailyRow`、`AdsMeituanOrderDailyMetricRow` | `platform-contracts-example` |
 | B-07 | **业务 DDL** | 无（业务自定） | `deploy/compose/doris/*.sql` + `deploy/dev/doris-poc-schema.sql`（**24** 张 `CREATE TABLE`，两处必须一致） | 部署 |
 | B-08 | **ODS / DWD / DIM / DWS / ADS 转换逻辑** | `WorkerExecutor` | 美团五层 + 退款/配送/出餐观察 + 淘宝 217 + 支付观察 | `worker-runtime` |
-| B-09 | **转换所需的只读领域服务** | 允许注入（C-06 边界） | `DwdOrderDailyAggregateSource`、`AdsPublishedDwsOrderDailySource` | `worker-runtime` |
+| B-09 | **转换所需的只读领域服务** | 允许注入（C-06 边界） | `PublishedDwdOrderDailySource`、`DwdOrderDailyAggregateSource`、`AdsPublishedDwsOrderDailySource` | `worker-runtime` |
 | B-10 | **物理写入端口** | `ClaimOutputTypeWriter` | **23** 个 `@Component` OutputTypeWriter + **23** 个 Doris Writer | `worker-runtime` |
 | B-11 | **业务质量规则** | `ValidationRule`（C-11，**当前为空**） | 目前内联在 Executor 中，**未**上移为规则 | — |
 | B-12 | **按表物理核验** | `PhysicalOutputVerifierPlugin` | **23** 个 `@Component` 插件（美团 8 + 淘宝 5 + 富友 5 + 京东 3 + POC 包 2）；Legacy `poc_events` 非 Bean | `platform-management` |
@@ -1122,7 +1122,8 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
    DWS：MeituanOrderDwsDailyAggregateExecutor（taskType=MEITUAN_ORDER_DWS_DAILY_AGGREGATE）
         inputRef scheme = dws-window://{statDate}
         └─ DwsWindowInputResolver（规范化 JSON 摘要校验）
-             └─ DwdOrderDailyAggregateSource（业务领域服务，持有 JdbcTemplate，只读 DWD）
+             └─ PublishedDwdOrderDailySource（业务领域服务，持有 JdbcTemplate，只读**已发布** DWD Manifest 成员）
+                  └─ DwdOrderDailyAggregateSource（纯函数聚合口径：时区/去重/分桶/证据摘要）
                   └─ 时区 Asia/Shanghai 左闭右开 + 五级去重排序 + 证据摘要
    ADS：MeituanOrderAdsDailyMetricExecutor（taskType=MEITUAN_ORDER_ADS_DAILY_METRIC）
         └─ AdsPublishedDwsOrderDailySource（只消费**已发布** DWS Manifest 成员 + 摘要核验 + 一致性收敛）
@@ -1352,6 +1353,7 @@ V1 在 §6.8 新识别了 G-11「出站查询、限流与 Token 管理完全缺�
 | `ClaimRowCanonicalizer` / `ClaimOutputContentParser` | **必须复用**（摘要口径一致） | 否 |
 | `PhysicalOutputVerifierPlugin` 注册机制 | 加插件类即可 | 否 |
 | `BusinessDatasetDefinition` + ServiceLoader | 加类 + 一行 services | 否 |
+| `PublishedDwdOrderDailySource` 的「只读已发布成员 + 摘要核验」形态 | 作为**业务参照**（与 `AdsPublishedDwsOrderDailySource` 同构），语义需按新业务重写 | 否 |
 | `DwdOrderDailyAggregateSource` 的时区/去重/证据摘要算法 | 作为**业务参照**，语义需按新业务重写 | 否 |
 
 #### 6.7.3 复用结论汇总（V2 业务分类）

@@ -6,6 +6,7 @@ import com.mtx.dataplatform.contracts.window.DwsWindowReference;
 import com.mtx.dataplatform.workerruntime.execution.ClaimOutputTypeWriter.ClaimIdentity;
 import com.mtx.dataplatform.workerruntime.execution.ExecutionRegistrationSnapshotLoader;
 import com.mtx.dataplatform.workerruntime.execution.dws.DwdOrderDailyAggregateSource;
+import com.mtx.dataplatform.workerruntime.execution.dws.PublishedDwdOrderDailySource;
 import com.mtx.dataplatform.workerruntime.execution.output.DorisDwsMeituanOrderStatusDailyWriter;
 import com.mtx.dataplatform.workerruntime.execution.output.DwsMeituanOrderStatusDailyOutputTypeWriter;
 import org.junit.jupiter.api.Test;
@@ -117,7 +118,7 @@ class DwsOutputContractTest {
 
     private WorkerExecutionResult executeWith(
             DwdOrderDailyAggregateSource.DailyAggregate aggregate) {
-        DwdOrderDailyAggregateSource source = mock(DwdOrderDailyAggregateSource.class);
+        PublishedDwdOrderDailySource source = mock(PublishedDwdOrderDailySource.class);
         when(source.aggregate(anyString())).thenReturn(Optional.of(aggregate));
         MeituanOrderDwsDailyAggregateExecutor executor =
                 new MeituanOrderDwsDailyAggregateExecutor(mapper, source);

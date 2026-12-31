@@ -5,6 +5,7 @@ import com.mtx.dataplatform.contracts.example.DwsMeituanOrderStatusDailyRow;
 import com.mtx.dataplatform.contracts.window.DwsWindowReference;
 import com.mtx.dataplatform.workerruntime.execution.ExecutionRegistrationSnapshotLoader;
 import com.mtx.dataplatform.workerruntime.execution.dws.DwdOrderDailyAggregateSource;
+import com.mtx.dataplatform.workerruntime.execution.dws.PublishedDwdOrderDailySource;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -21,7 +22,7 @@ import static org.mockito.Mockito.when;
 /**
  * {@link MeituanOrderDwsDailyAggregateExecutor} 的单元测试（E5-01-02 §8.1）。
  *
- * <p>覆盖：R8-a / R8-b 恒等式、<b>零行 → {@code MEITUAN_DWS_NO_DWD_ROWS_FOR_DATE}</b>、
+ * <p>覆盖：R8-a / R8-b 恒等式、<b>零行 → {@code MEITUAN_DWS_NO_PUBLISHED_DWD_ROWS_FOR_DATE}</b>、
  * 非法 {@code statDate} 返回 {@code failed} 而非抛异常、输出恰好一行、以及
  * 「全部计数列以 JSON 字符串输出」（E2-02-03 / E3-01 已两次踩过的缺陷）。</p>
  */
@@ -74,7 +75,7 @@ class MeituanOrderDwsDailyAggregateExecutorTest {
         WorkerExecutionResult result = executor.execute(context(STAT_DATE));
 
         assertThat(result.outcome()).isEqualTo(WorkerExecutionResult.Outcome.FAILED);
-        assertThat(result.safeErrorCode()).isEqualTo("MEITUAN_DWS_NO_DWD_ROWS_FOR_DATE");
+        assertThat(result.safeErrorCode()).isEqualTo("MEITUAN_DWS_NO_PUBLISHED_DWD_ROWS_FOR_DATE");
         assertThat(result.failureCategory()).isEqualTo("TRANSFORM_VALIDATION");
         assertThat(result.outputContent()).isNull();
     }
@@ -166,23 +167,40 @@ class MeituanOrderDwsDailyAggregateExecutorTest {
     }
 
     @Test
-    void queryFailureIsDistinctFromEmptyDay() {
-        DwdOrderDailyAggregateSource source = mock(DwdOrderDailyAggregateSource.class);
+    void publishedInputFailureIsDistinctFromEmptyDay() {
+        PublishedDwdOrderDailySource source = mock(PublishedDwdOrderDailySource.class);
         when(source.aggregate(anyString())).thenThrow(
-                new DwdOrderDailyAggregateSource.DwdAggregateQueryException(
-                        "MEITUAN_DWS_DWD_QUERY_FAILED", new RuntimeException("down")));
+                new PublishedDwdOrderDailySource.DwdPublishedInputException(
+                        "MEITUAN_DWS_DWD_DWD_CONTENT_DIGEST_MISMATCH", new RuntimeException("mismatch")));
         MeituanOrderDwsDailyAggregateExecutor executor =
                 new MeituanOrderDwsDailyAggregateExecutor(mapper, source);
 
         WorkerExecutionResult result = executor.execute(context(STAT_DATE));
 
-        // 「读取失败」与「该日无数据」是两件不同的事，错误码必须可区分。
-        assertThat(result.safeErrorCode()).isEqualTo("MEITUAN_DWS_DWD_QUERY_FAILED");
+        // 「已发布输入不可用」与「该日无数据」是两件不同的事，错误码必须可区分。
+        assertThat(result.outcome()).isEqualTo(WorkerExecutionResult.Outcome.FAILED);
+        assertThat(result.safeErrorCode()).isEqualTo("MEITUAN_DWS_DWD_DWD_CONTENT_DIGEST_MISMATCH");
+    }
+
+    @Test
+    void contradictoryPublishedInputFailsClosed() {
+        PublishedDwdOrderDailySource source = mock(PublishedDwdOrderDailySource.class);
+        when(source.aggregate(anyString())).thenThrow(
+                new PublishedDwdOrderDailySource.InconsistentDwdInputException(
+                        "MEITUAN_DWS_DWD_INPUT_INCONSISTENT", STAT_DATE, "ORDER-1",
+                        "2026-12-23T05:17:06Z"));
+        MeituanOrderDwsDailyAggregateExecutor executor =
+                new MeituanOrderDwsDailyAggregateExecutor(mapper, source);
+
+        WorkerExecutionResult result = executor.execute(context(STAT_DATE));
+
+        assertThat(result.outcome()).isEqualTo(WorkerExecutionResult.Outcome.FAILED);
+        assertThat(result.safeErrorCode()).isEqualTo("MEITUAN_DWS_DWD_INPUT_INCONSISTENT");
     }
 
     @Test
     void timestampFormatViolationFailsClosed() {
-        DwdOrderDailyAggregateSource source = mock(DwdOrderDailyAggregateSource.class);
+        PublishedDwdOrderDailySource source = mock(PublishedDwdOrderDailySource.class);
         when(source.aggregate(anyString())).thenThrow(new IllegalArgumentException(
                 "MEITUAN_DWS_TIMESTAMP_FORMAT_UNSUPPORTED:2026-12-23T05:17:06.500Z"));
         MeituanOrderDwsDailyAggregateExecutor executor =
@@ -197,7 +215,7 @@ class MeituanOrderDwsDailyAggregateExecutorTest {
 
     private MeituanOrderDwsDailyAggregateExecutor executorReturning(
             DwdOrderDailyAggregateSource.DailyAggregate aggregate) {
-        DwdOrderDailyAggregateSource source = mock(DwdOrderDailyAggregateSource.class);
+        PublishedDwdOrderDailySource source = mock(PublishedDwdOrderDailySource.class);
         when(source.aggregate(anyString())).thenReturn(Optional.ofNullable(aggregate));
         return new MeituanOrderDwsDailyAggregateExecutor(mapper, source);
     }

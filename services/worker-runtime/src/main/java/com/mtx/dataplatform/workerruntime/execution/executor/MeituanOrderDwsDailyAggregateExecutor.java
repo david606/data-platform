@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mtx.dataplatform.contracts.example.DwsMeituanOrderStatusDailyRow;
 import com.mtx.dataplatform.workerruntime.execution.dws.DwdOrderDailyAggregateSource;
+import com.mtx.dataplatform.workerruntime.execution.dws.PublishedDwdOrderDailySource;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
@@ -12,7 +13,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 订单每日汇总 Executor：DWD → DWS。
+ * 订单每日汇总 Executor：已发布 DWD → DWS。
  *
  * <p><b>输入</b>：{@code dws-window://{statDate}} 物化出的窗口描述 JSON
  * （由 {@code DwsWindowInputResolver} 校验摘要后提供），恰好一条。</p>
@@ -21,12 +22,17 @@ import java.util.Locale;
  *
  * <p><b>职责边界（严格遵守）</b>：</p>
  * <p>✅ 允许：校验 {@code statDate} 格式与合法性、解析窗口 JSON（恰好 2 字段）、
- * 调用 {@link DwdOrderDailyAggregateSource}、校验 R8-a / R8-b 恒等式、序列化输出、
+ * 调用 {@link PublishedDwdOrderDailySource}、校验 R8-a / R8-b 恒等式、序列化输出、
  * 输入非法时返回 {@code failed}。</p>
  * <p>❌ 禁止：注入 {@code DataSource} / {@code Connection} / {@code JdbcTemplate}、拼接 SQL、
  * 写物理表、推进发布状态、接触 Claim 凭证、感知 {@code task_id} 等身份字段。
  * 身份由 {@code DwsMeituanOrderStatusDailyOutputTypeWriter.parse} 从 {@code ClaimIdentity} 注入，
  * 与 DWD 完全一致。</p>
+ *
+ * <p><b>输入只能是「已发布」DWD（本次改造的边界）</b>：本类<b>只</b>依赖
+ * {@link PublishedDwdOrderDailySource}。它不再持有任何可直接扫描 {@code dwd_meituan_order}
+ * 整表的组件 —— 曾用过的裸表扫描读法已从代码中移除，因此不存在「可被正常执行路径绕过的
+ * 未发布输入通道」。读取边界（Manifest 成员、摘要核验、一致性收敛）全部在被依赖的领域服务内。</p>
  *
  * <p><b>业务规则放在这里而不是平台解析器里</b>：{@code aggregate_rule_version}（含时区）、
  * 状态分桶、去重口径全部由本类与领域服务承担；通用 Worker 只按 scheme 选解析器。
@@ -54,10 +60,10 @@ public class MeituanOrderDwsDailyAggregateExecutor implements WorkerExecutor {
     private static final String FIELD_STAT_DATE = "statDate";
 
     private final ObjectMapper mapper;
-    private final DwdOrderDailyAggregateSource aggregateSource;
+    private final PublishedDwdOrderDailySource aggregateSource;
 
     public MeituanOrderDwsDailyAggregateExecutor(
-            ObjectMapper mapper, DwdOrderDailyAggregateSource aggregateSource) {
+            ObjectMapper mapper, PublishedDwdOrderDailySource aggregateSource) {
         this.mapper = mapper;
         this.aggregateSource = aggregateSource;
     }
@@ -118,9 +124,13 @@ public class MeituanOrderDwsDailyAggregateExecutor implements WorkerExecutor {
         final java.util.Optional<DwdOrderDailyAggregateSource.DailyAggregate> aggregated;
         try {
             aggregated = aggregateSource.aggregate(statDate);
-        } catch (DwdOrderDailyAggregateSource.DwdAggregateQueryException exception) {
-            // 读取失败与「该日无数据」是两件不同的事，错误码必须区分。
-            return invalid("MEITUAN_DWS_DWD_QUERY_FAILED");
+        } catch (PublishedDwdOrderDailySource.DwdPublishedInputException exception) {
+            // 已发布输入不可用（控制面、成员缺失、摘要不符、locator 非法）：
+            // 与「该日无数据」必须用不同错误码区分，且一律失败关闭。
+            return invalid(safeCode(exception.getMessage()));
+        } catch (PublishedDwdOrderDailySource.InconsistentDwdInputException exception) {
+            // 同一订单同一来源时刻的已发布观测互相矛盾：不挑选其中一条。
+            return invalid(safeCode(exception.getMessage()));
         } catch (IllegalArgumentException exception) {
             // 时间格式断言失败：字典序前提不成立，必须失败关闭而不是静默参与排序。
             return invalid(safeCode(exception.getMessage()));
@@ -128,9 +138,9 @@ public class MeituanOrderDwsDailyAggregateExecutor implements WorkerExecutor {
 
         if (aggregated.isEmpty()) {
             // 零贡献行 → 任务失败，不产出 DWS 行。
-            // 平台无法区分「该日确实没有订单」与「DWD 尚未就绪 / 日期传错」，
+            // 平台无法区分「该日确实没有订单」与「DWD 尚未发布 / 日期传错」，
             // 产出一行 order_count_total=0 等于凭空断言一个业务事实。
-            return invalid("MEITUAN_DWS_NO_DWD_ROWS_FOR_DATE");
+            return invalid("MEITUAN_DWS_NO_PUBLISHED_DWD_ROWS_FOR_DATE");
         }
         DwdOrderDailyAggregateSource.DailyAggregate aggregate = aggregated.get();
 

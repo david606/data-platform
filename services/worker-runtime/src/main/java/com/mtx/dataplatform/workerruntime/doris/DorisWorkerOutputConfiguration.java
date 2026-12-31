@@ -74,16 +74,24 @@ public class DorisWorkerOutputConfiguration {
     }
 
     /**
-     * 订单每日汇总的只读领域服务（E5-01-03）。
+     * 订单每日汇总的只读领域服务（E5-01-03 / E5-04）。
      *
      * <p>只读，不写任何表。共用同一个 {@code dorisDataSource}，不创建第二套连接池。
      * 放在本配置中是因为它同样只在 Doris 启用时才有意义（需要真实 DWD 表）。</p>
+     *
+     * <p><b>输入边界（E5-04）</b>：本 Bean 是 {@link PublishedDwdOrderDailySource} ——
+     * 只从 DWD <b>已发布 Manifest 成员</b>读取，并核验 schema/content 摘要。
+     * 这里<b>不再</b>装配任何能扫描 {@code dwd_meituan_order} 整表的聚合读法，
+     * 因此正常执行路径上不存在绕过发布边界的输入通道。</p>
      */
     @Bean
-    public com.mtx.dataplatform.workerruntime.execution.dws.DwdOrderDailyAggregateSource
-            dwdOrderDailyAggregateSource(@Qualifier("dorisDataSource") DataSource dorisDataSource) {
-        return new com.mtx.dataplatform.workerruntime.execution.dws.DwdOrderDailyAggregateSource(
-                dorisDataSource);
+    public com.mtx.dataplatform.workerruntime.execution.dws.PublishedDwdOrderDailySource
+            publishedDwdOrderDailySource(
+                    @Qualifier("dorisDataSource") DataSource dorisDataSource,
+                    PublishedDatasetVersionClient publishedDatasetVersionClient
+            ) {
+        return new com.mtx.dataplatform.workerruntime.execution.dws.PublishedDwdOrderDailySource(
+                dorisDataSource, publishedDatasetVersionClient);
     }
 
     /**

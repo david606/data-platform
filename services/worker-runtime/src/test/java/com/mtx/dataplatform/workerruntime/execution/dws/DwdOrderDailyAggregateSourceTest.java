@@ -1,23 +1,21 @@
 package com.mtx.dataplatform.workerruntime.execution.dws;
 
 import org.junit.jupiter.api.Test;
-import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
 /**
- * {@link DwdOrderDailyAggregateSource} 的单元测试（E5-01-02 §8.1）。
+ * {@link DwdOrderDailyAggregateSource} 的单元测试（E5-01-02 §8.1 / E5-04）。
  *
- * <p>覆盖：时区边界绑定参数（四个边界）、去重五级排序键、时间格式断言失败关闭、
+ * <p>覆盖：时区边界换算（四个边界）、去重五级排序键、时间格式断言失败关闭、
  * 摘要算法对固定输入产生固定值、以及「去重改变状态归属但不改变订单数」。</p>
+ *
+ * <p><b>本类不再覆盖数据库读取</b>：整表扫描读法已在 E5-04 移除，
+ * 读取边界改由 {@link PublishedDwdOrderDailySourceTest} 覆盖。
+ * 本类只锁定<b>纯函数聚合口径</b>，因此不再 mock {@code JdbcTemplate}。</p>
  */
 class DwdOrderDailyAggregateSourceTest {
 
@@ -191,42 +189,22 @@ class DwdOrderDailyAggregateSourceTest {
     }
 
     @Test
-    void aggregateBindsUtcWindowAsQueryParameters() {
-        @SuppressWarnings("unchecked")
-        JdbcTemplate jdbc = mock(JdbcTemplate.class);
-        when(jdbc.query(anyString(), any(org.springframework.jdbc.core.RowMapper.class),
-                any(), any())).thenReturn(List.of());
-
-        DwdOrderDailyAggregateSource source = new DwdOrderDailyAggregateSource(jdbc);
-        assertThat(source.aggregate("2026-12-23")).isEmpty();
-
-        // 断言绑定参数恰为 UTC 左闭右开边界，而不是拼接进 SQL。
-        verify(jdbc).query(anyString(), any(org.springframework.jdbc.core.RowMapper.class),
-                org.mockito.ArgumentMatchers.eq("2026-12-22T16:00:00Z"),
-                org.mockito.ArgumentMatchers.eq("2026-12-23T16:00:00Z"));
+    void aggregateRowsRejectsEmptyInputSoZeroRowsCannotBecomeAZeroFact() {
+        // 纯函数层不允许「零行 → 0 计数」：零贡献必须由调用方失败关闭。
+        assertThatThrownBy(() -> DwdOrderDailyAggregateSource.aggregateRows("2026-12-23", List.of()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("MEITUAN_DWS_AGGREGATE_ROWS_REQUIRED");
     }
 
     @Test
-    void emptyDayReturnsEmptyRatherThanZeroRow() {
-        @SuppressWarnings("unchecked")
-        JdbcTemplate jdbc = mock(JdbcTemplate.class);
-        when(jdbc.query(anyString(), any(org.springframework.jdbc.core.RowMapper.class),
-                any(), any())).thenReturn(List.of());
-
-        // 本类不静默产出 0：无法区分「确实没有订单」与「上游未就绪」。
-        assertThat(new DwdOrderDailyAggregateSource(jdbc).aggregate("2026-12-23")).isEmpty();
-    }
-
-    @Test
-    void queryFailureIsReportedAsDedicatedError() {
-        @SuppressWarnings("unchecked")
-        JdbcTemplate jdbc = mock(JdbcTemplate.class);
-        when(jdbc.query(anyString(), any(org.springframework.jdbc.core.RowMapper.class),
-                any(), any())).thenThrow(new org.springframework.dao.DataAccessResourceFailureException("down"));
-
-        assertThatThrownBy(() -> new DwdOrderDailyAggregateSource(jdbc).aggregate("2026-12-23"))
-                .isInstanceOf(DwdOrderDailyAggregateSource.DwdAggregateQueryException.class)
-                .hasMessageContaining("MEITUAN_DWS_DWD_QUERY_FAILED");
+    void timestampFormatViolationFailsClosed() {
+        // 小数秒会让「字典序等价时间序」失效，必须拒绝而不是静默参与排序。
+        assertThatThrownBy(() -> DwdOrderDailyAggregateSource.requireFixedFormat(
+                "2026-12-23T05:17:06.500Z"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("MEITUAN_DWS_TIMESTAMP_FORMAT_UNSUPPORTED");
+        assertThat(DwdOrderDailyAggregateSource.requireFixedFormat("2026-12-23T05:17:06Z"))
+                .isEqualTo("2026-12-23T05:17:06Z");
     }
 
     /** 判断某个 UTC 时刻是否落在某个业务统计日的左闭右开区间内。 */
