@@ -108,6 +108,14 @@ task-control:
       enabled: ${TASK_CONTROL_MEITUAN_DWD_PUBLICATION_ENABLED:true}
       poll-delay: ${TASK_CONTROL_MEITUAN_DWD_PUBLICATION_POLL_DELAY:2000}
       retry-delay: ${TASK_CONTROL_MEITUAN_DWD_PUBLICATION_RETRY_DELAY:10s}
+  meituan-dim:
+    # 仅美团订单状态维度 Task（MEITUAN_ORDER_STATUS_DIM_TRANSFORM）成功后自动补齐 DIM 发布
+    # （WriteIntent → Manifest → Validation → Prepare → Publication）。
+    # 关闭时扫描不执行，已成功的 Task 保持 OPEN，不会静默丢事件。
+    publication-trigger:
+      enabled: ${TASK_CONTROL_MEITUAN_DIM_PUBLICATION_ENABLED:true}
+      poll-delay: ${TASK_CONTROL_MEITUAN_DIM_PUBLICATION_POLL_DELAY:2000}
+      retry-delay: ${TASK_CONTROL_MEITUAN_DIM_PUBLICATION_RETRY_DELAY:10s}
   integrations:
     platform-management:
       base-url: ${PLATFORM_MANAGEMENT_BASE_URL:http://127.0.0.1:8083}
